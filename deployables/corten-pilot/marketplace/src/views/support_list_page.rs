@@ -19,6 +19,7 @@ use corten_ui::CheckboxGroup;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     theme::gap_2,
     ui::{
         accordion::Accordion,
@@ -119,7 +120,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
     let none = screen.buyer.is_empty() && screen.seller.is_empty();
     html! {
         <header class={Header}>
-            <h1 class={Title}>{t.list_title()}</h1>
+            <h1 class={PageTitle {}}>{t.list_title()}</h1>
             <p class={Muted}>{t.list_description()}</p>
         </header>
         <div class={Notices} role="status" aria-live="polite">
@@ -141,7 +142,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
             }
             if let Some(recovery) = &said.open {
                 <div class={Callout::WARNING}>
-                    <h2 class={PartTitle} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
+                    <h2 class={PartTitle {}} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
                     <p>{t.attempt_ambiguous()}</p>
                     <form
                         method="post"
@@ -159,7 +160,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
         </div>
         <section class={Section} aria-labelledby="support-open-title">
             <div class={Tight}>
-                <h2 id="support-open-title" class={PartTitle}>{t.list_open_title()}</h2>
+                <h2 id="support-open-title" class={PartTitle {}}>{t.list_open_title()}</h2>
                 // Where to start one is for who has not: with an order chosen, the steps say what is next.
                 if screen.intake.is_none() {
                     <p class={Muted}>{t.list_open_description()}</p>
@@ -180,12 +181,12 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
         </section>
         if screen.cases_unread {
             <section class={Section} aria-labelledby="support-cases-title">
-                <h2 id="support-cases-title" class={PartTitle}>{t.list_cases()}</h2>
+                <h2 id="support-cases-title" class={PartTitle {}}>{t.list_cases()}</h2>
                 <p>{t.list_cases_unread()} " " <a class={Link} href={url::SupportList::default()}>{t.list_cases_reload()}</a></p>
             </section>
         } else if none {
             <section class={Section} aria-labelledby="support-cases-title">
-                <h2 id="support-cases-title" class={PartTitle}>{t.list_cases()}</h2>
+                <h2 id="support-cases-title" class={PartTitle {}}>{t.list_cases()}</h2>
                 <EmptyState title={t.list_no_requests()}>
                     <p class={Muted}>{t.list_no_requests_description()}</p>
                 </EmptyState>
@@ -193,19 +194,19 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
         }
         if !screen.buyer.is_empty() {
             <section class={Section} aria-labelledby="support-buyer-title">
-                <h2 id="support-buyer-title" class={PartTitle}>{t.list_buyer_requests()}</h2>
+                <h2 id="support-buyer-title" class={PartTitle {}}>{t.list_buyer_requests()}</h2>
                 <CaseTable t={t} clock={clock} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} now={screen.now} />
             </section>
         }
         if !screen.seller.is_empty() {
             <section class={Section} aria-labelledby="support-seller-title">
-                <h2 id="support-seller-title" class={PartTitle}>{t.list_seller_requests()}</h2>
+                <h2 id="support-seller-title" class={PartTitle {}}>{t.list_seller_requests()}</h2>
                 <CaseTable t={t} clock={clock} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} now={screen.now} />
             </section>
         }
         <section class={Section} aria-labelledby="support-flows-title">
             <div class={Tight}>
-                <h2 id="support-flows-title" class={PartTitle}>{t.list_available_flows()}</h2>
+                <h2 id="support-flows-title" class={PartTitle {}}>{t.list_available_flows()}</h2>
                 <p class={Muted}>{t.list_available_flows_description()}</p>
             </div>
             <details class={(Accordion {}, Fold)}>
@@ -681,7 +682,7 @@ fn ItemsStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
     html! {
         <form class={Form} method="get" action={url::SupportList::default()}>
             <Kept intake={intake} flow={true} lines={false} />
-            <h3 class={PartTitle}>{t.list_intake_items()}</h3>
+            <h3 class={PartTitle {}}>{t.list_intake_items()}</h3>
             if lines.is_empty() {
                 <div class={Callout::INFO}><p>{t.list_intake_whole_order()}</p></div>
             } else {
@@ -729,7 +730,7 @@ fn IssueStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
     html! {
         <form class={Form} method="get" action={url::SupportList::default()}>
             <Kept intake={intake} flow={false} lines={true} />
-            <h3 class={PartTitle}>{t.list_intake_issue()}</h3>
+            <h3 class={PartTitle {}}>{t.list_intake_issue()}</h3>
             <fieldset class={Plain}>
                 <legend class={Strong}>{t.list_intake_issue_label()}</legend>
                 for flow in &intake.flows {
@@ -767,7 +768,7 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
     let count = if intake.lines.is_empty() { intake.order.lines.len() } else { intake.lines.len() };
     html! {
         if let Some(flow) = &intake.flow {
-            <h3 class={PartTitle}>{t.list_intake_review()}</h3>
+            <h3 class={PartTitle {}}>{t.list_intake_review()}</h3>
             <dl class={(Facts, Inset)}>
                 <div>
                     <dt>{t.list_issue()}</dt>

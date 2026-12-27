@@ -1,5 +1,8 @@
-use crate::callout::Callout;
 use crate::ui::card::{CardPanel, CardSize, CardSurface};
+use crate::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+};
 use corten::prelude::*;
 
 /// A titled part of the page with an outlined panel for its content, which stands apart from the page in
@@ -9,7 +12,7 @@ use corten::prelude::*;
 pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part}>
-            <h2 class={Title}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             <div class={CardPanel { size: CardSize::Md, surface: CardSurface::Outline }}>{children}</div>
         </section>
     }
@@ -23,7 +26,7 @@ pub fn PageHeader<'a>(eyebrow: &'a str, title: &'a str, description: &'a str) ->
             if !eyebrow.is_empty() {
                 <p class={Eyebrow}>{eyebrow}</p>
             }
-            <h1>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <p class={Description}>{description}</p>
         </header>
     }

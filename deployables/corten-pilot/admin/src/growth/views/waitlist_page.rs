@@ -7,6 +7,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     search::{SearchBox, SearchGlyph},
     ui::{
         badge::BadgeTone,
@@ -66,7 +67,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.admin_eyebrow()}</p>
-                    <h1>{t.admin_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.admin_title()}</h1>
                     <p class={Muted}>{t.admin_description()}</p>
                 </div>
                 <div class={Actions}>
@@ -81,7 +82,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
             </dl>
             <section class={Card} aria-labelledby="wl-waves">
                 <div>
-                    <h2 class={Heading} id="wl-waves">{t.admin_wave_fill_title()}</h2>
+                    <h2 class={PartTitle {}} id="wl-waves">{t.admin_wave_fill_title()}</h2>
                     <p class={Muted}>{t.admin_wave_fill_description()}</p>
                 </div>
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
@@ -94,7 +95,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                 </dl>
             </section>
             <section class={Card} aria-labelledby="wl-filters">
-                <h2 class={Heading} id="wl-filters">{t.admin_filters()}</h2>
+                <h2 class={PartTitle {}} id="wl-filters">{t.admin_filters()}</h2>
                 <form class={Filters} method="get" action={url::Waitlist::default()}>
                     <label class={Field}>
                         <span>{t.admin_search()}</span>
@@ -131,7 +132,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                 </form>
             </section>
             <section class={Card} aria-labelledby="wl-signups">
-                <h2 class={Heading} id="wl-signups">{t.admin_signups()}</h2>
+                <h2 class={PartTitle {}} id="wl-signups">{t.admin_signups()}</h2>
                 if screen.signups.items.is_empty() {
                     <div class={Nothing}>
                         <p class={Strong}>{t.admin_empty_title()}</p>

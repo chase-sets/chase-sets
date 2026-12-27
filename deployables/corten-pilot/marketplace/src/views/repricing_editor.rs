@@ -20,6 +20,7 @@ use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::PartTitle,
 };
 use serde_json::Value;
 
@@ -105,7 +106,7 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, id: &'a str, e
             data-repricing-editor="revise"
         >
             <div class={EditorHead}>
-                <h2 id="repricing-editor-title" class={PartTitle}>{t.editor_revise()}</h2>
+                <h2 id="repricing-editor-title" class={PartTitle {}}>{t.editor_revise()}</h2>
                 <a class={outline()} href={&close}>{p.repricing_close()}</a>
             </div>
             if let ReviseEditor::Ready(screen) = editor {
@@ -213,7 +214,7 @@ pub(super) fn ReviseBody<'a>(
                     </p>
                 } else {
                     <fieldset class={Fieldset}>
-                        <legend class={PartTitle}>{legend}</legend>
+                        <legend class={PartTitle {}}>{legend}</legend>
                         <label class={Field}>
                             <span class={Label}>{t.editor_name()}</span>
                             <input
@@ -434,7 +435,7 @@ fn RuleFields<'a>(
     let rule_key = place(index);
     html! {
         <fieldset class={(Card, Fieldset)} data-repricing-rule={index.to_string()}>
-            <legend class={PartTitle}>{&legend}</legend>
+            <legend class={PartTitle {}}>{&legend}</legend>
             if advanced && !last {
                 for (j, condition) in conditions.iter().enumerate() {
                     <ConditionFields

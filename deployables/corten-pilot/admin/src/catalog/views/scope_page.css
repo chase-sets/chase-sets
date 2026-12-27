@@ -17,9 +17,8 @@
   text-transform: uppercase;
   color: var(--color-text-secondary);
 }
-.page-title {
-  margin: 0 0 var(--space-2);
-  font: 600 1.75rem/1.25 var(--font-display);
+.apart {
+  margin-block-end: var(--space-2);
 }
 .lead {
   margin: 0 0 var(--space-5);
@@ -42,10 +41,6 @@
   gap: var(--space-2);
   align-items: center;
   justify-content: space-between;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -254,10 +249,6 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-}
-.sub-title {
-  margin: 0;
-  font: 600 1rem/1.4 var(--font-display);
 }
 /* The bulk bar: the reason and Reject first in the form (Enter rejects), drawn under the buttons. */
 .bulk-bar {

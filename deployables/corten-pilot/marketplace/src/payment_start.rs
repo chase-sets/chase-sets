@@ -172,7 +172,7 @@ impl StartScreen {
     /// why it may not pay. An empty wallet, or one that could not be read, is one line instead of
     /// choices the buyer cannot make.
     pub fn wallet_shown(&self) -> bool {
-        let holds = self.wallet.as_ref().and_then(|w| cents(&w.available_balance_amount)).is_some_and(|c| c > 0);
+        let holds = self.wallet.as_ref().and_then(|w| cents(w.balance())).is_some_and(|c| c > 0);
         holds || self.pending || !self.quote.unavailable_reason_details.is_empty()
     }
 }
@@ -210,8 +210,8 @@ async fn orders_and_wallet(
     let caller = config.platform.caller(headers, config.proto, None);
     let (orders, wallet) = tokio::join!(caller.payment_orders(ids), caller.wallet());
     let orders = orders.map_err(Read::Api)?;
-    let wallet = wallet.ok().filter(|w| cents(&w.available_balance_amount).is_some());
-    let available = wallet.as_ref().and_then(|w| cents(&w.available_balance_amount)).unwrap_or(0);
+    let wallet = wallet.ok().filter(|w| cents(w.balance()).is_some());
+    let available = wallet.as_ref().and_then(|w| cents(w.balance())).unwrap_or(0);
     let totals = Totals::of(&orders, available).ok_or(Read::NotMoney)?;
     Ok((orders, wallet, totals))
 }

@@ -10,6 +10,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    heading::PartTitle,
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -252,7 +253,7 @@ fn Health<'a>(t: Ops, screen: &'a Screen) -> impl Render {
 pub(crate) fn Part<'a, C: Render>(id: &'a str, title: &'a str, description: Option<&'a str>, children: C) -> impl Render {
     html! {
         <section class={Part} aria-labelledby={id}>
-            <h2 class={Heading} id={id}>{title}</h2>
+            <h2 class={PartTitle {}} id={id}>{title}</h2>
             if let Some(description) = description {
                 <p class={Muted}>{description}</p>
             }
@@ -422,7 +423,7 @@ fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters)
     let head = [t.projections_state(), t.projections_signal(), t.projections_target(), t.projections_actions()];
     html! {
         <section id={ids::REPAIR} class={Part} aria-labelledby="projections-repair-title">
-            <h2 class={Heading} id="projections-repair-title">{t.projections_repair_queue()}</h2>
+            <h2 class={PartTitle {}} id="projections-repair-title">{t.projections_repair_queue()}</h2>
             <p class={Muted}>{t.projections_repair_queue_description()}</p>
             if rows.is_empty() {
                 <div class={Empty}>
@@ -516,7 +517,7 @@ fn Operations<'a>(t: Ops, rows: Vec<&'a Operation>, filters: &'a url::Filters) -
     ];
     html! {
         <section id={ids::OPERATIONS} class={Part} aria-labelledby="projections-operations-title">
-            <h2 class={Heading} id="projections-operations-title">{t.projections_recent_operations()}</h2>
+            <h2 class={PartTitle {}} id="projections-operations-title">{t.projections_recent_operations()}</h2>
             <p class={Muted}>{t.projections_recent_operations_description()}</p>
             if rows.is_empty() {
                 <div class={Empty}>

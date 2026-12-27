@@ -3,8 +3,11 @@
 //! progress with its commands. Every command is a plain form, so the page works without
 //! JavaScript; on a phone the form's fields stack and each table row is a card.
 use corten::prelude::*;
-use platform::buttons::{destructive, outline, primary};
 use platform::callout::Callout;
+use platform::{
+    buttons::{destructive, outline, primary},
+    heading::{PageTitle, PartTitle},
+};
 
 use super::{Tone, TonePill};
 use crate::{
@@ -57,7 +60,7 @@ fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
         <div class={Header}>
             <div>
                 <p class={Eyebrow}>{t.ssb_ui_page_catalog_operations()}</p>
-                <h1 class={Title}>{t.ssb_ui_page_title()}</h1>
+                <h1 class={(PageTitle {}, Apart)}>{t.ssb_ui_page_title()}</h1>
                 <p class={Lead}>{t.ssb_ui_page_description()}</p>
             </div>
             <a class={Link} href={back}>{t.ssb_ui_page_back_to_scopes()}</a>
@@ -87,7 +90,7 @@ fn Notice<'a>(tone: Tone, title: &'a str, text: &'a str) -> impl Render {
 fn Part<'a, C: Render>(id: &'a str, title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part} aria-labelledby={id}>
-            <h2 class={PartTitle} id={id}>{title}</h2>
+            <h2 class={PartTitle {}} id={id}>{title}</h2>
             {children}
         </section>
     }

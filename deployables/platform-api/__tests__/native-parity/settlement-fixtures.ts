@@ -29,6 +29,7 @@ const wallet = (account: string, change: Row = {}) => ({
   available_balance_amount: "900.10",
   total_credited_amount: "5000.00",
   total_debited_amount: "3979.40",
+  prepaid_balance_amount: "0.00",
   opened_at: ago(300 * day),
   updated_at: ago(hour),
   ...change,
@@ -260,7 +261,8 @@ async function seedWallets(db: PgTransactionalPool) {
     { funds_status: "pending", available_at: null },
     { kind: "rebate", amount: "0.01" },
     { kind: "adjustment", order_id: null, description: words },
-    { kind: "refund", direction: "debit", payment_id: id("pmt", 1), description: "" },
+    { kind: "refund", direction: "debit", payment_id: id("pmt", 1), description: "", prepaid_amount: "4.25" },
+    { kind: "wallet-funding", funds_status: "prepaid", order_id: null, prepaid_amount: "10.00" },
     { kind: "hold", amount: "9999999999.99" },
   ];
   for (let n = 1; n <= entries; n += 1) await enter(entry(n, kinds[n % kinds.length]));
@@ -303,15 +305,16 @@ async function seedWallets(db: PgTransactionalPool) {
       opened_at: ago(day),
       updated_at: ago(day),
     });
-  for (const [n, account, status, amount] of [
-    [1, accounts.owner, "active", "20.25"],
-    [2, accounts.owner, "released", "300.00"],
-    [3, accounts.stranger, "active", "1.00"],
+  for (const [n, account, status, amount, prepaid_amount] of [
+    [1, accounts.owner, "active", "50.25", "30.00"],
+    [2, accounts.owner, "released", "300.00", "100.00"],
+    [3, accounts.stranger, "active", "1.00", "0.00"],
   ] as const)
     await insert(db, "settlement_wallet_spend_holds", {
       hold_id: id("wsh", n),
       account_id: account,
       amount,
+      prepaid_amount,
       currency_code: "usd",
       status,
       placed_at: ago(hour),

@@ -36,6 +36,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -183,7 +184,7 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) ->
     let not_started = kind != Recovery::Unavailable;
     html! {
         <section class={(Panel, Lost)} data-recovery={format!("{kind:?}")}>
-            <h1 class={Title}>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <p class={Muted}>{description}</p>
             if not_started {
                 <p class={Muted}>{t.route_payment_has_not_started()}</p>
@@ -212,7 +213,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             <header class={Header}>
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.page_secure_checkout()}</p>
-                    <h1 class={Title}>{t.page_checkout()}</h1>
+                    <h1 class={PageTitle {}}>{t.page_checkout()}</h1>
                     // Orders waiting for payment take no change, so nothing here invites one.
                     if screen.session.payment_id.is_none() && !screen.cancelled && !screen.settled {
                         <p class={Muted}>
@@ -529,7 +530,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
     } else {
         payment
             .map(|p| p.wallet_credit.requested_amount.clone())
-            .or_else(|| screen.wallet.as_ref().map(|w| w.available_balance_amount.clone()))
+            .or_else(|| screen.wallet.as_ref().map(|w| w.balance().to_owned()))
             .unwrap_or_else(|| "0.00".into())
     };
     let option = s.shipping_option.as_deref().unwrap_or("standard");
@@ -576,7 +577,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             <Contact t={t} screen={screen} />
             if steps.show_delivery {
                 <fieldset class={Part} data-step="delivery">
-                    <legend class={PartTitle}>{t.page_delivery()}</legend>
+                    <legend class={PartTitle {}}>{t.page_delivery()}</legend>
                     <p class={Muted}>
                         {if screen.offer {
                             t.page_destination_required_for_purchase_intent()
@@ -682,7 +683,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             }
             if steps.show_shipping {
                 <fieldset class={Part} data-step="shipping">
-                    <legend class={PartTitle}>{t.page_shipping_method()}</legend>
+                    <legend class={PartTitle {}}>{t.page_shipping_method()}</legend>
                     <p class={Muted}>{t.page_shipping_method_description()}</p>
                     <label class={Field}>
                         <span class={Label}>{t.page_shipping_option()}</span>
@@ -802,7 +803,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen)
     html! {
         if screen.steps.show_payment {
             <fieldset class={Part} data-step="payment">
-                <legend class={PartTitle}>{t.page_payment()}</legend>
+                <legend class={PartTitle {}}>{t.page_payment()}</legend>
                 <p class={Muted}>{t.page_payment_section_description()}</p>
                 {retry}
                 <label class={Field}>
@@ -855,7 +856,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen)
                         <p class={Strong}>{t.page_payment_review_next()}</p>
                         if let Some(w) = &screen.wallet {
                             <p>
-                                {t.page_payment_review_next_with_wallet(crate::text::checkout_msg::PagePaymentReviewNextWithWallet { amount: &w.available_balance_amount, currency: &w.currency_code.to_uppercase() })}
+                                {t.page_payment_review_next_with_wallet(crate::text::checkout_msg::PagePaymentReviewNextWithWallet { amount: w.balance(), currency: &w.currency_code.to_uppercase() })}
                             </p>
                         } else {
                             <p>{t.page_payment_review_next_description()}</p>
@@ -926,7 +927,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
     let arrives = estimate(t, screen).or_else(|| screen.settled.then(|| t.page_pending().to_owned()));
     html! {
         <section class={(Part, Rows)} aria-labelledby="checkout-details">
-            <h2 class={PartTitle} id="checkout-details">{t.page_saved_checkout_details()}</h2>
+            <h2 class={PartTitle {}} id="checkout-details">{t.page_saved_checkout_details()}</h2>
             <ul class={RowList}>
                 if s.contact {
                     <SavedRow
@@ -1100,7 +1101,7 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
             </div>
         } else if screen.steps.show_contact {
             <fieldset class={Part}>
-                <legend class={PartTitle}>{t.page_contact()}</legend>
+                <legend class={PartTitle {}}>{t.page_contact()}</legend>
                 if entry {
                     <label class={Field}>
                         <span class={Label}>{t.page_contact_name()}</span>
@@ -1181,7 +1182,7 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str, copy: 
     let support = support_reference(&screen.session);
     html! {
         <section class={(Panel, Confirmed)} aria-labelledby="checkout-confirmed" data-payment={payment}>
-            <h2 class={PartTitle} id="checkout-confirmed">{copy.status}</h2>
+            <h2 class={PartTitle {}} id="checkout-confirmed">{copy.status}</h2>
             if copy.ready {
                 <p class={Muted}>{t.page_purchases_have_been_created_and_payment()}</p>
             }
@@ -1266,14 +1267,14 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
             <header class={Header}>
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.confirmation_eyebrow()}</p>
-                    <h1 class={Title}>{t.confirmation_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.confirmation_title()}</h1>
                     if copy.ready {
                         <p class={Muted}>{t.confirmation_description()}</p>
                     }
                 </div>
             </header>
             <section class={(Panel, Confirmed)} aria-labelledby="checkout-received" data-payment={&screen.payment_id}>
-                <h2 class={PartTitle} id="checkout-received">{copy.status}</h2>
+                <h2 class={PartTitle {}} id="checkout-received">{copy.status}</h2>
                 <dl class={Facts}>
                     <div>
                         <dt>{t.confirmation_payment_total()}</dt>
@@ -1331,7 +1332,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                 <h2 class={VisuallyHidden {}}>{t.page_order_summary()}</h2>
             } else {
                 <div class={SummaryHead}>
-                    <h2 class={PartTitle}>{t.page_order_summary()}</h2>
+                    <h2 class={PartTitle {}}>{t.page_order_summary()}</h2>
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{item_count(t, screen)}</span>
                 </div>
             }
@@ -1405,7 +1406,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                 if let Some(w) = &screen.wallet {
                     <div class={Quiet}>
                         <dt>{t.page_available_balance()}</dt>
-                        <dd>{money(t, &w.available_balance_amount)}</dd>
+                        <dd>{money(t, w.balance())}</dd>
                     </div>
                 }
             </dl>

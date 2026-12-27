@@ -4,6 +4,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -172,7 +173,7 @@ fn Unavailable<'a>(t: AccountMsg, account: Option<&'a PublicAccount>) -> impl Re
     };
     html! {
         <section class={(CardPanel { size: CardSize::Md, surface: CardSurface::Raised }, HeadPanel)}>
-            <h1 class={Title}>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <p class={Quiet}>{&text}</p>
             <p class={Quiet}><BrowseLink t={t} /></p>
         </section>
@@ -206,7 +207,7 @@ fn Head<'a>(t: AccountMsg, p: Pilot, clock: Clock, account: &'a PublicAccount, n
     html! {
         <div id={AccountHeadId} class={HeadPanel}>
             <div class={Names}>
-                <h1 id="account-name" class={Title}>{name}</h1>
+                <h1 id="account-name" class={PageTitle {}}>{name}</h1>
                 if account.badges.iter().any(|b| b == "trusted-seller") {
                     <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
                         {t.badges_trusted_seller()}
@@ -282,7 +283,7 @@ fn Listings<'a>(t: AccountMsg, p: Pilot, screen: &'a AccountScreen) -> impl Rend
                     <p><BrowseLink t={t} /></p>
                 </EmptyState>
             } else {
-                <h2 id="account-listings-heading" class={PartTitle}>{t.page_active_listings()}</h2>
+                <h2 id="account-listings-heading" class={PartTitle {}}>{t.page_active_listings()}</h2>
                 if nothing_listed(screen) {
                     <p class={Quiet}>{p.account_no_listings_about()}</p>
                 } else if account.listings.is_empty() {
@@ -322,7 +323,7 @@ fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl
     let item = listing.catalog_item_slug.as_deref().filter(|s| !s.is_empty()).unwrap_or(&listing.catalog_catalog_item_id);
     html! {
         <li class={(CardPanel { size: CardSize::Md, surface: CardSurface::Raised }, Listing)}>
-            <h3 class={ListingTitle}>{title}</h3>
+            <h3 class={SubTitle {}}>{title}</h3>
             if let Some(options) = options_text(listing.product_summary.as_deref()) {
                 <p class={Quiet}>{&options}</p>
             }
@@ -358,7 +359,7 @@ fn Reviews<'a>(reviews: ReviewsMsg, p: Pilot, clock: Clock, screen: &'a AccountS
     let roles = [(None, p.reviews_all()), (Some(Role::Seller), p.reviews_as_seller()), (Some(Role::Buyer), p.reviews_as_buyer())];
     html! {
         <section id={FeedbackId} class={Part} aria-labelledby="account-feedback-heading">
-            <h2 id="account-feedback-heading" class={PartTitle}>{p.account_feedback()}</h2>
+            <h2 id="account-feedback-heading" class={PartTitle {}}>{p.account_feedback()}</h2>
             if reviewed(account) {
                 <p class={Quiet}>{p.reviews_from_orders()}</p>
                 <RatingPanels p={p} of={account} />

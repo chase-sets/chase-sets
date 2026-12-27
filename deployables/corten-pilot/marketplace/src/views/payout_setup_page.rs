@@ -8,11 +8,14 @@
 use std::time::SystemTime;
 
 use corten::prelude::*;
-use platform::callout::Callout;
 use platform::ui::{
     alert::{Alert, AlertEmphasis, AlertVariant},
     badge::{Badge, BadgeEmphasis, BadgeTone},
     button::{Button, ButtonSize, ButtonVariant},
+};
+use platform::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
 };
 
 use crate::{
@@ -131,7 +134,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
     html! {
         <header class={Header}>
             <div class={Tight}>
-                <h1 class={Title}>{p.payout_account_title()}</h1>
+                <h1 class={PageTitle {}}>{p.payout_account_title()}</h1>
                 <p class={Muted}>{p.payout_account_description()}</p>
             </div>
             <p class={Row}>
@@ -224,7 +227,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
             </div>
             if !needed.is_empty() {
                 <section class={Part} aria-labelledby="payout-needed-title">
-                    <h2 id="payout-needed-title" class={PartTitle}>{p.payout_account_needed_title()}</h2>
+                    <h2 id="payout-needed-title" class={PartTitle {}}>{p.payout_account_needed_title()}</h2>
                     if let Some((at, passed)) = deadline(readiness, SystemTime::now()) {
                         let at = clock.moment(at);
                         <p class={Strong}>
@@ -240,7 +243,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
             }
             if screen.offers_provider {
                 <section class={Part} aria-labelledby="payout-provider-title">
-                    <h2 id="payout-provider-title" class={PartTitle}>{form}</h2>
+                    <h2 id="payout-provider-title" class={PartTitle {}}>{form}</h2>
                     <ConnectSurface
                         p={p}
                         which={Which::of(screen.mode.session())}
@@ -252,14 +255,14 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
             }
             if !later.is_empty() {
                 <section class={Part} aria-labelledby="payout-later-title">
-                    <h2 id="payout-later-title" class={PartTitle}>{p.payout_account_needed_later()}</h2>
+                    <h2 id="payout-later-title" class={PartTitle {}}>{p.payout_account_needed_later()}</h2>
                     <p class={Muted}>{p.payout_account_needed_later_note()}</p>
                     <Groups p={p} groups={later} />
                 </section>
             }
             if progress {
                 <section class={Part} aria-labelledby="payout-steps-title">
-                    <h2 id="payout-steps-title" class={PartTitle}>{p.payout_account_steps_title()}</h2>
+                    <h2 id="payout-steps-title" class={PartTitle {}}>{p.payout_account_steps_title()}</h2>
                     <ol class={List}>
                         for s in steps {
                             let (label, words, tone) = step(p, s);
@@ -395,7 +398,7 @@ pub fn PayoutSetupAccessRequired<'a>(p: Pilot, back: &'a str) -> impl Render {
     let sign_in = url::SignIn { ask: crate::sign_in::Ask::back_to(back) };
     html! {
         <header class={Tight}>
-            <h1 class={Title}>{p.payout_account_access_title()}</h1>
+            <h1 class={PageTitle {}}>{p.payout_account_access_title()}</h1>
             <p class={Muted}>{p.payout_account_access_note()}</p>
         </header>
         <p class={(Row, Ways)}>

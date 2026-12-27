@@ -13,6 +13,7 @@ use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -190,7 +191,7 @@ pub fn AgentsPage<'a>(
     ];
     html! {
         <header class={Header}>
-            <h1 class={Title}>{t.list_connected_agents()}</h1>
+            <h1 class={PageTitle {}}>{t.list_connected_agents()}</h1>
             if let Some((href, label)) = &back {
                 <a class={outline()} href={href}>{*label}</a>
             }
@@ -317,7 +318,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
             <span aria-current="page">{name}</span>
         </nav>
         <header class={Header}>
-            <h1 class={Title}>{name}</h1>
+            <h1 class={PageTitle {}}>{name}</h1>
             <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
                 {status(t, &grant.status)}
             </span>
@@ -340,7 +341,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
                     {t.detail_revoke()}
                 </button>
                 <dialog id={RevokeGrantDialogId} class={Dialog} aria-labelledby="revoke-title" aria-describedby="revoke-text">
-                    <h2 id="revoke-title" class={PartTitle}>{t.detail_revoke_confirm_title()}</h2>
+                    <h2 id="revoke-title" class={PartTitle {}}>{t.detail_revoke_confirm_title()}</h2>
                     <p id="revoke-text" class={Muted}>{t.detail_revoke_confirm_description(name)}</p>
                     <form class={Buttons} method="post" action={url::AgentRevoke { id }}>
                         <input type="hidden" name={r.attempt_id} value={&screen.attempt}>
@@ -353,18 +354,18 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
             </div>
         }
         <section class={Part} aria-labelledby="agent-title">
-            <h2 id="agent-title" class={PartTitle}>{t.detail_agent()}</h2>
+            <h2 id="agent-title" class={PartTitle {}}>{t.detail_agent()}</h2>
             <p class={Muted}>{&grant.platform_profile_url}</p>
             <p class={Muted}>
                 {t.detail_connected_on(&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned()))}
             </p>
         </section>
         <section class={Part} aria-labelledby="scopes-title">
-            <h2 id="scopes-title" class={PartTitle}>{t.detail_scopes()}</h2>
+            <h2 id="scopes-title" class={PartTitle {}}>{t.detail_scopes()}</h2>
             <Scopes scopes={&grant.scopes} none={t.detail_no_scopes()} />
         </section>
         <section class={Part} aria-labelledby="spend-title">
-            <h2 id="spend-title" class={PartTitle}>{t.detail_spend()}</h2>
+            <h2 id="spend-title" class={PartTitle {}}>{t.detail_spend()}</h2>
             match (&grant.spending_mandate, spent(grant)) {
                 (Some(mandate), Some(spend)) => {
                     <p>
@@ -389,7 +390,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
         <MandateForm t={t} p={p} screen={screen} />
         <WebhookForm t={t} p={p} clock={clock} screen={screen} />
         <section class={Part} aria-labelledby="activity-title">
-            <h2 id="activity-title" class={PartTitle}>{t.detail_activity()}</h2>
+            <h2 id="activity-title" class={PartTitle {}}>{t.detail_activity()}</h2>
             match &screen.activity {
                 None => { <p class={Muted}>{p.agents_activity_unavailable()}</p> }
                 Some(activity) if activity.is_empty() => { <p class={Muted}>{t.detail_no_activity_yet()}</p> }
@@ -471,7 +472,7 @@ fn MandateForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
     ];
     html! {
         <section class={Part} aria-labelledby="mandate-title">
-            <h2 id="mandate-title" class={PartTitle}>{t.detail_mandate()}</h2>
+            <h2 id="mandate-title" class={PartTitle {}}>{t.detail_mandate()}</h2>
             <p class={Muted}>{p.agents_limits_about()}</p>
             <form class={Form} method="post" action={url::AgentMandate { id: &grant.id }}>
                 if refused {
@@ -551,7 +552,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen
         });
     html! {
         <section class={Part} aria-labelledby="webhook-title">
-            <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
+            <h2 id="webhook-title" class={PartTitle {}}>{t.detail_webhook()}</h2>
             <p class={Muted}>{t.detail_webhook_description()}</p>
             if paused {
                 <p class={Callout::DANGER}>{p.agents_webhook_paused()}</p>
@@ -618,13 +619,13 @@ pub fn AgentConsentPage<'a>(t: AgentsMsg, clock: Clock, screen: &'a ConsentScree
         match &screen.consent {
             None => {
                 <header class={Header}>
-                    <h1 class={Title}>{t.consent_invalid_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.consent_invalid_title()}</h1>
                 </header>
                 <p class={Muted}>{t.consent_invalid_description()}</p>
             }
             Some(consent) => {
                 <header class={Header}>
-                    <h1 class={Title}>{t.consent_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.consent_title()}</h1>
                 </header>
                 <dl class={Details}>
                     <div>
@@ -642,7 +643,7 @@ pub fn AgentConsentPage<'a>(t: AgentsMsg, clock: Clock, screen: &'a ConsentScree
                     </div>
                 </dl>
                 <section class={Part} aria-labelledby="access-title">
-                    <h2 id="access-title" class={PartTitle}>{t.consent_scopes()}</h2>
+                    <h2 id="access-title" class={PartTitle {}}>{t.consent_scopes()}</h2>
                     <Scopes scopes={&consent.scopes} none={t.detail_no_scopes()} />
                     if let Some(day) = consent.operator_grant_expires_at.as_deref().and_then(|at| clock.known_day(at)) {
                         <p>{t.consent_operator_expiry(&day)}</p>

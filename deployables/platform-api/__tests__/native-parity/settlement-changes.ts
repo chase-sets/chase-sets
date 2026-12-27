@@ -1,5 +1,8 @@
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
-import { accounts, insert, type CallerName } from "./callers";
+import { accounts, id, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
@@ -145,6 +148,12 @@ export async function setup(bench: Bench) {
       });
 }
 
+/** Stored data that cannot be read. The two servers use different statuses for it. */
+async function unreadable({ compare }: Bench, name: string, ask: Ask) {
+  await compare.alone(name, "typescript", ask, "front", 400);
+  await compare.alone(name, "native", ask, "front", 500);
+}
+
 /** What may be asked for goes by the wallet, by what is held of it and by the bounds in force. */
 export async function quickAmounts(bench: Bench) {
   const { compare, at } = bench;
@@ -171,18 +180,15 @@ export async function quickAmounts(bench: Bench) {
     });
     await known();
   };
-  /** Stored data that cannot be read. The two servers use different statuses for it. */
-  const unread = async (name: string) => {
-    await compare.alone(name, "typescript", ask, "front", 400);
-    await compare.alone(name, "native", ask, "front", 500);
-  };
+  const unread = (name: string) => unreadable(bench, name, ask);
   const between = (minimumAmount: unknown, maximumAmount: unknown) => ({
     currencyCode: "usd",
     minimumAmount,
     maximumAmount,
   });
 
-  // 900.10, less the 10.00 of a sale somebody asked support about and 20.25 held for a payment.
+  // 900.10, less the 10.00 of a sale somebody asked support about and the 20.25 of it held for a
+  // payment, which money added by card pays the rest of.
   await asked("the launch bounds", "869.85");
   await bounds("expired", between("1.00", "2.00"), { effective_until: ago(hour) });
   await bounds("future", between("1.00", "3.00"), { effective_from: ago(-hour) });
@@ -231,6 +237,146 @@ export async function quickAmounts(bench: Bench) {
   await balance("900.10");
 }
 
+/** What a wallet with money added by card can spend, which its own stream says. */
+export async function addedFunds(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const account = accounts.recovery;
+  const stream = `settlement.wallet-${account}`;
+  const when = ago(day);
+  const forget = () => everywhere(bench, "DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
+  const shown = (change: Row) =>
+    everywhere(
+      bench,
+      "UPDATE settlement_wallet_pages SET available_balance_amount = $2, prepaid_balance_amount = $3 WHERE account_id = $1",
+      [account, change.available ?? "50.00", change.prepaid ?? "30.00"],
+    );
+  type Event = readonly [kind: string, payload: JsonObject];
+  const event = (kind: string, payload: JsonObject): Event => [
+    `settlement.wallet.${kind}`,
+    { accountId: account, ...payload },
+  ];
+  const funded = (fundingId: string, requestedAmount: string) =>
+    event("prepaid-funded.v1", {
+      fundingId,
+      requestedAmount,
+      feeAmount: "0.89",
+      grossAmount: "10.89",
+      currencyCode: "usd",
+      capturedAt: when,
+    });
+  const posted = (ledgerEntryId: string, direction: "credit" | "debit", amount: string, more: JsonObject = {}) =>
+    event("ledger-entry-posted", {
+      ledgerEntryId,
+      kind: direction === "credit" ? "sale" : "purchase",
+      direction,
+      amount,
+      currencyCode: "usd",
+      fundsStatus: "available",
+      orderId: null,
+      paymentId: null,
+      payoutId: null,
+      description: null,
+      postedAt: when,
+      ...more,
+    });
+  const parts = (first: string, second: string) => [
+    { fundingId: "wfp_1", amount: first },
+    { fundingId: "wfp_2", amount: second },
+  ];
+  const held = (holdId: string, amount: string, more: JsonObject = {}) =>
+    event("spend-hold-placed", { holdId, paymentId: "pmt_1", amount, placedAt: when, expiresAt: null, ...more });
+  const reserved = event("prepaid-refund-reserved.v1", {
+    reservationId: "prr_wfp_1_wfr_1",
+    fundingId: "wfp_1",
+    refundId: "wfr_1",
+    amount: "6.00",
+    reservedAt: when,
+  });
+  const lost = event("prepaid-dispute-lost-recorded.v1", {
+    disputeId: "dp_1",
+    fundingId: "wfp_1",
+    disputeAmount: "10.89",
+    disputeFeeAmount: "15.00",
+    currencyCode: "usd",
+    recordedAt: when,
+  });
+  /** 50.00 earned, and 10.00 and 20.00 added. */
+  const begun = [
+    event("opened", { currencyCode: "usd", openedAt: when }),
+    funded("wfp_1", "10.00"),
+    funded("wfp_2", "20.00"),
+    posted("led_earned", "credit", "50.00"),
+  ];
+  const written = async (events: readonly Event[]) => {
+    await forget();
+    for (const side of sides) {
+      const store = createPostgresEventStore({ pool: databases.on(side, "settlement") });
+      for (let from = 0; from < events.length; from += 200)
+        await store.appendToStream({
+          streamId: stream,
+          expectedVersion: from === 0 ? "no_stream" : from,
+          context: {
+            tenantId: "tnt_identity",
+            audit: { performedByUserId: id("usr", 9), forAccountId: account },
+          } as unknown as EventStoreContext,
+          events: events.slice(from, from + 200).map(([eventType, payload]) => ({ eventType, payload })),
+        });
+    }
+  };
+  const told = async (name: string, spendable: string) => {
+    const { native } = await compare.same(`/wallet: ${name}`, 200, at("/wallet", "recovery"));
+    const said = native.json<Readonly<{ spendable_balance_amount: string }>>().spendable_balance_amount;
+    compare.note(name, said === spendable ? null : `is ${said}, not ${spendable}`);
+    for (const path of ["/account-status", "/payouts"])
+      await compare.same(`${path}: ${name}`, 200, at(path, "recovery"));
+  };
+
+  await shown({});
+  for (const [name, since, spendable] of [
+    ["nothing is set aside", [], "80.00"],
+    ["a hold of both", [held("wsh_1", "35.00", { prepaidPortions: parts("10.00", "20.00") })], "45.00"],
+    [
+      "a hold that was released",
+      [
+        held("wsh_1", "35.00", { prepaidPortions: parts("10.00", "20.00") }),
+        event("spend-hold-released", {
+          holdId: "wsh_1",
+          paymentId: "pmt_1",
+          amount: "35.00",
+          reason: "payment-captured",
+          releasedAt: when,
+        }),
+      ],
+      "80.00",
+    ],
+    ["a hold of what was earned", [held("wsh_2", "12.34")], "67.66"],
+    ["a refund to the card", [reserved], "74.00"],
+    ["a lost dispute", [lost], "70.00"],
+    ["both", [reserved, lost], "70.00"],
+    [
+      "money that was spent",
+      [posted("led_spend", "debit", "12.00", { prepaidPortions: parts("10.00", "2.00") })],
+      "68.00",
+    ],
+    ["money owed", [posted("led_out", "debit", "60.00")], "20.00"],
+    ["more owed than was added", [posted("led_out", "debit", "90.00")], "0.00"],
+    ["a long history", Array.from({ length: 1_100 }, (_, n) => posted(`led_small_${n}`, "credit", "0.01")), "91.00"],
+  ] as const satisfies readonly (readonly [string, readonly Event[], string])[]) {
+    await written([...begun, ...since]);
+    await told(name, spendable);
+  }
+  // Only a wallet that holds some asks its stream, and it says the rest as the page does.
+  await shown({ prepaid: "0.00", available: "-3.00" });
+  await told("none is left", "-3.00");
+  await shown({});
+  await written([...begun, event("nobody-knows", {})]);
+  for (const path of ["/wallet", "/account-status"])
+    await unreadable(bench, `${path}: a history nobody can read`, at(path, "recovery"));
+  await forget();
+  await told("no history", "0.00");
+  await shown({ prepaid: "0.00" });
+}
+
 const ofPayouts: Subscribed = ["settlement-payout-projection", 1];
 const ofSetup: Subscribed = ["settlement-payout-readiness-projection", 1];
 const ofEither: readonly Subscribed[] = [
@@ -245,7 +391,11 @@ const rest: readonly Subscribed[] = [
   ["platform-policy-document-projection", 1],
   ...ofEither,
 ];
-const ofPayments: readonly Subscribed[] = [["settlement-payment-input-projection", 3], ...ofEither];
+const ofPayments: readonly Subscribed[] = [
+  ["settlement-payment-input-projection", 3],
+  ["settlement-wallet-funding-source-projection", 1],
+  ...ofEither,
+];
 
 /** A read that names what was just stored waits for the projections it is made of. */
 export async function readAfterWrite(bench: Bench) {

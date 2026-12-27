@@ -11,6 +11,7 @@ use corten::{
 
 use platform::{
     buttons::{outline, primary},
+    heading::{LeadTitle, PartTitle, ReadingTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -71,12 +72,12 @@ pub fn ComparePage<'a>(
         <div class={Page} on:connect={handlers::compare(target)} on:click={handlers::compared(event, target)}>
             <header class={Header}>
                 <p class={Eyebrow}>{c.eyebrow()}</p>
-                <h1 class={Title}>{compare::title_of(c, competitor)}</h1>
+                <h1 class={ReadingTitle {}}>{compare::title_of(c, competitor)}</h1>
                 <p class={Muted}>{&description}</p>
             </header>
             <section class={Section} data-public-presence-section="compare_table" aria-labelledby="compare-table">
                 <div class={SectionHead}>
-                    <h2 class={SectionTitle} id="compare-table">{c.table_title()}</h2>
+                    <h2 class={LeadTitle {}} id="compare-table">{c.table_title()}</h2>
                     <p class={Muted}>
                         {c.table_description(crate::text::compare_msg::TableDescription { competitor: name, as_of: compare::AS_OF })}
                     </p>
@@ -105,11 +106,11 @@ pub fn ComparePage<'a>(
             </section>
             <div class={Pair}>
                 <div class={Card}>
-                    <h2 class={CardTitle}>{c.why_title()}</h2>
+                    <h2 class={PartTitle {}}>{c.why_title()}</h2>
                     <p class={Muted}>{c.why_body()}</p>
                 </div>
                 <div class={Card}>
-                    <h2 class={CardTitle}>{c.honesty_title(name)}</h2>
+                    <h2 class={PartTitle {}}>{c.honesty_title(name)}</h2>
                     <p class={Muted}>{&honesty}</p>
                 </div>
             </div>
@@ -117,7 +118,7 @@ pub fn ComparePage<'a>(
                 <FeeCalculator t={t} c={c} p={p} calculator={calculator} />
             }
             <section class={Section} data-public-presence-section="compare_faq" aria-labelledby="compare-faq">
-                <h2 class={SectionTitle} id="compare-faq">{c.faq_title()}</h2>
+                <h2 class={LeadTitle {}} id="compare-faq">{c.faq_title()}</h2>
                 <div class={Group}>
                     for (value, question, answer) in &questions {
                         <details class={GroupItem} data-faq={*value}>
@@ -178,7 +179,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             aria-labelledby="fee-calculator-title"
         >
             <div class={SectionHead}>
-                <h2 class={SectionTitle} id="fee-calculator-title">{t.home_fee_calculator_title()}</h2>
+                <h2 class={LeadTitle {}} id="fee-calculator-title">{t.home_fee_calculator_title()}</h2>
                 <p class={Muted}>
                     {t.home_fee_calculator_description(crate::text::home_msg::HomeFeeCalculatorDescription { rate: &rate, cap: &cap })}
                 </p>
@@ -333,16 +334,16 @@ pub fn ContactPage(c: CompareMsg) -> impl Render {
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{c.contact_eyebrow()}</p>
-                <h1 class={Title}>{c.contact_title()}</h1>
+                <h1 class={ReadingTitle {}}>{c.contact_title()}</h1>
                 <p class={Muted}>{c.contact_description()}</p>
             </header>
             <div class={Pair}>
                 <section class={Card} aria-labelledby="contact-support">
-                    <h2 class={CardTitle} id="contact-support">{c.contact_support_title()}</h2>
+                    <h2 class={PartTitle {}} id="contact-support">{c.contact_support_title()}</h2>
                     <p class={Muted}>{c.contact_support_body()}</p>
                 </section>
                 <section class={Card} aria-labelledby="contact-status">
-                    <h2 class={CardTitle} id="contact-status">{c.contact_status_title()}</h2>
+                    <h2 class={PartTitle {}} id="contact-status">{c.contact_status_title()}</h2>
                     <p class={Muted}>{c.contact_status_body()}</p>
                 </section>
             </div>

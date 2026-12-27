@@ -12,6 +12,7 @@ use corten::{
 use platform::callout::{Callout, CalloutApart, CalloutBeside};
 use platform::{
     glyphs,
+    heading::PartTitle,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
@@ -105,7 +106,7 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
                 >
                     <header class={Head}>
                         <div>
-                            <h2 class={Title} id="attention-title">
+                            <h2 class={(PartTitle {}, Title)} id="attention-title">
                                 <Icon glyph={glyphs::BELL} />
                                 {t.attention_title()}
                             </h2>

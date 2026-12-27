@@ -10,6 +10,7 @@ use corten::prelude::*;
 use corten_ui::{Copied, CopyButton};
 use platform::{
     buttons::{outline, primary},
+    heading::{LeadTitle, PartTitle, ReadingTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -58,14 +59,14 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
         >
             <header class={Header}>
                 <p class={Eyebrow}>{t.welcome_eyebrow()}</p>
-                <h1 class={Title}>{t.waitlist_success_title()}</h1>
+                <h1 class={ReadingTitle {}}>{t.waitlist_success_title()}</h1>
                 <p class={Muted}>{t.waitlist_success_description()}</p>
             </header>
             if screen.asks_wave() {
                 <WaveForm t={t} p={p} screen={screen} saved={saved} />
             }
             <section class={Section} aria-labelledby="welcome-next">
-                <h2 class={SectionTitle} id="welcome-next">{t.welcome_what_next_title()}</h2>
+                <h2 class={LeadTitle {}} id="welcome-next">{t.welcome_what_next_title()}</h2>
                 <ul class={Points}>
                     <li>{t.welcome_what_next_point_review()}</li>
                     <li>{t.welcome_what_next_point_founders()}</li>
@@ -76,7 +77,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
             </section>
             <section class={Section} aria-labelledby="welcome-referral">
                 <div class={SectionHead}>
-                    <h2 class={SectionTitle} id="welcome-referral">{t.welcome_referral_title()}</h2>
+                    <h2 class={LeadTitle {}} id="welcome-referral">{t.welcome_referral_title()}</h2>
                     <p class={Muted}>{t.welcome_referral_description(&goal)}</p>
                 </div>
                 <div class={Columns}>
@@ -144,7 +145,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                         }
                     </div>
                     <div class={Card}>
-                        <h3 class={CardTitle}>{t.welcome_referral_share_title()}</h3>
+                        <h3 class={PartTitle {}}>{t.welcome_referral_share_title()}</h3>
                         <div class={Actions}>
                             <a
                                 class={outline()}
@@ -187,7 +188,7 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
     html! {
         <section class={Section} aria-labelledby="welcome-wave">
             <div class={SectionHead}>
-                <h2 class={SectionTitle} id="welcome-wave">{t.welcome_wave_placement_title()}</h2>
+                <h2 class={LeadTitle {}} id="welcome-wave">{t.welcome_wave_placement_title()}</h2>
                 <p class={Muted}>{t.welcome_wave_placement_description()}</p>
             </div>
             <form class={(Card, Wave)} method="post" action={action} data-patch on:change={handlers::wave(event)}>

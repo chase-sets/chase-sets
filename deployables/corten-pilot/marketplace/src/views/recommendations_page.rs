@@ -9,6 +9,7 @@ use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -152,7 +153,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
         <div id={RecommendationsPartId} class={Part} data-recommendations-busy={if busy { "true" } else { "false" }}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.recs_seller()}</p>
-                <h1 class={Title}>{t.recs_recommendations()}</h1>
+                <h1 class={PageTitle {}}>{t.recs_recommendations()}</h1>
                 <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
                 <nav class={Row} aria-label={p.recommendations_pages()}>
                     <a class={outline()} href={url::Repricing::default()}>{t.list_caption()}</a>
@@ -178,7 +179,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
             </header>
             <section class={(Card, Section)} aria-labelledby="recs-signals-title">
                 <div class={Tight}>
-                    <h2 id="recs-signals-title" class={PartTitle}>{t.recs_market_signals()}</h2>
+                    <h2 id="recs-signals-title" class={PartTitle {}}>{t.recs_market_signals()}</h2>
                     <p class={Muted}>{t.recs_pricing_is_advisory()}</p>
                 </div>
                 <dl class={KitStats { surface: StatsSurface::Plain }}>
@@ -195,7 +196,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                 </div>
             }
             <section class={Section} aria-labelledby="recs-list-title">
-                <h2 id="recs-list-title" class={PartTitle}>{t.recs_recommendations()}</h2>
+                <h2 id="recs-list-title" class={PartTitle {}}>{t.recs_recommendations()}</h2>
                 <form class={Tight} method="post" action={&action_url}>
                     if screen.manage {
                         <div class={(Row, Batch)}>

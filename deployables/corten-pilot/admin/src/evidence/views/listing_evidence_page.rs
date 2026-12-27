@@ -18,8 +18,11 @@ use crate::{
     text::{Ops, Pilot},
     views::{Here, small, toned_by_name},
 };
-use platform::buttons::{outline, primary};
 use platform::callout::Callout;
+use platform::{
+    buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
+};
 
 /// The selector kinds whose values the API lists; a kind with no values listed is typed.
 const LISTED: [&str; 6] = ["catalog-item", "product", "blueprint", "category", "option", "seller-risk"];
@@ -198,7 +201,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.lep_eyebrow()}</p>
-                <h1>{o.lep_title()}</h1>
+                <h1 class={PageTitle {}}>{o.lep_title()}</h1>
                 <p class={Muted}>{o.lep_description()}</p>
             </header>
             if let Some(refusal) = &screen.refusal {
@@ -206,7 +209,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
             }
             <div class={Panels}>
                 <section class={Card} aria-labelledby="lep-current">
-                    <h2 class={Heading} id="lep-current">{o.lep_current_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-current">{o.lep_current_title()}</h2>
                     <dl class={Pairs}>
                         <Pair
                             term={o.lep_policy_id()}
@@ -220,7 +223,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                     <p class={Muted}>{o.lep_rule_count(current.value.rules.len()).to_string()}</p>
                 </section>
                 <section class={Card} aria-labelledby="lep-versions">
-                    <h2 class={Heading} id="lep-versions">{o.lep_lifecycle_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-versions">{o.lep_lifecycle_title()}</h2>
                     <ul class={Versions}>
                         for document in &screen.overview.documents {
                             let (words, tone) = lifecycle(o, &document.lifecycle);
@@ -256,7 +259,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
             </div>
             if let Some(validation) = &screen.validation {
                 <section class={Card} aria-labelledby="lep-impact">
-                    <h2 class={Heading} id="lep-impact">{o.lep_impact_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-impact">{o.lep_impact_title()}</h2>
                     <p>{o.lep_impact_count(validation.impact_preview.impacted_listing_count).to_string()}</p>
                     <p class={Words}>
                         {o.lep_diff(crate::text::ops::LepDiff { added: &ids(&validation.semantic_diff.added_rule_ids), changed: &ids(&validation.semantic_diff.changed_rule_ids), removed: &ids(&validation.semantic_diff.removed_rule_ids) }).to_string()}
@@ -303,7 +306,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
             }
             if screen.can_draft {
                 <section class={Card} aria-labelledby="lep-draft">
-                    <h2 class={Heading} id="lep-draft">{o.lep_draft_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-draft">{o.lep_draft_title()}</h2>
                     <form class={Form} method="post" action={url::Evidence::default()} data-patch>
                         <button class={Default} type="submit" tabindex="-1" aria-hidden="true">{o.lep_create_draft()}</button>
                         <input type="hidden" name={f.intent} value="create-draft">

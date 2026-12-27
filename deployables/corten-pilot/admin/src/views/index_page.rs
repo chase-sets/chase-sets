@@ -7,7 +7,10 @@
 //! own few rules rather than the kit's Card and Button, which would add about 1.8 KB brotli to
 //! every page (measured, brotli 11) for the areas that already link them.
 use corten::prelude::*;
-use platform::section::PageHeader;
+use platform::{
+    heading::{PageTitle, PartTitle},
+    section::PageHeader,
+};
 
 use crate::text::SiteMsg;
 
@@ -26,7 +29,7 @@ pub fn IndexPage<'a>(t: SiteMsg, sections: &'a [HomeSection]) -> impl Render {
     html! {
         if sections.is_empty() {
             <div class={Empty}>
-                <h1 class={Title}>{t.index_no_admin_sections_available()}</h1>
+                <h1 class={PageTitle {}}>{t.index_no_admin_sections_available()}</h1>
                 <p class={Muted}>
                     {t.index_your_account_is_signed_in_but_it_does_not_have_permission_to_view_any_admin_sections()}
                 </p>
@@ -40,7 +43,7 @@ pub fn IndexPage<'a>(t: SiteMsg, sections: &'a [HomeSection]) -> impl Render {
             <ul class={Sections}>
                 for section in sections {
                     <li class={Card}>
-                        <h2 id={&section.id} class={Name}>{section.label}</h2>
+                        <h2 id={&section.id} class={PartTitle {}}>{section.label}</h2>
                         <a class={Open} href={&section.href} aria-describedby={&section.id}>{t.index_open()}</a>
                     </li>
                 }

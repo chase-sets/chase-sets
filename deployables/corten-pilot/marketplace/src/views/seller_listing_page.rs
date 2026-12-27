@@ -17,6 +17,7 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -162,7 +163,7 @@ pub fn SellerListingPage<'a>(
     html! {
         <header class={Header}>
             <div class={Heading}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -568,7 +569,7 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerL
     let priced = net.is_some();
     html! {
         <section class={Panel} aria-labelledby="listing-summary">
-            <h2 id="listing-summary" class={PartTitle}>{p.listing_page_summary()}</h2>
+            <h2 id="listing-summary" class={PartTitle {}}>{p.listing_page_summary()}</h2>
             <dl class={Facts}>
                 <Fact
                     label={p.listing_page_price()}
@@ -792,7 +793,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
     let gallery: Vec<&GalleryImage> = readiness.public_gallery.iter().filter(|image| !image.assets.is_empty()).collect();
     html! {
         <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
-            <h2 id="photos-heading" class={PartTitle}>{p.listing_page_photos()}</h2>
+            <h2 id="photos-heading" class={PartTitle {}}>{p.listing_page_photos()}</h2>
             if l.status != "withdrawn" {
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
@@ -1102,7 +1103,7 @@ fn FeeHistory<'a>(
 #[component(css = SellerListingPage)]
 pub fn ListingPreparing<'a>(t: SellerListingMsg, p: Pilot, again: &'a str) -> impl Render {
     html! {
-        <header class={Header}><h1 class={Title}>{t.route_listing_preparing()}</h1></header>
+        <header class={Header}><h1 class={PageTitle {}}>{t.route_listing_preparing()}</h1></header>
         <div role="status">
             <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.listing_page_preparing()}</p></Alert>
         </div>

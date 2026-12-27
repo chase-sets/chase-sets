@@ -6,6 +6,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -89,7 +90,7 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
     html! {
         <header class={Header}>
             <p class={Eyebrow}>{t.cfa_title()}</p>
-            <h1>{t.cfa_title()}</h1>
+            <h1 class={PageTitle {}}>{t.cfa_title()}</h1>
             <p class={Muted}>{t.cfa_description()}</p>
         </header>
         <dl class={(KitStats { surface: StatsSurface::Cards }, Counts)}>
@@ -104,7 +105,7 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
             <Stat label={t.cfa_metrics_delivery_failures()} value={m.delivery_failures} note="" tone={StatTone::Neutral} />
         </dl>
         <section class={Part}>
-            <h2 class={Heading}>{t.cfa_queue()}</h2>
+            <h2 class={PartTitle {}}>{t.cfa_queue()}</h2>
             if let Some(case_id) = &screen.case_id {
                 <p class={Focus}>
                     <span>{t.cfa_case_focus(case_id)}</span>

@@ -219,12 +219,6 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.title {
-  margin: 0;
-  font: 600 1.125rem/1.2 var(--font-display);
-  letter-spacing: -0.025em;
-  overflow-wrap: anywhere;
-}
 .subtitle {
   margin: 0;
   color: var(--color-text-secondary);
@@ -539,11 +533,6 @@ summary.savings-title {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-3);
-}
-.section-title {
-  margin: 0;
-  font: 700 clamp(1.5rem, 3vw, 2rem) / 1.2 var(--font-display);
-  letter-spacing: -0.04em;
 }
 .section a {
   display: inline-flex;

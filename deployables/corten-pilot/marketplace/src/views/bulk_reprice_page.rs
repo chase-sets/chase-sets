@@ -8,6 +8,7 @@ use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 
@@ -30,7 +31,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
             // Pricing has it switched off: say so, and offer nothing that would fail.
             <header class={Header}>
                 <p class={Eyebrow}>{t.bulk_seller()}</p>
-                <h1 class={Title}>{t.bulk_bulk_reprice()}</h1>
+                <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
                     <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
@@ -42,7 +43,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
         } else {
             <header class={Header}>
                 <p class={Eyebrow}>{t.bulk_seller()}</p>
-                <h1 class={Title}>{t.bulk_bulk_reprice()}</h1>
+                <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
                 <p class={Muted}>{t.bulk_upload_a_csv()}</p>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
                     <a class={outline()} href={url::BulkRepriceTemplate} download>{t.bulk_download_template()}</a>
@@ -80,7 +81,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
     html! {
         <div id={BulkPartId} class={Part} data-bulk-reprice-active={if active { "true" } else { "false" }}>
             <section class={Section} aria-labelledby="bulk-upload-title">
-                <h2 id="bulk-upload-title" class={PartTitle}>{t.bulk_upload()}</h2>
+                <h2 id="bulk-upload-title" class={PartTitle {}}>{t.bulk_upload()}</h2>
                 <form class={(Card, Form)} method="post" action={url::BulkReprice::default()} enctype="multipart/form-data">
                     {SubmitKey::field(f.attempt)}
                     <p class={Muted}>{t.bulk_upload_description()}</p>
@@ -95,7 +96,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
             </section>
             if let Some(job) = &screen.job {
                 <section class={Section} aria-labelledby="bulk-job-title" data-bulk-reprice-job={&job.status}>
-                    <h2 id="bulk-job-title" class={PartTitle}>{t.bulk_job_status()}</h2>
+                    <h2 id="bulk-job-title" class={PartTitle {}}>{t.bulk_job_status()}</h2>
                     <div class={Card}>
                         <div class={Tight}>
                             <h3 class={Strong}>{t.bulk_progress()}</h3>

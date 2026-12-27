@@ -73,15 +73,45 @@ export function creationPaymentKind(branch: NonNullable<PaymentState["creation"]
 type CreationEvidence = CreatedProcessorPayment | ProcessorPaymentReconciliationResult;
 
 function correlatedOutcome(state: PaymentState, evidence: CreationEvidence) {
-  return state.creation &&
-    evidence.processorName === state.processorName &&
-    evidence.processorPaymentKind === creationPaymentKind(state.creation.branch) &&
-    evidence.internalPaymentId === state.paymentId &&
-    evidence.processorPaymentReference?.trim() &&
-    (!state.processorPaymentReference || evidence.processorPaymentReference === state.processorPaymentReference) &&
-    (evidence.outcome === "pending" || evidence.outcome === "authorized" || evidence.outcome === "captured")
-    ? evidence.outcome
-    : null;
+  if (
+    !state.creation ||
+    evidence.processorName !== state.processorName ||
+    evidence.processorPaymentKind !== creationPaymentKind(state.creation.branch) ||
+    evidence.internalPaymentId !== state.paymentId ||
+    !evidence.processorPaymentReference?.trim() ||
+    (state.processorPaymentReference && evidence.processorPaymentReference !== state.processorPaymentReference)
+  )
+    return null;
+  switch (evidence.outcome) {
+    case "pending":
+    case "authorized":
+    case "captured":
+      return evidence.outcome;
+    case "failed":
+    case "cancelled":
+      // A Checkout Session can still be paid after one of its attempts was declined.
+      return evidence.processorPaymentKind === "payment-intent" ? evidence.outcome : null;
+    default:
+      return null;
+  }
+}
+
+/** The processor's answer to this payment's own request: it made the payment and the card was declined. */
+function declinedCreation(
+  creation: NonNullable<PaymentState["creation"]>,
+  { rejection, message }: PaymentCreateRejected,
+): ProcessorPaymentReconciliationResult {
+  return {
+    processorName: creation.processorName,
+    processorPaymentKind: "payment-intent",
+    processorPaymentReference: rejection.paymentIntentId,
+    processorStatus: rejection.paymentIntentStatus,
+    outcome: "failed",
+    occurredAt: new Date().toISOString(),
+    internalPaymentId: creation.paymentId,
+    failureCode: rejection.code,
+    failureMessage: message,
+  };
 }
 
 /** The one correlation rule for a create response, read, replay, or signed webhook. */
@@ -108,9 +138,17 @@ export async function attachPaymentCreation(
       processorStatus: evidence.processorStatus,
       attachedAt,
       outcome,
+      failureCode: ("failureCode" in evidence && evidence.failureCode) || null,
+      failureMessage: ("failureMessage" in evidence && evidence.failureMessage) || null,
     },
     context,
   });
+  if (outcome === "failed" || outcome === "cancelled")
+    await markPaymentCreationReservationInactive(db, {
+      paymentId: creation.paymentId,
+      status: outcome === "failed" ? "failed" : "released",
+      updatedAt: attachedAt,
+    });
   await recordPaymentProviderIdempotencyKey(db, {
     operationKey: creation.operationKey,
     providerName: evidence.processorName,
@@ -287,11 +325,11 @@ export function createPaymentCreationRecovery(
             await wallet.setSpendHoldExpiry(hold, context);
             acknowledged = true;
           } else if (state.providerAttachedAt && (state.status === "failed" || state.status === "cancelled")) {
+            // Paying again cancels a failed payment. Its credit still came back because the payment
+            // failed, so ask for that release even though the payment is now cancelled.
             acknowledged =
-              (await wallet?.hasReleasedSpendHold?.(
-                hold,
-                state.status === "failed" ? "payment-failed" : "payment-cancelled",
-              )) === true;
+              (await wallet?.hasReleasedSpendHold?.(hold, state.failedAt ? "payment-failed" : "payment-cancelled")) ===
+              true;
           }
         } catch {
           // Keep work selectable until Settlement acknowledges the effect.
@@ -414,9 +452,12 @@ export function createPaymentCreationRecovery(
         error instanceof PaymentCreateRejected
           ? await reject(work, "provider-rejection", context, error.rejection.paymentIntentId)
           : error instanceof DeferredPaymentNotSent && (await reject(work, "local-preflight", context));
-      if (!rejected) return { kind: "unknown" };
-      await settleWallet(work, context);
-      return { kind: "rejected" };
+      if (rejected) {
+        await settleWallet(work, context);
+        return { kind: "rejected" };
+      }
+      if (!(error instanceof PaymentCreateRejected)) return { kind: "unknown" };
+      result = declinedCreation(creation, error);
     }
     const state = await attach(work, result, context);
     if (!state) return { kind: "unknown" };

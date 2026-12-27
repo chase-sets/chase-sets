@@ -14,6 +14,7 @@ use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::{Callout, CalloutApart, CalloutBeside},
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
@@ -101,7 +102,7 @@ pub fn InventoryPage<'a>(
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.list_seller()}</p>
-                <h1 class={Title}>{t.list_inventory()}</h1>
+                <h1 class={PageTitle {}}>{t.list_inventory()}</h1>
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
             <div class={Row}>
@@ -135,7 +136,7 @@ pub fn InventoryPage<'a>(
             aria-labelledby="inventory-items-title"
             data-surface-role="inventory-list"
         >
-            <h2 id="inventory-items-title" class={PartTitle}>{t.list_current_inventory_items()}</h2>
+            <h2 id="inventory-items-title" class={PartTitle {}}>{t.list_current_inventory_items()}</h2>
             if screen.items.total > 0 || screen.place.searching().is_some() || screen.place.bounds().1 > 0 {
                 <SearchForm p={p} screen={screen} />
             }
@@ -196,7 +197,7 @@ fn AddStock<'a>(
             aria-labelledby="create-item-title"
             data-surface-role="inventory-create"
         >
-            <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
+            <h2 id="create-item-title" class={PartTitle {}}>{t.list_create_inventory_item()}</h2>
             <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
         </section>
     }
@@ -670,7 +671,7 @@ fn SaleDialog<'a>(
             on:corten:error={corten_ui::dialog::failed(event, target, said)}
         >
             <div class={DialogHead}>
-                <h2 id="sale-title" class={PartTitle}>{t.sale_title()}</h2>
+                <h2 id="sale-title" class={PartTitle {}}>{t.sale_title()}</h2>
                 <a ref={back} class={ghost()} href={close}>{t.sale_close()}</a>
             </div>
             <p id="sale-description" class={Muted}>{t.sale_sheet_description(label(item))}</p>

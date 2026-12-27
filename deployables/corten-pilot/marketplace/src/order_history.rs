@@ -18,6 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -202,7 +203,7 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
     html! {
         <section id={HistoryId} class={Page}>
             <a href={url::Sales::default()}>{t.history_back()}</a>
-            <h1>{t.history_title()}</h1>
+            <h1 class={PageTitle {}}>{t.history_title()}</h1>
             <div class={Panel}>
                 <div role="status">
                     match progress.status.as_str() {
@@ -235,7 +236,7 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                 </details>
             </div>
             if let Some(message)=notice { <p role="status">{message}</p> }
-            <h2>{t.history_count(page.count)}</h2>
+            <h2 class={PartTitle {}}>{t.history_count(page.count)}</h2>
             if page.items.is_empty() { <p>{t.history_empty()}</p> }
             for row in &page.items {
                 <article class={Panel}>

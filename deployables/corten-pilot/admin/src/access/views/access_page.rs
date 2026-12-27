@@ -20,9 +20,12 @@ use crate::{
     text::{Acc, Pilot},
     views::{small, toned},
 };
-use platform::ui::{
-    badge::BadgeTone,
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::{PageTitle, PartTitle},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 /// A moment as admin-web's `formatDateTime` writes it, else the date's unavailable words.
@@ -101,7 +104,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
     html! {
         <crate::views::PageHeader eyebrow={t.home_eyebrow()} title={t.home_title()} description={t.home_description()} />
         <section class={Part}>
-            <h2 class={Title}>{t.home_attention()}</h2>
+            <h2 class={PartTitle {}}>{t.home_attention()}</h2>
             <p class={Muted}>{t.home_attention_description()}</p>
             if rows.is_empty() {
                 <div class={Empty}>
@@ -136,7 +139,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
             }
         </section>
         <section class={Part}>
-            <h2 class={Title}>{t.home_account_search()}</h2>
+            <h2 class={PartTitle {}}>{t.home_account_search()}</h2>
             <p class={Muted}>{t.home_account_search_description()}</p>
             <div class={Card}>
                 <form class={Filters} role="search" method="get" action={&home}>
@@ -241,7 +244,7 @@ fn ListFrame<'a, C: Render>(
     let next = (u64::from(read.offset + read.limit) < total).then(|| at(&read.at(read.offset + read.limit)));
     let filtered = !read.search.is_empty() || read.status.is_some() || read.account.is_some();
     html! {
-        <h1 class={PageTitle}>{words.title}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{words.title}</h1>
         <form class={(Card, Filters)} method="get" action={&clear} aria-label={words.filters}>
             if let Some(account) = &read.account {
                 <input type="hidden" name={f.account} value={account}>
@@ -279,7 +282,7 @@ fn ListFrame<'a, C: Render>(
             </ul>
         }
         <section class={Part}>
-            <h2 class={Title}>{p.access_items(shown)}</h2>
+            <h2 class={PartTitle {}}>{p.access_items(shown)}</h2>
             if shown == 0 {
                 <p class={Muted}>{words.empty}</p>
             } else {

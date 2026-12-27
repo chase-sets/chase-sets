@@ -21,6 +21,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -116,7 +117,7 @@ pub fn ShipmentList<'a>(t: ShipmentsMsg, p: Pilot, screen: &'a ListScreen) -> im
     html! {
         <div class={Page}>
             <header class={Heading}>
-                <h1 class={Title}>{t.shipments_shipments()}</h1>
+                <h1 class={PageTitle {}}>{t.shipments_shipments()}</h1>
                 <p class={Muted}>{t.list_track_the_post_payment_shipping_workflow()}</p>
             </header>
             if shipments.is_empty() {
@@ -143,7 +144,7 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
     html! {
         <article class={(Panel, Surface { elevation: Elevation::Outlined })}>
             <div class={Row}>
-                <h2 class={CardTitle}>{&title}</h2>
+                <h2 class={SubTitle {}}>{&title}</h2>
                 <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span>
             </div>
             <div>
@@ -302,7 +303,7 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, clock: Clock, viewer: &'a Vie
         <div class={Page}>
             <header class={Heading}>
                 <p><a class={Back} href={&back}>{t.detail_back()}</a></p>
-                <h1 class={Title}>{&title}</h1>
+                <h1 class={PageTitle {}}>{&title}</h1>
                 <p class={Muted}>{&description}</p>
             </header>
             if seller {
@@ -380,7 +381,7 @@ fn Now<'a>(
             aria-labelledby="shipment-now"
         >
             <div class={Heading}>
-                <h2 id="shipment-now" class={StatusTitle}>{status_label(t, &s.status)}</h2>
+                <h2 id="shipment-now" class={LeadTitle {}}>{status_label(t, &s.status)}</h2>
                 if let Some(sentence) = &sentence {
                     <p>{sentence}</p>
                 }
@@ -556,7 +557,7 @@ fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> 
 fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-lines">
-            <h2 id="shipment-lines" class={PartTitle}>{t.detail_lines()}</h2>
+            <h2 id="shipment-lines" class={PartTitle {}}>{t.detail_lines()}</h2>
             <ul class={(Lines, Packed)}>
                 for line in &s.lines {
                     <li>
@@ -588,7 +589,7 @@ fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
 fn Problems<'a>(t: ShipmentsMsg, clock: Clock, s: &'a ShipmentDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-exceptions">
-            <h2 id="shipment-exceptions" class={PartTitle}>{t.detail_exceptions()}</h2>
+            <h2 id="shipment-exceptions" class={PartTitle {}}>{t.detail_exceptions()}</h2>
             <ul class={Lines}>
                 for problem in &s.exceptions {
                     <li>
@@ -612,7 +613,7 @@ fn Destination<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Ren
     html! {
         if !address.is_empty() || !needs.is_empty() {
             <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-destination">
-                <h2 id="shipment-destination" class={PartTitle}>{p.shipment_ship_to()}</h2>
+                <h2 id="shipment-destination" class={PartTitle {}}>{p.shipment_ship_to()}</h2>
                 if !address.is_empty() {
                     <address class={Address}>
                         for line in &address {
@@ -666,7 +667,7 @@ fn Shipping<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail, side: Side) ->
     }
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-details">
-            <h2 id="shipment-details" class={PartTitle}>{p.shipment_details()}</h2>
+            <h2 id="shipment-details" class={PartTitle {}}>{p.shipment_details()}</h2>
             <Facts facts={&facts} />
         </section>
     }
@@ -731,7 +732,7 @@ fn History<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentDetail) -> impl 
                         <Operation t={t} operation={operation} />
                     }
                     if !s.postage_provider_events.is_empty() {
-                        <h3 class={CardTitle}>{t.detail_provider_events()}</h3>
+                        <h3 class={SubTitle {}}>{t.detail_provider_events()}</h3>
                         for event in &s.postage_provider_events {
                             <Event t={t} event={event} />
                         }
@@ -773,7 +774,7 @@ fn Operation<'a>(t: ShipmentsMsg, operation: &'a PostageOperation) -> impl Rende
     });
     html! {
         <div class={Record}>
-            <h3 class={CardTitle}>{&heading}</h3>
+            <h3 class={SubTitle {}}>{&heading}</h3>
             <p class={Muted}>{&o.operation_key}</p>
             <Facts facts={&facts} />
             if let Some(note) = &override_note {
@@ -873,7 +874,7 @@ fn OtherActions<'a>(
     let sent = screen.sent.as_ref();
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-actions">
-            <h2 id="shipment-actions" class={PartTitle}>{p.shipment_other_actions()}</h2>
+            <h2 id="shipment-actions" class={PartTitle {}}>{p.shipment_other_actions()}</h2>
             <div>
                 for action in actions {
                     <details
@@ -1072,7 +1073,7 @@ fn BuyLabel<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a Shipm
             data-surface-role="buy-label"
             aria-labelledby="shipment-label"
         >
-            <h2 id="shipment-label" class={PartTitle}>{p.shipment_buy_title()}</h2>
+            <h2 id="shipment-label" class={PartTitle {}}>{p.shipment_buy_title()}</h2>
             <ActionForm p={p} viewer={viewer} id={&s.shipment_id} writes={screen.outcome.writes()}>
                 if letter {
                     <div>

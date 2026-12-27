@@ -67,6 +67,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
+    platform::heading::PageTitle,
     theme::PageCanvas,
     platform::ui::nav_bar::NavBar,
     platform::ui::table::Table,

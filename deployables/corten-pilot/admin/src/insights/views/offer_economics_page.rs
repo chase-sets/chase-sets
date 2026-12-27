@@ -4,6 +4,7 @@
 //! block of labelled lines) and the order protection reserve.
 use corten::prelude::*;
 use platform::{
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -45,11 +46,11 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.oe_eyebrow()}</p>
-                <h1>{o.oe_title()}</h1>
+                <h1 class={PageTitle {}}>{o.oe_title()}</h1>
                 <p class={Muted}>{o.oe_description()}</p>
             </header>
             <section class={Card} aria-labelledby="oe-window">
-                <h2 class={Heading} id="oe-window">{o.oe_window()}</h2>
+                <h2 class={PartTitle {}} id="oe-window">{o.oe_window()}</h2>
                 <p class={Muted}>
                     {o.oe_window_range(crate::text::ops::OeWindowRange { from: &date(o, &s.from), to: &date(o, &s.to) }).to_string()}
                 </p>
@@ -63,11 +64,11 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                 <Figure label={o.oe_platform_gmv()} value={usd(o, &s.platform_gmv_amount).into()} />
             </dl>
             <section class={Card} aria-labelledby="oe-schedule">
-                <h2 class={Heading} id="oe-schedule">{o.oe_standard_schedule()}</h2>
+                <h2 class={PartTitle {}} id="oe-schedule">{o.oe_standard_schedule()}</h2>
                 <p class={Muted}>{schedule}</p>
             </section>
             <section class={Card} aria-labelledby="oe-trend">
-                <h2 class={Heading} id="oe-trend">{o.oe_sell_through_trend()}</h2>
+                <h2 class={PartTitle {}} id="oe-trend">{o.oe_sell_through_trend()}</h2>
                 if s.weekly_sell_through.is_empty() {
                     <div class={Nothing}>
                         <p class={Strong}>{o.oe_sell_through_empty_title()}</p>
@@ -118,7 +119,7 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                 }
             </section>
             <section class={Card} aria-labelledby="oe-reserve">
-                <h2 class={Heading} id="oe-reserve">{o.oe_protection_reserve()}</h2>
+                <h2 class={PartTitle {}} id="oe-reserve">{o.oe_protection_reserve()}</h2>
                 if reserve.available {
                     <p><span class={toned(BadgeTone::Success)}>{o.oe_protection_reserve_available()}</span></p>
                     <dl class={KitStats { surface: StatsSurface::Cards }}>

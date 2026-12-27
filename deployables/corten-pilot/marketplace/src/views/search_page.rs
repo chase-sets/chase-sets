@@ -11,6 +11,7 @@ use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
+    heading::PartTitle,
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
@@ -761,7 +762,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
             >
                 <div class={FiltersHead}>
                     <SheetGrip />
-                    <h2 id={FiltersTitleId} class={FiltersTitle}>{t.page_filters()}</h2>
+                    <h2 id={FiltersTitleId} class={(PartTitle {}, FiltersTitle)}>{t.page_filters()}</h2>
                     <p class={Muted}>{t.page_mobile_filters_description()}</p>
                     if let Some(summary) = summary {
                         <p class={Muted}>{summary}</p>
@@ -1113,7 +1114,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
     let fallback = ElementId::of(&SearchSubmitId);
     html! {
         <div class={Empty}>
-            <h2 id="search-results-heading" class={EmptyTitle}>{t.page_no_items_found()}</h2>
+            <h2 id="search-results-heading" class={PartTitle {}}>{t.page_no_items_found()}</h2>
             <p class={Muted}>
                 if searched {
                     {t.page_try_adjusting_your_search_or_filters()}
@@ -1172,7 +1173,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
             <section class={ShelfSection} aria-labelledby="home-arrivals-heading">
                 <div class={ShelfHead}>
                     <div>
-                        <h2 id="home-arrivals-heading" class={ResultsTitle}>{t.home_new_arrivals()}</h2>
+                        <h2 id="home-arrivals-heading" class={PartTitle {}}>{t.home_new_arrivals()}</h2>
                         <p class={Muted}>{t.home_new_arrivals_description()}</p>
                     </div>
                     <a class={link()} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
@@ -1184,7 +1185,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
             <section class={ShelfSection} aria-labelledby="home-featured-heading">
                 <div class={ShelfHead}>
                     <div>
-                        <h2 id="home-featured-heading" class={ResultsTitle}>{t.home_featured_categories()}</h2>
+                        <h2 id="home-featured-heading" class={PartTitle {}}>{t.home_featured_categories()}</h2>
                         <p class={Muted}>{t.home_featured_categories_description()}</p>
                     </div>
                 </div>
@@ -1277,7 +1278,7 @@ fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a Se
             <div class={Callout::INFO}><p class={BannerTitle}>{t.page_close_spellings(&terms.q)}</p></div>
         }
         if results.retrieval_mode.as_deref() == Some("rescue") {
-            <h2 id="search-results-heading" class={ResultsTitle}>{t.page_closest_matches()}</h2>
+            <h2 id="search-results-heading" class={PartTitle {}}>{t.page_closest_matches()}</h2>
             <p class={Muted}>
                 match results.lexical_count.filter(|n| *n > 0) {
                     Some(count) => { {t.page_closest_matches_with_lexical(count)} }
@@ -1285,7 +1286,7 @@ fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a Se
                 }
             </p>
         } else {
-            <h2 id="search-results-heading" class={ResultsTitle}>{t.page_results()}</h2>
+            <h2 id="search-results-heading" class={PartTitle {}}>{t.page_results()}</h2>
         }
         <ResultRows t={t} i={i} items={&results.items} terms={terms} first={0} keys={results.keys()} from={&from} />
         if !results.items.is_empty() {

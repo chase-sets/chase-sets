@@ -88,6 +88,12 @@ instead of in a second bordered card. A section that only groups its own cards o
 - In Corten, `NumericValue` draws the figure, `MoneyDisplay` keeps an amount apart from the words
   that replace it, `StatValue` does both in a `Stat`, and `UnitValue` keeps the unit beside a figure
   ("$10.00 each") in the words' own face.
+- A heading comes in five sizes, and its size says how loud it is, not how deep it sits in the
+  outline. `PageTitle` is what the page is, once per page. `LeadTitle` names what stands for the page,
+  such as a sheet or the state an order is in. `PartTitle` names a part, a panel or a list, and
+  `SubTitle` a group inside one or an item of a list. `ReadingTitle` is the title of a public page
+  that is read rather than worked in. In Corten they are classes from `platform::heading`. The
+  landing and Browse headlines are the brand's voice and keep a size of their own.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

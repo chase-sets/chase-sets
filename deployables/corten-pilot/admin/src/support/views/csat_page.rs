@@ -10,6 +10,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutApart},
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -169,7 +170,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
     html! {
         <header class={Header}>
             <p class={Eyebrow}>{t.csat_eyebrow()}</p>
-            <h1>{t.csat_title()}</h1>
+            <h1 class={PageTitle {}}>{t.csat_title()}</h1>
             <p class={Muted}>{t.csat_description()}</p>
         </header>
         if let Some(data) = &screen.dashboard {
@@ -186,7 +187,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
             </dl>
         }
         <section class={Part}>
-            <h2 class={Heading}>{t.csat_filters()}</h2>
+            <h2 class={PartTitle {}}>{t.csat_filters()}</h2>
             if let Some(reason) = &screen.refused {
                 <p class={Callout::DANGER} role="alert">
                     <strong>{t.csat_refused_title()}</strong>
@@ -275,7 +276,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
         </section>
         if let Some(data) = &screen.dashboard {
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_trend()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_trend()}</h2>
                 if data.analytics.trend.items.is_empty() {
                     <Empty t={t} />
                 } else {
@@ -318,11 +319,11 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 }
             </section>
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_distribution()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_distribution()}</h2>
                 <Distribution t={t} slice={&data.analytics.windows.thirty} />
             </section>
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_queue()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_queue()}</h2>
                 if data.queue.items.is_empty() {
                     <Empty t={t} />
                 } else {
@@ -385,7 +386,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 }
             </section>
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_data_quality()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_data_quality()}</h2>
                 <p class={Muted}>
                     {t.csat_last_projected()}
                     {": "}

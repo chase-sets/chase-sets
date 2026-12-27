@@ -7,6 +7,7 @@ use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::outline,
+    heading::{PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         stack::{Gap, Stack as KitStack},
@@ -165,7 +166,7 @@ pub fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> 
 fn WorkspacePart<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a ScopeScreen, href: &'a str) -> impl Render {
     html! {
         <section class={Part} aria-labelledby="scope-workspace" data-scope-workspace>
-            <h2 class={PartTitle} id="scope-workspace">{p.scope_workspace_title()}</h2>
+            <h2 class={PartTitle {}} id="scope-workspace">{p.scope_workspace_title()}</h2>
             match &screen.workspace {
                 Some(workspace) => {
                     <div id={super::DailyRefusalId}></div>
@@ -304,7 +305,7 @@ fn HealthPart<'a>(t: Cat, p: Pilot, id: &'a str, model: Option<&'a Daily>, conte
     html! {
         <section class={Part} aria-labelledby="scope-health" data-catalog-scope-health="true">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-health">{t.health_facts_scope_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-health">{t.health_facts_scope_title()}</h2>
                 <TonePill text={&status} tone={Tone::Neutral} />
             </div>
             for (key, facts, href, label) in &unit_rows {
@@ -393,7 +394,7 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
     html! {
         <section class={Part} aria-labelledby="scope-journey">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-journey">{t.scope_detail_journey_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-journey">{t.scope_detail_journey_title()}</h2>
                 <TonePill text={status} tone={tone} />
             </div>
             <p class={Muted}>{t.scope_detail_journey_description()}</p>
@@ -524,7 +525,7 @@ pub fn CoveragePart<'a>(
     html! {
         <section class={Part} aria-labelledby="scope-coverage">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-coverage">{t.coverage_coverage_matrix()}</h2>
+                <h2 class={PartTitle {}} id="scope-coverage">{t.coverage_coverage_matrix()}</h2>
                 <span class={Pills}>
                     <TonePill text={&mapped_text} tone={if mapped > 0 { Tone::Info } else { Tone::Neutral }} />
                     <TonePill text={&synced_text} tone={if synced > 0 { Tone::Info } else { Tone::Neutral }} />
@@ -795,7 +796,7 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
         .map(|c| url::ScopePage { id, at: ScopeAt { jobs: Some(c.to_owned()), ..ScopeAt::default() } }.href());
     html! {
         <section class={Part} aria-labelledby="scope-jobs" data-catalog-candidate-review-jobs>
-            <h2 class={PartTitle} id="scope-jobs">{t.scope_detail_candidate_review_jobs_title()}</h2>
+            <h2 class={PartTitle {}} id="scope-jobs">{t.scope_detail_candidate_review_jobs_title()}</h2>
             <p class={Muted}>{t.scope_detail_candidate_review_jobs_description()}</p>
             match jobs {
                 None => {
@@ -957,7 +958,7 @@ fn EditionsPart<'a>(t: Cat, action: &'a str, editions: &'a [Edition], manage: bo
     html! {
         <section class={Part} aria-labelledby="scope-editions">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-editions">{t.scope_detail_language_editions_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-editions">{t.scope_detail_language_editions_title()}</h2>
                 <TonePill text={&status} tone={if pending > 0 { Tone::Warning } else { Tone::Success }} />
             </div>
             <p class={Muted}>{t.scope_detail_language_editions_description()}</p>
@@ -1067,12 +1068,12 @@ pub fn AliasReviewPart<'a>(
                     </summary>
                     <div class={Inner}>
                         <div class={Head}>
-                            <h2 class={PartTitle}>{t.alias_review_title()}</h2>
+                            <h2 class={PartTitle {}}>{t.alias_review_title()}</h2>
                             <TonePill text={&count} tone={status} />
                         </div>
                         <p class={Muted}>{t.alias_review_description()}</p>
                         <Counts items={&metrics} />
-                        <h3 class={SubTitle}>{t.alias_coverage_title()}</h3>
+                        <h3 class={SubTitle {}}>{t.alias_coverage_title()}</h3>
                         <p class={Muted}>{t.alias_coverage_description()}</p>
                         if counts.total > 0 {
                             <Counts items={&covered} />
@@ -1343,7 +1344,7 @@ pub enum InboxTone {
 pub fn InboxHeader<'a>(t: Cat, summary: &'a str, tone: InboxTone) -> impl Render {
     let tone = if tone == InboxTone::Warning { Callout::WARNING } else { Callout::SUCCESS };
     html! {
-        <h1 class={PageTitle}>{t.inbox_unmapped_scope_inbox()}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{t.inbox_unmapped_scope_inbox()}</h1>
         <p class={Lead}>{t.inbox_description()}</p>
         <div class={(tone, CalloutApart {})} role="status">
             <p class={BannerTitle}>{t.inbox_summary_title()}</p>

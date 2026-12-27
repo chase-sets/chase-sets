@@ -9,6 +9,7 @@ use corten::{
 };
 use platform::{
     buttons::primary,
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     ui::{
         badge::BadgeTone,
@@ -150,11 +151,11 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.od_eyebrow()}</p>
-                <h1>{o.od_title()}</h1>
+                <h1 class={PageTitle {}}>{o.od_title()}</h1>
                 <p class={Muted}>{o.od_description()}</p>
             </header>
             <section class={Card} aria-labelledby="od-range">
-                <h2 class={Heading} id="od-range">{o.od_range()}</h2>
+                <h2 class={PartTitle {}} id="od-range">{o.od_range()}</h2>
                 <form class={Range} method="get" action={url::OpsDashboard::default()}>
                     <label class={Field}>
                         <span>{o.od_range_label()}</span>
@@ -187,11 +188,11 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 <Figure label={o.od_verified_trade_count()} value={n(s.summary.verified_trade_count).into()} />
             </dl>
             <section class={Card} aria-labelledby="od-trend">
-                <h2 class={Heading} id="od-trend">{o.od_trend()}</h2>
+                <h2 class={PartTitle {}} id="od-trend">{o.od_trend()}</h2>
                 <Trend o={o} p={p} series={&screen.series} />
             </section>
             <section class={Card} aria-labelledby="od-liquidity">
-                <h2 class={Heading} id="od-liquidity">{o.od_liquidity()}</h2>
+                <h2 class={PartTitle {}} id="od-liquidity">{o.od_liquidity()}</h2>
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     <Figure
                         label={o.od_sell_through_rate()}
@@ -206,7 +207,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 <p class={Muted}>{o.od_time_to_sale_unavailable()}</p>
             </section>
             <section class={Card} aria-labelledby="od-top">
-                <h2 class={Heading} id="od-top">{o.od_top_catalog_items()}</h2>
+                <h2 class={PartTitle {}} id="od-top">{o.od_top_catalog_items()}</h2>
                 if s.top_catalog_items.is_empty() {
                     <Nothing
                         title={o.od_top_catalog_items_empty_title()}
@@ -252,7 +253,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 }
             </section>
             <section class={Card} aria-labelledby="od-reconciliation">
-                <h2 class={Heading} id="od-reconciliation">{o.od_reconciliation()}</h2>
+                <h2 class={PartTitle {}} id="od-reconciliation">{o.od_reconciliation()}</h2>
                 <p class={Muted}>{o.od_reconciliation_description()}</p>
                 if screen.runs.is_empty() {
                     <Nothing title={o.od_reconciliation_empty_title()} description={o.od_reconciliation_empty_description()} />

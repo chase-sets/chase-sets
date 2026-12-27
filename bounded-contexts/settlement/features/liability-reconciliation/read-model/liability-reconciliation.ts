@@ -112,6 +112,9 @@ CREATE INDEX IF NOT EXISTS settlement_liability_reconciliation_runs_status_idx
 /**
  * Gather the current liability snapshot from the durable read model. Pure
  * SELECTs (no locks, no mutation), safe to run alongside concurrent posting.
+ * Wallet liability is every balance the platform holds for an account:
+ * available, pending and Prepaid Balance (money added by card and not yet
+ * spent, refunded or clawed back).
  */
 export async function queryLiabilitySnapshot(
   db: PgQueryable,
@@ -123,7 +126,7 @@ export async function queryLiabilitySnapshot(
   }>(
     `SELECT
        COALESCE((
-         SELECT SUM(available_balance_amount + pending_balance_amount)
+         SELECT SUM(available_balance_amount + pending_balance_amount + prepaid_balance_amount)
          FROM settlement_wallet_pages
          WHERE currency_code = $1
        ), 0)::numeric(18, 2)::text AS wallet_liability_amount,
