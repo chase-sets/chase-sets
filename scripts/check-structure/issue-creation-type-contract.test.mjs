@@ -38,7 +38,7 @@ const reviewedSites = {
   ".github/workflows/platform-delivery-health.yml": 1,
   ".github/workflows/platform-ephemeral-verification.yml": 3,
   ".github/workflows/platform-merge-gate-verification.yml": 2,
-  ".github/workflows/platform-merge-qualification-observer.yml": 4,
+  ".github/workflows/platform-merge-qualification-observer.yml": 3,
   ".github/workflows/platform-merge-qualification.yml": 3,
   // Run metadata, merge queue, and the PR reads before preview deploy and release.
   ".github/workflows/platform-pr.yml": 4,
@@ -98,7 +98,7 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-merge-gate-verification.yml":
     "6fa344fe648338f5869c1b251a63634c4abd5ce96f206df921e87364b267090d",
   ".github/workflows/platform-merge-qualification-observer.yml":
-    "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
+    "bd34e41cc4029aaee047727309d7db0168fc37af77eeffb7cddaf1064a30adf0",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
   ".github/workflows/platform-pr.yml": "f450bb50711a09ea64eb9750d8564849b979dd874f2c684e869a82f74872a4a6",
@@ -128,7 +128,7 @@ const reviewedSiteContexts = {
   "scripts/lib/synthetic-account-invitations.mjs": "39497c2c3996892252430b8a4eafd95bb35a48cb7a172fc1247c06e7def35069",
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
-  "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
+  "scripts/merge-qualification.mjs": "c06b0510a1c99f48aa91a65023579205d46d46aa64e6fdcf07ac6d1f50cf1b7a",
   "scripts/platform-smoke.mjs": "cc323615bd934cb46c8ed4ec75188e39f13f4a8f3570008d87d57ec4781174eb",
   "scripts/project-status-sync.mjs": "d252047a30e103137afaf7838ab13af78e13926272cca8a85509e3087b3f2acc",
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":

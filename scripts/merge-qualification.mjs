@@ -1216,42 +1216,77 @@ export function resolveMergeQualificationTerminalReplay({ decision, records } = 
   return { action: event ? "replay" : "missing", event, errors: [] };
 }
 
-// One complete, created-filtered listing of advisory runs inside the 48-hour
-// window. The observer reads it once per delivery and shares it with the
-// producer join, so inventory pages are not paid twice.
-export async function listMergeQualificationAdvisoryRuns({ repository, requestJson, now = () => new Date() } = {}) {
-  const refused = (code) => ({ runs: null, errors: [code] });
-  if (!isRepositoryIdentity(repository)) return refused("attempt_repository_invalid");
-  const windowStartMs = inventoryWindowStartMs(now);
-  if (!Number.isFinite(windowStartMs)) return refused("attempt_window_invalid");
-  const windowStart = new Date(windowStartMs).toISOString().replace(/\.000Z$/, "Z");
-  const lastPage = RUN_SEARCH_RESULT_CEILING / 100;
-  const runs = [];
-  let total;
-  try {
-    for (let page = 1; page <= lastPage; page += 1) {
+// One complete, created-filtered listing of workflow runs, or null. A run that
+// starts while the pages are read changes the total, so an inconsistent listing
+// is read again from its first page, up to `reads` times.
+async function readWorkflowRunListing({ repository, workflow, query, requestJson, reads = 1 }) {
+  for (let read = 1; read <= reads; read += 1) {
+    const runs = [];
+    let total;
+    for (let page = 1; page <= RUN_SEARCH_RESULT_CEILING / 100; page += 1) {
       const payload = await requestJson(
-        `repos/${repository}/actions/workflows/platform-merge-qualification.yml/runs?created=%3E%3D${windowStart}&per_page=100&page=${page}`,
+        `repos/${repository}/actions/workflows/${workflow}/runs?${query}&per_page=100&page=${page}`,
       );
       if (
         !Number.isSafeInteger(payload?.total_count) ||
         payload.total_count < 0 ||
         payload.total_count >= RUN_SEARCH_RESULT_CEILING ||
-        (total !== undefined && total !== payload.total_count) ||
         !Array.isArray(payload.workflow_runs) ||
         payload.workflow_runs.length > 100
       )
-        return refused("attempt_inventory_incomplete");
-      total = payload.total_count;
+        return null;
+      total ??= payload.total_count;
       runs.push(...payload.workflow_runs);
-      if (runs.length === total) break;
-      if (runs.length > total || payload.workflow_runs.length !== 100 || page === lastPage) {
-        return refused("attempt_inventory_incomplete");
-      }
+      if (total !== payload.total_count || runs.length > total) break;
+      if (runs.length === total) return runs;
+      if (payload.workflow_runs.length !== 100) break;
     }
-    return { runs, errors: [] };
+  }
+  return null;
+}
+
+// Every advisory run has to stay visible, however recent, so this listing has no
+// upper time bound and is read again when a qualification starts meanwhile.
+const ADVISORY_LISTING_READS = 3;
+const readAdvisoryRunListing = ({ repository, since, requestJson }) =>
+  readWorkflowRunListing({
+    repository,
+    workflow: "platform-merge-qualification.yml",
+    query: `created=%3E%3D${since}`,
+    requestJson,
+    reads: ADVISORY_LISTING_READS,
+  });
+
+// The advisory runs inside the 48-hour window. The observer lists them once per
+// delivery and shares them with the producer join, so pages are not paid twice.
+export async function listMergeQualificationAdvisoryRuns({ repository, requestJson, now = () => new Date() } = {}) {
+  const refused = (code) => ({ runs: null, errors: [code] });
+  if (!isRepositoryIdentity(repository)) return refused("attempt_repository_invalid");
+  const windowStartMs = inventoryWindowStartMs(now);
+  if (!Number.isFinite(windowStartMs)) return refused("attempt_window_invalid");
+  const since = new Date(windowStartMs).toISOString().replace(/\.000Z$/, "Z");
+  try {
+    const runs = await readAdvisoryRunListing({ repository, since, requestJson });
+    return runs ? { runs, errors: [] } : refused("attempt_inventory_incomplete");
   } catch {
     return refused("attempt_authority_unavailable");
+  }
+}
+
+// The one advisory run dispatched for this exact producer attempt, or null.
+export async function findMergeQualificationProducerAdvisoryRun({ repository, producer, requestJson } = {}) {
+  const refused = (code) => ({ run: null, errors: [code] });
+  if (!isRepositoryIdentity(repository)) return refused("producer_repository_invalid");
+  const identityError = validateProducerRun(producer, repository);
+  if (identityError) return refused(identityError);
+  try {
+    const runs = await readAdvisoryRunListing({ repository, since: producer.created_at, requestJson });
+    if (!runs) return refused("advisory_inventory_incomplete");
+    const title = `Merge Qualification producer ${producer.id}-${producer.run_attempt}`;
+    const matches = runs.filter((run) => run?.display_title === title);
+    return matches.length > 1 ? refused("advisory_identity_invalid") : { run: matches[0] ?? null, errors: [] };
+  } catch {
+    return refused("advisory_authority_unavailable");
   }
 }
 
@@ -1430,32 +1465,6 @@ export async function readHistoricalProducerPolicy({
   throw new Error("producer_policy_landing_evidence_unavailable");
 }
 
-async function inventoryWorkflowRuns({ repository, workflowPath, requestJson, created, kind, event }) {
-  const runs = [];
-  let total;
-  for (let page = 1; page <= RUN_SEARCH_RESULT_CEILING / 100; page += 1) {
-    const payload = await requestJson(
-      `repos/${repository}/actions/workflows/${workflowPath}/runs?created=${created}${event ? `&event=${event}` : ""}&per_page=100&page=${page}`,
-    );
-    if (
-      !Number.isSafeInteger(payload?.total_count) ||
-      payload.total_count < 0 ||
-      payload.total_count >= RUN_SEARCH_RESULT_CEILING ||
-      (total !== undefined && total !== payload.total_count) ||
-      !Array.isArray(payload.workflow_runs) ||
-      payload.workflow_runs.length > 100
-    )
-      throw new Error(`${kind}_inventory_incomplete`);
-    total = payload.total_count;
-    runs.push(...payload.workflow_runs);
-    if (runs.length === total) break;
-    if (runs.length > total || payload.workflow_runs.length !== 100 || page === RUN_SEARCH_RESULT_CEILING / 100) {
-      throw new Error(`${kind}_inventory_incomplete`);
-    }
-  }
-  return runs;
-}
-
 // Image eligibility is proven only by the one job and one successful push step;
 // a job that merely ran is not evidence that an image was published.
 export async function readMergeQualificationProducerImageEligibility({ repository, run, requestJson } = {}) {
@@ -1513,23 +1522,16 @@ export async function inventoryMergeQualificationProducerAttempts({
   let policyHistory;
   try {
     const [producerRuns, advisoryRuns] = await Promise.all([
-      inventoryWorkflowRuns({
+      readWorkflowRunListing({
         repository,
-        workflowPath: "platform-pr.yml",
+        workflow: "platform-pr.yml",
+        query: `created=${windowStart}..${producerWindowEnd}&event=merge_group`,
         requestJson,
-        created: `${windowStart}..${producerWindowEnd}`,
-        kind: "producer",
-        event: "merge_group",
       }),
-      sharedAdvisoryRuns ??
-        inventoryWorkflowRuns({
-          repository,
-          workflowPath: "platform-merge-qualification.yml",
-          requestJson,
-          created: `%3E%3D${windowStart}`,
-          kind: "advisory",
-        }),
+      sharedAdvisoryRuns ?? readAdvisoryRunListing({ repository, since: windowStart, requestJson }),
     ]);
+    if (!producerRuns) return refused("producer_inventory_incomplete");
+    if (!advisoryRuns) return refused("advisory_inventory_incomplete");
     const seen = new Set();
     const latestProducers = new Map();
     for (const run of producerRuns) {
@@ -3150,6 +3152,17 @@ async function writeQualificationEvidence(outPath, record) {
   }
 }
 
+async function requestGitHubJson(endpoint) {
+  return JSON.parse(
+    execFileSync("gh", ["api", endpoint], {
+      encoding: "utf8",
+      timeout: 30_000,
+      maxBuffer: 8_000_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
+}
+
 async function main(argv, env = process.env) {
   const [command] = argv;
   const nowIso = readOption(argv, "--now");
@@ -3162,15 +3175,7 @@ async function main(argv, env = process.env) {
         runId: readOption(argv, "--run-id"),
         runAttempt: readOption(argv, "--run-attempt"),
         collection: readOption(argv, "--collection"),
-        requestJson: async (endpoint) =>
-          JSON.parse(
-            execFileSync("gh", ["api", endpoint], {
-              encoding: "utf8",
-              timeout: 30_000,
-              maxBuffer: 8_000_000,
-              stdio: ["ignore", "pipe", "pipe"],
-            }),
-          ),
+        requestJson: requestGitHubJson,
       });
       await writeJsonRecord(readOption(argv, "--out"), collection);
       return 0;
@@ -3234,15 +3239,7 @@ async function main(argv, env = process.env) {
 
   if (command === "inventory") {
     const repository = readOption(argv, "--repository") ?? env.GITHUB_REPOSITORY;
-    const requestJson = async (endpoint) =>
-      JSON.parse(
-        execFileSync("gh", ["api", endpoint], {
-          encoding: "utf8",
-          timeout: 30_000,
-          maxBuffer: 8_000_000,
-          stdio: ["ignore", "pipe", "pipe"],
-        }),
-      );
+    const requestJson = requestGitHubJson;
     const listing = await listMergeQualificationAdvisoryRuns({ repository, requestJson, now });
     const result = listing.errors.length
       ? { attempts: [], settled: 0, errors: listing.errors }
@@ -3278,15 +3275,7 @@ async function main(argv, env = process.env) {
   }
 
   if (command === "producer-inventory") {
-    const requestJson = async (endpoint) =>
-      JSON.parse(
-        execFileSync("gh", ["api", endpoint], {
-          encoding: "utf8",
-          timeout: 30_000,
-          maxBuffer: 8_000_000,
-          stdio: ["ignore", "pipe", "pipe"],
-        }),
-      );
+    const requestJson = requestGitHubJson;
     const advisoryRunsPath = readOption(argv, "--advisory-runs");
     const advisoryRuns = advisoryRunsPath ? readJsonFileOrNull(advisoryRunsPath) : null;
     if (advisoryRunsPath && !Array.isArray(advisoryRuns)) {
@@ -3428,6 +3417,20 @@ async function main(argv, env = process.env) {
     ]);
     console.log(JSON.stringify(result, null, 2));
     return result.state === "unknown" ? 1 : 0;
+  }
+
+  if (command === "producer-advisory-run") {
+    const result = await findMergeQualificationProducerAdvisoryRun({
+      repository: readOption(argv, "--repository") ?? env.GITHUB_REPOSITORY,
+      producer: readJsonFileOrNull(readOption(argv, "--producer")),
+      requestJson: requestGitHubJson,
+    });
+    if (result.errors.length) {
+      console.error(result.errors.join("\n"));
+      return 1;
+    }
+    await writeJsonRecord(readOption(argv, "--out"), result.run);
+    return 0;
   }
 
   if (command === "producer-terminal-inventory") {

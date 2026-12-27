@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import {
   buildMergeQualificationCandidate,
   buildMergeQualificationEvent,
+  findMergeQualificationProducerAdvisoryRun,
   inventoryMergeQualificationProducerAttempts,
   readMergeQualificationProducerTerminalRecords,
   readMergeQualificationProducerImageEligibility,
@@ -1020,6 +1021,85 @@ describe("producer dispatch-loss reconciliation", () => {
           : { total_count: 0, workflow_runs: [] },
     });
     expect(foreign.errors).toEqual(["producer_identity_invalid"]);
+  });
+
+  describe("the advisory run of one producer attempt", () => {
+    const repository = "chase-sets/chase-sets";
+    const dispatched = (id, title) => ({ id, run_attempt: 1, display_title: `Merge Qualification producer ${title}` });
+    const others = Array.from({ length: 120 }, (_, index) => dispatched(8000 + index, `${5000 + index}-1`));
+    const find = async (runs, { onPage = () => {}, run = producer() } = {}) => {
+      const calls = [];
+      const result = await findMergeQualificationProducerAdvisoryRun({
+        repository,
+        producer: run,
+        requestJson: async (endpoint) => {
+          calls.push(endpoint);
+          const page = Number(new URL(endpoint, "https://api.invalid").searchParams.get("page"));
+          const payload = { total_count: runs.length, workflow_runs: runs.slice((page - 1) * 100, page * 100) };
+          onPage(calls.length);
+          return payload;
+        },
+      });
+      return { ...result, calls };
+    };
+
+    it("finds the exact attempt on a later page, or reports that none was dispatched", async () => {
+      const match = dispatched(9001, "4000-1");
+      const found = await find([...others, match]);
+      expect(found).toMatchObject({ run: match, errors: [] });
+      expect(found.calls).toEqual(
+        [1, 2].map(
+          (page) =>
+            `repos/${repository}/actions/workflows/platform-merge-qualification.yml/runs?created=%3E%3D2026-07-21T10:00:00Z&per_page=100&page=${page}`,
+        ),
+      );
+      const absent = await find([...others, dispatched(9002, "4000-2"), dispatched(9003, "14000-1")]);
+      expect(absent).toMatchObject({ run: null, errors: [] });
+    });
+
+    it("sees a run dispatched while the pages are read", async () => {
+      const runs = [...others];
+      const late = dispatched(9001, "4000-1");
+      const result = await find(runs, { onPage: (call) => call === 1 && runs.unshift(late) });
+      expect(result).toMatchObject({ run: late, errors: [] });
+      expect(result.calls).toHaveLength(4);
+    });
+
+    it("refuses two runs for one attempt, a listing that never settles, and another producer workflow", async () => {
+      const duplicates = await find([dispatched(9001, "4000-1"), dispatched(9002, "4000-1")]);
+      expect(duplicates).toMatchObject({ run: null, errors: ["advisory_identity_invalid"] });
+      const runs = [...others];
+      const moving = await find(runs, { onPage: (call) => runs.unshift(dispatched(9100 + call, "7000-1")) });
+      expect(moving).toMatchObject({ run: null, errors: ["advisory_inventory_incomplete"] });
+      expect(moving.calls).toHaveLength(6);
+      const foreign = await find([], { run: producer({ path: ".github/workflows/other.yml" }) });
+      expect(foreign).toMatchObject({ run: null, errors: ["producer_identity_invalid"], calls: [] });
+    });
+
+    it("writes the run or null for the observer and nothing when it refuses", () => {
+      const args = [
+        "producer-advisory-run",
+        "--repository",
+        repository,
+        "--producer",
+        "__CLI_PRODUCER__",
+        "--out",
+        "__CLI_OUTPUT__",
+      ];
+      const match = dispatched(9001, "4000-1");
+      const cli = (runs) =>
+        runQualificationCli(args, {
+          producer: producer(),
+          advisoryRuns: { total_count: runs.length, workflow_runs: runs },
+        });
+      const found = cli([match]);
+      expect(found.status, found.stderr).toBe(0);
+      expect(JSON.parse(found.files.output)).toEqual(match);
+      expect(cli([]).files.output).toBe("null\n");
+      const refused = cli([match, { ...match, id: 9002 }]);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("advisory_identity_invalid");
+    });
   });
 
   it("settles one producer-keyed terminal after one tick and is byte-idempotent", () => {
