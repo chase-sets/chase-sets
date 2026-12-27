@@ -2691,9 +2691,7 @@ fn ManualSync<'a>(
             </div>
             <Fold title={t.manual_sync_fallback_summary()} note={None} open={unfolded}>
                 <div class={FoldBody}>
-                    <div class={SyncSteps}>
-                        <Steps label={p.channels_sync_steps()} layout={StepsLayout::Row} steps={&steps} />
-                    </div>
+                    <Steps label={p.channels_sync_steps()} layout={StepsLayout::Row} steps={&steps} />
                     if recovery {
                         <div class={Callout::WARNING} role="status">
                             <p class={Strong}>{t.manual_sync_recovery_title()}</p>

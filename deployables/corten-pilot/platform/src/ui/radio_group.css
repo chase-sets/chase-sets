@@ -1,4 +1,4 @@
-/* corten ui 0.2.0: radio_group b7d4f86da375b43c */
+/* corten ui 0.7.0: radio_group b108e0880ac9d1b2 */
 .group { display: grid; gap: var(--choice-list-gap); margin: 0; padding: 0; border: 0; min-width: 0; }
 .group > legend { margin-bottom: var(--choice-list-legend-gap); padding: 0; font-size: .875rem; font-weight: 500; }
 /* The label is the whole target, drawn as checkbox.css draws a checkbox's: at least --control-height,
@@ -8,7 +8,7 @@
 .radio > input {
   appearance: none; flex: none; display: grid; place-content: center; margin: .125rem 0;
   width: 1rem; height: 1rem; border: 1px solid var(--input); border-radius: 50%;
-  background: var(--background); cursor: inherit;
+  background: transparent; cursor: inherit;
 }
 .radio > input::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--primary); transform: scale(0); transition: transform .1s; }
 .radio > input:checked { border-color: var(--primary); }

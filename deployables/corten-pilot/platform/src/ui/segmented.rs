@@ -1,4 +1,4 @@
-// corten ui 0.1.0: segmented 0afb2442ba8a5239
+// corten ui 0.7.0: segmented 0afb2442ba8a5239
 //! A segmented control: a few choices side by side, the chosen one raised, as the tab list in
 //! `Tabs` is drawn. Three kinds of choice wear it:
 //!

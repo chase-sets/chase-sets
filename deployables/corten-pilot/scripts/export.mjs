@@ -1873,6 +1873,8 @@ const outputs = [
     json({
       ...Object.fromEntries(paymentMethodStep.slice(0, paymentMethodStepTail)),
       ...(await catalogFrom(paymentStartAndMethodsCatalog, "paymentStartAndMethodsEnglishTranslations", [
+        // `messages!` refuses a message named `default`, a method every catalog type has.
+        ["payments.routes.marketplace.accountPaymentMethods.default", "is.default"],
         ["payments.routes.marketplace.accountPaymentMethods.", ""],
       ])),
       ...Object.fromEntries(paymentMethodStep.slice(paymentMethodStepTail)),

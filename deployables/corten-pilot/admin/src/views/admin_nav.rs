@@ -114,7 +114,7 @@ pub fn AdminNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render {
                         >
                             {appearance.title()}
                         </button>
-                        <form method="post" action={sign_in::sign_out::SignOut}>
+                        <form method="post" action={sign_in::sign_out::SignOut} data-patch>
                             <button type="submit" role="menuitem" class={(Item, Plain)}>{m.menu_sign_out()}</button>
                         </form>
                     </MenuButton>
