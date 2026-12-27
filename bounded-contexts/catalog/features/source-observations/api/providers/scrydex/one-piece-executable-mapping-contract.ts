@@ -378,6 +378,13 @@ function scrydexOnePieceSetNormalizedObservation(): ScrydexOnePieceExecutableMap
 }
 
 function scrydexOnePieceSealedProductNormalizedObservation(): ScrydexOnePieceExecutableMappingContract["normalizedObservation"] {
+  // Payloads recorded before the form was read from the printed name have none.
+  const sealedProductForm = scrydexOnePieceCoalesceExpression(
+    [scrydexOnePiecePathSelector("sealedProductForm", false), { kind: "constant", value: "sealed-product" }],
+    "catalog-truth",
+    ["normalized-observation", "hash-material"],
+  );
+
   return {
     outputKind: "one-piece-sealed-product",
     languageCode: scrydexOnePieceLanguageExpression(),
@@ -401,10 +408,7 @@ function scrydexOnePieceSealedProductNormalizedObservation(): ScrydexOnePieceExe
         "hash-material",
         "merge-identity",
       ]),
-      sealedProductForm: scrydexOnePieceConstantExpression("sealed-product", "catalog-truth", [
-        "normalized-observation",
-        "hash-material",
-      ]),
+      sealedProductForm,
       releaseDate: scrydexOnePieceOptionalPathExpression("sealedProduct.expansion.release_date", "catalog-truth", [
         "normalized-observation",
         "hash-material",
@@ -433,6 +437,7 @@ function scrydexOnePieceSealedProductNormalizedObservation(): ScrydexOnePieceExe
           id: scrydexOnePiecePathExpression("sealedProduct.id", "external-reference", ["hash-material"]),
           name: scrydexOnePiecePathExpression("sealedProduct.name", "catalog-truth", ["hash-material"]),
           type: scrydexOnePieceOptionalPathExpression("sealedProduct.type", "catalog-truth", ["hash-material"]),
+          sealedProductForm,
           setId: scrydexOnePieceOptionalPathExpression("sealedProduct.expansion.id", "external-reference", [
             "hash-material",
           ]),

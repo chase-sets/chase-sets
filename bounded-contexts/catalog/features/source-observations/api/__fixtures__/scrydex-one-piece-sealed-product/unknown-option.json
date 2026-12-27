@@ -12,5 +12,6 @@
       "release_date": "2022-12-02"
     }
   },
+  "sealedProductForm": "sealed-product",
   "sourceUrl": "https://api.scrydex.com/onepiece/v1/expansions/op-01/sealed"
 }

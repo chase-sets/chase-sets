@@ -301,6 +301,12 @@ approves a bounded price/freshness evidence class, it must add a separate
 ingestion unit, bulk/call-budget proof or documented operator-visible fallback,
 and tests before runtime import can enable it.
 
+A One Piece sealed product's form comes from its printed name, by the rules
+TCGplayer sealed products use: a booster box or booster display is `booster-box`,
+a booster pack `booster-pack` and a deck `deck`. A case, a bundle, or a name that
+says none of these stays `sealed-product`. The form is what gives a product its
+shipping measure, so an unclear name gets none instead of a wrong size.
+
 Every Scrydex One Piece unit must follow the bulk-first policy in the One Piece
 signoff. Normal imports use paginated list/search or filtered bulk calls with
 minimal selected fields. One-call-per-card, one-call-per-variant, and
