@@ -4262,7 +4262,7 @@ async fn a_list_draws_its_rows_on_open_and_again_on_each_change_resuming_after_a
             data.contains("Page 2 of 3") && !data.contains(r#"role="search""#),
             "the rows, pager and bulk bar, not the filters: {data}"
         );
-        assert!(data.contains("120 matching Dimensions"), "the bar's count is drawn with the rows: {data}");
+        assert!(data.contains("Matching Dimensions: 120"), "the bar's count is drawn with the rows: {data}");
     }
     let reads: Vec<_> = pilot.catalog_calls()[before..].iter().map(|c| c.path.clone()).collect();
     assert_eq!(reads, vec!["/api/catalog/dimensions?status=active&limit=50&offset=50"; 3], "the same list each time");
@@ -4323,7 +4323,7 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"120 matching Dimensions",entity:"Dimensions",selected:%["","count"," ","entityName"," selected"]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count""#
         ),
         "the count's text is the catalog's message, sent unfilled: {html}"
     );
@@ -4865,7 +4865,7 @@ async fn the_items_page_counts_changes_and_a_reload_draws_the_rows_and_a_new_str
     assert_eq!(events.len(), 2, "{events:?}");
     let (event, id, data) = &events[0];
     assert_eq!((event.as_str(), id.as_str()), ("patch", "2.0.c2"), "the count rides on the cursor: {events:?}");
-    assert!(data.starts_with(r#"<div id="catalog-changes""#) && data.contains("2 Catalog Items changed"), "{data}");
+    assert!(data.starts_with(r#"<div id="catalog-changes""#) && data.contains("Changed Catalog Items: 2"), "{data}");
     assert!(data.contains(r#"<input type="hidden" name="status" value="draft">"#) && data.contains(">Reload</button>"), "{data}");
     assert_eq!(events[1].1, "2.0.c2", "the same records again after a reconnect: still two");
     assert_eq!(pilot.calls_to("/api/realtime/")[0].path, "/api/realtime/public/events?topic=catalog%3Aadmin%3Acatalog-items");
@@ -4875,7 +4875,7 @@ async fn the_items_page_counts_changes_and_a_reload_draws_the_rows_and_a_new_str
     let mut req = get("/catalog/catalog-items/live", Some("staff"));
     req.headers_mut().insert("last-event-id", "5.0.c2".parse().unwrap());
     let resumed = pilot.events_with_ids(req, 1).await;
-    assert!(resumed[0].2.contains("7 Catalog Items changed") && resumed[0].1 == "7.0.c2", "{resumed:?}");
+    assert!(resumed[0].2.contains("Changed Catalog Items: 7") && resumed[0].1 == "7.0.c2", "{resumed:?}");
     assert!(pilot.calls_to("/api/realtime/").iter().any(|c| c.path.ends_with("&cursor=c2")), "from its cursor");
 
     // Reload, with the script: the rows, and a new element to stream from, counting from none.
