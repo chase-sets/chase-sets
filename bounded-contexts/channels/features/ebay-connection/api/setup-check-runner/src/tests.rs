@@ -440,6 +440,8 @@ fn policies_are_listed_whole_or_not_at_all() {
         "const locationPath = \"/sell/inventory/v1/location\"; const locationPageSize = 100;",
         "return readEbayProviderJson(response, 1048576);",
         "await readEbayProviderJson(response, 65536, true)",
+        "if (offset === 0 && statesNone(page)) return { status: \"complete\", items: [] };",
+        "Object.keys(page).every((key) => [\"locations\", \"href\", \"limit\", \"offset\"].includes(key)) && (page.limit === undefined || page.limit === locationPageSize) && (page.offset === undefined || page.offset === 0)",
     ] {
         assert!(incumbent.contains(rule), "{rule}");
     }
@@ -458,7 +460,20 @@ fn locations_are_read_page_by_page_until_the_count_and_the_link_agree() {
         (vec![json!({ "total": 0 })], Some(0)),
         (vec![json!({ "total": 0, "locations": [] })], Some(0)),
         (vec![json!({ "total": 1 })], None),
-        (vec![json!({ "locations": [] })], None),
+        // A seller without locations gets an empty list and no count.
+        (vec![json!({ "locations": [] })], Some(0)),
+        (
+            vec![json!({ "locations": [], "href": "x", "limit": 100, "offset": 0 })],
+            Some(0),
+        ),
+        (vec![json!({ "locations": [], "limit": 50 })], None),
+        (vec![json!({ "locations": [], "limit": null })], None),
+        (vec![json!({ "locations": [], "offset": 100 })], None),
+        (vec![json!({ "locations": [], "next": "x" })], None),
+        (vec![json!({ "locations": [], "warnings": [] })], None),
+        (vec![json!({ "locations": some(0, 1) })], None),
+        (vec![json!({})], None),
+        (vec![whole.clone(), json!({ "locations": [] })], None),
         (vec![json!({ "total": 1, "locations": null })], None),
         (vec![json!({ "total": 0, "next": "x" })], None),
         (

@@ -16,8 +16,8 @@ use std::collections::HashMap;
 pub const PAGES: usize = 30;
 const PAGE: usize = 200;
 
-/// `listingFields` and `activeListingsQuery`. A refusal is asked for by its name only: one
-/// of them has no code, and no wording is needed.
+/// `listingFields` and `activeListingsQuery`. A refusal is asked for by its name only: no
+/// wording is needed.
 const FIELDS: &str = "
   listingId
   marketplace
@@ -46,8 +46,11 @@ pub(crate) fn query() -> String {
     format!(
         "query ChaseSetsActiveListings($input: SellerActiveListingSearchInput) {{
   sellerListingSearch {{
-    activeListings(input: $input) {{
+    activeListings(searchInput: $input) {{
       __typename
+      ... on SellerListingSearchInvalidInput {{
+        validationErrors {{ __typename }}
+      }}
       ... on SellerListings {{
         listings {{
           listingId
@@ -409,9 +412,15 @@ fn page(body: &Value, so_far: &Progress) -> Result<Page, Stop> {
     let search = fields(&data["sellerListingSearch"], &["activeListings"])?;
     let result = &search["activeListings"];
     let kind = result.get("__typename").and_then(Value::as_str);
-    if kind == Some("SellerListingSearchInvalidPageCursorError") {
-        fields(result, &["__typename"])?;
-        return if first {
+    if kind == Some("SellerListingSearchInvalidInput") {
+        let refusal = fields(result, &["__typename", "validationErrors"])?;
+        let refused = refusal["validationErrors"].as_array().ok_or(Unreadable)?;
+        for name in refused {
+            fields(name, &["__typename"])?;
+        }
+        let lost = |name: &Value| name["__typename"] == "SellerListingSearchInvalidPageCursorError";
+        // Any other refusal, or one of the first page, is a question Chase Sets got wrong.
+        return if first || refused.is_empty() || !refused.iter().all(lost) {
             Err(Stop::Unreadable)
         } else {
             Ok(Page::Lost)

@@ -101,7 +101,7 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 <p class={Muted}>{t.rr_description()}</p>
             </header>
             if screen.catching_up {
-                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{crate::views::saved_unseen(p)}</p>
             }
             <section class={Card} aria-labelledby="rr-metrics">
                 <h2 class={PartTitle {}} id="rr-metrics">{t.rr_metrics()}</h2>

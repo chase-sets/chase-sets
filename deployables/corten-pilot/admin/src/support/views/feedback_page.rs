@@ -121,7 +121,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         <dl class={(KitStats { surface: StatsSurface::Cards }, Counts)}>
             <Stat label={t.fb_total()} value={m.total_count} note="" tone={StatTone::Neutral} />
@@ -303,7 +303,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         <div class={Panels}>
             <section class={Panel}>

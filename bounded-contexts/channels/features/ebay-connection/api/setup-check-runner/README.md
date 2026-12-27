@@ -34,7 +34,8 @@ After the fifth attempt that found nothing out, the next check is due in a day.
 - Nothing is locked while eBay is asked. This job looks again before each request instead.
   It stops, and records nothing, once the seller chose again or disconnected, or another
   policy is in force. It uses the access token that is current then.
-- The first answer that cannot be used ends the attempt.
+- The first answer that cannot be used ends the attempt. The incumbent also logs which list it
+  was, why, and the names of the answer's fields. This job does not.
 - An answer that has half a surrogate pair in a text, or is nested more than 128 deep,
   cannot be used. The incumbent reads both. Such a seller's checks find nothing out here,
   and health pauses their Connection after enough of them.

@@ -155,7 +155,7 @@ pub(crate) async fn live(
             }
         })
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// An offer match's page, with `refusal` when a write was refused.

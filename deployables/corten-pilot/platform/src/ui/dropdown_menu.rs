@@ -1,4 +1,4 @@
-// corten ui 0.1.0: dropdown_menu b51b420b35a4c0e3
+// corten ui 0.7.0: dropdown_menu b51b420b35a4c0e3
 //! The look of corten-ui's `MenuButton` written inside it: a trigger and a menu under it. The
 //! items are the app's (`role="menuitem"` links, post forms, dialog commands), so the app lists
 //! `corten_ui::COMPONENTS` too. A `<hr role="separator">` between items groups them.

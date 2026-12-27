@@ -22,8 +22,8 @@ use platform::{
         badge::BadgeTone,
         empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
-        tab_strip::TabStrip,
         table::{CellLabel, Table as KitTable, TableLayout},
+        tabs::Tabs,
     },
 };
 
@@ -137,12 +137,12 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         <div class={Panels}>
-            <TabStrip>
+            <Tabs>
                 <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
-            </TabStrip>
+            </Tabs>
         </div>
     }
 }
@@ -1004,7 +1004,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         if active {
             <section class={Card}>

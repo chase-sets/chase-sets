@@ -299,6 +299,9 @@ impl Locations {
 
     /// Takes the page that `path` named, and tells whether it is the last.
     pub fn take(&mut self, answer: &Value) -> Option<bool> {
+        if self.listed.is_empty() && states_none(answer) {
+            return Some(true);
+        }
         let offset = match answer.get("offset") {
             Some(_) => count(answer, "offset")?,
             None => 0,
@@ -325,6 +328,25 @@ impl Locations {
         let agreed = whole == answer.get("next").is_none();
         (agreed && self.listed.len() <= total && (whole || items.len() == PAGE)).then_some(whole)
     }
+}
+
+/// Whether a first page says that the seller has no location (`statesNone`). eBay then sends only an
+/// empty list, with no count. A field beyond the page's own address could mean something else.
+fn states_none(answer: &Value) -> bool {
+    let Some(fields) = answer.as_object() else {
+        return false;
+    };
+    let own =
+        |name: &str, value: usize| fields.get(name).is_none() || count(answer, name) == Some(value);
+    fields
+        .get("locations")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+        && fields
+            .keys()
+            .all(|name| ["locations", "href", "limit", "offset"].contains(&name.as_str()))
+        && own("limit", PAGE)
+        && own("offset", 0)
 }
 
 /// Where one location is. None for a key that no address can hold.
