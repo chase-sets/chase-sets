@@ -302,7 +302,8 @@ function sizesText(css, name) {
 
 /** The stylesheet a component draws its own classes from: the one it names, or its own. */
 function stylesheetOf(before) {
-  const [, args, name] = [...before.matchAll(/#\[component\(([^\]]*)\)\]\s*(?:pub(?:\([^)]*\))? )?fn (\w+)/g)].pop() ?? [];
+  const [, args, name] =
+    [...before.matchAll(/#\[component\(([^\]]*)\)\]\s*(?:pub(?:\([^)]*\))? )?fn (\w+)/g)].pop() ?? [];
   const owner = args?.match(/css = (?:\w+::)*(\w+)/)?.[1] ?? name ?? "";
   return kebab(owner).replaceAll("-", "_");
 }

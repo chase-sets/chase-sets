@@ -487,23 +487,26 @@ describe("Corten paint drift guard", () => {
   it("sizes every heading", () => {
     const page = "deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs";
     expect(
-      checkBareHeadings({
-        [page]: [
-          "<h2 id={id} class={PartTitle {}}>{title}</h2>",
-          "<div class={DialogHeader {}}>\n  <h2 id={&title_id}>{title}</h2>",
-          '<header class={CardHeader {}}><h2 id="mh-runs">',
-          '<Alert variant={variant}>\n  <h2 id="listing-status">',
-          "/// `<h2>` in a comment",
-          "if count < 3 {\n  <Alert variant={variant}><h4 id={id}>{title}</h4></Alert>",
-          "<h3 class={VisuallyHidden {}}>{title}</h3> // a <p> of its own",
-          "<header class={CardHeader {}}><h4 id={id}>{title}</h4></header>",
-        ].join("\n"),
-        [`${page.replace("integrations_page.rs", "tests.rs")}`]: "<h2>",
-        "deployables/corten-pilot/platform/src/ui/recovery_state.rs": "<div><h1>{title}</h1>",
-      }, {}),
+      checkBareHeadings(
+        {
+          [page]: [
+            "<h2 id={id} class={PartTitle {}}>{title}</h2>",
+            "<div class={DialogHeader {}}>\n  <h2 id={&title_id}>{title}</h2>",
+            '<header class={CardHeader {}}><h2 id="mh-runs">',
+            '<Alert variant={variant}>\n  <h2 id="listing-status">',
+            "/// `<h2>` in a comment",
+            "if count < 3 {\n  <Alert variant={variant}><h4 id={id}>{title}</h4></Alert>",
+            "<h3 class={VisuallyHidden {}}>{title}</h3> // a <p> of its own",
+            "<header class={CardHeader {}}><h4 id={id}>{title}</h4></header>",
+          ].join("\n"),
+          [`${page.replace("integrations_page.rs", "tests.rs")}`]: "<h2>",
+          "deployables/corten-pilot/platform/src/ui/recovery_state.rs": "<div><h1>{title}</h1>",
+        },
+        {},
+      ),
     ).toEqual([]);
     // A page's own class counts when its component's stylesheet gives that class itself a size.
-    const own = '#[component(css = IntegrationsPage)]\nfn Block() -> impl Render {\n  <h2 class={Words}>{title}</h2>';
+    const own = "#[component(css = IntegrationsPage)]\nfn Block() -> impl Render {\n  <h2 class={Words}>{title}</h2>";
     const sheet = page.replace(".rs", ".css");
     expect(checkBareHeadings({ [page]: own }, { [sheet]: ".words {\n  font-size: 1rem;\n}" })).toEqual([]);
     for (const styles of [
