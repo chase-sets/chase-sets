@@ -11,7 +11,12 @@ import { unitKeyForCatalogProviderProfileVersion } from "../governance/catalog-i
 import type { SourceObservationIntegrationJobScope } from "../runtime";
 import { normalizeCatalogScopeProductDomain } from "../../../scope-registry/domain/contract";
 import { tcgplayerSetNameUnits } from "../../../operator-session/domain/extension/set-names/contract";
-import { sealedRequestProductLine, type SealedRequestCoordinates } from "./tcgplayer/sealed-request-coordinates";
+import {
+  cardRequestProductLine,
+  sealedRequestProductLine,
+  setProductsRequestLine,
+  type SealedRequestCoordinates,
+} from "./tcgplayer/sealed-request-coordinates";
 
 export function catalogSetNamesProductLineId(unitKey: string): number | null {
   return tcgplayerSetNameUnits.find((unit) => unit.unitKey === unitKey)?.productLineId ?? null;
@@ -21,6 +26,18 @@ export function catalogSetNamesUnitKeyForProductDomain(productDomain: string): s
   return tcgplayerSetNameUnits.find(
     (unit) => unit.productLineId !== null && unitMatchesProductDomain(unit.unitKey, productDomain),
   )?.unitKey;
+}
+
+const namesSetScope = (kind: CatalogSyncScopeReferenceKind) => kind === "set" || kind === "expansion";
+
+/**
+ * Whether a unit asks the extension for one set's products at this scope. A game whose cards the
+ * extension names has one unit for both questions: its sets at the product line, its cards at a set.
+ */
+function requestsSetProducts(unitKey: string, kind: CatalogSyncScopeReferenceKind): boolean {
+  return (
+    sealedRequestProductLine(unitKey) !== null || (namesSetScope(kind) && cardRequestProductLine(unitKey) !== null)
+  );
 }
 
 export type CatalogSyncProviderProfileUnit = Readonly<{
@@ -156,7 +173,7 @@ export function catalogSyncAcceptedScopeMappingFromRow(row: {
     productLineId: normalizeOptionalKey(row.product_line_id),
     seriesId: normalizeOptionalKey(row.series_id),
     setId: normalizeOptionalKey(row.set_id),
-    setName: (sealedRequestProductLine(row.unit_key) !== null ? row.set_name : row.set_name?.trim()) || null,
+    setName: (setProductsRequestLine(row.unit_key) !== null ? row.set_name : row.set_name?.trim()) || null,
     languageCode: readLanguageCode(row.language_coordinates),
     mappingId: row.mapping_id,
     mappingVersion: row.updated_at,
@@ -301,15 +318,15 @@ export async function previewCatalogSyncProviderParticipation(input: {
     if (restrictToExplicitParticipation) {
       return false;
     }
-    if (catalogSetNamesProductLineId(unitKey) !== null)
-      return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
-    if (sealedRequestProductLine(unitKey) !== null)
+    if (requestsSetProducts(unitKey, scope.reference.kind))
       return (
-        (scope.reference.kind === "set" || scope.reference.kind === "expansion") &&
+        namesSetScope(scope.reference.kind) &&
         unitMatchesProductDomain(unitKey, scope.productDomain) &&
         (!scope.productForm || unitMatchesProductForm(unitKey, scope.productForm)) &&
         acceptedScopeMappings.some((mapping) => mapping.unitKey === unitKey && mapping.sealedCoordinates)
       );
+    if (catalogSetNamesProductLineId(unitKey) !== null)
+      return scope.reference.kind === "product-line" && unitMatchesProductDomain(unitKey, scope.productDomain);
     return unitMatchesCatalogSyncScope(version, unitKey, scope);
   });
 
@@ -501,8 +518,9 @@ async function planProviderUnit(input: {
   required: boolean;
   explicitlySelected: boolean;
 }): Promise<CatalogSyncProviderParticipationUnit> {
-  const productLineId = catalogSetNamesProductLineId(input.unitKey);
-  const sealed = sealedRequestProductLine(input.unitKey) !== null;
+  const sealed = requestsSetProducts(input.unitKey, input.scope.reference.kind);
+  const productLineId = sealed ? null : catalogSetNamesProductLineId(input.unitKey);
+  const cards = sealed && cardRequestProductLine(input.unitKey) !== null;
   const coordinates = input.mapping?.sealedCoordinates;
   const blockers = catalogSyncProfileEligibilityBlockers(
     input.version,
@@ -521,7 +539,7 @@ async function planProviderUnit(input: {
       code: "sealed-request-coordinates-unavailable",
       severity: "error",
       message: t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.sealedCoordinatesUnavailable"),
-      action: "Refresh set names and review the accepted sealed Provider Scope Mapping.",
+      action: "Refresh set names and review the accepted Provider Scope Mapping.",
     });
   }
   if (
@@ -623,6 +641,12 @@ async function planProviderUnit(input: {
         ? await planEstimate(adapter, input.unitKey, childExecutionScope, blockers)
         : null;
   const eligibility = catalogSyncProviderEligibility(blockers);
+  // A card request only names marketplace products for Items another provider supplies.
+  const role = cards
+    ? "supplemental-marketplace-reference"
+    : productLineId === null
+      ? providerParticipationRole(input.version)
+      : "reference-data";
 
   return {
     providerKey: input.version.providerKey,
@@ -633,7 +657,7 @@ async function planProviderUnit(input: {
       productLineId === null
         ? input.version.profile.displayName
         : t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesDisplayName"),
-    role: productLineId === null ? providerParticipationRole(input.version) : "reference-data",
+    role,
     requirement: noEquivalent ? "optional" : input.required ? "required" : "optional",
     eligibility,
     defaultSelected: noEquivalent ? false : eligibility === "eligible",
@@ -657,7 +681,7 @@ async function planProviderUnit(input: {
       ? t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingNoEquivalent", {
           reason: input.mapping?.dispositionReason ?? "No equivalent scope exists.",
         })
-      : unitExplanation(input.version, input.required, eligibility, blockers),
+      : unitExplanation(input.version, role, input.required, eligibility, blockers),
   };
 }
 
@@ -840,9 +864,7 @@ export function catalogSyncProfileEligibilityBlockers(
     });
   }
   if (
-    !(browserSealed
-      ? scope.reference.kind === "set" || scope.reference.kind === "expansion"
-      : unitSupportsReferenceScope(version, scope.reference.kind))
+    !(browserSealed ? namesSetScope(scope.reference.kind) : unitSupportsReferenceScope(version, scope.reference.kind))
   ) {
     blockers.push({
       code: "scope-reference-unsupported",
@@ -958,12 +980,13 @@ function providerParticipationRole(
 
 function unitExplanation(
   version: CatalogProviderIntegrationProfileVersionRecord,
+  role: CatalogSyncProviderParticipationUnit["role"],
   required: boolean,
   eligibility: CatalogSyncProviderParticipationUnit["eligibility"],
   blockers: readonly CatalogSyncProviderParticipationBlocker[],
 ): string {
   if (eligibility === "eligible") {
-    return `${version.profile.displayName} can participate as a ${providerParticipationRole(version).replaceAll("-", " ")} unit.`;
+    return `${version.profile.displayName} can participate as a ${role.replaceAll("-", " ")} unit.`;
   }
   const impact = required ? "blocks this Catalog sync" : "will be skipped unless the operator fixes it";
   return `${version.profile.displayName} is ineligible and ${impact}: ${blockers[0]?.message ?? "No reason was reported."}`;

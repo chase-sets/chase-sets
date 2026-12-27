@@ -96,7 +96,7 @@ import {
   setNameRequestJobKind,
   type createSetNameRequestRuntime,
 } from "./source-observation-set-name-requests";
-import { sealedRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
+import { setProductsRequestLine } from "./providers/tcgplayer/sealed-request-coordinates";
 
 const INTEGRATION_REAPPLY_JOB_BATCH_SIZE = 10;
 const RETIRED_TCGPLAYER_MESSAGE = "TCGplayer server transport is retired; use the browser handoff.";
@@ -200,7 +200,7 @@ export function createSourceObservationIntegrationJobRuntime({
     const scope = normalizeIntegrationJobScope(input.scope);
     const unit = scope.ingestionUnitKey;
     const sealed = scope.execution === sealedRequestJobKind;
-    const productLineId = unit ? (sealed ? sealedRequestProductLine(unit) : catalogSetNamesProductLineId(unit)) : null;
+    const productLineId = unit ? (sealed ? setProductsRequestLine(unit) : catalogSetNamesProductLineId(unit)) : null;
     if (
       !setNames ||
       scope.provider !== "tcgplayer" ||

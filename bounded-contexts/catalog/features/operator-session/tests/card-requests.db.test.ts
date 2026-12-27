@@ -1,0 +1,204 @@
+import { createHash } from "node:crypto";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { expect, it } from "vitest";
+import { proposeProviderScopeMapping } from "../../provider-scope-mapping/api/route";
+import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../../provider-scope-mapping/domain/domain";
+import { buildProviderScopeMappingProjectionHandlers } from "../../provider-scope-mapping/read-model/projection";
+import { operatorSessionPublicRoutes } from "../api/route";
+import { operatorOrigins } from "../domain/extension/protocol";
+import { sealedPartHeader } from "../domain/extension/sealed-products/answer-contract";
+import { setNameRequestHeader } from "../domain/extension/set-names/request";
+import { describeDb, useOperatorSessionDatabase } from "./db-fixture";
+import { composeSealedProducts } from "./sealed-product-db-fixture";
+import { sealedPost, sealedRoutePath } from "./sealed-product-observation-fixture";
+import {
+  grantBearer,
+  observedAt,
+  routePath,
+  setNameEntry,
+  setNamePost,
+  testContext,
+} from "./set-name-observation-fixture";
+
+const unitKey = "tcgplayer:one-piece:single-card:source-observation-import";
+const scopeId = "scope-card-request";
+const set = { productLineId: 68, setId: 3188, setName: "Romance Dawn" };
+const origin = operatorOrigins.staging;
+const cards = (...products: { productId: number; productName: string; number?: string }[]) =>
+  JSON.stringify({ contractVersion: 1, kind: "card-products", observedAt, ...set, products });
+
+describeDb("a set's TCGplayer card request", () => {
+  const db = useOperatorSessionDatabase("card_request");
+
+  it("links the product id of each exact printing, names the rest, and can be asked again", async () => {
+    const pool = db();
+    const { services, store } = await composeSealedProducts(pool);
+    // The cards' own source is not mapped here, so it must not hold the sync up.
+    await pool.query(
+      "UPDATE catalog_provider_integration_profile_versions SET active = false, lifecycle = 'deprecated' WHERE provider_key = 'scrydex'",
+    );
+    const app = operatorSessionPublicRoutes(services.operatorSession);
+    const headers = { Authorization: `Bearer ${grantBearer}`, "Content-Type": "application/json" };
+    await pool.query(
+      `INSERT INTO catalog_scope_records (scope_record_id, product_domain, scope_kind, reference_type_key,
+        reference_record_id, reference_record_key, name, lifecycle_status)
+        VALUES ($1, 'one-piece', 'set', 'set', $1, $1, 'Romance Dawn', 'active')`,
+      [scopeId],
+    );
+    const { mappingId } = await proposeProviderScopeMapping(
+      services.providerScopeMappings,
+      {
+        scopeRecordId: scopeId,
+        providerKey: "tcgplayer",
+        unitKey,
+        coordinates: { productLineId: "68", setName: set.setName },
+        autoAccept: true,
+      },
+      testContext,
+    );
+    const handlers = buildProviderScopeMappingProjectionHandlers(pool);
+    for (const event of await store.readStream({
+      streamId: `${CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX}${mappingId}`,
+    }))
+      await handlers[event.eventType]!(toTransportEvent(event));
+    const names = await app.request(origin + routePath, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(setNamePost(68, [setNameEntry(68, set.setId, { name: set.setName })])),
+    });
+    expect(names.status).toBe(200);
+
+    async function promoted(
+      itemId: string,
+      name: string,
+      number: string,
+      variantKey: string | null,
+      status = "active",
+    ) {
+      await services.items.commandHandler({
+        streamId: `catalog.item-${itemId}`,
+        command: {
+          type: "CreateCatalogItem",
+          itemId: itemId as never,
+          title: { defaultLocale: "en", values: { en: name } } as never,
+        },
+        context: testContext,
+      });
+      await pool.query("INSERT INTO catalog_items (catalog_item_id, title, status) VALUES ($1, $2, $3)", [
+        itemId,
+        name,
+        status,
+      ]);
+      await pool.query(
+        `INSERT INTO catalog_merge_candidates (candidate_id, scope_record_id, identity_fingerprint, status,
+          identity_json, proposed_catalog_item_facts_json, promotion_intent, applied_catalog_item_id)
+         VALUES ($1, $2, $1, 'promoted', $3, $4, 'create-catalog-item', $5)`,
+        [
+          `cand_${itemId}`,
+          scopeId,
+          JSON.stringify({
+            productForm: "one-piece-card-print",
+            languageCode: "en",
+            collectorNumber: number,
+            variantKey,
+          }),
+          JSON.stringify({ name }),
+          itemId,
+        ],
+      );
+    }
+    await promoted("itm_zoro", "Roronoa Zoro", "OP01-025", null);
+    await promoted("itm_zoro_alt", "Roronoa Zoro", "OP01-025", "altArt", "draft");
+    await promoted("itm_yamato", "Yamato", "OP01-121", null, "archived");
+
+    const linked = async () =>
+      (
+        await pool.query(
+          `SELECT stream_id, payload->>'externalKey' AS key FROM event_store_events
+            WHERE event_type = 'catalog.catalog-item.external-catalog-item-reference-linked' ORDER BY global_position`,
+        )
+      ).rows;
+    async function ask(products: string) {
+      const batchInput = {
+        context: testContext,
+        selection: { mode: "ids" as const, scopeRecordIds: [scopeId] },
+        budget: { maxScopesPerTurn: 1 },
+      };
+      const plan = await services.scopeSyncBatches.preview(batchInput);
+      expect(plan).toMatchObject({ status: "ready", providerUnitTotals: { tcgplayer: 1 } });
+      await services.scopeSyncBatches.confirm({ ...batchInput, planFingerprint: plan.planFingerprint });
+      // An earlier batch settles before the next one starts, once its own claim has expired.
+      let request: { requestId: string } | null = null;
+      await expect
+        .poll(
+          async () => {
+            await services.sourceObservations.processNextIntegrationJob({
+              claimOwnerId: "synthetic-card-worker",
+              claimTtlMs: 1_000,
+            });
+            const polled = await app.request(origin + "/observation-requests/current?version=2", { headers });
+            request = (await polled.json()).request;
+            return request;
+          },
+          { interval: 250, timeout: 15_000 },
+        )
+        .toMatchObject({
+          kind: "card-products",
+          productLineId: 68,
+          setNameId: set.setId,
+          searchName: set.setName,
+        });
+      const send = (body: string, partIndex?: number) =>
+        app.request(origin + sealedRoutePath, {
+          method: "POST",
+          body,
+          headers: {
+            ...headers,
+            [setNameRequestHeader]: request!.requestId,
+            ...(partIndex === undefined ? {} : { [sealedPartHeader]: String(partIndex) }),
+          },
+        });
+      // Neither another set's cards nor sealed products answer a card request.
+      expect((await send(products.replace("3188", "3189"), 0)).status).toBe(409);
+      expect((await send(JSON.stringify(sealedPost()), 0)).status).toBe(409);
+      expect((await send(products, 0)).status).toBe(200);
+      const answer = await send(
+        JSON.stringify({
+          kind: "complete",
+          partDigests: [createHash("sha256").update(products).digest("hex")],
+          productCount: JSON.parse(products).products.length,
+          verifiedEmpty: false,
+        }),
+      );
+      expect(answer.status).toBe(200);
+      return answer.json();
+    }
+
+    const zoro = { productId: 453505, productName: "Roronoa Zoro (025)", number: "OP01-025" };
+    const alt = { productId: 453506, productName: "Roronoa Zoro (025) (Parallel)", number: "OP01-025" };
+    const yamato = { productId: 453601, productName: "Yamato (121)", number: "OP01-121" };
+    const first = await ask(cards(zoro, alt, yamato));
+    expect(first).toMatchObject({ kind: "complete", recorded: 2, unchanged: 0, candidateCount: 0 });
+    const unlinked = [{ productId: 453601, code: "catalog-item-missing", label: "OP01-121 / Yamato (121)" }];
+    expect(first.exclusions).toEqual(unlinked);
+    const links = [
+      { stream_id: "catalog.item-itm_zoro", key: "product:453505" },
+      { stream_id: "catalog.item-itm_zoro_alt", key: "product:453506" },
+    ];
+    expect(await linked()).toEqual(links);
+    const { rows: results } = await pool.query(
+      "SELECT status, result->'outcomes' AS outcomes FROM catalog_source_observation_integration_durable_jobs WHERE job_kind = 'extension-sealed-products'",
+    );
+    expect(results).toEqual([
+      { status: "completed", outcomes: [expect.objectContaining({ observed: 3, unlinkedProducts: unlinked })] },
+    ]);
+    // It adds an id to Items that exist: no observation, candidate or Item comes from it.
+    const { rows: others } = await pool.query(
+      "SELECT event_type FROM event_store_events WHERE event_type IN ('catalog.source-observation.recorded', 'catalog.merge-candidate.created')",
+    );
+    expect(others).toEqual([]);
+
+    expect(await ask(cards(zoro, alt))).toMatchObject({ recorded: 0, unchanged: 2, exclusions: [] });
+    expect(await linked()).toEqual(links);
+  });
+});

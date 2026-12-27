@@ -5,6 +5,7 @@ import {
   observationPollVersion,
   operatorOrigins,
   parseObservationPoll,
+  type CatalogObservationRequest,
   type OperatorEnvironment,
   type OperatorObservationRequest,
 } from "./protocol";
@@ -97,7 +98,7 @@ export function createOperatorTransport(fetcher: typeof fetch) {
   async function postAnswer(
     environment: OperatorEnvironment,
     grant: string,
-    kind: "set-names" | "sealed-products",
+    kind: CatalogObservationRequest["kind"],
     requestId: string,
     body: string,
     partIndex?: number,
