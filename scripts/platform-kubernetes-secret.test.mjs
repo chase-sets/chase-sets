@@ -132,6 +132,9 @@ describe("platform Kubernetes secret", () => {
       .map(([key, value]) => [key, Buffer.from(value, "base64").toString()]);
 
     expect(run).toBe('node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+    expect(env.STRIPE_CONNECT_WEBHOOK_SECRET).toBe(
+      "${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}",
+    );
     expect(Object.fromEntries(values.filter(([key, value]) => key !== value))).toEqual({
       CATALOG_ASSET_S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
       CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
