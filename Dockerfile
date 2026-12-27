@@ -143,6 +143,13 @@ RUN --network=none set -eu; \
     test ! -s /tmp/api-out; \
     grep -q PLATFORM_API_UPSTREAM /tmp/api-err
 
+# Only the native hosts, copied exactly as the runtime stage copies them: a cache of this stage lets a
+# fresh builder skip compiling them (.github/workflows/native-host-image-cache.yml).
+FROM scratch AS native-hosts
+COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
+COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
+
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
 
 WORKDIR /app

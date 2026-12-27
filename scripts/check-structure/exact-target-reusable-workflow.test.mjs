@@ -162,12 +162,14 @@ function normalizeMovedStep(step) {
 // with nothing else in either step changed. Re-pinned again for admin-web's
 // retirement: the admin proxy sends its web paths to platform-api and the
 // Smoke check sets SMOKE_ADMIN_WEB=absent, with nothing else changed.
+// Re-pinned again for the image build's cache: its GitHub cache flags never took
+// effect here, so it reads the native hosts main saved, with nothing else changed.
 const movedStepDigests = [
   "821e2707372b2e0955fb3114f3211c3251da71e5e6690af5a4704d32b9126385",
   "8cb009aa651f1c171e7b62b299b14eddbb54ca04d50b2da369ec8a9330133297",
   "61efddf3e27bb67abd7d4ffcaec081beb94427d67b87fcddf5783ff8324a740d",
   "d60a543648e19b29291831b72b2b8f4bc5767e27fcb192199d551414a8041560",
-  "b33578b86942ee651be4ea3fe99debf3bf3b77bf37fc69c936d27e7f11a3c7c1",
+  "47bf2cfb241245263e3f593740dd46213fc3f66ea3b880f6a66c89f3037b44e7",
   "b070316712e6c36b39175f064f7c78f4b6b2f0a3c9ac15d088919808b227ec9d",
   "b70b5c91979e7a2a0cf20418b9e3a9dd50225d6ba8236bbb52a8e8ff037c70b5",
   "73efa45c685443c83de6bca09f427903ac6374f9ddfe246a873de7125a01c505",
@@ -368,7 +370,22 @@ describe("exact-target extraction and trigger/caller structure", () => {
       receiverSteps.findIndex((step) => step.name === "Smoke check"),
     );
     expect(receiverSteps.indexOf(nativeHost[0])).toBeLessThan(receiverSteps.indexOf(bootEvidence[0]));
-    expect(receiverSteps).toHaveLength(movedStepDigests.length + 6);
+    // The image build only reads main's saved native hosts, just before it runs.
+    const savedHosts = receiverSteps.filter((step) => String(step.uses).startsWith("actions/cache"));
+    expect(savedHosts).toEqual([
+      {
+        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+        with: {
+          path: "${{ runner.temp }}/native-hosts",
+          key: "native-hosts-v1-${{ github.sha }}",
+          "restore-keys": "native-hosts-v1-",
+        },
+      },
+    ]);
+    expect(receiverSteps.indexOf(savedHosts[0]) + 1).toBe(
+      receiverSteps.findIndex((step) => step.name === "Build runtime image"),
+    );
+    expect(receiverSteps).toHaveLength(movedStepDigests.length + 7);
   });
 
   const guardIndexIn = (steps) => steps.findIndex(isDockerHubGuardLike);
