@@ -45,6 +45,12 @@ pub trait OfferCollation {
     fn compare_text(&self, left: &str, right: &str) -> Ordering;
 }
 
+impl<C: OfferCollation> OfferCollation for &C {
+    fn compare_text(&self, left: &str, right: &str) -> Ordering {
+        (*self).compare_text(left, right)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProjectionError<E> {
     Read(E),

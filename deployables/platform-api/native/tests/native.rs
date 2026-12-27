@@ -157,7 +157,10 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
-    assert_eq!(names, ["collections", "notifications", "settlement"]);
+    assert_eq!(
+        names,
+        ["collections", "discovery", "notifications", "settlement"]
+    );
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
         for rule in context.mount.rules {

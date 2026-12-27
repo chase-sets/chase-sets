@@ -91,7 +91,7 @@ impl Native {
 
         let caller = match rule.access {
             Access::Open => None,
-            Access::SignedIn | Access::Permission(_) => {
+            Access::Optional | Access::SignedIn | Access::Permission(_) => {
                 match actors.resolve(&credentials(&parts.headers)).await {
                     Ok(actor) => actor.map(|actor| Caller {
                         tenant_id: actor.tenant_id,

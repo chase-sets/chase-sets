@@ -27,6 +27,9 @@ pub enum Access {
     /// Anyone. No credential is looked at. The handler applies the route's own limits before it
     /// reads the body.
     Open,
+    /// Anyone. The handler learns who calls where a current session or grant says so, and refuses
+    /// for itself: for a route that looks for what was asked before it looks at the caller.
+    Optional,
     /// A caller with a current session or grant, and an account.
     SignedIn,
     /// A signed-in caller whose current permissions include this one.
@@ -135,7 +138,7 @@ impl Rule {
     /// Whether this caller may go on, and what is said if not.
     pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
         let needed = match self.access {
-            Access::Open => return None,
+            Access::Open | Access::Optional => return None,
             Access::SignedIn => None,
             Access::Permission(permission) => Some(permission),
         };
@@ -379,6 +382,16 @@ mod tests {
             ))
         );
         assert_eq!(told(Some(caller("acc_1", &["accounts.view"]))), None);
+    }
+
+    #[test]
+    fn a_route_that_refuses_for_itself_turns_nobody_away() {
+        let known = Rule {
+            access: Access::Optional,
+            ..RULE
+        };
+        assert_eq!(known.refuse(None), None);
+        assert_eq!(known.refuse(Some(&caller("", &[]))), None);
     }
 
     #[test]

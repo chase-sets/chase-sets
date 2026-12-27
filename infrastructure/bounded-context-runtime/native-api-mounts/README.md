@@ -13,7 +13,8 @@ without an entry.
 When a handler runs, the host has already:
 
 1. Matched the request to one `Rule`.
-2. Resolved the caller and refused one who may not, unless the rule is `Access::Open`.
+2. Resolved the caller and refused one who may not, unless the rule is `Access::Open`. Under
+   `Access::Optional` it only resolves the caller, and the handler refuses for itself.
 3. Waited for the projections the rule names, if the request says which write it reads after.
 
 The body has not been read. `Body::read` applies the host's limit, so an open route can count a
