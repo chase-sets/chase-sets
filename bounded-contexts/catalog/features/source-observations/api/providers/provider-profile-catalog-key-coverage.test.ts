@@ -57,7 +57,7 @@ describe("provider profile Catalog seed-key coverage", () => {
     const contract = scrydexOnePieceSealedProductSourceObservationMappingContract;
     expect(contract.profileVersion).toBe("2026.06.22");
     expect(catalogProviderSourceMappingFingerprint(contract)).toBe(
-      "7f379be12f1acd3930ee3a8e11a2501f013d53253bfea0d20d6a9ae955c6a715",
+      "83f5f20b4e3a565cd9281d12d09cf523d31ca8717f676b6a35420bc58c4b29fe",
     );
   });
 });

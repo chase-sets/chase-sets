@@ -767,7 +767,7 @@
     "classification": "non-actionable",
     "reason": "This current message has no action or transactional-email link field.",
     "messageTypes": ["\"payments.refund-issued\""],
-    "sourceDigest": "9eab7fdbbec71660c587cc978fa3a88239ebc00ebcfc28d9aa557fba352d0169",
+    "sourceDigest": "662e7f038c0b9685bc6034f48b89d3617116ce888e19a456464643805ff2d179",
     "fields": []
   },
   {

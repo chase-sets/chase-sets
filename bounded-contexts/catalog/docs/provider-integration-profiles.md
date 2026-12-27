@@ -293,6 +293,16 @@ provider semantic profile:
 - `scrydex:one-piece:set:reference-data`
 - `scrydex:one-piece:sealed-product:source-observation-import`
 
+Scrydex returns a One Piece card once, with its printings as variants. The
+adapter records one observation for each variant printed in the card's own set,
+and each becomes its own Catalog Item. The ordinary printing (nonfoil, else
+foil, else the first one listed) keeps the card's plain key, such as `card:OP01-001`. Any other printing
+adds its Scrydex variant name, as in `card:OP01-001:altArt`. The label a buyer
+sees ("Nonfoil", "Foil", "Alternate Art") goes to the Item's Card Variant field.
+A printing without its own picture has none; it never borrows the ordinary
+printing's. Variants printed only in another set, such as promos and reprints,
+are not imported with the card.
+
 No active Scrydex One Piece price-history profile version is seeded for this
 milestone. Price-history evidence stays source-authority-gated because Scrydex
 exposes it as per-card data and One Piece policy excludes unapproved
@@ -300,6 +310,12 @@ price-history bodies from Catalog truth. If a future source-authority decision
 approves a bounded price/freshness evidence class, it must add a separate
 ingestion unit, bulk/call-budget proof or documented operator-visible fallback,
 and tests before runtime import can enable it.
+
+A One Piece sealed product's form comes from its printed name, by the rules
+TCGplayer sealed products use: a booster box or booster display is `booster-box`,
+a booster pack `booster-pack` and a deck `deck`. A case, a bundle, or a name that
+says none of these stays `sealed-product`. The form is what gives a product its
+shipping measure, so an unclear name gets none instead of a wrong size.
 
 Every Scrydex One Piece unit must follow the bulk-first policy in the One Piece
 signoff. Normal imports use paginated list/search or filtered bulk calls with

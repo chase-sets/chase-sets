@@ -10,5 +10,6 @@
       "code": "OP-01"
     }
   },
+  "sealedProductForm": "booster-box",
   "sourceUrl": "https://api.scrydex.com/onepiece/v1/expansions/op-01/sealed"
 }

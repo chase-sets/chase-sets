@@ -19,7 +19,9 @@ transaction, over the passthrough payload:
    missing, null or primitive causation or allocation reads nothing, and
    `false`, `0` and `""` are kept) and the order ids as
    `JSON.stringify(data.orderIds)`.
-2. `payments.refund-issued` and `payments.refund-failed` update the page.
+2. `payments.refund-issued` and `payments.refund-failed` update the page. An
+   issued refund records the part that went back to the buyer's wallet balance,
+   or NULL without one.
 3. Each statement carries the incumbent's `last_stream_version` guard, and
    each bind is node-postgres's text: a number through `String`, a boolean as
    `true` or `false`, undefined and null as NULL. PostgreSQL parses each one
@@ -67,6 +69,11 @@ across streams, the filters, handback in both directions, replay from the
 start, operator rebuild, PostgreSQL rejections with their retries, and the
 stalls. The native checkpoint is pinned through the receipts; the two sides'
 checkpoints are not compared.
+
+The issued statement names `balance_credit_refund_amount`, which the Payments
+schema adds when a release's bootstrap or a TypeScript worker first applies it.
+Until then PostgreSQL cannot prepare the statement: the pass fails and is retried,
+and no stream is blocked.
 
 The cutover needs the runbook's readiness fingerprint and handback rehearsal
 like any other group. `read-model/queries.ts` reads `payments_refund_pages`
