@@ -288,7 +288,7 @@ fn the_rules_are_the_incumbent_text() {
             SUBSCRIPTIONS,
             "  const sourceHistoryReader =",
             "        .filter((event) => matchesSubscriptionEvent(",
-            0x66cb_c190_bd9f_d953,
+            0xf544_cf52_b455_28a1,
         ),
     ];
     let changed: Vec<_> = pins

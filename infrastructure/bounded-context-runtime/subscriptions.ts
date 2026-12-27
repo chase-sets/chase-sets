@@ -604,11 +604,6 @@ export function createSubscriptionRunner(
   const sourceHistoryReader = (trigger: TransportEvent, client: PgQueryable, context?: ProjectionRunContext) => {
     // Capture the invocation, not a mutable cursor or a caller-selected stream.
     const bound = structuredClone(trigger);
-    // On a shared pool, read on the open transaction's client, as `sourceProjectionAppliedReader` does.
-    const sourceStreams: Pick<typeof sourceEventStore, "readStream"> =
-      sourcePool === targetPool
-        ? { readStream: (input) => sourceEventStore.readStreamInTransaction(client, input) }
-        : sourceEventStore;
     return async (): Promise<readonly TransportEvent[]> => {
       context?.throwIfLeaseLost?.();
       if (
@@ -626,7 +621,15 @@ export function createSubscriptionRunner(
             const pageLimit = Math.min(limit, EVENT_STORE_READ_PAGE_SIZE_MAX, bound.streamVersion - fromVersion + 1);
             let page;
             try {
-              page = await sourceStreams.readStream({ streamId: bound.streamId, fromVersion, limit: pageLimit });
+              // On a shared pool, read on the open transaction's client, as `sourceProjectionAppliedReader` does.
+              page =
+                sourcePool === targetPool
+                  ? await sourceEventStore.readStreamInTransaction(client, {
+                      streamId: bound.streamId,
+                      fromVersion,
+                      limit: pageLimit,
+                    })
+                  : await sourceEventStore.readStream({ streamId: bound.streamId, fromVersion, limit: pageLimit });
             } catch (error) {
               if (isPgRetryableTransientError(error)) {
                 throw createTransientProjectionError(
