@@ -45,7 +45,10 @@ export type InventoryImportSourceProfile = Readonly<{
   kind: "csv" | "api";
   adapterVersion: number;
   nativePassthrough?: boolean;
-  /** Columns that name the storage location of a row's stock. The upload's default is only for a row without one. */
+  /**
+   * Columns that name the storage location of a row's stock, the one that wins first. The upload's default is
+   * only for a row that fills none of them.
+   */
   storageLocationNameHeaders?: readonly string[];
   displayNameValueKeys: readonly string[];
   rowNoteValueKeys?: readonly string[];

@@ -2197,7 +2197,14 @@ describe("inventory import batch runtime", () => {
     ]);
   });
 
-  it("keeps a TCGplayer Live row at the location it names, until the seller picks another", async () => {
+  it.each([
+    {
+      file: "TCGplayer Live export",
+      header: "TCGplayer Id,Product Name,Condition,Total Quantity,Add to Quantity,Location",
+      cells: "Near Mint,2,0",
+    },
+    { file: "TCGplayer CSV", header: "TCGplayer SKU,Product Name,Condition,Quantity,Location", cells: "Near Mint,2" },
+  ])("keeps a $file row at the location it names, until the seller picks another", async ({ header, cells }) => {
     const services = runtime(dbWithLocations());
     const batch = await services.createBatch(
       {
@@ -2205,11 +2212,7 @@ describe("inventory import batch runtime", () => {
         sourceKey: "tcgplayer-csv",
         quantityMode: "replace",
         defaultStorageLocationId: "loc_back_room",
-        csvText: [
-          "TCGplayer Id,Product Name,Condition,Total Quantity,Add to Quantity,Location",
-          "8001,Charizard,Near Mint,2,0,Active shelf",
-          "8002,Pikachu,Near Mint,2,0,Missing shelf",
-        ].join("\n"),
+        csvText: [header, `8001,Charizard,${cells},Active shelf`, `8002,Pikachu,${cells},Missing shelf`].join("\n"),
       },
       context,
     );

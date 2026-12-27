@@ -90,6 +90,16 @@ function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefi
   return clean(entry?.[1]);
 }
 
+/** The storage location a row names, in the order of the profile's columns, not the file's. */
+function storageLocationName(row: ImportCsvRow, headers: readonly string[] = []) {
+  const filled = new Map(
+    Object.entries(row.values)
+      .filter(([, value]) => value.trim())
+      .map(([header, value]) => [normalizeHeader(header), clean(value)]),
+  );
+  return headers.map((header) => filled.get(normalizeHeader(header))).find(Boolean) ?? "";
+}
+
 /** Takes commas out only where they separate thousands, so "10,50" is refused rather than read as 1050. */
 function integerText(value: string) {
   const text = value.trim();
@@ -127,7 +137,7 @@ function mappedValue(
     mapping.targetKey === "ebayGrader" || mapping.targetKey === "ebayCertificate",
   );
   const fromDefault =
-    mapping.defaultFromInput === "defaultStorageLocationId" && !values.storageLocation
+    mapping.defaultFromInput === "defaultStorageLocationId" && !clean(values.storageLocation)
       ? clean(input.defaultStorageLocationId)
       : "";
   const fromFallback =
@@ -340,7 +350,7 @@ function createCsvImportAdapter(profile: InventoryImportSourceProfile): Inventor
     adapterVersion: profile.adapterVersion,
     normalize: (input) =>
       rowsForInput(input).map((row) => {
-        const locationName = valueByHeader(row, profile.storageLocationNameHeaders);
+        const locationName = storageLocationName(row, profile.storageLocationNameHeaders);
         const stock =
           profile.sourceKey === "tcgplayer-csv"
             ? liveStockValues(row, locationName, input.defaultStorageLocationId)

@@ -43,7 +43,7 @@ A native row uses these columns:
 - `listingPriceAmount`, `listingPriceCurrencyCode` (such as `USD`) and `listingQuantityCap` — include all three when you want the import to create a draft listing. The cap cannot be more than `totalQuantity`.
 - `rowNote` — a free-text note for your own reference during review.
 
-If a row has both, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review shows it, so you can pick the right location.
+If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and which of your locations you can use. Correct the name in your file and import that row again.
 
 An example header and row:
 
