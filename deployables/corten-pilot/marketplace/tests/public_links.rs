@@ -32,18 +32,24 @@ fn public_pages() -> BTreeMap<String, BTreeSet<String>> {
     pages
 }
 
-/// The string literals `call` is given in the views, each with its file.
+/// The string literals `call` is given in the app's Rust and scripts, each with its file.
 fn literals(call: &str) -> Vec<(String, String)> {
-    let views = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views");
     let mut found = Vec::new();
-    for entry in fs::read_dir(views).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|ext| ext != "rs") {
-            continue;
-        }
-        let file = path.file_name().unwrap().to_str().unwrap().to_owned();
-        for rest in fs::read_to_string(&path).unwrap().split(call).skip(1) {
-            found.push((file.clone(), rest.split('"').next().unwrap().to_owned()));
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let file = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if file == "tests.rs" || path.extension().is_none_or(|ext| ext != "rs" && ext != "js") {
+                continue;
+            }
+            for rest in fs::read_to_string(&path).unwrap().split(call).skip(1) {
+                found.push((file.clone(), rest.split('"').next().unwrap().to_owned()));
+            }
         }
     }
     found
