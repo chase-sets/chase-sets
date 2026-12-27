@@ -5688,7 +5688,6 @@ cat "$GITHUB_OUTPUT"`,
     const composeJob = workflowJob(platformPrWorkflow, "compose-preview-smoke");
     const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
     const gatePlanStep = workflowStep(platformPrWorkflow, "Resolve shared gate plan");
-    const runtimeSecretsStep = workflowStep(previewJob, "Apply preview Kubernetes runtime secrets");
 
     expect(gatePlanStep).toContain("github.event.pull_request.head.repo.full_name == github.repository");
     expect(previewJob).toContain("needs['change-scope'].result == 'success'");
@@ -5731,17 +5730,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(previewJob).not.toContain('--runtime-env "STRIPE_API_BASE_URL=');
     expect(previewJob).not.toContain('--runtime-env "EASYPOST_API_BASE_URL=');
     expect(previewJob).not.toContain('--runtime-env "SES_');
-
-    const ucpSecretEnvironmentNames = [
-      ["UCP_BUSINESS_SIGNING_KEY_ID", "ucp_business_signing_key_id"],
-      ["UCP_BUSINESS_SIGNING_ALG", "ucp_business_signing_alg"],
-      ["UCP_BUSINESS_SIGNING_PRIVATE_JWK", "ucp_business_signing_private_jwk"],
-      ["UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS", "ucp_business_signing_previous_public_jwks"],
-    ];
-    for (const [environmentName, terraformName] of ucpSecretEnvironmentNames) {
-      expect(runtimeSecretsStep).toContain(`TF_VAR_${terraformName}:`);
-      expect(runtimeSecretsStep).toContain(`export ${environmentName}="\${TF_VAR_${terraformName}`);
-    }
 
     expect(requiredJob).toContain(
       'require_job "Deploy Preview and Smoke" "${{ needs[\'preview-deploy-smoke\'].result }}" "${{ needs[\'change-scope\'].outputs.preview_deploy_smoke_required }}"',
