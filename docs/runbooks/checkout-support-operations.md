@@ -338,9 +338,10 @@ open. Resume the recorded refund instead (step 4).
    - HTTP 409 `refund_failed_after_issue`: see step 7.
    - HTTP 409 `refund_not_resumable`: the refund is recorded but has no parked
      submission to put back in line. Nothing changed. A refund whose status is
-     `issued`, for example one with no processor part, is already complete and
-     needs nothing more. Escalate any other, for example one that failed under
-     an earlier release, to the Payments owner.
+     `issued` and that has no `refund-processor-failure` run (step 7) is
+     already complete and needs nothing more, for example one with no processor
+     part. Escalate any other, for example one that failed under an earlier
+     release, to the Payments owner.
    - HTTP 404 `refund_not_found`: no refund is recorded under that id.
 5. Each resume of a recorded refund is written to
    `payments_reconciliation_runs` with kind `refund-resume`, together with the
