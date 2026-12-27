@@ -168,7 +168,7 @@ fn as_shown(matched: &OfferMatch, offer: &Offer) -> bool {
     let cents = platform::money::cents;
     matched.product_id == offer.product_id
         && matched.quantity_requested == offer.quantity_requested
-        && cents(&matched.price_amount) == cents(&offer.price_amount)
+        && cents(&matched.price_amount).is_some_and(|price| Some(price) == cents(&offer.price_amount))
         && matched.price_currency_code == offer.price_currency_code
 }
 
