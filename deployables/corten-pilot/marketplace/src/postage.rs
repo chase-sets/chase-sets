@@ -53,6 +53,9 @@ pub struct PostageInput {
     pub weighed: Vec<String>,
     /// What the scale read for each package in `weighed`, in ounces; blank keeps its contents' weight.
     pub weight: Vec<String>,
+    /// Why one more label is bought for the one order chosen, which already has a label:
+    /// `replacement` or `second-box`. Blank for the usual purchase.
+    pub another: String,
     /// The services the seller chose for packages, each `first order:service`; blank for one that
     /// ships as planned.
     pub service: Vec<String>,
@@ -201,6 +204,20 @@ pub struct Blocker {
     pub next_action: String,
 }
 
+/// One more label for an order that has one: why it is bought and what the API says the seller
+/// should know before they confirm it, in their words.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Another {
+    pub reason: String,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// In a batch: it was confirmed and its purchase never started. `current` can still be bought
+    /// at the price confirmed; `expired` needs a new review.
+    #[serde(default)]
+    pub unstarted: Option<String>,
+}
+
 /// How far a review still getting rates has come.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,6 +249,9 @@ pub struct Preview {
     /// Present while the review is still getting rates; until then there is nothing to buy.
     #[serde(default)]
     pub quoting: Option<Quoting>,
+    /// Present when this reviews one more label for an order that has one.
+    #[serde(default)]
+    pub another: Option<Another>,
 }
 
 #[derive(Deserialize)]
@@ -277,6 +297,9 @@ pub struct Batch {
     pub not_bought_count: u64,
     pub packages: Vec<BatchPackage>,
     pub notices: Vec<Notice>,
+    /// The batch is one more label for an order that had one.
+    #[serde(default)]
+    pub another: Option<Another>,
 }
 
 pub enum Screen {
@@ -287,14 +310,18 @@ pub enum Screen {
     Progress(Batch),
     /// A purchase request whose answer never came: sending it again continues the same batch.
     Unconfirmed,
+    /// Dropping another label, on its own or to see its price again, had no answer. Sending the same
+    /// step again is safe: it never buys.
+    Undropped,
     Unavailable(String),
 }
 
-/// What this seller may do from the page besides buying: email support, and add the money the labels
-/// are short.
+/// What this seller may do from the page: buy, email support, and add the money the labels are short.
 #[derive(Clone, Copy, Default)]
 pub struct Abilities {
     pub support: bool,
+    /// Buy labels, or drop another label that was not bought.
+    pub buy: bool,
     pub funds: Funds,
 }
 
@@ -382,6 +409,12 @@ pub(crate) async fn act(
     {
         return unavailable(t.postage_select());
     }
+    // Another label is for one order on its own, for a reason the API knows.
+    if !another_reason(&input.another)
+        || (!input.another.is_empty() && (input.order.len() != 1 || !input.separate.is_empty() || !input.split.is_empty()))
+    {
+        return unavailable(t.postage_select());
+    }
     let Some(mut weights) = weights(&input) else {
         return unavailable(t.postage_weight_invalid());
     };
@@ -404,7 +437,7 @@ pub(crate) async fn act(
         return unavailable(t.postage_unavailable());
     }
     match input.step.as_str() {
-        "review" | "buy" | "funds" if input.order.is_empty() => unavailable(t.postage_select()),
+        "review" | "buy" | "funds" | "drop" | "redo" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" | "funds" => {
             let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights, services).await else {
                 return unavailable(t.postage_rates_unavailable());
@@ -448,7 +481,16 @@ pub(crate) async fn act(
                 "weights": weights,
             });
             with_services(&mut body, services);
+            // The reason is part of what the seller confirmed: the API buys only that.
+            if !input.another.is_empty() {
+                body["another"] = json!({ "reason": input.another });
+            }
             match call(&config, &headers, "buy", &body).await {
+                // Another label's batch is shown at its own address once it is confirmed. Reloading
+                // the page then reads that batch, and never asks for a review of one more label.
+                Ok((status, value)) if status.is_success() && !input.another.is_empty() && value.get("batch").is_some() => {
+                    req.redirect(&url::Postage { batch: Some(&input.batch) })
+                }
                 Ok((status, value)) => {
                     let unknown = Some(t.postage_unconfirmed());
                     answer(&req, &viewer, &config, &headers, &input, status, value, unknown).await
@@ -466,7 +508,27 @@ pub(crate) async fn act(
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
             }
         }
-        "buy" | "check" => unavailable(t.postage_select()),
+        // Another label that was confirmed and never started: drop it, and with `redo` review it again.
+        // It is dropped first because a purchase on record keeps its order from a new review.
+        "drop" | "redo" if attempt_id(&input.batch) && !input.another.is_empty() => {
+            let body = json!({ "attempt": input.batch });
+            let (status, value) = match call(&config, &headers, "drop", &body).await {
+                Ok((status, value)) if !status.is_server_error() => (status, value),
+                _ => return show(&req, &viewer, &input, &Screen::Undropped),
+            };
+            // Too late to drop: the batch shows how the label stands, with why it was not dropped.
+            if !status.is_success() || drop_refused(&value) {
+                return answer(&req, &viewer, &config, &headers, &input, status, value, None).await;
+            }
+            if input.step == "drop" {
+                return req.redirect(&url::Postage { batch: Some(&input.batch) });
+            }
+            let Ok((status, value)) = review(&config, &headers, &input, &[], weights, services).await else {
+                return unavailable(t.postage_rates_unavailable());
+            };
+            answer(&req, &viewer, &config, &headers, &input, status, value, None).await
+        }
+        "buy" | "check" | "drop" | "redo" => unavailable(t.postage_select()),
         _ => choose(&req, &viewer, &config, &headers, &input).await,
     }
 }
@@ -485,6 +547,9 @@ async fn review(
 ) -> Result<(StatusCode, Value), ()> {
     let mut fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
     with_services(&mut fresh, services);
+    if !input.another.is_empty() {
+        fresh["another"] = json!({ "reason": input.another });
+    }
     if input.quoting.is_empty() || !attempt_id(&input.batch) {
         return call(config, headers, "preview", &fresh).await;
     }
@@ -578,6 +643,11 @@ pub(crate) async fn call(config: &Shared, headers: &HeaderMap, action: &str, bod
     Ok((status, value))
 }
 
+/// Whether the API kept a purchase it was asked to drop, because it had already started.
+fn drop_refused(batch: &Value) -> bool {
+    batch["notices"].as_array().is_some_and(|notices| notices.iter().any(|notice| notice["code"] == "drop-refused"))
+}
+
 /// The attempt of a finished review the balance does not cover, and what it is short.
 fn shortfall(review: &Value) -> Option<(&str, i64)> {
     let short = review["funding"]["shortfallCents"].as_i64().filter(|short| *short > 0)?;
@@ -644,7 +714,11 @@ fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> Ht
 
 fn draw(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen, funds: Funds) -> HtmlResult {
     let t: Pilot = req.t();
-    let can = Abilities { support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE), funds };
+    let can = Abilities {
+        support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE),
+        buy: viewer.actor.can(FULFILLMENT_MANAGE),
+        funds,
+    };
     if let Some(script) = req.action() {
         return script.patch(html! { <PostagePage t={t} input={input} screen={screen} can={can} /> });
     }
@@ -661,6 +735,11 @@ pub(crate) fn unreadable() -> ApiError {
 
 pub(crate) fn record_id(id: &str) -> bool {
     id.len() == 68 && id.starts_with("cfr_") && id[4..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Why another label is bought, as the API takes it; blank is the usual purchase.
+fn another_reason(value: &str) -> bool {
+    matches!(value, "" | "replacement" | "second-box")
 }
 
 fn cursor(value: &str) -> bool {

@@ -25,7 +25,7 @@ import {
   reservePostageOperation,
   transitionPostageOperation,
 } from "../../shipments/read-model/postage-operation-authority";
-import { postageBatchId, purchaseTarget } from "../domain/postage";
+import { anotherPurchaseTarget, postageBatchId, purchaseTarget, standingLabelsBasis } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { recordDispatchedEvent } from "../integrations/package-events";
 import { accepted, acceptedInParts, largeObservation, ports, unlinkedLine } from "./fixtures";
@@ -429,6 +429,26 @@ describe("Channel Fulfillment Record committed authority", () => {
     // A purchase still under way keeps its batch listed.
     await purchase("open");
     expect(await list(5)).toEqual(["open"]);
+    // Another label can start for 15 minutes. One not recorded by then is never bought, and is not listed.
+    const confirmAnother = (batch: string, minutesAgo: number) =>
+      store.appendToStream({
+        streamId: `fulfillment.channel-postage-batch-${batch}`,
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context: seller as never,
+        events: [
+          {
+            eventType: "fulfillment.channel-postage-batch.confirmed-another",
+            occurredAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() as never,
+            payload: { batch, packages: [{ recordId }] },
+          },
+        ],
+      });
+    await confirmAnother("late", 20);
+    await confirmAnother("recent", 14);
+    expect(await list(5)).toEqual(["recent", "open"]);
+    await purchase("late");
+    expect(await list(5)).toEqual(["recent", "late", "open"]);
     expect(
       await unfinishedPostageBatches(pool, { tenantId: worker.tenantId, accountId: accepted.accountId, limit: 5 }),
     ).toEqual([]);
@@ -591,7 +611,7 @@ describe("Channel Fulfillment Record committed authority", () => {
     expect(await count()).toBe(1);
     expect(await list()).toEqual(["first:1"]);
     // Every purchase made while the order has only this label holds the same target.
-    const beside = `${purchaseTarget(recordId, "production")}:another:labels-1`;
+    const beside = anotherPurchaseTarget(recordId, "production", standingLabelsBasis([first.operation.operation_id]));
 
     // A label bought in its place: only the replacement is to ship, and the first's batch is done.
     const replacement = await buy("replacement", beside, {
@@ -600,8 +620,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       replaces: first.operation.operation_id,
     });
     expect(await count()).toBe(1);
-    // This release cannot open the batch of another label, so it lists none for it.
-    expect(await list()).toEqual([]);
+    expect(await list()).toEqual(["replacement:1"]);
     // Once the replacement is given up, the label it replaced is the one to ship again.
     await pool.query(
       `UPDATE fulfillment_postage_label_operations
@@ -619,7 +638,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       operation: { status: "failed-safe", closed_reason: "active-target-conflict" },
     });
     expect(await count()).toBe(2);
-    expect(await list()).toEqual(["first:1"]);
+    expect(await list()).toEqual(["box:1", "first:1"]);
 
     // The second box leaves first and marks the order shipped. The first label still waits for its own package.
     await leaves("cfp_box");

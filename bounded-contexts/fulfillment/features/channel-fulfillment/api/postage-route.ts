@@ -1,6 +1,12 @@
 import { Hono, type Context } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
-import { channelPostageServices, weighedOunces, type ChannelPostageService } from "../domain/postage";
+import {
+  anotherLabelReasons,
+  channelPostageServices,
+  weighedOunces,
+  type AnotherLabelReason,
+  type ChannelPostageService,
+} from "../domain/postage";
 import { correctedShipTo } from "../domain/ship-to";
 import { t } from "../ui/localization/translator";
 import { labelSheetPartPackages, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
@@ -58,6 +64,21 @@ function weightsOf(value: unknown): value is Record<string, number> | undefined 
     entries.length <= maxPostageOrders &&
     entries.every(([id, ounces]) => recordId.test(id) && typeof ounces === "number" && weighedOunces(ounces) === ounces)
   );
+}
+
+/**
+ * Another label for an order that has one: absent, or exactly why it is bought. It is for the one
+ * order selected, on its own, so it takes no orders to ship apart.
+ */
+function anotherOf(input: Record<string, unknown>): Readonly<{ reason: AnotherLabelReason }> | null | undefined {
+  const value = input.another;
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { reason, ...rest } = value as Record<string, unknown>;
+  if (Object.keys(rest).length || !anotherLabelReasons.includes(reason as AnotherLabelReason)) return null;
+  const { recordIds: ids, separate } = input as { recordIds?: unknown[]; separate?: unknown[] };
+  if (ids?.length !== 1 || separate?.length) return null;
+  return { reason: reason as AnotherLabelReason };
 }
 
 /** The service a seller chose for packages, by each package's first order: absent, or USPS services sold here. */
@@ -262,9 +283,11 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       if ("error" in resumed) return failure(c, resumed.error);
       return c.json(resumed);
     }
-    const input = selection(sent, ["recordIds"], [...choices, "attempt"]);
+    const input = selection(sent, ["recordIds"], [...choices, "attempt", "another"]);
+    const another = input && anotherOf(input);
     if (
       !input ||
+      another === null ||
       !recordIds(input.recordIds) ||
       !separateIds(input.separate) ||
       !weightsOf(input.weights) ||
@@ -280,6 +303,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       input.weights ?? {},
       input.attempt as string | undefined,
       input.services ?? {},
+      another ?? undefined,
     );
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
@@ -289,9 +313,15 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = selection(await c.req.json().catch(() => null), ["recordIds", "attempt", "digest"]);
+    const input = selection(
+      await c.req.json().catch(() => null),
+      ["recordIds", "attempt", "digest"],
+      [...choices, "another"],
+    );
+    const another = input && anotherOf(input);
     if (
       !input ||
+      another === null ||
       !recordIds(input.recordIds) ||
       !separateIds(input.separate) ||
       !weightsOf(input.weights) ||
@@ -309,6 +339,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       separate: input.separate ?? [],
       weights: input.weights ?? {},
       services: input.services ?? {},
+      ...(another ? { another } : {}),
     });
     if ("error" in result) return failure(c, result.error, "preview" in result ? { preview: result.preview } : {});
     return c.json(result);
@@ -439,6 +470,21 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       );
     if (result.error === "address_stale") return failure(c, result.error, { shipTo: result.shipTo });
     return failure(c, result.error === "sources_unavailable" ? "address_unavailable" : result.error);
+  });
+  // Drops another label the seller confirmed whose purchase never started, so it is never bought. One
+  // already being bought is not dropped: the batch it answers with says so.
+  app.post("/drop", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["attempt"]);
+    if (!input || typeof input.attempt !== "string" || !attemptId.test(input.attempt))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.drop(scope.actor, scope.context, input.attempt);
+    if (!result) return c.json({ error: { code: "not_found" } }, 404);
+    if ("error" in result) return failure(c, result.error);
+    return c.json(result);
   });
   app.post("/void", async (c) => {
     if (!c.get("actor")!.permissions.includes("fulfillment.manage"))

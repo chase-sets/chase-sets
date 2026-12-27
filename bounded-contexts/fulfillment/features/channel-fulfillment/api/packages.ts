@@ -38,9 +38,14 @@ type Loaded = Readonly<{
   version: number;
   batchId: string;
   entries: readonly ChannelRecordEntry[];
+  /** The package's first order, which names its label's purchase. */
+  recordId: string;
   /** A later purchase replaces its label: one that stands, or one nobody knows the outcome of yet. */
   replaced: boolean;
 }>;
+
+/** The package a bought label ships as: its first order's, or its own when it is another label for the order. */
+const packageIdOf = (view: Pick<PostageBatchPackage, "recordId" | "packageId">) => view.packageId ?? view.recordId;
 
 const packagesAtOnce = 4;
 
@@ -67,7 +72,7 @@ function boughtPackage(
   labelOrder: number,
 ): ChannelPackage {
   const pkg = createChannelPackage({
-    packageId: view.recordId,
+    packageId: packageIdOf(view),
     sellerAccountId: seller.accountId,
     tenantId: seller.tenantId,
     members: entries.map((entry) => ({
@@ -202,7 +207,8 @@ function shippedStreams(loaded: Loaded, context: EventStoreContext, at: string, 
       context,
       events: [...events, event],
     },
-    // An order is marked shipped once, by its first package to leave.
+    // An order is marked shipped once, by its first package to leave. A second box of it is only
+    // its own package leaving.
     ...entries
       .filter((entry) => !entry.dispatched)
       .map(({ record, tenantId, version: recordVersion }) => ({
@@ -236,8 +242,13 @@ function leftReason(error: unknown): PackageLeftReason {
       case "label-required":
         return "changed";
     }
-  if (error instanceof Error && "code" in error && error.code === "concurrency_conflict") return "changed";
+  if (conflicted(error)) return "changed";
   throw error;
+}
+
+/** Something else was recorded on one of the package's streams first. */
+function conflicted(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "concurrency_conflict";
 }
 
 /** The purchase of the label a package ships with. */
@@ -270,7 +281,7 @@ export function createChannelPackages({
     const batch = await readBatch(actor, context, attempt);
     const wanted = new Set(packageIds);
     const views = [...(batch?.packages.entries() ?? [])].filter(
-      ([, view]) => wanted.has(view.recordId) && view.state === "bought",
+      ([, view]) => wanted.has(packageIdOf(view)) && view.state === "bought",
     );
     if (!batch || !views.length) return new Map();
     const orderIds = views.flatMap(([, view]) => view.orders.map((order) => order.recordId));
@@ -280,7 +291,7 @@ export function createChannelPackages({
     const loaded = await mapLimit(views, packagesAtOnce, async ([index, view]): Promise<Loaded | null> => {
       const entries = view.orders.flatMap((order) => found.get(order.recordId) ?? []);
       if (entries.length !== view.orders.length) return null;
-      const history = await readCompleteStream(store, { streamId: channelPackageStream(view.recordId) });
+      const history = await readCompleteStream(store, { streamId: channelPackageStream(packageIdOf(view)) });
       return {
         package: history.reduce(
           (pkg, event) =>
@@ -294,6 +305,7 @@ export function createChannelPackages({
         version: history.at(-1)?.streamVersion ?? 0,
         batchId: batch.batch,
         entries,
+        recordId: view.recordId,
         replaced: view.replaced === true || view.replacing === true,
       };
     });
@@ -356,23 +368,39 @@ export function createChannelPackages({
         if (loaded?.package.dispatchedAt) return;
         // A label a later purchase replaces is not the one the order ships with: not while its
         // replacement stands, and not while nobody knows whether the replacement was bought.
-        if (loaded?.replaced) return void left.push({ packageId, reason: "changed" });
+        if (!loaded || loaded.replaced) return void left.push({ packageId, reason: "changed" });
+        const send = (from: Loaded) =>
+          appendShipped(
+            {
+              tenantId: from.entries[0]!.tenantId,
+              sellerAccountId: actor.accountId,
+              keyDigest: packageKeyDigest(from.batchId, from.recordId),
+            },
+            shippedStreams(from, context, at, input.attempt),
+          );
         try {
-          if (!loaded) return void left.push({ packageId, reason: "changed" });
-          const label = {
-            tenantId: loaded.entries[0]!.tenantId,
-            sellerAccountId: actor.accountId,
-            keyDigest: packageKeyDigest(loaded.batchId, packageId),
-          };
-          await appendShipped(label, shippedStreams(loaded, context, at, input.attempt));
+          await send(loaded);
         } catch (error) {
-          const reason = leftReason(error);
-          // Another click may have shipped it a moment ago.
-          if (
-            reason === "changed" &&
-            (await loadPackage(actor, context, packageId, input.attempt))?.package.dispatchedAt
-          )
-            return;
+          let reason = leftReason(error);
+          if (reason === "changed") {
+            const now = await loadPackage(actor, context, packageId, input.attempt);
+            // Another click may have shipped it a moment ago.
+            if (now?.package.dispatchedAt) return;
+            // Another box of the same order may have been marked shipped at the same moment and
+            // moved the order on. This box is sent once more, as the order stands now.
+            if (now && !now.replaced && conflicted(error)) {
+              try {
+                return void (await send(now));
+              } catch (again) {
+                reason = leftReason(again);
+                if (
+                  reason === "changed" &&
+                  (await loadPackage(actor, context, packageId, input.attempt))?.package.dispatchedAt
+                )
+                  return;
+              }
+            }
+          }
           left.push({ packageId, reason });
         }
       });

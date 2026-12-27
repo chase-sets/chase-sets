@@ -18,6 +18,12 @@
 //! fields of the same form as Buy, so Buy always sends what the fields hold and a weight changed
 //! since the review asks for a new one. Enter in a weight updates the total. Under each package the
 //! seller may choose another service it can be sent with, a field of the same form for the same reason.
+//!
+//! One more label for an order that has one is reviewed here too, on its own: the review says it
+//! is a new purchase, why it is bought, its price and what the sales channel is told, and its one
+//! button buys that label. Its reason rides in every form, so a retry or Continue never becomes
+//! another purchase. Its batch never continues by itself: one confirmed and never started says that
+//! nothing was bought, and the seller buys it, sees its price again once that is old, or drops it.
 use corten::{
     i18n::{Currency, Decimal},
     prelude::*,
@@ -120,16 +126,37 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                     }
                 }
                 Screen::Progress(batch) => { <Track t={t} batch={batch} can={can} /> }
+                // Another label is only bought by its own button, so its page is opened, not continued.
+                Screen::Unconfirmed if !input.another.is_empty() && !input.batch.is_empty() => {
+                    <div role="alert" class={Callout::WARNING}><p>{t.postage_another_unconfirmed()}</p></div>
+                    <div class={Tools}>
+                        <a class={outline()} href={url::Postage{batch:Some(&input.batch)}}>{t.postage_another_check()}</a>
+                    </div>
+                }
                 Screen::Unconfirmed => {
                     <div role="alert" class={Callout::WARNING}><p>{t.postage_unconfirmed()}</p></div>
                     if !input.batch.is_empty() {
                         <form method="post" action={url::Postage{batch:None}} data-patch>
                             <Confirmation input={input} />
-                            <button class={primary()} type="submit">
+                            <button class={primary()} type="submit" name={PostageInput::FIELDS.step} value="buy">
                                 {t.postage_continue()}
                             </button>
                         </form>
                     }
+                }
+                Screen::Undropped => {
+                    <div role="alert" class={Callout::WARNING}><p>{t.postage_another_unsettled()}</p></div>
+                    <form method="post" action={url::Postage{batch:None}} data-patch>
+                        <Confirmation input={input} />
+                        <button
+                            class={primary()}
+                            type="submit"
+                            name={PostageInput::FIELDS.step}
+                            value={&input.step}
+                        >
+                            {t.postage_another_try_again()}
+                        </button>
+                    </form>
                 }
                 Screen::Unavailable(message) => {
                     <div role="alert" class={Callout::WARNING}><p>{message}</p></div>
@@ -140,7 +167,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
     }
 }
 
-/// The confirmation a Continue or Check label resends: the same orders, attempt and digest.
+/// What a step sent again names, whichever step it is: the same orders, attempt and digest.
 #[component(css = PostagePage)]
 fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
     let f = PostageInput::FIELDS;
@@ -151,10 +178,10 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
             <input type="hidden" name={f.weighed} value={id}>
             <input type="hidden" name={f.weight} value={weight}>
         }
+        if !input.another.is_empty() { <input type="hidden" name={f.another} value={&input.another}> }
         for choice in &input.service { <input type="hidden" name={f.service} value={choice}> }
         <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
-        <input type="hidden" name={f.step} value="buy">
     }
 }
 
@@ -196,6 +223,9 @@ fn Rating<'a>(
                         <input type="hidden" name={f.weight} value={weight}>
                     }
                     for choice in &input.service { <input type="hidden" name={f.service} value={choice}> }
+                    if let Some(another) = &preview.another {
+                        <input type="hidden" name={f.another} value={&another.reason}>
+                    }
                     <input type="hidden" name={f.quoting} value="1">
                     <input type="hidden" name={f.step} value="review">
                 }
@@ -317,18 +347,31 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
 fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abilities) -> impl Render {
     let f = PostageInput::FIELDS;
     let total = dollars(t, preview.total_cents);
-    let headline = t.postage_headline(pilot::PostageHeadline { count: preview.package_count, total: &total }).to_string();
+    // One more label for an order that has one is named as that, with the order and its price.
+    let another = preview.another.as_ref();
+    let headline = match (another, preview.packages.first()) {
+        (Some(_), Some(package)) => t
+            .postage_another_headline(pilot::PostageAnotherHeadline { order: &package.external_order_reference, total: &total })
+            .to_string(),
+        (Some(_), None) => t.postage_another_title().to_owned(),
+        _ => t.postage_headline(pilot::PostageHeadline { count: preview.package_count, total: &total }).to_string(),
+    };
     // The button says exactly what it buys: every package, or only those the wallet covers.
     let short = preview.funding.covers_count.zip(preview.funding.shortfall_cents);
     let (count, cost) = match (short, preview.funding.covers_cents) {
         (Some((covered, _)), Some(cents)) => (covered, dollars(t, cents)),
         _ => (preview.package_count, total.clone()),
     };
-    let buy = t.postage_buy(pilot::PostageBuy { count, total: &cost }).to_string();
+    let buy = if another.is_some() {
+        t.postage_another_buy(&cost).to_string()
+    } else {
+        t.postage_buy(pilot::PostageBuy { count, total: &cost }).to_string()
+    };
     let excluded = t.postage_excluded(preview.excluded.len() as u64).to_string();
     let notes: Vec<&String> = preview.packages.iter().flat_map(|package| package.notes.iter()).collect();
     let combined: Vec<&Package> = preview.packages.iter().filter(|package| package.combined).collect();
     let funding = match (preview.funding.kind.as_str(), preview.funding.balance_after_cents) {
+        _ if preview.packages.is_empty() && another.is_some() => None,
         ("test", _) => Some(t.postage_test_funding().to_owned()),
         ("wallet", Some(after)) if after >= 0 => Some(t.postage_balance_after(&dollars(t, after)).to_string()),
         _ => None,
@@ -382,6 +425,22 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
         }
         <form id={ReviewFormId} method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
             <h2 class={PartTitle {}} role="status">{headline}</h2>
+            if let Some(another) = another {
+                if !preview.packages.is_empty() {
+                    <p>
+                        {if another.reason == "replacement" {
+                            t.postage_another_why_replacement()
+                        } else {
+                            t.postage_another_why_box()
+                        }}
+                    </p>
+                }
+                if !another.notes.is_empty() {
+                    <ul class={Lines}>
+                        for note in &another.notes { <li>{note}</li> }
+                    </ul>
+                }
+            }
             if let Some(funding) = funding { <p>{funding}</p> }
             if preview.combined_package_count > 0 {
                 <p>
@@ -489,6 +548,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
             for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
+            if let Some(another) = another { <input type="hidden" name={f.another} value={&another.reason}> }
             <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
             if let Some(blocker) = &preview.blocker {
@@ -526,7 +586,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                 }
             </section>
         }
-        <a href={url::Postage{batch:None}}>{t.postage_change()}</a>
+        if another.is_none() { <a href={url::Postage{batch:None}}>{t.postage_change()}</a> }
     }
 }
 
@@ -599,8 +659,14 @@ fn WeighRow<'a>(t: Pilot, package: &'a Package) -> impl Render {
 #[component(css = PostagePage, js = PostagePage)]
 fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
     let f = PostageInput::FIELDS;
-    let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) =
-        batch.packages.iter().filter(|package| package.state != "waiting").partition(|package| package.state != "bought");
+    // Another label confirmed and never started: whether its price still holds. Its one package is
+    // neither bought nor being bought, whatever is on record, so only that is said of it.
+    let unstarted = batch.another.as_ref().and_then(|another| another.unstarted.as_deref());
+    let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) = batch
+        .packages
+        .iter()
+        .filter(|package| package.state != "waiting" && unstarted.is_none())
+        .partition(|package| package.state != "bought");
     let retry: Vec<&BatchPackage> = batch.packages.iter().filter(|package| package.state == "not-bought").collect();
     // A package not bought is reviewed again with every order it held, and any of them the seller
     // chose to ship on their own stays that way.
@@ -622,7 +688,11 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
         })
         .collect();
     let funding = batch.notices.iter().find(|notice| notice.code == "funding-insufficient");
-    let rest = t.postage_review_rest(retry.len() as u64).to_string();
+    let rest = if batch.another.is_some() {
+        t.postage_another_redo().to_owned()
+    } else {
+        t.postage_review_rest(retry.len() as u64).to_string()
+    };
     let labels = t.postage_labels(&bought.len().to_string()).to_string();
     // Beside the bar, how the rest of the batch stands, so a long batch reads without a script.
     let counts: Vec<String> = [
@@ -644,20 +714,47 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
     };
     html! {
         <div class={Panel}>
-            <strong role="status">{status}</strong>
-            <progress
-                class={Progress {size:ProgressSize::Md,tone}}
-                max={batch.package_count}
-                value={batch.bought_count}
-                aria-label={t.postage_progress_label()}
-            ></progress>
-            if !counts.is_empty() {
-                <ul class={Counts}>
-                    for count in &counts { <li>{count}</li> }
-                </ul>
+            if unstarted.is_some() {
+                <strong role="status">{t.postage_another_unstarted()}</strong>
+            } else {
+                <strong role="status">{status}</strong>
+                <progress
+                    class={Progress {size:ProgressSize::Md,tone}}
+                    max={batch.package_count}
+                    value={batch.bought_count}
+                    aria-label={t.postage_progress_label()}
+                ></progress>
+                if !counts.is_empty() {
+                    <ul class={Counts}>
+                        for count in &counts { <li>{count}</li> }
+                    </ul>
+                }
             }
             if batch.paid_cents > 0 { <span>{t.postage_paid(&dollars(t, batch.paid_cents))}</span> }
-            if !batch.done {
+            if let Some(another) = &batch.another {
+                <p>
+                    {if another.reason == "replacement" {
+                        t.postage_another_batch_replacement()
+                    } else {
+                        t.postage_another_batch_box()
+                    }}
+                </p>
+                if all && another.reason == "replacement" { <p class={Muted}>{t.postage_another_void_first()}</p> }
+            }
+            if let Some(price) = unstarted {
+                <Unstarted t={t} batch={batch} current={price == "current"} can_buy={can.buy} />
+            } else if !batch.done && batch.another.is_some() {
+                <p class={Muted}>{t.postage_another_buying()}</p>
+                if let Some(package) = batch.packages.first().filter(|_| can.buy) {
+                    // Checking never buys one that did not start. It charges a label whose request
+                    // stopped right after it was bought.
+                    <Check batch={batch} package={package} label={t.postage_another_check()} />
+                } else {
+                    <div class={Tools}>
+                        <a class={outline()} href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_another_check()}</a>
+                    </div>
+                }
+            } else if !batch.done {
                 <p class={Muted}>{t.postage_buying()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
                     for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
@@ -700,16 +797,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                         </span>
                         if let Some(message) = &package.message { <p>{message}</p> }
                         if package.state == "checking" {
-                            <form method="post" action={url::Postage{batch:None}} data-patch>
-                                for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
-                                <input type="hidden" name={f.batch} value={&batch.attempt}>
-                                <input type="hidden" name={f.digest} value={&batch.digest}>
-                                <input type="hidden" name={f.record} value={&package.package.record_id}>
-                                <input type="hidden" name={f.step} value="check">
-                                <button class={outline()} type="submit">
-                                    {t.postage_check()}
-                                </button>
-                            </form>
+                            <Check batch={batch} package={package} label={t.postage_check()} />
                             if let Some((reference, draft)) = can.support.then(||help(t,&package.package)).flatten() {
                                 <a href={&draft}>{t.postage_support(reference)}</a>
                             }
@@ -720,12 +808,20 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 }
             </section>
         }
-        if batch.done && !retry.is_empty() {
+        // Seeing another label's price again closes its old purchase first, which only a buyer may do.
+        if batch.done && !retry.is_empty() && (batch.another.is_none() || can.buy) {
             <form method="post" action={url::Postage{batch:None}} data-patch>
                 for id in &retry_orders { <input type="hidden" name={f.order} value={*id}> }
                 for id in &retry_apart { <input type="hidden" name={f.separate} value={*id}> }
                 <Kept packages={retry.iter().map(|package| &package.package).collect()} />
-                <input type="hidden" name={f.step} value="review">
+                // One more label not bought is reviewed again as that, never as a first label, and only
+                // once its old purchase has closed: until then nothing is bought in its place.
+                if let Some(another) = &batch.another {
+                    <input type="hidden" name={f.another} value={&another.reason}>
+                    <input type="hidden" name={f.batch} value={&batch.attempt}>
+                    <input type="hidden" name={f.digest} value={&batch.digest}>
+                }
+                <input type="hidden" name={f.step} value={if batch.another.is_some() { "redo" } else { "review" }}>
                 <button class={outline()} type="submit">
                     {rest}
                 </button>
@@ -762,6 +858,60 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
             <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_link()}</a>
             <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
         </div>
+    }
+}
+
+/// Asks how one package's purchase stands.
+#[component(css = PostagePage)]
+fn Check<'a>(batch: &'a Batch, package: &'a BatchPackage, label: &'a str) -> impl Render {
+    let f = PostageInput::FIELDS;
+    html! {
+        <form method="post" action={url::Postage{batch:None}} data-patch>
+            for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
+            if let Some(another) = &batch.another { <input type="hidden" name={f.another} value={&another.reason}> }
+            <input type="hidden" name={f.batch} value={&batch.attempt}>
+            <input type="hidden" name={f.digest} value={&batch.digest}>
+            <input type="hidden" name={f.record} value={&package.package.record_id}>
+            <input type="hidden" name={f.step} value="check">
+            <button class={outline()} type="submit">{label}</button>
+        </form>
+    }
+}
+
+/// Another label that was confirmed and never started: buy it at the price confirmed while that
+/// holds, see its price again once it is old, or drop it. Nothing here continues by itself.
+#[component(css = PostagePage)]
+fn Unstarted<'a>(t: Pilot, batch: &'a Batch, current: bool, can_buy: bool) -> impl Render {
+    let f = PostageInput::FIELDS;
+    let price = dollars(t, batch.packages.iter().map(|package| package.package.amount_cents).sum());
+    html! {
+        <p>
+            {if current { t.postage_another_unstarted_current() } else { t.postage_another_unstarted_expired() }}
+        </p>
+        if can_buy {
+            <form method="post" action={url::Postage{batch:None}} data-patch class={Tools}>
+                for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
+                if let Some(another) = &batch.another {
+                    <input type="hidden" name={f.another} value={&another.reason}>
+                }
+                <input type="hidden" name={f.batch} value={&batch.attempt}>
+                <input type="hidden" name={f.digest} value={&batch.digest}>
+                if current {
+                    <button class={primary()} type="submit" name={f.step} value="buy">
+                        {t.postage_another_buy(&price)}
+                    </button>
+                } else {
+                    // The weight and service the seller chose are kept for the new review.
+                    <Kept packages={batch.packages.iter().map(|package| &package.package).collect()} />
+                    <button class={primary()} type="submit" name={f.step} value="redo">
+                        {t.postage_another_redo()}
+                    </button>
+                }
+                <button class={outline()} type="submit" name={f.step} value="drop">
+                    {t.postage_another_drop()}
+                </button>
+            </form>
+        }
     }
 }
 

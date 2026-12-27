@@ -779,6 +779,29 @@ export async function lockShippableChannelLabel(
 }
 
 /**
+ * Whether a bought channel label still stands and its package is not marked shipped. Runs in a
+ * transaction: the label's row lock makes this and `lockShippableChannelLabel` take turns. A
+ * purchase that replaces the label asks this after it was recorded. Marking the label shipped is
+ * refused from that record on, so a shipment either committed before this reads, and is seen, or
+ * never happens while the replacement is open or stands.
+ */
+export async function lockUnshippedChannelLabel(
+  db: PgQueryable,
+  input: Readonly<{ tenantId: string; sellerAccountId: string; purchaseOperationId: string }>,
+) {
+  const { rows } = await db.query<Pick<PostageOperationAuthority, "request_json" | "subject_id">>(
+    `SELECT request_json, subject_id FROM fulfillment_postage_label_operations
+      WHERE operation_id = $1 AND tenant_id = $2 AND seller_account_id = $3
+        AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+        AND status = 'effect-applied'
+      FOR UPDATE`,
+    [input.purchaseOperationId, input.tenantId, input.sellerAccountId],
+  );
+  if (!rows[0]) return false;
+  return !(await channelLabelShipped(db, rows[0]));
+}
+
+/**
  * Records the carrier's answer about a label the seller gives up and, in the same transaction, closes
  * its purchase and the holds of the orders it was combined with. `refused` is a carrier that will not
  * take the label back or refund it: the void ends there, and the label is given up all the same.
@@ -831,6 +854,9 @@ export async function listOpenChannelLabelVoids(
  * So are ones that began to close without a charge and stopped: their reason is recorded, but their
  * hold may still stand and their order can get no other label. Closing them waits on nobody, so
  * they are looked at every five minutes however old they are.
+ *
+ * And so is another label for an order that was confirmed and never started: once its confirmation
+ * is 15 minutes old it is never bought, and until it closes the label it replaces cannot ship.
  */
 export async function listUnfinishedChannelLabelPurchases(
   db: PgQueryable,
@@ -843,7 +869,10 @@ export async function listUnfinishedChannelLabelPurchases(
         AND ((status IN ('provider-succeeded', 'ambiguous') AND updated_at < now() - interval '5 minutes'
               AND (created_at > now() - interval '1 day' OR updated_at < now() - interval '6 hours'))
           OR (status = 'invoking' AND claim_expires_at < now() - interval '5 minutes')
-          OR (status = 'reserved' AND closed_reason IS NOT NULL AND updated_at < now() - interval '5 minutes'))
+          OR (status = 'reserved' AND closed_reason IS NOT NULL AND updated_at < now() - interval '5 minutes')
+          OR (status = 'reserved' AND closed_reason IS NULL AND request_json->>'another' IS NOT NULL
+              AND created_at < now() - interval '15 minutes' AND updated_at < now() - interval '5 minutes'
+              AND (claim_token IS NULL OR claim_expires_at <= now())))
       ORDER BY updated_at, operation_id LIMIT $3`,
     [input.providerName, input.providerMode, input.limit],
   );

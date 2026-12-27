@@ -10,7 +10,7 @@ import {
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import { module as fulfillment } from "../../../index";
-import { purchaseTarget } from "../domain/postage";
+import { anotherPurchaseTarget, purchaseTarget } from "../domain/postage";
 import { shipToBasis } from "../domain/ship-to";
 import {
   postgresShipToCorrections,
@@ -214,7 +214,7 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
 
   it("saves nothing while a purchase of another label for the order holds it", async () => {
     const { corrections } = setup();
-    await reserve("test", "digest_another", `${purchaseTarget(recordId, "test")}:another:${"a".repeat(64)}`);
+    await reserve("test", "digest_another", anotherPurchaseTarget(recordId, "test", "a".repeat(64)));
     expect(await corrections.change(change())).toEqual({ outcome: "busy", correction: null });
     // It holds the order in its own provider mode only.
     const live = change({ targetKey: purchaseTarget(recordId, "production") });

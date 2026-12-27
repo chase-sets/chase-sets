@@ -16,6 +16,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Label purchase references
 - Tracking identifiers
 - A seller's corrected ship-to address for a channel order, kept beside the marketplace's address and no longer than it
+- Another label for a channel order that already has one, as a confirmed purchase of its own
 - Dispatch and in-transit status
 - Delivery, loss, return, and exception handling
 - Shipment cancellation before package preparation
@@ -93,31 +94,36 @@ Each feature owns its request endpoints, route tests, English catalog, and manif
 The public `routes/` modules only re-export the feature routes; `context.source.mjs` composes the generated `context.json`.
 The context client and server compose the feature clients using the transport and request forwarding shared by all three features.
 
-## More Than One Label for a Channel Order
+## Channel Postage and the Native Host
 
-A later release lets a seller buy one more label for a channel order that already has one. This
-release buys none. It reads what such a label leaves in the postage ledger, and refuses safely:
+Another Label (see the glossary) is confirmed by one private fact on its postage batch's stream,
+`fulfillment.channel-postage-batch.confirmed-another`. Only channel postage reads that stream, in
+the API and in the worker's follow-up of unfinished label purchases
+(`fulfillment.channel-label-purchase-reconciliation`), and an API from before it refuses the
+request instead of buying. No projection or native runner reads the fact.
 
-- A purchase of another label holds a label target of its own, which starts with the order's
-  first-label target (`<first target>:another:<labels>`). It ships as a package of its own
-  (`packageId` on the purchase) and, when it replaces a label, names that label (`replaces`).
-- An order with any held or standing label is not ready for a first label, and its address cannot
-  be corrected. Every first-label purchase reads the labels of every order in its package again
-  once it is claimed and fenced, and closes without buying if another purchase holds one.
-- A label that a recorded purchase replaces does not ship, from the moment that purchase is
-  recorded until it closes without buying or its label is given up. Its batch's label count and
-  sheets leave it out, and its place in the batch says so.
-- A void, and the count of packages still to ship, look for the label's own package.
+It is released in two steps. The first teaches every API to read what another label leaves in the
+postage ledger and to refuse safely: an order with any held or standing label is not ready for a
+first label, no first label is bought beside one, a label that a recorded purchase replaces does
+not ship, and a void names the label's own package. The second opens the purchase. A rollback must
+stop at the first step. An API from before it would offer and buy a first label for an order whose
+only standing label is another label, and would ship a replaced label. An API of the first step
+cannot read a `confirmed-another` batch, so after a rollback to it an unfinished purchase of
+another label is neither bought nor shown until the second step is back, and the label it
+replaces does not ship meanwhile. The worker's follow-up cannot read its confirmation from the
+first step either: it charges and buys nothing, leaves the purchase open and names it
+`confirmation-unreadable` on each pass. A label already bought that way cannot be printed from the
+first step. From the second step the follow-up finishes another label's purchase as it finishes a
+first label's: it charges once what the carrier sold, closes a purchase that bought nothing, and
+never buys. It also closes one that was recorded and never started once its price is more than 15
+minutes old. A replacement it closes without a label lets the label it would have replaced ship
+again. The seller can drop such a purchase sooner (`POST /drop`), which takes the claim a purchase
+starts with, so a purchase is either started or dropped.
 
-This release cannot read a batch of another label
-(`fulfillment.channel-postage-batch.confirmed-another`). After a rollback from the later release
-to this one, such a batch is not found. A purchase in it that was not settled stays that way: its
-seller's batch page cannot open it, and the worker's follow-up of unfinished label purchases
-(`fulfillment.channel-label-purchase-reconciliation`) cannot read its confirmation, so it charges
-nothing, buys nothing, leaves the purchase open and names it `confirmation-unreadable`. A
-label bought in it cannot be printed here, and the label it replaces does not ship meanwhile. A
-rollback must stop at this release: an API from before it would buy a first label for an order
-whose only standing label is another label, and would ship a replaced label.
+The package another label ships as is not named by its order's record: its id is on the label's
+purchase (`packageId`). The native runners for channel records, order observations, tracking
+outcomes and label voids take a package's id as given, so none needs a change. A runner that ever
+derives a package from its record must read the purchase instead.
 
 ## Tests
 

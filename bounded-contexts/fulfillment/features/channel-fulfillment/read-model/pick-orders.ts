@@ -203,13 +203,15 @@ export async function unfinishedPostageBatches(
      LEFT JOIN unshipped u ON u.batch=c.payload->>'batch'
      WHERE c.tenant_id=$1 AND c.for_account_id=$2
        AND c.event_type IN ('fulfillment.channel-postage-batch.confirmed',
-                            'fulfillment.channel-postage-batch.confirmed-in-parts')
+                            'fulfillment.channel-postage-batch.confirmed-in-parts',
+                            'fulfillment.channel-postage-batch.confirmed-another')
        AND (u.packages > 0 OR EXISTS (
          SELECT 1 FROM event_store_events e
           CROSS JOIN LATERAL jsonb_array_elements(e.payload->'packages') pkg
           WHERE e.stream_id=c.stream_id AND e.tenant_id=c.tenant_id
             AND e.event_type IN ('fulfillment.channel-postage-batch.confirmed',
                                  'fulfillment.channel-postage-batch.confirmed-in-parts',
+                                 'fulfillment.channel-postage-batch.confirmed-another',
                                  'fulfillment.channel-postage-batch.confirmed-part')
             AND NOT EXISTS (
               SELECT 1 FROM fulfillment_postage_label_operations o
@@ -217,6 +219,14 @@ export async function unfinishedPostageBatches(
                  AND o.subject_id=pkg->>'recordId' AND o.operation_kind='purchase-usps-label'
                  AND o.request_json->>'batch'=c.payload->>'batch'
                  AND o.status IN ('effect-applied','failed-safe'))))
+       -- Another label confirmed over 15 minutes ago with no purchase recorded is never bought.
+       AND (c.event_type <> 'fulfillment.channel-postage-batch.confirmed-another'
+         OR c.occurred_at > now() - interval '15 minutes'
+         OR EXISTS (
+           SELECT 1 FROM fulfillment_postage_label_operations o
+            WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
+              AND o.operation_kind='purchase-usps-label'
+              AND o.request_json->>'batch'=c.payload->>'batch'))
      ORDER BY c.global_position DESC LIMIT $3`,
     [input.tenantId, input.accountId, input.limit],
   );
