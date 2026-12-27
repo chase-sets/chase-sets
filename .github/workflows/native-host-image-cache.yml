@@ -1,0 +1,72 @@
+name: Native Host Image Cache
+
+# Docker Image Build (platform-pr.yml) and Compose Boot Smoke build the platform image on a fresh
+# runner, where compiling its two native hosts is most of the build. This saves only those hosts, as a
+# BuildKit cache folder, and both restore the newest one: a host whose sources did not change is taken
+# from it, and anything else compiles as before. A pull request's save stays in that pull request's
+# cache scope, so main saves it here. Releases do not read it; they reuse the previous release's image.
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "scripts/native-host-sources.mjs"
+      - "bounded-contexts/**/*.rs"
+      - "bounded-contexts/**/Cargo.toml"
+      - "bounded-contexts/**/Cargo.lock"
+      - "infrastructure/**/*.rs"
+      - "infrastructure/**/Cargo.toml"
+      - "infrastructure/**/Cargo.lock"
+      - "deployables/platform-api/native/**"
+      - "deployables/platform-worker/native/**"
+      - ".github/workflows/native-host-image-cache.yml"
+  # Daily as well, for an evicted cache and for the crates' other files, such as SQL and fixtures.
+  schedule:
+    - cron: "11 11 * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: native-host-image-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Cache the platform image's native hosts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # Outside the workspace, which is the build context.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/native-hosts
+          key: native-hosts-v1-${{ github.sha }}
+          restore-keys: native-hosts-v1-
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+
+      # A folder BuildKit writes to keeps its old layers, so write a new one and swap it in.
+      - name: Build the native hosts
+        run: |
+          set -euo pipefail
+          hosts="${RUNNER_TEMP}/native-hosts"
+          docker buildx build \
+            --pull \
+            --target native-hosts \
+            --cache-from "type=local,src=${hosts}" \
+            --cache-to "type=local,dest=${hosts}-new,mode=min" \
+            --output type=cacheonly \
+            .
+          rm -rf "$hosts"
+          mv "${hosts}-new" "$hosts"
+          du -sh "$hosts"

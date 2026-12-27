@@ -2057,12 +2057,47 @@ describe("Platform Deploy staging recovery", () => {
         .split(/\r?\n/)
         .filter((line) => /^COPY .*--from=(?:category-host|api-host|build-(?:admin|marketplace|public)) /.test(line)),
     );
-    expect(copies).toHaveLength(6);
+    // The platform image copies its hosts in two stages, native-hosts and runtime.
+    expect(copies).toHaveLength(9);
     for (const copy of copies) expect(copy).toMatch(/^COPY --link /);
     // The deepest lookup needs its commits in the checkout.
     for (const job of ["build-image", "build-corten-pilot-images"]) {
       expect(jobs[job].steps[0].with["fetch-depth"], job).toBe(13);
     }
+  });
+
+  it("lets pull requests and merge groups take the native hosts main compiled", () => {
+    const dockerfile = readFileSync("Dockerfile", "utf8").replaceAll("\r\n", "\n");
+    const hostCopies = (stage) =>
+      dockerfile
+        .split("\nFROM ")
+        .find((text) => text.split("\n")[0].endsWith(` AS ${stage}`))
+        .split("\n")
+        .filter((line) => / --from=(?:category-host|api-host) /.test(line));
+    // BuildKit finds the saved hosts only while both stages copy them with the same lines.
+    expect(hostCopies("native-hosts")).toHaveLength(3);
+    expect(hostCopies("runtime")).toEqual(hostCopies("native-hosts"));
+
+    const read = (file) => parse(readFileSync(`.github/workflows/${file}`, "utf8"));
+    const writer = read("native-host-image-cache.yml");
+    expect(Object.keys(writer.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
+    expect(writer.on.push.branches).toEqual(["main"]);
+    const save = writer.jobs.build.steps.find((step) => step.uses?.startsWith("actions/cache@"));
+    expect(save.with["restore-keys"]).toBe("native-hosts-v1-");
+    expect(save.with.key).toBe("native-hosts-v1-${{ github.sha }}");
+    for (const [file, job] of [
+      ["platform-pr.yml", "docker-image"],
+      ["platform-compose-boot-smoke.yml", "verify"],
+    ]) {
+      const { steps } = read(file).jobs[job];
+      const restore = steps.findIndex((step) => step.uses?.startsWith("actions/cache/restore@"));
+      const build = steps.findIndex((step) => step.name === "Build runtime image");
+      expect(restore, file).toBeGreaterThan(-1);
+      expect(build, file).toBeGreaterThan(restore);
+      expect(steps[restore].with, file).toEqual(save.with);
+      expect(steps[build].run, file).toContain('--cache-from "type=local,src=${RUNNER_TEMP}/native-hosts"');
+    }
+    expect(save.with.path).toBe("${{ runner.temp }}/native-hosts");
   });
 
   it.each([

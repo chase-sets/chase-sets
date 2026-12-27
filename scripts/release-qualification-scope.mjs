@@ -286,6 +286,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "collections-cutover-authority-capture.yml": "ci",
     "corten-pilot.yml": "ci",
     "native-discovery-host-cache.yml": "ci",
+    "native-host-image-cache.yml": "ci",
     "release-route-pictures.yml": "ci",
     "ci-image-mirrors.yml": "release",
     "discovery-suggestion-image-publish.yml": "release",
