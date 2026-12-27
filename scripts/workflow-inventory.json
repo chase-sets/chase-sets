@@ -16724,7 +16724,7 @@
               "name": "Fail scenario-seed advisory signal",
               "uses": null,
               "run": true,
-              "if": "always() && steps.scenario_seed.outcome != 'success'",
+              "if": "always() && steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome != 'success'",
               "outputReferences": [],
               "artifact": null
             },

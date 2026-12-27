@@ -49,6 +49,7 @@ function summarizeStagingAdvisory(env, { seedError, checkedAt }) {
 | Scenario seed | ${env.SCENARIO_SEED_OUTCOME} | Advisory |
 | Marketplace deployed E2E | ${env.MARKETPLACE_E2E_OUTCOME} | Advisory |
 
+Admission: ${env.ADMISSION_OUTCOME} — ${env.ADVISORY_PREFLIGHT_ERROR}
 Scenario seed bootstrap error: ${seedError || "none captured"}
 Post-window freshness: ${env.FRESHNESS_STATUS} — ${env.FRESHNESS_REASON}
 Observed release: ${env.OBSERVED_RELEASE_COMMIT || "unknown"}@${env.OBSERVED_PLATFORM_IMAGE_DIGEST || "unknown"}
