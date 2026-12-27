@@ -97,10 +97,17 @@ export function refusedCreationCover(
     currencyCode: string;
     amount: string;
     knownRefundIds: ReadonlySet<string>;
+    /** Outside refunds an operator already had taken off the balance. They no longer hold anything. */
+    settledOutsideReferences?: ReadonlySet<string>;
     listed: readonly WalletFundingListedRefund[];
   }>,
 ): Readonly<{ held: boolean; foreignRefunds: readonly WalletFundingForeignRefund[]; liveRefundTotal: string | null }> {
-  const foreignRefunds = unknownLiveRefunds(input.fundingId, input.knownRefundIds, input.listed).map((refund) => ({
+  const foreignRefunds = unknownLiveRefunds(
+    input.fundingId,
+    input.knownRefundIds,
+    input.listed,
+    input.settledOutsideReferences,
+  ).map((refund) => ({
     processorRefundReference: refund.processorRefundReference,
     amount: refund.amount ?? null,
     currencyCode: refund.currencyCode ?? null,
@@ -117,17 +124,20 @@ export function refundRejectionCode(rejection: WalletFundingRefundRejection): st
 }
 
 /**
- * The listed refunds that are not this funding's own and may still pay out. One of them means the
- * list does not show that the refused creation left the payment as this funding knows it.
+ * The listed refunds that are not this funding's own, may still pay out and were not taken off the
+ * balance by an operator. One of them means the list does not show that the refused creation left
+ * the payment as this funding knows it.
  */
 export function unknownLiveRefunds(
   fundingId: string,
   knownRefundIds: ReadonlySet<string>,
   listed: readonly WalletFundingListedRefund[],
+  settledOutsideReferences: ReadonlySet<string> = new Set(),
 ): readonly WalletFundingListedRefund[] {
   return listed.filter(
     (refund) =>
       isLiveListedRefund(refund) &&
+      !settledOutsideReferences.has(refund.processorRefundReference) &&
       !(
         refund.refundId !== null &&
         knownRefundIds.has(refund.refundId) &&
@@ -136,6 +146,21 @@ export function unknownLiveRefunds(
       ),
   );
 }
+
+/**
+ * Refunds of the payment that were made outside Payments and that an operator has taken off the
+ * balance, ending the refused refund they kept on hold. `settledAt` is null from the moment the
+ * request is recorded until Settlement has answered that the balance shows it.
+ */
+export type WalletFundingOutsideSettlement = Readonly<{
+  refunds: readonly Readonly<{ processorRefundReference: string; amount: string }>[];
+  by: string;
+  reason: string;
+  /** The processor's complete list the request was checked against. */
+  evidenceId: string;
+  requestedAt: string;
+  settledAt: string | null;
+}>;
 
 export type WalletFundingRefundOperation = PrepaidRefundIdentity &
   Readonly<{
@@ -181,6 +206,8 @@ export type WalletFundingRefundOperation = PrepaidRefundIdentity &
     }> | null;
     /** The last time an operator had a refused creation looked at again: who, why and when. */
     recheck?: Readonly<{ by: string; reason: string; at: string }> | null;
+    /** The outside refunds an operator settled to end this refused creation: which, who, why and when. */
+    outsideSettlement?: WalletFundingOutsideSettlement | null;
   }>;
 
 export type WalletFundingRefundObservation = Readonly<{
@@ -497,6 +524,197 @@ export function recordRefundNonExecution(
     updatedAt: at,
     exception: null,
     ...(operation.otherRefunds ? { otherRefunds: null } : {}),
+  };
+}
+
+/** Every outside refund of the funding that was taken off the balance, by the processor's reference. */
+export function settledOutsideRefunds(
+  operations: Readonly<Record<string, WalletFundingRefundOperation>>,
+): ReadonlyMap<string, string> {
+  return new Map(
+    Object.values(operations).flatMap((operation) =>
+      operation.outsideSettlement?.settledAt
+        ? operation.outsideSettlement.refunds.map((refund) => [refund.processorRefundReference, refund.amount] as const)
+        : [],
+    ),
+  );
+}
+
+/**
+ * Whether every live refund the list holds under this funding's own ids is one it has on record as
+ * paid or on its way, for the same amount. Anything else is a difference nobody has explained yet.
+ */
+function ownListedRefundsExplained(
+  fundingId: string,
+  operations: Readonly<Record<string, WalletFundingRefundOperation>>,
+  listed: readonly WalletFundingListedRefund[],
+): boolean {
+  const own = listed.filter(
+    (refund) =>
+      isLiveListedRefund(refund) &&
+      refund.refundId !== null &&
+      operations[refund.refundId] !== undefined &&
+      refund.paymentId === fundingId &&
+      refund.purpose === "wallet-funding",
+  );
+  return (
+    new Set(own.map((refund) => refund.refundId)).size === own.length &&
+    own.every((refund) => {
+      const operation = operations[refund.refundId!]!;
+      return (
+        (operation.status === "submitting" ||
+          operation.status === "pending" ||
+          operation.status === "unknown" ||
+          operation.status === "success-awaiting-commit" ||
+          operation.status === "committed") &&
+        !operation.rejection &&
+        (operation.processorRefundReference === null ||
+          operation.processorRefundReference === refund.processorRefundReference) &&
+        refund.amount === operation.amount &&
+        refund.currencyCode === operation.currencyCode
+      );
+    })
+  );
+}
+
+/** Whether this is a refused creation that is still held, which is all an outside settlement can end. */
+export function isHeldRefusedCreation(operation: WalletFundingRefundOperation): boolean {
+  return (
+    operation.status === "unknown" &&
+    Boolean(operation.rejection && operation.reservationId) &&
+    operation.processorRefundReference === null
+  );
+}
+
+/** Whether two lists name the same refunds, in any order. */
+export function sameRefundReferences(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((reference) => right.includes(reference));
+}
+
+/**
+ * Records an operator's request to take outside refunds off the balance and so end this refused
+ * creation. The named refunds must be the whole difference between the processor's complete list and
+ * what this funding knows: each one paid, in the funding's currency, and none left out.
+ */
+export function requestOutsideSettlement(
+  operation: WalletFundingRefundOperation,
+  request: Readonly<{
+    operations: Readonly<Record<string, WalletFundingRefundOperation>>;
+    processorRefundReferences: readonly string[];
+    listed: readonly WalletFundingListedRefund[];
+    evidenceId: string;
+    by: string;
+    reason: string;
+    at: string;
+  }>,
+): WalletFundingRefundOperation {
+  const by = request.by.trim();
+  const reason = request.reason.trim();
+  const named = new Set(request.processorRefundReferences);
+  if (!by || !reason) refuse("refund_outside_settlement_reason_required");
+  if (named.size === 0 || named.size !== request.processorRefundReferences.length)
+    refuse("refund_outside_settlement_refunds_required");
+  if (!isHeldRefusedCreation(operation)) refuse("refund_outside_settlement_not_held");
+  if (!request.evidenceId.trim()) refuse("refund_absence_evidence_required");
+  if (
+    !ownListedRefundsExplained(operation.fundingId, request.operations, request.listed) ||
+    listedRefundContradictions(operation.fundingId, request.operations, request.listed, request.evidenceId, request.at)
+      .length > 0
+  )
+    refuse("refund_outside_settlement_list_unexplained");
+  const outside = unknownLiveRefunds(
+    operation.fundingId,
+    new Set(Object.keys(request.operations)),
+    request.listed,
+    new Set(settledOutsideRefunds(request.operations).keys()),
+  );
+  if (outside.length !== named.size || !outside.every((refund) => named.has(refund.processorRefundReference)))
+    refuse("refund_outside_settlement_list_differs");
+  const refunds = outside.map((refund) => {
+    if (
+      refund.status !== "succeeded" ||
+      refund.currencyCode !== operation.currencyCode ||
+      !refund.amount ||
+      !/^\d+\.\d{2}$/.test(refund.amount) ||
+      compareMoney(refund.amount, "0.00") <= 0
+    )
+      refuse("refund_outside_settlement_refund_not_paid");
+    return { processorRefundReference: refund.processorRefundReference, amount: refund.amount };
+  });
+  return {
+    ...operation,
+    outsideSettlement: {
+      refunds,
+      by,
+      reason,
+      evidenceId: request.evidenceId,
+      requestedAt: request.at,
+      settledAt: null,
+    },
+  };
+}
+
+/**
+ * Settlement refused `request` and changed nothing: the refund stays held as it was. A request
+ * recorded since then is another one, whose answer is still to come, and it stays.
+ */
+export function dropOutsideSettlement(
+  operation: WalletFundingRefundOperation,
+  request: WalletFundingOutsideSettlement,
+): WalletFundingRefundOperation {
+  const recorded = operation.outsideSettlement;
+  return recorded &&
+    !recorded.settledAt &&
+    recorded.requestedAt === request.requestedAt &&
+    recorded.by === request.by &&
+    recorded.evidenceId === request.evidenceId &&
+    sameOutsideRefunds(recorded.refunds, request.refunds)
+    ? { ...operation, outsideSettlement: null }
+    : operation;
+}
+
+function sameOutsideRefunds(
+  left: WalletFundingOutsideSettlement["refunds"],
+  right: WalletFundingOutsideSettlement["refunds"],
+): boolean {
+  const key = (refund: WalletFundingOutsideSettlement["refunds"][number]) =>
+    `${refund.processorRefundReference} ${refund.amount}`;
+  return sameRefundReferences(left.map(key), right.map(key));
+}
+
+/**
+ * Settlement answered `request`: the balance shows `refunds` taken off and the reservation released.
+ * Only those are recorded as settled. When requests overlapped they can be the refunds of the other
+ * one, and what this request named beyond them is still on the lot.
+ */
+export function completeOutsideSettlement(
+  operation: WalletFundingRefundOperation,
+  request: WalletFundingOutsideSettlement,
+  refunds: WalletFundingOutsideSettlement["refunds"],
+  at: string,
+): WalletFundingRefundOperation {
+  if (operation.outsideSettlement?.settledAt) return operation;
+  if (!operation.rejection || refunds.length === 0) refuse("refund_terminal_authority_conflict");
+  if (
+    operation.status !== "unknown" &&
+    operation.status !== "failure-awaiting-release" &&
+    operation.status !== "released"
+  )
+    refuse("refund_terminal_authority_conflict");
+  // Who asked and why are those of the request that named these refunds, when it is at hand.
+  const recorded = operation.outsideSettlement;
+  const asked =
+    !sameOutsideRefunds(request.refunds, refunds) && recorded && sameOutsideRefunds(recorded.refunds, refunds)
+      ? recorded
+      : request;
+  return {
+    ...operation,
+    status: "released",
+    absenceEvidenceId: operation.absenceEvidenceId ?? asked.evidenceId,
+    otherRefunds: null,
+    exception: null,
+    updatedAt: at,
+    outsideSettlement: { ...asked, refunds, settledAt: at },
   };
 }
 
