@@ -1377,6 +1377,21 @@ export function hostContexts(
   return contexts;
 }
 
+/**
+ * The contexts the host's projections read events from or write to, each once: its
+ * idle check reads these, and none that only a handler or a job opens.
+ */
+export function projectionContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
+  return [
+    ...new Set([
+      "catalog",
+      "discovery",
+      ...(picker ? ["collections"] : []),
+      ...groups.flatMap((name) => [...sharedGroupSources(name), NATIVE_SHARED_GROUPS[name].targetContextName]),
+    ]),
+  ];
+}
+
 /** Every context the host could bind beyond Catalog, Discovery and control. */
 export const NATIVE_HOST_CONTEXTS: readonly string[] = Object.freeze(
   hostContexts(
