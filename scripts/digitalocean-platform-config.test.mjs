@@ -1859,22 +1859,30 @@ describe("Platform Deploy staging recovery", () => {
   ])("applies the real release dispatch audit: $label", ({ reason, dispatchRunId, commit, exit, error }) => {
     const step = resolve.steps.find((step) => step.id === "dispatch_contract");
     const selected = { ...recovery, reason: reason ?? recovery.reason, dispatch_run_id: dispatchRunId ?? "" };
-    const result = spawnSync(operatorBash, ["-c", step.run], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GITHUB_OUTPUT: "/dev/null",
-        ...Object.fromEntries(
-          Object.entries(step.env)
-            .filter(([name]) => name !== "GH_TOKEN" && name !== "RELEASE_COMMIT")
-            .map(([name, expression]) => [name, String(evalExpression(expression, selected))]),
-        ),
-        RELEASE_COMMIT: commit ?? recovery.release_ref,
-      },
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(exit);
-    if (error) expect(result.stderr).toContain(error);
+    const directory = mkdtempSync(join(tmpdir(), "release-dispatch-audit-"));
+    const output = join(directory, "output");
+    writeFileSync(output, "");
+    try {
+      const result = spawnSync(operatorBash, ["-c", step.run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_OUTPUT: output,
+          ...Object.fromEntries(
+            Object.entries(step.env)
+              .filter(([name]) => name !== "GH_TOKEN" && name !== "RELEASE_COMMIT")
+              .map(([name, expression]) => [name, String(evalExpression(expression, selected))]),
+          ),
+          RELEASE_COMMIT: commit ?? recovery.release_ref,
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(exit);
+      if (error) expect(result.stderr).toContain(error);
+      expect(readFileSync(output, "utf8")).toBe(exit === 0 ? "dispatch_created_at=\n" : "");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it.each([
