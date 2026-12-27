@@ -570,7 +570,9 @@ jobs:
         env:
           SMOKE_IMAGE: ${{ steps.release_image.outputs.image }}
         # From the workflow's commit too; the build step extracted it.
-        run: node "$RUNNER_TEMP/release-image/scripts/platform-image-boot-smoke.mjs" "$SMOKE_IMAGE"
+        run: |
+          cd "$RUNNER_TEMP/release-image"
+          node scripts/platform-image-boot-smoke.mjs "$SMOKE_IMAGE"
 
       - name: Push release image
         if: steps.release_image.outputs.built == 'true'

@@ -74,7 +74,9 @@ describe("platform image boot smoke", () => {
 
   it("runs before the merge queue and a release publish the image they built", () => {
     const steps = (workflow, job) => parse(readFileSync(`.github/workflows/${workflow}.yml`, "utf8")).jobs[job].steps;
-    for (const [workflow, job, build, smokeName, push, smokeIf] of [
+    const local = "chase-sets-platform:pr-validation";
+    const released = "${{ steps.release_image.outputs.image }}";
+    for (const [workflow, job, build, smokeName, push, smokeIf, buildRun, smokeRun, smokeEnv, pushImage] of [
       [
         "platform-pr",
         "docker-image",
@@ -82,6 +84,10 @@ describe("platform image boot smoke", () => {
         "Boot smoke runtime image",
         "Push boot-smoked merge-group image",
         "github.event_name == 'merge_group'",
+        `--tag ${local} `,
+        `node ./scripts/platform-image-boot-smoke.mjs ${local}`,
+        undefined,
+        { PLATFORM_IMAGE: local },
       ],
       [
         "platform-production",
@@ -90,6 +96,11 @@ describe("platform image boot smoke", () => {
         "Boot smoke release image",
         "Push release image",
         "steps.release_image.outputs.built == 'true'",
+        // The release runs the copy that its build step takes from the workflow's commit.
+        'git archive "$GITHUB_SHA" scripts/build-release-image.mjs scripts/platform-image-boot-smoke.mjs ',
+        'cd "$RUNNER_TEMP/release-image"\nnode scripts/platform-image-boot-smoke.mjs "$SMOKE_IMAGE"\n',
+        { SMOKE_IMAGE: released },
+        { RELEASE_IMAGE: released },
       ],
     ]) {
       const names = steps(workflow, job).map(({ name }) => name);
@@ -97,10 +108,13 @@ describe("platform image boot smoke", () => {
       expect(order).not.toContain(-1);
       expect(order).toEqual([...order].sort((a, b) => a - b));
       const step = steps(workflow, job)[order[1]];
-      expect(step.run).toContain("scripts/platform-image-boot-smoke.mjs");
+      expect(step.run).toBe(smokeRun);
+      expect(step.env).toEqual(smokeEnv);
       expect(step["continue-on-error"]).toBeUndefined();
       // Only the condition that the job built an image may skip it.
       expect(step.if).toBe(smokeIf);
+      expect(steps(workflow, job)[order[0]].run).toContain(buildRun);
+      expect(steps(workflow, job)[order[2]].env).toMatchObject(pushImage);
       expect(steps(workflow, job)[order[2]].if).toContain(smokeIf);
     }
   });
