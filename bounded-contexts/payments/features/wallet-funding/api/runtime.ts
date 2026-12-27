@@ -1,5 +1,6 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -39,6 +40,7 @@ import {
   initialWalletFundingState,
   fundingRule,
   refundSettlementHold,
+  walletFundingClosed,
   type WalletFundingCommand,
   type WalletFundingEvent,
   type WalletFundingId,
@@ -125,6 +127,9 @@ type ProviderObservation = Readonly<{
   capture?: "funding-provider-money-returned" | "funding-provider-amount-mismatch";
 }>;
 
+/** How long a funding may wait for its payment before reconciliation ends it. */
+const FUNDING_WAIT_MS = 24 * 60 * 60 * 1000;
+
 function walletFundingAggregate(eventStore: EventStore) {
   const aggregate = createAggregateCommandHandler<WalletFundingState, WalletFundingCommand, WalletFundingEvent>({
     eventStore,
@@ -154,7 +159,13 @@ function walletFundingAggregate(eventStore: EventStore) {
   async function stateFor(fundingId: WalletFundingId) {
     return (await aggregate.repository.load(stream(fundingId))).state;
   }
-  return { command, stateFor };
+  /** When the processor was asked to create the funding's payment, or null when it never was. */
+  async function creationClaimedAt(fundingId: WalletFundingId): Promise<string | null> {
+    const events = await readCompleteStream(eventStore, { streamId: stream(fundingId) });
+    const claim = events.find((event) => event.eventType === "payments.wallet-funding-submission-claimed");
+    return typeof claim?.payload.at === "string" ? claim.payload.at : null;
+  }
+  return { command, stateFor, creationClaimedAt };
 }
 
 /** Whether a card payment was started for a funding. Its status can still say quoted when the creation answer was lost. */
@@ -178,7 +189,7 @@ function requireSameFunding(quote: WalletFundingQuote, input: CreateWalletFundin
 export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
   const now = () => (deps.now?.() ?? new Date()).toISOString();
   const authority = deps.prepaidRefundAuthority ?? unavailablePrepaidRefundAuthority;
-  const { command, stateFor } = walletFundingAggregate(deps.eventStore);
+  const { command, stateFor, creationClaimedAt } = walletFundingAggregate(deps.eventStore);
   const currentLimits = async () =>
     decodeWalletFundingLimits(await (deps.resolveLimits?.() ?? Promise.resolve(defaultWalletFundingLimits)));
   /** Refuses unless this account may pay for a funding now, whatever the amount. */
@@ -279,6 +290,20 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     }
     return { result };
   }
+  /**
+   * Ends a funding for which the processor has just said that it holds no payment. It says the same of
+   * one it was asked for moments ago, so only a creation asked for more than a day ago is ended.
+   */
+  async function closeNeverCreated(fundingId: WalletFundingId, state: WalletFundingState, context: EventStoreContext) {
+    // Without a lookup by funding, or with a payment on record, no answer proved anything.
+    if (state.processorPaymentReference || !deps.processorGateway.retrievePaymentResultByPaymentId) return false;
+    const claimedAt = await creationClaimedAt(fundingId);
+    if (!claimedAt || !(Date.parse(now()) - Date.parse(claimedAt) > FUNDING_WAIT_MS)) return false;
+    const ended = await command(fundingId, { type: "FailNeverCreated", at: now() }, context);
+    if (!walletFundingClosed(ended.state)) return false;
+    await releaseWalletFundingCreation(deps.pool, fundingId);
+    return true;
+  }
   async function ownFunding(accountId: AccountId, fundingId: WalletFundingId) {
     const state = await stateFor(fundingId);
     return state.quote?.accountId === accountId ? state : null;
@@ -290,9 +315,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     context: EventStoreContext,
   ): Promise<Readonly<{ state: WalletFundingPaymentState; processorClientSecret?: string; publishableKey?: string }>> {
     if (state.capturedAt) return { state: "captured" };
-    if (state.status === "cancelled") return { state: "closed" };
-    if (!state.submissionClaimed && !state.processorPaymentReference)
-      return { state: state.status === "failed" ? "closed" : "unknown" };
+    if (walletFundingClosed(state)) return { state: "closed" };
+    if (!walletFundingPaymentStarted(state)) return { state: "unknown" };
     const observed = await observeProvider(fundingId, state, false, context);
     // Money the processor took but this funding cannot count is neither added nor unpaid.
     if (!observed || observed.capture || observed.result.outcome === "unknown") return { state: "unknown" };
@@ -1043,25 +1067,17 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           }
           // Once Settlement stops holding added funds, an open card form must not charge for them.
           const stale =
-            Date.parse(now()) - Date.parse(state.quote.quotedAt) > 24 * 60 * 60 * 1000 ||
+            Date.parse(now()) - Date.parse(state.quote.quotedAt) > FUNDING_WAIT_MS ||
             deps.prepaidBalanceSwitch?.acceptsFunding() === false;
           if (stale && !state.submissionClaimed && state.status === "quoted") {
             state = (await command(fundingId, { type: "FailUnsubmitted", at: now() }, context)).state;
           }
-          if (
-            !state.capturedAt &&
-            (state.status === "cancelled" ||
-              (state.status === "failed" && !state.submissionClaimed && !state.processorPaymentReference))
-          )
-            await releaseWalletFundingCreation(deps.pool, fundingId);
-          if (
-            !state.capturedAt &&
-            state.status !== "cancelled" &&
-            (state.submissionClaimed || state.processorPaymentReference)
-          ) {
+          if (walletFundingClosed(state)) await releaseWalletFundingCreation(deps.pool, fundingId);
+          else if (!state.capturedAt && walletFundingPaymentStarted(state)) {
             const observed = await observeProvider(fundingId, state, stale, context);
-            if (!observed) note(fundingId, "funding-provider-outcome-unknown");
-            else if (observed.capture) note(fundingId, observed.capture);
+            if (observed?.capture) note(fundingId, observed.capture);
+            else if (!observed && !(await closeNeverCreated(fundingId, state, context)))
+              note(fundingId, "funding-provider-outcome-unknown");
           }
           state = await stateFor(fundingId);
           for (const operation of Object.values(state.refunds)) {

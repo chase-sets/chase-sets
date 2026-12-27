@@ -2456,9 +2456,13 @@ export function createStripePaymentProcessorGateway(
         `/v1/payment_intents/search?${searchParams.toString()}`,
         { method: "GET" },
       );
-      const intent = result.data?.[0] ?? null;
+      // "None" ends a payment, so only an empty list says it. An answer that cannot be read says nothing.
+      if (!Array.isArray(result?.data)) throw new Error("Stripe's payment search answer could not be read.");
+      if (result.data.length === 0) return null;
+      const intent: StripePaymentIntentResponse | null | undefined = result.data[0];
       const paymentResult = intent ? mapPaymentIntentReconciliationResult(intent) : null;
-      return paymentResult && intent ? { ...paymentResult, ...(await retrieveChargeFactsForIntent(intent)) } : null;
+      if (!intent || !paymentResult) throw new Error("The payment Stripe's search returned could not be read.");
+      return { ...paymentResult, ...(await retrieveChargeFactsForIntent(intent)) };
     },
     // Checkout Sessions cannot be searched by metadata, so this reads the ones created in the time range.
     async findCheckoutSessionReferenceByPaymentId(paymentId, created) {

@@ -670,6 +670,141 @@ describe("wallet-funding-check", () => {
   });
 });
 
+describe("wallet-funding-never-created", () => {
+  const hours = (count: number) => new Date(Date.parse(at) + count * 60 * 60 * 1000);
+  const unknown = { fundingId, classification: "funding-provider-outcome-unknown" };
+  /** A funding whose creation request failed at `at`, read again by a job whose clock can be moved. */
+  async function unanswered(options: Partial<WalletFundingRuntimeDeps> = {}) {
+    const released: unknown[] = [];
+    const query: PgQueryFunction = async <Row>(sql: string, values?: readonly unknown[]) => {
+      if (sql.includes("SET released = true")) released.push(values?.[0]);
+      const rows = sql.includes("COALESCE(sum")
+        ? [{ amount: "0.00" }]
+        : sql.includes("ORDER BY reconciled_at")
+          ? [{ funding_id: fundingId }]
+          : [];
+      return { rows: rows as Row[] };
+    };
+    let clock = new Date(at);
+    const h = harness({
+      pool: { query, connect: async () => ({ query, release: () => {} }) },
+      now: () => clock,
+      ...options,
+    });
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("synthetic timeout"));
+    const confirmed = { ...createInput, quoteFingerprint: h.quote.quote_fingerprint };
+    expect((await h.runtime.create(confirmed, context)).outcome).toBe("reconciliation-required");
+    const lookup = vi.fn<NonNullable<PaymentProcessorGateway["retrievePaymentResultByPaymentId"]>>(async () => null);
+    h.gateway.retrievePaymentResultByPaymentId = lookup;
+    return {
+      ...h,
+      confirmed,
+      lookup,
+      released,
+      wait: (count: number) => {
+        clock = hours(count);
+      },
+      failures: async () =>
+        (await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` })).filter(
+          (event) => event.eventType === "payments.wallet-funding-failed",
+        ),
+    };
+  }
+  it("ends a funding the processor holds no payment for a day after it was asked, and frees its amount", async () => {
+    const h = await unanswered();
+    h.wait(24);
+    expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
+    expect(h.released).toEqual([]);
+    h.wait(24.01);
+    expect((await h.runtime.reconcile(context)).attention).toEqual([]);
+    expect(h.released).toEqual([fundingId]);
+    expect(await h.failures()).toMatchObject([
+      { payload: { reason: "never_created", processorPaymentReference: null, requestedAmount: "10.00" } },
+    ]);
+
+    h.lookup.mockClear();
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      status: "failed",
+      paymentState: "closed",
+      confirmation: null,
+    });
+    expect((await h.runtime.reconcile(context)).attention).toEqual([]);
+    expect(await h.failures()).toHaveLength(1);
+    expect(h.lookup).not.toHaveBeenCalled();
+    expect(await h.runtime.create(h.confirmed, context)).toMatchObject({ processorClientSecret: null });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+  });
+  it("keeps following a payment the processor does hold", async () => {
+    const h = await unanswered();
+    h.lookup.mockResolvedValue(providerResult("pending", "processing"));
+    h.gateway.cancelPayment = vi.fn(async () => providerResult("pending", "processing"));
+    h.wait(48);
+    expect((await h.runtime.reconcile(context)).attention).toEqual([]);
+    expect(await h.runtime.stateFor(fundingId)).toMatchObject({
+      status: "pending-confirmation",
+      processorPaymentReference: "pi_synthetic",
+    });
+    expect(h.released).toEqual([]);
+  });
+  it("ends nothing while the processor cannot be read or cannot be asked by funding", async () => {
+    const h = await unanswered();
+    h.wait(48);
+    h.lookup.mockRejectedValueOnce(new Error("synthetic unreadable answer"));
+    expect((await h.runtime.reconcile(context)).attention).toEqual([
+      { fundingId, classification: "funding-reconciliation-required" },
+    ]);
+    h.gateway.retrievePaymentResultByPaymentId = undefined;
+    expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
+    expect(await h.failures()).toEqual([]);
+    expect(h.released).toEqual([]);
+  });
+  it("counts the day from the request, not from an older quote or from the setting being turned off", async () => {
+    let on = true;
+    const h = await unanswered({ prepaidBalanceSwitch: { acceptsFunding: () => on } });
+    on = false;
+    h.wait(1);
+    expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
+
+    const late = harness({ now: () => hours(30) });
+    const { quote } = await h.runtime.stateFor(fundingId);
+    await late.runtime.command(fundingId, { type: "Quote", quote: quote! }, context);
+    await late.runtime.command(fundingId, { type: "ClaimCreation", at: hours(29).toISOString() }, context);
+    late.gateway.retrievePaymentResultByPaymentId = vi.fn(async () => null);
+    expect((await late.runtime.reconcile(context)).attention).toEqual([unknown]);
+    expect(await h.failures()).toEqual([]);
+    expect((await late.runtime.stateFor(fundingId)).status).toBe("quoted");
+  });
+  it("lets a payment recorded while the processor was being asked stand", async () => {
+    const h = await unanswered();
+    h.wait(48);
+    h.lookup.mockImplementation(async () => {
+      await h.runtime.command(
+        fundingId,
+        { type: "RecordCreated", processorPaymentReference: "pi_synthetic", processorRedirectUrl: null },
+        context,
+      );
+      return null;
+    });
+    expect((await h.runtime.reconcile(context)).attention).toEqual([unknown]);
+    expect(await h.failures()).toEqual([]);
+    expect(h.released).toEqual([]);
+  });
+  it("still counts a payment the processor reports after the funding was ended", async () => {
+    const h = await unanswered();
+    h.wait(48);
+    await h.runtime.reconcile(context);
+    await h.runtime.processWebhook(
+      refundWebhook({ eventId: "evt_synthetic_late", kind: "payment-captured", processorStatus: "succeeded" }),
+      context,
+    );
+    expect(await h.runtime.stateFor(fundingId)).toMatchObject({
+      status: "captured",
+      capturedAt: at,
+      processorPaymentReference: "pi_synthetic",
+    });
+  });
+});
+
 describe("wallet-funding-refund-bounded (synthetic authority, not Settlement proof)", () => {
   it("only thrown reserve unavailability returns HTTP 202 and reconcile retries the same identity", async () => {
     const h = harness();
