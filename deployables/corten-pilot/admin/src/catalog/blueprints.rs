@@ -613,7 +613,12 @@ async fn set_dimension_rules(
         let forms = BlueprintForms { set: Some(SetRules::Dimensions(draft.clone())), ..Default::default() };
         return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
     }
-    let errors = match put_rules(&config, &headers, &id, "dimensions", &input.body()).await {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let stored = match caller.get::<BlueprintDetail>(Kind::Blueprints, &id).await {
+        Ok(blueprint) => BlueprintRules::from(&blueprint).dimension_rules,
+        Err(error) => return read_failed(&req, error, false),
+    };
+    let errors = match put_rules(&config, &headers, &id, "dimensions", &input.body(&stored)).await {
         Sent::Written(written) => return to_blueprint(&req, &id, &written, Done::DimensionRulesSet),
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),

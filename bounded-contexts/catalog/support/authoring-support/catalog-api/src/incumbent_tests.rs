@@ -120,7 +120,7 @@ fn the_typescript_is_the_one_this_follows() {
             DIMENSION_ROUTES,
             "export function dimensionRoutes(",
             "",
-            0x201c_b7b5_1522_1f01,
+            0xaf70_f98e_f285_cc92,
         ),
         (
             DIMENSION_RUNTIME,
@@ -193,13 +193,13 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINTS,
             "export const decideBlueprint:",
             "",
-            0xa48c_e599_a07d_dda5,
+            0x38c7_a32a_07e9_ce42,
         ),
         (
             BLUEPRINT_ROUTES,
             "export function blueprintRoutes(",
             "",
-            0x4638_f68b_c524_5ca8,
+            0x7568_3191_b558_67ba,
         ),
         (
             BLUEPRINT_RUNTIME,
