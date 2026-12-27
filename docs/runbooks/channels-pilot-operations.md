@@ -415,6 +415,16 @@ expiry, including for a seller connecting later. A completed receipt fences new
 OAuth callbacks for that subject until expiry; it is not an Account deletion or
 an eBay erasure claim. Remote revocation remains `unconfirmed`.
 
+When a notice is refused with 412, read the API's
+`provider.webhook.ingestion` line for `channels-ebay-account-deletion`.
+`signature_refusal` says why: `header-missing`, `header-invalid`,
+`digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
+`authority_grant` and `authority_lookup` say how far the call for eBay's public
+key got; both are `not-attempted` when the header was refused or the key was
+cached. eBay signs with ECDSA over SHA1, and only the digest that eBay's key names
+is accepted. Never accept a notice without a valid signature. eBay calls the
+endpoint down after 24 hours without an acknowledged notice.
+
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
 Unavailable fingerprints are retried, not treated as unmatched. Restore worker,

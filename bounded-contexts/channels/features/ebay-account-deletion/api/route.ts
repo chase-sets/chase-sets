@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
-import type { ProviderKeyAuthorityOutcome, ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
+import type {
+  ProviderKeyAuthorityOutcome,
+  ProviderSignatureRefusal,
+  ProviderWebhookTelemetry,
+} from "@chase-sets/http/provider-errors";
 import type { EbayAccountDeletionConfiguration } from "../domain/configuration";
 import { parseEbayAccountDeletionPayload } from "../domain/notice";
 import type { EbayAccountDeletionServices } from "./runtime";
@@ -66,6 +70,7 @@ export function createEbayAccountDeletionRoutes({
   app.post("/ebay/account-deletion", async (c) => {
     let tokenMint: ProviderKeyAuthorityOutcome = "not-attempted";
     let keyFetch: ProviderKeyAuthorityOutcome = "not-attempted";
+    let signatureRefusal: ProviderSignatureRefusal | null = null;
     const respond = (status: 200 | 400 | 408 | 409 | 412 | 413 | 415 | 503, code: string) => {
       telemetry?.record({
         endpoint: "channels-ebay-account-deletion",
@@ -84,6 +89,7 @@ export function createEbayAccountDeletionRoutes({
         retryable: status === 503,
         tokenMint,
         keyFetch,
+        signatureRefusal,
       });
       return c.json(status === 200 ? { received: true } : { error: { code } }, status);
     };
@@ -93,7 +99,10 @@ export function createEbayAccountDeletionRoutes({
     if (!/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
       return respond(415, "ebay_account_deletion_media_invalid");
     const signature = parseEbayDeletionSignature(c.req.header("x-ebay-signature"));
-    if (!signature) return respond(412, "ebay_account_deletion_signature_invalid");
+    if ("refusal" in signature) {
+      signatureRefusal = signature.refusal;
+      return respond(412, "ebay_account_deletion_signature_invalid");
+    }
     let payload: unknown;
     try {
       const bytes = await readEbayDeletionBody(c.req.raw);
@@ -108,7 +117,10 @@ export function createEbayAccountDeletionRoutes({
     tokenMint = verification.tokenMint;
     keyFetch = verification.keyFetch;
     if (verification.status === "unavailable") return respond(503, "ebay_account_deletion_key_authority_unavailable");
-    if (verification.status !== "verified") return respond(412, "ebay_account_deletion_signature_invalid");
+    if (verification.status === "invalid") {
+      signatureRefusal = verification.refusal;
+      return respond(412, "ebay_account_deletion_signature_invalid");
+    }
     let notice;
     try {
       notice = parseEbayAccountDeletionPayload(payload);
