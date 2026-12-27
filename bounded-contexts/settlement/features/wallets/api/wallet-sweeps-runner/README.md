@@ -4,7 +4,8 @@ The opt-in `native-postgres` feature runs one leased pass of any of three of
 Settlement's scheduled jobs, on the shared runner's `postgres::job`:
 
 - `settlement.spend-hold-sweep` returns the credit a buyer's spend hold
-  reserved, once the hold's expiry has passed.
+  reserved, once the hold's expiry has passed. A hold whose payment still waits
+  for confirmation is kept 14 days longer.
 - `settlement.seller-funds-release` makes a seller's pending sale proceeds and
   shipping allowances available, once their clearance window has passed.
 - `settlement.account-linkage-closer` publishes which accounts share a payment
@@ -24,6 +25,10 @@ with the fulfillment source runner's `wallet`, decides `ReleaseSpendHold` or
 `MarkLedgerEntryAvailable` again, and appends the result at the version it
 read, with the worker's system identity. A row the stream has moved past
 changes nothing.
+
+Whether a payment still waits is read from `settlement_payment_sources`, which
+the payment source group writes. A hold with no payment there ends at its expiry,
+so while that table is empty after a crash the holds of waiting payments do too.
 
 A released hold gives each lot of money the buyer added by card back what it set
 aside. A lost card dispute that waited only for that hold is taken back in the same
@@ -122,7 +127,8 @@ Before cutover:
   the pass leaves no time for a cluster, so no pass would get anywhere.
 
 The target role needs SELECT on `settlement_ledger_entry_pages`,
-`settlement_wallet_spend_holds`, `settlement_order_fulfillment_sources`,
+`settlement_wallet_spend_holds`, `settlement_payment_sources`,
+`settlement_order_fulfillment_sources`,
 `settlement_account_risk_sources`, `settlement_order_trust_signal_sources`,
 `settlement_support_holds`, `settlement_account_instrument_risk_sources`,
 `settlement_account_address_risk_sources` and `platform_policy_documents`,

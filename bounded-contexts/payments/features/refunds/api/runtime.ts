@@ -360,6 +360,25 @@ export async function prepareRefund(
 
 export { refundEffectOperationKey };
 
+/** The processor's share of a refund: its amount less the part that goes back to wallet balance. */
+const processorRefundPart = (refund: Readonly<{ amount: string; balanceCreditRefundAmount: string }>) =>
+  subtractMoney(refund.amount, refund.balanceCreditRefundAmount);
+
+/**
+ * What the processor returns for a recorded refund. Every submission of the refund, first or
+ * repeated, sends this same amount, and the processor's own record of the refund shows it.
+ */
+export async function requestedRefundProcessorAmount(
+  eventStore: EventStore,
+  refund: Readonly<{ paymentId: PaymentId; refundId: string; amount: string }>,
+) {
+  const { state } = await paymentAggregate(eventStore).repository.load(`payments.payment-${refund.paymentId}`);
+  const recorded =
+    state.refundRequests.find((entry) => entry.refundId === refund.refundId) ??
+    state.issuedRefunds.find((entry) => entry.refundId === refund.refundId);
+  return recorded ? processorRefundPart(recorded) : refund.amount;
+}
+
 // A processor keeps an idempotency key for at least a day. Past that an unanswered request can
 // no longer be repeated safely, because the same key could create a second refund.
 const REFUND_RESUBMISSION_WINDOW_MS = 23 * 60 * 60 * 1000;
@@ -382,8 +401,8 @@ const keyConflictParkReason = (refundId: string) =>
 /**
  * Whether every refund the processor holds on a payment is recorded here: as an issued refund known
  * by the same processor reference, or as a refund request, issued or still open, that carries the
- * same refund id. Each record answers for one processor refund of its own amount, so a refund made
- * some other way is never taken for one of ours.
+ * same refund id. Each record answers for one processor refund of its own processor part, so a refund
+ * made some other way is never taken for one of ours.
  */
 function everyProcessorRefundIsRecorded(
   held: ProcessorPaymentRefunds["refunds"],
@@ -392,12 +411,14 @@ function everyProcessorRefundIsRecorded(
 ): boolean {
   const issued = [...payment.issuedRefunds];
   const open = payment.refundRequests.filter((request) => request.refundId !== resumedRefundId);
-  const take = <T extends Readonly<{ amount: string }>>(
+  const take = <T extends Readonly<{ amount: string; balanceCreditRefundAmount: string }>>(
     records: T[],
     amount: string,
     matches: (record: T) => boolean,
   ) => {
-    const index = records.findIndex((record) => matches(record) && compareMoney(record.amount, amount) === 0);
+    const index = records.findIndex(
+      (record) => matches(record) && compareMoney(processorRefundPart(record), amount) === 0,
+    );
     if (index >= 0) records.splice(index, 1);
     return index >= 0;
   };
@@ -484,6 +505,11 @@ export async function submitRefundEffectOperation(
     return park(`Refund ${refundId} is unresolved beyond the safe processor retry window and needs manual review.`);
   }
 
+  const processorAmount = await requestedRefundProcessorAmount(deps.eventStore, {
+    paymentId: state.paymentId,
+    refundId,
+    amount: state.amount,
+  });
   let created: Awaited<ReturnType<PaymentProcessorGateway["createRefund"]>>;
   try {
     created = await deps.processorGateway.createRefund({
@@ -491,7 +517,7 @@ export async function submitRefundEffectOperation(
       paymentId: state.paymentId,
       orderIds: state.orderIds,
       processorPaymentReference: target,
-      amount: state.amount,
+      amount: processorAmount,
       currencyCode: state.currencyCode,
       reason: processorRefundReason(state.reason),
       idempotencyKey: operation.idempotency_key,
@@ -761,10 +787,16 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
           }
           const [held, ...others] = atProcessor.refunds.filter((entry) => entry.refundId === refundId);
           if (held) {
-            // One request is held at most once, for its recorded amount. A refund recorded as refused
-            // can be held only if it was sent again since, under the key an operator resumed it with.
+            // One request is held at most once, for the processor's part of its recorded amount. A
+            // refund recorded as refused can be held only if it was sent again since, under the key an
+            // operator resumed it with.
             const refusedAsHeld = refund.status === "failed" && operation.idempotency_key === operation.operation_key;
-            if (others.length > 0 || refusedAsHeld || compareMoney(held.amount, amount) !== 0) {
+            const processorAmount = await requestedRefundProcessorAmount(transaction.eventStore, {
+              paymentId,
+              refundId,
+              amount,
+            });
+            if (others.length > 0 || refusedAsHeld || compareMoney(held.amount, processorAmount) !== 0) {
               return refuse("refund_processor_mismatch");
             }
             return {

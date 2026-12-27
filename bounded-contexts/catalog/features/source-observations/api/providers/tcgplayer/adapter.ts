@@ -33,6 +33,7 @@ import {
   resolveCatalogProviderSelectedOptions,
   type CatalogProviderProductReferenceSchema,
 } from "../provider-selected-option-resolver";
+import { sealedProductFormFromName } from "../sealed-product-form";
 
 const unit = (productDomain: string, productForm: string) =>
   defineCatalogIntegrationUnitKey({
@@ -740,22 +741,11 @@ function tcgplayerCatalogHashMaterial(detail: TcgplayerSealedProductDetail): Jso
   };
 }
 
-// The printed name alone decides: reading the product type too stored theme decks and fat packs as booster packs.
+// Lorcana has no bundle form.
 function tcgplayerSealedProductForm(detail: TcgplayerSealedProductDetail) {
-  const normalized = detail.productName.trim().toLowerCase();
-  if (/\bcase\b/u.test(normalized)) return "sealed-product";
-  // A booster box is also sold as a booster display.
-  if (/\bbooster (?:box|display)\b/u.test(normalized)) return "booster-box";
-  if (/\bdisplay\b/u.test(normalized)) return "sealed-product";
-  if (normalized.includes("booster pack")) return "booster-pack";
-  // Magic sold its bundles as fat packs until 2016.
-  if (normalized.includes("bundle") || normalized.includes("fat pack")) {
-    return ["lorcana", "disney lorcana"].includes(normalizeTcgName(detail.productLineName))
-      ? "sealed-product"
-      : "bundle";
-  }
-  if (normalized.includes("deck")) return "deck";
-  return "sealed-product";
+  const form = sealedProductFormFromName(detail.productName);
+  const isLorcana = ["lorcana", "disney lorcana"].includes(normalizeTcgName(detail.productLineName));
+  return form === "bundle" && isLorcana ? "sealed-product" : form;
 }
 
 function tcgplayerPackCount(detail: TcgplayerSealedProductDetail): number {

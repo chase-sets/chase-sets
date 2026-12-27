@@ -350,6 +350,10 @@ export type SourceObservationOnePieceCardPrintNormalized = JsonObject &
     languageCode: string;
     name: string;
     cardNumber: string;
+    /** Set only on a printing beside the card's ordinary one, which is its own Catalog Item. */
+    cardVariantKey?: string | null;
+    /** The printing the card is, when its provider says. */
+    cardVariantLabel?: string | null;
     setId: string;
     setCode: string | null;
     setName: string;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  balanceCreditHoldId,
+  balanceCreditLedgerEntryId,
   debitAdjustmentEntriesSince,
   decideWallet,
   evolveWallet,
@@ -309,6 +311,57 @@ describe("Prepaid Balance: wallets without added funds are unchanged", () => {
     const refunded = run(debited.state, labelRefund("led_refund", "10.00", "led_spend"));
     expect(Object.keys(refunded.events[0]!.data)).not.toContain("refundOfLedgerEntryId");
     expect(refunded.state.availableBalanceAmount).toBe("40.00");
+  });
+});
+
+describe("Prepaid Balance: a payment refund that returns wallet balance", () => {
+  const paymentId = "pay_1" as never;
+  const holdId = balanceCreditHoldId(paymentId);
+  // 10.00 added by card and 5.00 of earnings paid for one 15.00 payment.
+  const paid = apply(
+    initialWalletState,
+    open,
+    fund("wfp_1", "10.00"),
+    earn("5.00"),
+    hold(holdId, "15.00", { paymentId }),
+    {
+      ...spend(balanceCreditLedgerEntryId(paymentId), "15.00", holdId),
+      paymentId,
+    } as WalletCommand,
+  );
+  const refund = (refundId: string, amount: string): WalletCommand => ({
+    type: "RefundBalanceCredit",
+    paymentId,
+    refundId: refundId as never,
+    amount,
+    currencyCode: "usd",
+    refundedAt: at(6),
+  });
+
+  it("returns the whole amount to where it came from", () => {
+    expect([paid.prepaidBalanceAmount, paid.availableBalanceAmount]).toEqual(["0.00", "0.00"]);
+
+    const refunded = run(paid, refund("rfd_1", "15.00"));
+
+    expect(refunded.events).toHaveLength(1);
+    expect(refunded.events[0]!.data).toMatchObject({
+      direction: "credit",
+      amount: "15.00",
+      prepaidPortions: [{ fundingId: "wfp_1", amount: "10.00" }],
+      refundOfLedgerEntryId: balanceCreditLedgerEntryId(paymentId),
+    });
+    expect([refunded.state.prepaidBalanceAmount, refunded.state.availableBalanceAmount]).toEqual(["10.00", "5.00"]);
+    expect(run(refunded.state, refund("rfd_1", "15.00")).events).toEqual([]);
+  });
+
+  it("returns partial refunds to Prepaid Balance first and never more than the payment took from it", () => {
+    const first = apply(paid, refund("rfd_1", "7.00"));
+    expect([first.prepaidBalanceAmount, first.availableBalanceAmount]).toEqual(["7.00", "0.00"]);
+
+    const second = apply(first, refund("rfd_2", "8.00"));
+    expect([second.prepaidBalanceAmount, second.availableBalanceAmount]).toEqual(["10.00", "5.00"]);
+
+    expect(() => decideWallet(second, refund("rfd_3", "0.01"))).toThrow(/more wallet balance than the payment applied/);
   });
 });
 

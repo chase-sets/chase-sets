@@ -279,6 +279,17 @@ Notes:
 - The record is loaded once per process by the API host; the observation endpoint reports it with one request-time `observedAt` instant.
 - `observedAt` carries no uniqueness guarantee: two requests served while the clock has not advanced legitimately report the same instant.
 
+## Refund to Wallet Balance
+
+A **Refund to Wallet Balance** is the part of a Refund that goes back to the buyer's wallet balance when the Payment applied wallet balance at checkout.
+
+Notes:
+
+- A refund request names its wallet part when it is recorded. A request that names none has no wallet part, and the processor is asked for the whole amount.
+- The processor is asked only for the rest of the request, on the first submission and on every repeat. A wallet part never exceeds the wallet balance the Payment applied.
+- `payments.payment-refunded` carries the whole refund in `amount` and the wallet part in `balanceCreditRefundAmount`, which is present only when it is more than zero. `payments.refund-issued` carries the same part for readers that show a refund.
+- If another refund takes what the processor had left for a request with a wallet part, the processor refuses the request, and the Refund is recorded as failed and parked for an operator.
+
 ## Wallet Funding Dispute
 
 A **Wallet Funding Dispute** is a card dispute on a Wallet Funding Payment. Payments records it as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account.

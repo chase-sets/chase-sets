@@ -518,10 +518,18 @@ export type SettlementSpendHoldRow = Readonly<{
   expires_at: string | null;
 }>;
 
+/** How long past its time limit a hold is kept while its payment still waits for confirmation. */
+const WAITING_PAYMENT_HOLD_EXTENSION_MS = 14 * 24 * 60 * 60 * 1000;
+
 /**
  * Active spend holds whose expiry has elapsed by `now` -- the stale-hold sweep's
- * work list for payments that never concluded (never captured, failed, or
- * cancelled), so a reservation cannot leak and permanently withhold balance.
+ * work list, so a reservation cannot leak and permanently withhold balance.
+ *
+ * A hold whose payment is still waiting for confirmation gets 14 more days: a slow payment method can
+ * confirm after the hold's time limit, and the balance has to be there when it does. Its capture or
+ * failure ends the hold sooner. The extra time has an end because a payment can be left open with
+ * nothing to close it, for example when a seller cancels the unpaid sale. The time limit alone still
+ * applies to a hold with no payment on record and to a hold whose payment has ended.
  */
 export async function listExpiredActiveSpendHolds(
   db: PgQueryable,
@@ -537,13 +545,73 @@ export async function listExpiredActiveSpendHolds(
        currency_code,
        placed_at,
        expires_at
-     FROM settlement_wallet_spend_holds
-     WHERE status = 'active'
-       AND expires_at IS NOT NULL
-       AND expires_at <= $1::timestamptz
-     ORDER BY expires_at ASC, hold_id ASC
+     FROM settlement_wallet_spend_holds hold
+     WHERE hold.status = 'active'
+       AND hold.expires_at IS NOT NULL
+       AND hold.expires_at <= $1::timestamptz
+       AND (
+         hold.expires_at <= $3::timestamptz
+         OR NOT EXISTS (
+           SELECT 1
+           FROM settlement_payment_sources payment
+           WHERE payment.payment_id = hold.payment_id
+             AND payment.status = 'pending-confirmation'
+         )
+       )
+     ORDER BY hold.expires_at ASC, hold.hold_id ASC
      LIMIT $2`,
-    [params.now, limit],
+    [params.now, limit, new Date(Date.parse(params.now) - WAITING_PAYMENT_HOLD_EXTENSION_MS).toISOString()],
+  );
+
+  return result.rows;
+}
+
+export type SettlementBalanceCreditShortfallRow = Readonly<{
+  payment_id: string;
+  account_id: string;
+  applied_amount: string;
+  currency_code: string;
+  captured_at: string;
+  available_balance_amount: string;
+  negative_balance_started_at: string | null;
+  hold_release_reason: string | null;
+  hold_released_at: string | null;
+}>;
+
+/**
+ * Captured payments whose applied wallet balance was no longer all there: the buyer's wallet is
+ * below zero now, and the payment's capture debit was posted at or after the moment it went below
+ * zero, or after the payment's hold had lapsed. The list is for an operator to follow up; a row
+ * leaves it when the wallet is back at zero or above.
+ */
+export async function listBalanceCreditShortfalls(
+  db: PgQueryable,
+  params: Readonly<{ limit?: number }> = {},
+): Promise<SettlementBalanceCreditShortfallRow[]> {
+  const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
+  const result = await db.query<SettlementBalanceCreditShortfallRow>(
+    `SELECT
+       entry.payment_id,
+       entry.account_id,
+       entry.amount::text AS applied_amount,
+       entry.currency_code,
+       entry.posted_at AS captured_at,
+       wallet.available_balance_amount::text AS available_balance_amount,
+       wallet.negative_balance_started_at,
+       hold.release_reason AS hold_release_reason,
+       hold.released_at AS hold_released_at
+     FROM settlement_wallet_pages wallet
+     JOIN settlement_ledger_entry_pages entry ON entry.account_id = wallet.account_id
+     LEFT JOIN settlement_wallet_spend_holds hold ON hold.hold_id = 'hold_balance_credit_' || entry.payment_id
+     WHERE wallet.negative_balance_status <> 'in-good-standing'
+       AND entry.kind = 'platform-purchase'
+       AND entry.direction = 'debit'
+       AND entry.payment_id IS NOT NULL
+       AND entry.ledger_entry_id = 'led_balance_credit_' || entry.payment_id
+       AND (entry.posted_at >= wallet.negative_balance_started_at OR hold.release_reason = 'expired')
+     ORDER BY entry.posted_at DESC, entry.payment_id DESC
+     LIMIT $1`,
+    [limit],
   );
 
   return result.rows;

@@ -983,10 +983,10 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     normalized: JsonObject = {},
   ): { observation: CatalogProviderSourceObservationInput; version: CatalogProviderIntegrationProfileVersionRecord } {
     const registered =
-      kind === "lorcana-card-print" || kind === "pokemon-card"
-        ? catalogProviderIntegrationProfileVersions.find(
+      kind === "lorcana-card-print" || kind === "one-piece-card-print" || kind === "pokemon-card"
+        ? (catalogProviderIntegrationProfileVersions.find(
             (entry) => entry.providerKey === providerKey && entry.profile.normalizedObservationMapping.kind === kind,
-          )!
+          ) ?? magic)
         : magic;
     const profile = {
       ...magic.profile,
@@ -1967,10 +1967,39 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
 
   it("leaves the card variant of other games alone", async () => {
     const fixture = await arrange([
-      member("scrydex", "one-piece-card-print", "", { cardVariantKey: "foil", cardVariantLabel: "Foil" }),
+      member("ygoprodeck", "yugioh-card-print", "", { cardVariantKey: "foil", cardVariantLabel: "Foil" }),
     ]);
     await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
     expect(variantValues(fixture.item())).toEqual([]);
+  });
+
+  const onePiecePrint = (cardVariantLabel?: string) =>
+    member("scrydex", "one-piece-card-print", "", {
+      cardType: "Character",
+      cardVariantLabel: cardVariantLabel ?? null,
+    });
+
+  it("records which printing a promoted One Piece card is", async () => {
+    const fixture = await arrange([onePiecePrint("Alternate Art")]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual(["Alternate Art"]);
+  });
+
+  it("names a One Piece card's printing once a later import states it", async () => {
+    const unnamed = onePiecePrint();
+    const fixture = await arrange([unnamed]);
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual([]);
+
+    fixture.recordObservation({
+      ...onePiecePrint("Nonfoil").observation,
+      sourceRecordHash: `${unnamed.observation.sourceRecordHash}-2`,
+    });
+    const before = fixture.itemEvents().length;
+    await expect(fixture.apply("job_synthetic_one_piece_printing")).resolves.toMatchObject({ status: "promoted" });
+    expect(fixture.itemEvents().slice(before)).toEqual([
+      expect.objectContaining({ data: { fieldId: "card-variant", value: "Nonfoil" } }),
+    ]);
   });
 
   const magicPrint = (sourcePayload: JsonObject, normalized: JsonObject) => {
