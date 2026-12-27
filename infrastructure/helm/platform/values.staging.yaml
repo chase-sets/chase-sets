@@ -614,6 +614,11 @@ components:
         memory: "2Gi"
     nodeSelector:
       chase-sets.com/pool: "runtime-xl"
+    strategy:
+      type: "RollingUpdate"
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: "50%"
     terminationGracePeriodSeconds: 180
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
