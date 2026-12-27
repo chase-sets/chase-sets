@@ -538,16 +538,17 @@ mod tests {
 
     #[test]
     fn saying_that_an_older_rule_is_optional_is_no_change_to_a_blueprint_in_use() {
-        let rules = |rule: Value| json!({ "dimensionRules": [rule] });
-        let old =
-            json!({ "dimensionId": "dim_a", "allowedOptionIds": ["chc_1"], "appliesWhen": [] });
-        let now = Blueprint::after(created(), DIMENSIONS_SET, &rules(old));
+        let old = json!({ "dimensionRules": [{ "dimensionId": "dim_a", "allowedOptionIds": ["chc_1"] }] });
+        let now = Blueprint::after(created(), DIMENSIONS_SET, &old);
         let mut now = Blueprint::after(now, PUBLISHED, &json!({}));
-        let same = Command::SetDimensions(vec![rule("dim_a", false, &["chc_1"], &[])]);
+        let set = |options: &[&str]| {
+            let rule =
+                json!({ "dimensionId": "dim_a", "required": false, "allowedOptionIds": options });
+            Command::SetDimensions(vec![DimensionRule::sent(&rule, "").unwrap()])
+        };
         let told = "An active blueprint can only allow more options of its dimensions.";
-        assert_eq!(does(&mut now, same).unwrap_err(), told);
-        let more = Command::SetDimensions(vec![rule("dim_a", false, &["chc_1", "chc_2"], &[])]);
-        does(&mut now, more).unwrap();
+        assert_eq!(does(&mut now, set(&["chc_1"])).unwrap_err(), told);
+        does(&mut now, set(&["chc_1", "chc_2"])).unwrap();
     }
 
     #[test]
