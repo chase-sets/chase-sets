@@ -15,10 +15,7 @@ import {
   type RestockDecisionEvent,
   type RestockDecisionSource,
 } from "../domain/domain";
-import {
-  buildInventoryFulfillmentSourceProjectionHandlers,
-  buildInventoryRestockDecisionProjectionHandlers,
-} from "../read-model/projection";
+import { buildInventoryRestockDecisionProjectionHandlers } from "../read-model/projection";
 import { getFulfillmentShipmentSource, getRestockDecision, listPendingRestockDecisions } from "../read-model/queries";
 import { assertNoRetainedRestockStock, loadRestockDecisionHistory } from "./history";
 
@@ -225,10 +222,6 @@ export function createRestockDecisionRuntime(
       createProjectionHandlerSet({
         projectionName: "inventory-restock-decision-projection",
         handlers: buildInventoryRestockDecisionProjectionHandlers(deps.db),
-      }),
-      createProjectionHandlerSet({
-        projectionName: "inventory-fulfillment-source-projection",
-        handlers: buildInventoryFulfillmentSourceProjectionHandlers(deps.db),
       }),
     ],
   };

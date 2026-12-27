@@ -133,27 +133,6 @@
       "order": 30
     },
     {
-      "subscriptionName": "inventory.inventory-fulfillment-source-projection",
-      "handlerKind": "projection",
-      "projectionName": "inventory-fulfillment-source-projection",
-      "sourceContextName": "inventory",
-      "targetContextName": "inventory",
-      "subscriptionVersion": 1,
-      "checkpointKey": "inventory-fulfillment-source-projection:inventory:v1",
-      "handlers": {
-        "fulfillment.shipment.created": "<function>"
-      },
-      "inlineApply": false,
-      "errorPolicy": "strict-per-stream",
-      "checkpointBatchSize": 100,
-      "projectionCascadeChunkSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["fulfillment.shipment.created"],
-      "streamPrefixes": ["inventory."],
-      "order": 9
-    },
-    {
       "subscriptionName": "inventory.inventory-hold-collision-projection",
       "handlerKind": "projection",
       "projectionName": "inventory-hold-collision-projection",
@@ -365,7 +344,7 @@
         "inventory.recovered-item.value-reported.v1"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 10
+      "order": 9
     },
     {
       "subscriptionName": "inventory.inventory-reservation-projection",
@@ -470,7 +449,7 @@
         "inventory.receipt.cost-corrected"
       ],
       "streamPrefixes": ["inventory."],
-      "order": 11
+      "order": 10
     },
     {
       "subscriptionName": "inventory.turnaround-publication-projection",
