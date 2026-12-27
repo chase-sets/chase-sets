@@ -2375,6 +2375,43 @@ describe("payment runtime", () => {
     expect(Object.keys(payment ?? {}).filter((key) => !Object.hasOwn(buyerPaymentFields, key))).toEqual([]);
   });
 
+  it("lists a payment's history in order when the database driver reads its times as dates", async () => {
+    const recorded = {
+      ...existingPaymentRow(),
+      created_at: new Date("2026-04-29T00:00:00.000Z"),
+      captured_at: new Date("2026-04-29T00:02:00.000Z"),
+      refunded_at: new Date("2026-04-30T00:00:00.000Z"),
+    };
+    const providerEvent = {
+      provider_event_id: "evt_1",
+      event_kind: "payment-captured",
+      received_at: new Date("2026-04-29T00:01:00.000Z"),
+    };
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: vi.fn(async (sql: string) => ({
+          rows: sql.includes("payments_payment_pages")
+            ? [recorded]
+            : sql.includes("payments_provider_webhook_events")
+              ? [providerEvent]
+              : [],
+        })),
+      } as never,
+      processorGateway: createProcessorGateway(),
+    });
+
+    const timeline = await services.getPaymentMoneyTimeline({ paymentId: "pay_existing", accountId: "acc_buyer" });
+
+    expect(timeline?.items.map(({ occurred_at, label }) => [occurred_at, label])).toEqual([
+      ["2026-04-29T00:00:00.000Z", "Payment started"],
+      ["2026-04-29T00:01:00.000Z", "Provider event received"],
+      ["2026-04-29T00:02:00.000Z", "Payment captured"],
+      ["2026-04-30T00:00:00.000Z", "Payment refunded"],
+    ]);
+  });
+
   const checkoutSource = { sourceContext: "checkout", sourceReferenceId: "chk_1" };
   it.each([
     ["checkout-sourced", checkoutSource, checkoutSource],

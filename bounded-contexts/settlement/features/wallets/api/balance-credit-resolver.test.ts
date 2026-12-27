@@ -139,6 +139,19 @@ describe("createSettlementBalanceCreditResolver", () => {
     expect(result.remainingExternalAmount).toBe("50.00");
   });
 
+  it("applies nothing for an account whose available balance is below zero", async () => {
+    const resolver = createSettlementBalanceCreditResolver(fakeDbWithAvailableBalance("-5.00"), {
+      termsAcceptanceResolver: acceptedTerms,
+    });
+
+    await expect(resolver.resolveBalanceCredit(input)).resolves.toEqual({
+      requestedAmount: "20.00",
+      appliedAmount: "0.00",
+      remainingExternalAmount: "50.00",
+      blockedReason: null,
+    });
+  });
+
   describe("placeSpendHold", () => {
     const context = { tenantId: "tnt_test", audit: { performedByUserId: "usr_test", forAccountId: "acc_1" } } as never;
     const holdInput = {

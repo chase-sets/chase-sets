@@ -10,6 +10,7 @@ import { MarketplaceCheckoutFeePolicyUnavailableError } from "./marketplace-chec
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
 import { DEPLOYMENT_ENVIRONMENTS } from "@chase-sets/platform-runtime/config-schema";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { PAYMENT_PROVIDER_DEPLOYMENT_ENVIRONMENTS, parsePaymentProviderModeResponse } from "./contracts";
 
 const limiterChecks = vi.hoisted(() => [] as string[]);
@@ -1519,6 +1520,59 @@ describe("payments routes", () => {
         stale_response_error: "fee_quote_stale",
       },
     });
+  });
+
+  it.each([
+    ["getCheckoutStatus", "/account/checkout/status?orderId=ord_1", 400],
+    ["listAccountOrderInputs", "/account/order-inputs?orderId=ord_1", 404],
+    ["previewCheckoutStatus", "/account/checkout/preview-status?amount=24.99", 400],
+    ["getCheckoutRecoveryOptions", "/account/checkout/recovery?orderId=ord_1", 400],
+  ] as const)("explains a refused %s but not a failed one", async (read, path, refusedStatus) => {
+    // Another context's refusal, which Payments only recognizes by its name.
+    const foreignRefusal = Object.assign(new Error("Only USD settlement is supported."), {
+      name: "SettlementDomainError",
+    });
+    const answer = vi
+      .fn()
+      .mockRejectedValueOnce(new PaymentsDomainError("Order ord_1 was not found."))
+      .mockRejectedValueOnce(foreignRefusal)
+      .mockRejectedValueOnce(new Error("connect ECONNREFUSED 10.0.0.4:5432"));
+    const services = { ...createServices(), [read]: answer };
+    const app = buildAccountApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_buyer",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["orders.view"],
+      },
+      services,
+    });
+    app.onError(errorHandler);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      const refused = await app.fetch(new Request(`http://payments.test${path}`));
+      expect(refused.status).toBe(refusedStatus);
+      await expect(refused.json()).resolves.toEqual({
+        error: { code: "validation_failed", message: "Order ord_1 was not found." },
+      });
+
+      const refusedElsewhere = await app.fetch(new Request(`http://payments.test${path}`));
+      expect(refusedElsewhere.status).toBe(400);
+      await expect(refusedElsewhere.json()).resolves.toMatchObject({
+        error: { message: "Only USD settlement is supported." },
+      });
+
+      const failed = await app.fetch(new Request(`http://payments.test${path}`));
+      expect(failed.status).toBe(500);
+      expect(await failed.text()).not.toContain("ECONNREFUSED");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("returns payment timelines for the current account", async () => {

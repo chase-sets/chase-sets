@@ -3281,7 +3281,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               },
             ]
           : []),
-      ].sort((left, right) => left.occurred_at.localeCompare(right.occurred_at));
+      ]
+        // PostgreSQL's driver reads these times as dates, though the row types call them text.
+        .map((item) => ({ ...item, occurred_at: new Date(item.occurred_at).toISOString() }))
+        .sort((left, right) => Date.parse(left.occurred_at) - Date.parse(right.occurred_at));
 
       return {
         payment_id: payment.payment_id,

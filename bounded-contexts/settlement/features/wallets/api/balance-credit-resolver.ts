@@ -6,6 +6,7 @@ import {
   compareMoney,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
+  normalizeSignedMoneyAmount,
   subtractMoney,
   type CurrencyCode,
 } from "../../../support/runtime-support/common";
@@ -172,10 +173,8 @@ export function createSettlementBalanceCreditResolver(
       let spendableAmount = maxMoney(
         "0.00",
         subtractMoney(
-          normalizeMoneyAmount(wallet.available_balance_amount, {
-            fieldName: "Available balance",
-            allowZero: true,
-          }),
+          // A refund or dispute can leave this below zero, which spends as nothing.
+          normalizeSignedMoneyAmount(wallet.available_balance_amount, "Available balance"),
           normalizeMoneyAmount(activeHoldAmount, { fieldName: "Held balance", allowZero: true }),
         ),
       );
