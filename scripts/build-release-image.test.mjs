@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { buildReleaseImage } from "./build-release-image.mjs";
+import { buildReleaseImage, EARLIER_RELEASES } from "./build-release-image.mjs";
 
 const script = "scripts/build-release-image.mjs";
 const smokeScript = "scripts/platform-image-boot-smoke.mjs";
@@ -178,8 +178,7 @@ describe("the Build release image step", () => {
     expect(step.env.RELEASE_COMMIT).toBe("${{ needs.resolve-release.outputs.release_commit }}");
     expect(step.env.STAGING_RECOVERY_ONLY).toBe("${{ inputs.staging_recovery_only == true && 'true' || 'false' }}");
     // The deepest lookup needs its commits in the checkout.
-    const depth = readFileSync(script, "utf8").match(/^const EARLIER_RELEASES = (\d+);$/m)[1];
-    expect(job.steps[0].with["fetch-depth"]).toBe(Number(depth) + 1);
+    expect(job.steps[0].with["fetch-depth"]).toBe(EARLIER_RELEASES + 1);
   });
 
   // Windows tar reads a drive letter as a remote host.

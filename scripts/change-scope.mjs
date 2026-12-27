@@ -620,6 +620,8 @@ const workflowLintScriptPatterns = [
 // "will this promote to staging/production" release-status signal), which
 // must not widen just because the cluster-preview surface widens.
 const clusterPreviewScriptPatterns = [
+  // Only the preview runs the first; it shares its registry commands and build cache with the second.
+  /^scripts\/build-(?:preview|release)-image\.mjs$/,
   /^scripts\/doks-(?!.*\.(?:test|spec)\.[^/]+$)/,
   /^scripts\/digitalocean-(?!.*\.(?:test|spec)\.[^/]+$)/,
   /^scripts\/platform-kubernetes-deployment\.mjs$/,

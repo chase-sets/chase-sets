@@ -5322,6 +5322,12 @@ describe("change-scope", () => {
     expect(scope.composeSmokeRequired).toBe(false);
   });
 
+  it.each(["preview", "release"])("runs a change to the %s image build in a cluster preview", (image) => {
+    const changed = (suffix) => classifyChanges({ changedFiles: [`scripts/build-${image}-image${suffix}`] });
+    expect(changed(".mjs")).toMatchObject({ clusterPreviewRequired: true, composeSmokeRequired: false });
+    expect(changed(".test.mjs").clusterPreviewRequired).toBe(false);
+  });
+
   it("classifies exposure-posture changes for targeted release gates", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({

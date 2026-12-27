@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 
 const EVIDENCE = "artifacts/release-health";
 // How many earlier releases to look through for reusable layers. The checkout must be one commit deeper.
-const EARLIER_RELEASES = 12;
+export const EARLIER_RELEASES = 12;
 
 /** Runs a command and returns its exit and output. `silent` also hides what it writes to stderr. */
-function runCommand(command, args, { cwd, capture = false, silent = false }) {
+export function runCommand(command, args, { cwd, capture = false, silent = false }) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
@@ -21,18 +21,13 @@ function runCommand(command, args, { cwd, capture = false, silent = false }) {
   return { exit: result.error?.code ?? result.status ?? result.signal, stdout: result.stdout ?? "" };
 }
 
-function required(env, name, pattern = /^\S+$/) {
+export function required(env, name, pattern = /^\S+$/) {
   if (!pattern.test(env[name] ?? "")) throw new Error(`${name} is missing or invalid.`);
   return env[name];
 }
 
-export function buildReleaseImage(env, { root, run = runCommand, log = console.log } = {}) {
-  if (!root) throw new Error("Usage: build-release-image.mjs <workspace>");
-  const commit = required(env, "RELEASE_COMMIT", /^[0-9a-f]{40}$/);
-  const repository = required(env, "PLATFORM_IMAGE_REPOSITORY");
-  const releaseRegistry = required(env, "DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK");
-  const recovery = required(env, "STAGING_RECOVERY_ONLY", /^(?:true|false)$/) === "true";
-
+/** What the release and the preview image builds share. Every command runs in `root`. */
+export function imageCommands({ root, run = runCommand, log = console.log }) {
   const execute = (command, args, options) => {
     const { exit, stdout } = run(command, args, { cwd: root, ...options });
     if (exit !== 0) throw new Error(`${[command, ...args.slice(0, 3)].join(" ")} failed (${exit}).`);
@@ -40,25 +35,64 @@ export function buildReleaseImage(env, { root, run = runCommand, log = console.l
   };
   const inspect = ["buildx", "imagetools", "inspect"];
   const exists = (image) => run("docker", [...inspect, image], { cwd: root, capture: true, silent: true }).exit === 0;
-  const digestOf = (image) =>
-    execute("docker", [...inspect, image, "--format", "{{.Manifest.Digest}}"], { capture: true });
+  return {
+    execute,
+    exists,
+    digestOf: (image) => execute("docker", [...inspect, image, "--format", "{{.Manifest.Digest}}"], { capture: true }),
+    /** Signs in to the account's registry, creating it when there is none, and returns its name. */
+    openRegistry(fallback, { recovery = false } = {}) {
+      const lookup = run("doctl", ["registry", "get", "--format", "Name", "--no-header"], {
+        cwd: root,
+        capture: true,
+        silent: true,
+      });
+      let registry = lookup.stdout.replace(/\s/g, "");
+      if (recovery && registry !== fallback)
+        throw new Error("Staging-only recovery requires the existing release registry.");
+      if (!registry) {
+        log(
+          "DigitalOcean registry is absent; create-only fallback is not a registry image write and remains covered by the writer census.",
+        );
+        execute("doctl", ["registry", "create", fallback, "--region", "nyc3"]);
+        registry = fallback;
+      }
+      execute("doctl", ["registry", "login", "--expiry-seconds", "3600", `--read-only=${recovery}`]);
+      return registry;
+    },
+    /** Fails unless the registry takes writes now; garbage collection makes it read-only. */
+    assertWritable(registry, out) {
+      execute("node", [
+        "./scripts/digitalocean-registry-gc-gate.mjs",
+        "assert-writable",
+        `--registry=${registry}`,
+        `--out=${out}`,
+      ]);
+    },
+    /**
+     * Build arguments that reuse the native hosts from the nearest earlier release: its image carries inline cache
+     * metadata, so this needs no cache storage. Without one, everything builds from cold.
+     */
+    cacheFrom(tagged) {
+      const earlier = execute(
+        "git",
+        ["rev-list", "--first-parent", "--skip=1", `--max-count=${EARLIER_RELEASES}`, "HEAD"],
+        { capture: true },
+      );
+      const cache = earlier.split(/\s+/).filter(Boolean).map(tagged).find(exists);
+      log(`Build cache source: ${cache ?? "none"}`);
+      return cache ? ["--cache-from", `type=registry,ref=${cache}`] : [];
+    },
+  };
+}
 
-  const lookup = run("doctl", ["registry", "get", "--format", "Name", "--no-header"], {
-    cwd: root,
-    capture: true,
-    silent: true,
-  });
-  let registry = lookup.stdout.replace(/\s/g, "");
-  if (recovery && registry !== releaseRegistry)
-    throw new Error("Staging-only recovery requires the existing release registry.");
-  if (!registry) {
-    log(
-      "DigitalOcean registry is absent; create-only fallback is not a registry image write and remains covered by the writer census.",
-    );
-    execute("doctl", ["registry", "create", releaseRegistry, "--region", "nyc3"]);
-    registry = releaseRegistry;
-  }
-  execute("doctl", ["registry", "login", "--expiry-seconds", "3600", `--read-only=${recovery}`]);
+export function buildReleaseImage(env, { root, run, log = console.log } = {}) {
+  if (!root) throw new Error("Usage: build-release-image.mjs <workspace>");
+  const commit = required(env, "RELEASE_COMMIT", /^[0-9a-f]{40}$/);
+  const repository = required(env, "PLATFORM_IMAGE_REPOSITORY");
+  const releaseRegistry = required(env, "DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK");
+  const recovery = required(env, "STAGING_RECOVERY_ONLY", /^(?:true|false)$/) === "true";
+  const { execute, exists, digestOf, openRegistry, assertWritable, cacheFrom } = imageCommands({ root, run, log });
+  const registry = openRegistry(releaseRegistry, { recovery });
 
   const tagged = (tag) => `registry.digitalocean.com/${registry}/${repository}:${tag}`;
   const image = tagged(commit);
@@ -72,12 +106,7 @@ export function buildReleaseImage(env, { root, run = runCommand, log = console.l
   if (exists(treeImage)) {
     const treeDigest = digestOf(treeImage);
     mkdirSync(join(root, EVIDENCE), { recursive: true });
-    execute("node", [
-      "./scripts/digitalocean-registry-gc-gate.mjs",
-      "assert-writable",
-      `--registry=${registry}`,
-      `--out=${EVIDENCE}/registry-gc-gate.json`,
-    ]);
+    assertWritable(registry, `${EVIDENCE}/registry-gc-gate.json`);
     execute("docker", ["buildx", "imagetools", "create", "--tag", image, treeImage]);
     const digest = digestOf(image);
     if (digest !== treeDigest)
@@ -90,20 +119,11 @@ export function buildReleaseImage(env, { root, run = runCommand, log = console.l
     return { image, built: "false" };
   }
 
-  // Reuse the native host from the nearest earlier release: its image carries inline cache metadata, so this needs no
-  // cache storage. Without one, everything builds from cold.
-  const earlier = execute(
-    "git",
-    ["rev-list", "--first-parent", "--skip=1", `--max-count=${EARLIER_RELEASES}`, "HEAD"],
-    { capture: true },
-  );
-  const cache = earlier.split(/\s+/).filter(Boolean).map(tagged).find(exists);
-  log(`Build cache source: ${cache ?? "none"}`);
   execute("docker", [
     "buildx",
     "build",
     "--pull",
-    ...(cache ? ["--cache-from", `type=registry,ref=${cache}`] : []),
+    ...cacheFrom(tagged),
     "--cache-to",
     "type=inline",
     "--load",
