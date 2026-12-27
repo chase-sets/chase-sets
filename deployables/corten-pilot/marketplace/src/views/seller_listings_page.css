@@ -59,9 +59,6 @@
 .panel:has(.status-rail) {
   gap: var(--space-2);
   margin-block-end: var(--space-4);
-  background:
-    radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 65%),
-    var(--color-surface-elevated);
 }
 .status-rail > div {
   position: relative;

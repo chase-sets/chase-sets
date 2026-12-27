@@ -55,6 +55,7 @@ mod imports_page;
 mod inventory_item_page;
 mod inventory_page;
 mod item_detail;
+mod item_tile;
 mod listing_differences_page;
 mod listing_evidence;
 mod listing_new_page;
@@ -316,8 +317,8 @@ pub const ITEM: &[Component] = &[
     CheckoutStartPage,
 ];
 
-/// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
-/// stylesheet, the script that applies a filter as it changes, the analytics a result's click
+/// Search's components (the home page, `/search`, `/categories`, and `/sets` for its tiles): its
+/// stylesheet and the tile every item is offered as (the item page's More like this too), the script that applies a filter as it changes, the analytics a result's click
 /// sends, the kit's `VisuallyHidden` (search's hidden heading and legends, and the item page's
 /// chart summary), Add to List's dialog and Add matching products to Buy Cart's sheet with
 /// corten-ui's handler that makes each modal. In
@@ -326,6 +327,7 @@ pub const ITEM: &[Component] = &[
 /// (`POST /items/{slug}`).
 pub const SEARCH: &[Component] = &[
     platform::ui::motion::gesture::COMPONENT,
+    item_tile::ItemTile,
     SearchPage,
     search_page::handlers::COMPONENT,
     item_detail::analytics::COMPONENT,
@@ -335,7 +337,7 @@ pub const SEARCH: &[Component] = &[
     corten_ui::dialog::COMPONENT,
 ];
 
-/// A set's page (`/sets`). Its cards are search's (`ItemCards`), in `App::components`.
+/// A set's page (`/sets`). Its items are search's tiles (`ItemCards`), in `App::components`.
 pub const SET: &[Component] = &[SetPage];
 
 /// An account's public page (`/accounts`): its stylesheet, what its reviews are drawn with, and

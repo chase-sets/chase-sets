@@ -1,5 +1,5 @@
 //! A set's page: the game, the set's name and what is known of it (its card count, cataloged items,
-//! code and release date), and its cataloged items as cards, with a link to all of them in search
+//! code and release date), and its cataloged items as tiles, with a link to all of them in search
 //! when the API sent only the first; or, with none yet, an empty state that offers the marketplace.
 use corten::prelude::*;
 use platform::{
@@ -38,7 +38,7 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                     <a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a>
                 </div>
             } else {
-                <ItemCards t={t} items={&set.items} action={t.set_view_card()} from={None} />
+                <ItemCards t={t} items={&set.items} shelf={false} from={None} />
                 if more {
                     <p class={More}>
                         <a class={outline()} href={&browse_all(set)}>{t.set_browse_all_cards_in_this_set(set.item_count)}</a>

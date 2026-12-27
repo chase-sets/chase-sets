@@ -145,9 +145,9 @@ export const registerMarketplaceInkFoilTests = () =>
         await expect(main).toHaveCount(1);
 
         const featured = main.getByRole("region", { name: "Featured categories" });
-        await expect(featured.getByRole("link", { name: /^Browse / }).first()).toBeVisible();
+        await expect(featured.getByRole("listitem").getByRole("link").first()).toBeVisible();
         const arrivals = main.getByRole("region", { name: "New arrivals" });
-        await expect(arrivals.getByRole("link", { name: "View item", exact: true }).first()).toBeVisible();
+        await expect(arrivals.getByRole("link", { name: /^View details for / }).first()).toBeVisible();
         await expectHero(page, cdp, main);
 
         await main.locator("a.chip__chip", { hasText: "All" }).first().click();

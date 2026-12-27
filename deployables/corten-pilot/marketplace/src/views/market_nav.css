@@ -120,6 +120,11 @@
   min-width: 0;
   padding-inline-end: var(--control-height);
 }
+/* One shape for the marketplace's search wherever it stands, here and on Browse. */
+.search .words {
+  border-radius: var(--radius-full);
+  padding-inline-start: var(--space-4);
+}
 /* The search button sits over the box's end; a keyboard sends the words with Enter. */
 .go {
   display: inline-flex;
@@ -149,8 +154,6 @@
     font-size: 1rem;
     border: 1px solid var(--color-border);
     box-shadow: none;
-    border-radius: var(--radius-full);
-    padding-inline-start: var(--space-4);
     background: var(--color-surface-2);
   }
   /* Folded away the row has no height, but its box keeps focus: a Tab into it opens the row. */

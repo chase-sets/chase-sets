@@ -17,6 +17,7 @@ import { standbyContexts } from "./postgres-convergence-preflight.mjs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ADMIN_WEB_API_DEPENDENCIES } from "./admin-shell-smoke-matrix.mjs";
+import { runtimeSecretEnv } from "./apply-runtime-secret.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
@@ -1575,19 +1576,22 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
     }
     // Preserved, not rebuilt: the production environment's provider secrets reach the API and worker
     // runtime Secret through the same step as Stripe and EasyPost.
-    const secretStep = jobStep("Apply production Kubernetes runtime secrets").run;
+    // apply-runtime-secret.test.mjs runs that step.
+    expect(jobStep("Apply production Kubernetes runtime secrets").run).toContain(
+      "node scripts/apply-runtime-secret.mjs production ",
+    );
+    const secretScript = readFileSync(resolve("scripts/apply-runtime-secret.mjs"), "utf8");
     expect(readFileSync(resolve("scripts/deployment-configuration.mjs"), "utf8")).not.toContain(
       "TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE",
     );
-    expect(secretStep).not.toContain("TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE");
+    expect(secretScript).not.toContain("TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE");
     for (const [name, envName] of [
       ...providerCredentials,
       ["STRIPE_SECRET_KEY", "TF_VAR_stripe_secret_key"],
       ["EASYPOST_API_KEY", "TF_VAR_easypost_api_key"],
     ]) {
-      expect(secretStep).toContain(`export ${name}="\${${envName}:-}"`);
+      expect(runtimeSecretEnv({ [envName]: "synthetic" })[name]).toBe("synthetic");
     }
-    expect(secretStep).toContain("--deployment-environment production");
     const runtimeComponents = JSON.parse(shippedRuntimeValues).components;
     for (const consumer of ["platform-api", "platform-worker"]) {
       expect(runtimeComponents[consumer].env).not.toEqual(
@@ -3847,7 +3851,11 @@ describe("DigitalOcean platform configuration", () => {
       "Smoke check",
       "Stage 1 production canary",
     ]) {
-      const step = workflowStep(productionJob, stepName);
+      let step = workflowStep(productionJob, stepName);
+      if (stepName === "Smoke check") {
+        expect(step).toContain("scripts/live-hosts.mjs production smoke");
+        step += readFileSync(resolve("scripts/live-hosts.mjs"), "utf8");
+      }
       expect(step).toContain("marketplace_domains");
       expect(step).not.toContain("TF_VAR_production_marketplace_served");
       expect(step).not.toContain("TF_VAR_production_marketplace_public_enabled");
@@ -4533,8 +4541,10 @@ console.log("db-prod-1");
     expect(platformCatalogAssetsStateRepairWorkflow).toContain("timeout-minutes: 60");
     expect(platformCatalogAssetsStateRepairWorkflow).toContain("deadline=$((SECONDS + 2700))");
     expect(platformCatalogAssetsStateRepairWorkflow).toContain("protected HTTPS 403 within 45 minutes");
-    expect(platformProductionWorkflow).toContain("catalog_asset_public_base_url");
-    expect(platformProductionWorkflow).toContain("Catalog asset CDN root returned expected protected status 403.");
+    // live-hosts.test.mjs covers the protected CDN root check that both of these smokes end with.
+    for (const environment of ["staging", "production"]) {
+      expect(platformProductionWorkflow).toContain(`node scripts/live-hosts.mjs ${environment} smoke `);
+    }
     expect(platformProductionWorkflow).not.toContain('"${catalog_asset_public_base_url}/" >/dev/null');
   });
 

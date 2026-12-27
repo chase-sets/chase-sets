@@ -17,7 +17,7 @@ import {
   parseArgs,
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
-import { CORTEN_HEALTH_URLS } from "./staging-live-hosts.mjs";
+import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -289,14 +289,14 @@ describe("Corten marketplace staging, first slice", () => {
     expect(job.outputs).not.toHaveProperty("marketplace_app");
     const wait = job.steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = job.steps.find(({ name }) => name === "Smoke check");
-    // staging-live-hosts.test.mjs covers what the script does with this address in each step.
+    // live-hosts.test.mjs covers what the script does with this address in each step.
     expect(CORTEN_HEALTH_URLS).toContain("https://marketplace-corten.staging.chasesets.com/health/ready");
     for (const [step, mode] of [
       [wait, "wait"],
       [smoke, "smoke"],
     ]) {
       expect(step.env).not.toHaveProperty("MARKETPLACE_APP");
-      expect(step.run).toContain(`node scripts/staging-live-hosts.mjs ${mode} "$GITHUB_WORKSPACE"`);
+      expect(step.run).toContain(`node scripts/live-hosts.mjs staging ${mode} "$GITHUB_WORKSPACE"`);
       expect(step.run).not.toContain('"$MARKETPLACE_APP"');
     }
     expect(smoke.env.SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN).toBe("true");

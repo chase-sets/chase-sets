@@ -477,7 +477,7 @@ fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) 
     let count = payment.provider_events.len().to_string();
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Editorial })}
+            class={(Section, Surface { elevation: Elevation::Process })}
             aria-labelledby="payment-support-title"
             data-surface-role="payment-support"
         >

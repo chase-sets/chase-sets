@@ -404,7 +404,7 @@ fn Policy<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> im
     let checked = data.health.is_some();
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Process })}
+            class={(Section, Surface { elevation: Elevation::Flush })}
             aria-labelledby="pricing-health-verdict"
             data-surface-role="pricing-verdict"
         >
@@ -529,7 +529,7 @@ fn Next<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> impl
     next_step(w, data).map(|(title, text, go)| {
         html! {
             <section
-                class={(Tight, Surface { elevation: Elevation::Editorial })}
+                class={(Tight, Advice, Surface { elevation: Elevation::Elevated })}
                 aria-labelledby="pricing-health-next"
                 data-pricing-health-advice={data.recommendation.as_ref().map_or("compare-goals", |r| r.kind.as_str())}
                 data-surface-role="pricing-next"

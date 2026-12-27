@@ -851,7 +851,7 @@ fn FilterForm<'a>(t: SellerListingsMsg, p: Pilot, filters: &'a Filters) -> impl 
                 <input type="search" name={f.search} value={&filters.search} placeholder={t.list_search_by_title_placeholder()}>
             </label>
             <p class={Row}>
-                <button class={primary()} type="submit">{p.seller_listings_search()}</button>
+                <button class={outline()} type="submit">{p.seller_listings_search()}</button>
                 <a class={outline()} href={all}>{t.list_clear_filters()}</a>
             </p>
         </form>

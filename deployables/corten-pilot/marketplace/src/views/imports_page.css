@@ -24,68 +24,6 @@
   min-width: 0;
   max-width: 44rem;
 }
-.heading:has(.sorter) {
-  flex: 1 0 100%;
-  max-width: none;
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  padding: var(--space-5);
-  padding-right: clamp(7.75rem, 31%, 18rem);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 22%, transparent),
-    var(--shadow-sm);
-  background:
-    repeating-radial-gradient(
-      ellipse at 108% 180%,
-      transparent 0 8%,
-      color-mix(in srgb, var(--color-spotlight-foreground) 6%, transparent) 8.1% 8.3%
-    ),
-    linear-gradient(
-      115deg,
-      var(--color-spotlight-background),
-      color-mix(in srgb, var(--color-primary) 45%, var(--color-spotlight-background)) 60%,
-      color-mix(in srgb, var(--color-primary) 75%, var(--color-spotlight-background))
-    );
-  color: var(--color-spotlight-foreground);
-}
-.heading:has(.sorter) .eyebrow,
-.heading:has(.sorter) .muted {
-  color: color-mix(in srgb, var(--color-spotlight-foreground) 88%, var(--color-primary));
-}
-.sorter {
-  width: clamp(8rem, 34%, 16rem);
-  height: auto;
-  position: absolute;
-  right: 0;
-  top: 50%;
-  translate: 0 -50%;
-  filter: drop-shadow(0 0.75rem 0.5rem color-mix(in srgb, var(--color-spotlight-background) 70%, transparent));
-  pointer-events: none;
-}
-@media (width < 32rem) {
-  .heading:has(.sorter) {
-    padding: var(--space-4);
-    padding-right: 7rem;
-  }
-  .heading:has(.sorter) .muted {
-    font-size: 0.8125rem;
-  }
-  .sorter {
-    right: -0.875rem;
-  }
-}
-@media (min-width: 48rem) {
-  /* The words stop where the artwork starts. */
-  .heading:has(.sorter) {
-    padding-block: var(--space-7);
-    padding-right: calc(clamp(8rem, 34%, 16rem) + var(--space-6));
-  }
-  .sorter {
-    right: var(--space-4);
-  }
-}
 /* The page's links start where its title does and hold one line on a phone. */
 .header .actions {
   gap: 0;
@@ -149,6 +87,9 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
+}
+.upload-panel {
+  padding: clamp(var(--space-3), 2.5vw, var(--space-5));
 }
 .notices {
   display: grid;
@@ -487,16 +428,16 @@
   .table:not(.history) {
     table-layout: fixed;
   }
+  /* Wide enough for their own headings, which do not break inside a word. */
   .table:not(.history) th:first-child {
-    width: 6%;
+    width: 3.5rem;
   }
   .table:not(.history) th.end {
-    width: 10%;
+    width: 6rem;
   }
   .table:not(.history) th:last-child {
     width: 26%;
   }
-  .table th,
   .line td {
     overflow-wrap: anywhere;
   }

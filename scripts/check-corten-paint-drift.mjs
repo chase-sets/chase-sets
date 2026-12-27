@@ -43,9 +43,9 @@ export async function collectCortenPaintCounts({ rootDir = repoRoot } = {}) {
 
 function loadBaseline(rootDir) {
   const absolutePath = path.join(rootDir, baselineRelativePath);
-  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {}, headings: {} };
+  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {}, headings: {}, washes: {} };
   const parsed = JSON.parse(readFileSync(absolutePath, "utf8"));
-  for (const key of ["files", "buttons", "notices", "headings"]) {
+  for (const key of ["files", "buttons", "notices", "headings", "washes"]) {
     if (!parsed?.[key] || typeof parsed[key] !== "object") {
       throw new Error(`${baselineRelativePath} must contain a ${key} object`);
     }
@@ -119,6 +119,27 @@ export function checkSpotlightTheme(sources) {
     }
   }
   return violations;
+}
+
+/** The pages with a story to tell. Everywhere else a person works, and the work is the loudest thing. */
+const storyPages = new Set([
+  `${governedPrefix}public/src/views/home_page.rs`,
+  `${governedPrefix}marketplace/src/views/search_page.rs`,
+  `${governedPrefix}admin/src/operations/views/attention_page.rs`,
+]);
+
+/**
+ * An Editorial or Spotlight surface tells a story or holds a page's one big moment. On a work screen it
+ * outshouts the step the person came for, so only the pages named here may draw one.
+ */
+export function checkStorySurfaces(sources) {
+  return Object.entries(sources).flatMap(([file, source]) => {
+    if (storyPages.has(file)) return [];
+    return [...source.matchAll(/Elevation::(Editorial|Spotlight)\b/g)].map((match) => {
+      const line = source.slice(0, match.index).split("\n").length;
+      return `${file}:${line}: ${match[1]} is for a page that tells a story; use Elevated for the step a person acts on, or Process, Outlined, Tinted or Flush.`;
+    });
+  });
 }
 
 /**
@@ -321,6 +342,12 @@ export function countLocalHeadings(source) {
   return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) => /var\(--font-display\b/.test(styles)).length;
 }
 
+/** Counts the rules in which a page mixes a gradient of its own instead of taking a surface role's. */
+export function countLocalWashes(source) {
+  const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) => /\bgradient\(|-gradient\(/.test(styles)).length;
+}
+
 function collectLocalCounts(sources, count) {
   return Object.fromEntries(
     Object.entries(sources)
@@ -334,6 +361,7 @@ function collectLocalCounts(sources, count) {
 export const collectLocalButtonCounts = (sources) => collectLocalCounts(sources, countLocalButtons);
 export const collectLocalNoticeCounts = (sources) => collectLocalCounts(sources, countLocalNotices);
 export const collectLocalHeadingCounts = (sources) => collectLocalCounts(sources, countLocalHeadings);
+export const collectLocalWashCounts = (sources) => collectLocalCounts(sources, countLocalWashes);
 
 /**
  * What the platform draws, a page does not draw again: its copy differs from the other pages', and a
@@ -362,6 +390,8 @@ export const compareLocalNoticeCounts = (current, baseline) =>
   compareLocalCounts(current, baseline, "notice", "platform::callout::Callout");
 export const compareLocalHeadingCounts = (current, baseline) =>
   compareLocalCounts(current, baseline, "heading", "a size from platform::heading");
+export const compareLocalWashCounts = (current, baseline) =>
+  compareLocalCounts(current, baseline, "gradient", "a role from platform::surface");
 
 async function readCortenStyles(rootDir) {
   const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
@@ -402,13 +432,16 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const buttons = collectLocalButtonCounts(styles);
   const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
   const headings = collectLocalHeadingCounts({ ...styles, ...readAppStyles(rootDir) });
+  const washes = collectLocalWashCounts({ ...styles, ...readAppStyles(rootDir) });
   const violations = [
     ...compareCortenPaintCounts(current, baseline.files),
     ...compareLocalButtonCounts(buttons, baseline.buttons),
     ...compareLocalNoticeCounts(notices, baseline.notices),
     ...compareLocalHeadingCounts(headings, baseline.headings),
+    ...compareLocalWashCounts(washes, baseline.washes),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(views),
+    ...checkStorySurfaces(views),
     ...checkSurfaceRoles({
       react: readFileSync(path.join(rootDir, reactSurfacePath), "utf8"),
       corten: readFileSync(path.join(rootDir, surfaceRolePath), "utf8"),
@@ -429,6 +462,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     buttons,
     notices,
     headings,
+    washes,
     baseline,
     violations,
   };
@@ -442,11 +476,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const buttons = collectLocalButtonCounts(styles);
     const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
     const headings = collectLocalHeadingCounts({ ...styles, ...readAppStyles(rootDir) });
+    const washes = collectLocalWashCounts({ ...styles, ...readAppStyles(rootDir) });
     const description =
-      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout. headings: rules that set words in the headings' face at a size of their own; use platform::heading.";
+      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout. headings: rules that set words in the headings' face at a size of their own; use platform::heading. washes: rules that mix a page's own gradient; use platform::surface.";
     writeFileSync(
       path.join(rootDir, baselineRelativePath),
-      `${JSON.stringify({ version: 1, description, files: current, buttons, notices, headings }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, description, files: current, buttons, notices, headings, washes }, null, 2)}\n`,
       "utf8",
     );
     console.log(`Wrote ${baselineRelativePath} (${Object.keys(current).length} files).`);
