@@ -19,8 +19,8 @@ use platform::{
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
-        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
         input::Input,
     },
 };

@@ -5,8 +5,8 @@ use corten::prelude::*;
 use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         progress::{Progress as KitProgress, ProgressSize, ProgressTone},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},

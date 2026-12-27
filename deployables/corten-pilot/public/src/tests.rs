@@ -618,7 +618,7 @@ async fn an_unknown_page_is_not_found_and_a_failed_read_is_a_502_no_cache_keeps(
     let (status, headers, page) = site.get("/market/down", None).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
-    assert!(page.contains("Public page error"), "{page}");
+    assert!(page.contains("Something went wrong") && page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
 }
 
 #[tokio::test]

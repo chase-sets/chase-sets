@@ -35440,9 +35440,8 @@ async fn the_offline_page_is_the_same_for_everyone() {
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().starts_with("public, max-age=0"), "{headers:?}");
     assert!(page.contains("<title>Offline | Chase Sets</title>"), "{page}");
     assert!(page.contains("You are offline"), "{page}");
-    assert!(page.contains("Marketplace records stay protected"), "{page}");
     // Try again loads the address asked for, with or without a script.
-    assert!(page.contains(r#"href="">Try again</a>"#), "{page}");
+    assert!(page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
     assert!(page.contains(r#"<link rel="manifest" href="/manifest.webmanifest">"#), "{page}");
     // A signed-in member's request draws no nav and asks nothing of the API.
     let before = pilot.stand.calls.lock().unwrap().len();

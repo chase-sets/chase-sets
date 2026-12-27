@@ -15,10 +15,10 @@ use platform::{
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
-        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         chip::Chip,
+        empty_state::EmptyState,
         missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},

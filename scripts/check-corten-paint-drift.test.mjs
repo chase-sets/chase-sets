@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkChosenFill,
+  checkDashedBorders,
   checkFigureFace,
   checkBareTables,
   checkFilterSubmits,
@@ -421,6 +422,20 @@ describe("Corten paint drift guard", () => {
     ).toEqual([]);
     expect(checkLocalPhoneSummaries({ [page]: ".mobile-summary-bar { display: flex; }" })).toEqual([
       `${page}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
+    ]);
+  });
+
+  it("leaves a dashed edge to what takes a file, a missing picture and a test stamp", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/orders_page.css";
+    expect(
+      checkDashedBorders({
+        [page]:
+          '/* .empty { border: 1px dashed red; } */\n.field input[type="file"],\n.drop {\n  border: 1px dashed red;\n}\n.row {\n  border: 1px solid red;\n}',
+        "deployables/corten-pilot/platform/src/ui/missing_picture.css": ".missing-picture { border: 1px dashed red; }",
+      }),
+    ).toEqual([]);
+    expect(checkDashedBorders({ [page]: ".row {\n  gap: 0;\n}\n.drop,\n.empty {\n  border-block: 1px dashed red;\n}" })).toEqual([
+      `${page}:4: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`,
     ]);
   });
 

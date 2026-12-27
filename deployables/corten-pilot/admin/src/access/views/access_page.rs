@@ -23,8 +23,8 @@ use crate::{
 use platform::{
     heading::{PageTitle, PartTitle},
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };

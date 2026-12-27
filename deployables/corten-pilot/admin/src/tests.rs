@@ -13971,7 +13971,7 @@ async fn the_offline_page_is_the_same_for_everyone() {
         assert!(if session.is_none() { cache.starts_with("public, max-age=0") } else { cache.starts_with("private") }, "{cache}");
         assert!(page.contains("<title>Offline | Chase Sets Admin</title>"), "{page}");
         assert!(page.contains("Admin is offline"), "{page}");
-        assert!(page.contains(r#"href="">Try again</a>"#), "{page}");
+        assert!(page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
         assert!(page.contains(r#"<link rel="manifest" href="/manifest.webmanifest">"#), "{page}");
         // No staff member's nav, and nothing asked of the API.
         assert!(!page.contains("<nav"), "{page}");

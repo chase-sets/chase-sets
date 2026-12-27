@@ -14,8 +14,8 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     surface::{Elevation, Surface},
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         icon::Icon,
         motion::{Effect, Motion},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},

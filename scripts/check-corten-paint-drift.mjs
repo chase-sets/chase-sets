@@ -429,6 +429,27 @@ export function checkLocalPhoneSummaries(sources) {
   });
 }
 
+/** What a dashed edge may still mean: a place to drop a file, a picture that is missing, a test label's stamp. */
+const dashedPlaces = /input\[type="file"\]|\.(?:drop|photos|missing-picture|test)(?![\w-])/;
+
+/** A dashed edge says "put something here". Around "nothing here yet" it invites a drop that does nothing. */
+export function checkDashedBorders(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, selector, styles] = rule;
+      if (!/\bborder[\w-]*\s*:[^;]*\bdashed\b/.test(styles)) continue;
+      if (selectorsOf(selector).every((one) => dashedPlaces.test(one))) continue;
+      const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
+      violations.push(
+        `${file}:${line}: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`,
+      );
+    }
+  }
+  return violations;
+}
+
 /** A tag up to its own end: a `>` inside a quoted value or a braced expression does not close it. */
 const braced = (depth) => (depth === 0 ? String.raw`\{[^{}]*\}` : String.raw`\{(?:[^{}]|${braced(depth - 1)})*\}`);
 const openerTag = new RegExp(String.raw`<(button|summary|a)\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
@@ -709,6 +730,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),
+    ...checkDashedBorders({ ...styles, ...readAppStyles(rootDir) }),
   ].sort();
   return {
     passed: violations.length === 0,

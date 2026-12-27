@@ -12,8 +12,8 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
         visually_hidden::VisuallyHidden,

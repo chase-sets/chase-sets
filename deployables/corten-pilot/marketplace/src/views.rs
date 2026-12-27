@@ -66,7 +66,6 @@ mod market_nav;
 mod money_page;
 mod notification_page;
 mod offer_matches_page;
-mod offline_page;
 mod order_page;
 mod order_review_page;
 mod packing_page;
@@ -157,7 +156,6 @@ pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
 pub use notification_page::{AlertsSection, FeedSection, NotificationPage, PreferenceSwitch, ProductAlertsId};
 pub use offer_matches_page::{OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
-pub use offline_page::OfflinePage;
 pub use order_page::{OrderList, OrderPage};
 pub use order_review_page::OrderReviewPage;
 pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending};
@@ -205,9 +203,10 @@ pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
-/// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
-/// both are here rather than in each area's list.
-/// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too. `Card`,
+/// The kit's `Stack` is most screens' columns, its `Badge` every screen's status and tag and its
+/// `EmptyState` what any list says with nothing in it, so they are here rather than in each area's list.
+/// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too, and the
+/// offline page draws it. `Card`,
 /// `Alert` and `Field` are what most account and seller pages are made of, and the account's own page
 /// (`ACCOUNT_HOME`) is in no area to list them.
 pub const COMPONENTS: &[Component] = &[
@@ -231,6 +230,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::card::Card,
     platform::ui::alert::Alert,
     platform::callout::Callout,
+    EmptyState,
     platform::ui::field::Field,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
@@ -250,7 +250,6 @@ pub const COMPONENTS: &[Component] = &[
 /// The inventory list uses Create listing's catalog picker script, and corten-ui's handler that
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
-    EmptyState,
     Recovery,
     handlers::COMPONENT,
     Fold,
@@ -273,17 +272,8 @@ pub const INVENTORY: &[Component] = &[
 
 /// The cart's components (`/account/cart`), and checkout start's page, which a guest's Check out
 /// draws when it cannot start (`checkout_start::cart_as_guest`).
-pub const CART: &[Component] = &[
-    CartItem,
-    CheckoutStartPage,
-    cart_item::handlers::COMPONENT,
-    corten_ui::NumberField,
-    platform::ui::stepper::Stepper,
-    EmptyState,
-];
-
-/// The offline page (`/offline`), which the service worker keeps for a navigation it cannot make.
-pub const OFFLINE: &[Component] = &[OfflinePage];
+pub const CART: &[Component] =
+    &[CartItem, CheckoutStartPage, cart_item::handlers::COMPONENT, corten_ui::NumberField, platform::ui::stepper::Stepper];
 
 /// The buy checkout page (`/checkout/buy/session/{id}`) and the script that says a changed field
 /// needs its totals updated.
@@ -342,7 +332,6 @@ pub const ACCOUNT: &[Component] = &[
     platform::ui::textarea::Textarea,
     platform::ui::dialog::Dialog,
     corten_ui::dialog::COMPONENT,
-    EmptyState,
     review_card::ReviewCard,
     pager::Pager,
     AccountPage,
@@ -355,7 +344,7 @@ pub const ACCOUNT_HOME: &[Component] = &[FormFields, AccountHeader, AccountHomeP
 
 /// The notification center (`/account/notifications`).
 pub const NOTIFICATIONS: &[Component] =
-    &[platform::ui::segmented::Segmented, platform::ui::dialog::Dialog, EmptyState, RecordCard, NotificationPage];
+    &[platform::ui::segmented::Segmented, platform::ui::dialog::Dialog, RecordCard, NotificationPage];
 
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
@@ -378,7 +367,7 @@ pub const SECURITY: &[Component] = &[platform::ui::dialog::Dialog, RecordCard, S
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
 pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dialog::Dialog, RecordCard, Fold, TeamPage];
 /// The user's agreements (`/account/consents`), a card each.
-pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, EmptyState, RecordCard];
+pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
 /// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
 /// review's dialog modal.
@@ -389,7 +378,6 @@ pub const REVIEWS: &[Component] = &[
     platform::ui::textarea::Textarea,
     platform::ui::dialog::Dialog,
     corten_ui::dialog::COMPONENT,
-    EmptyState,
     review_card::ReviewCard,
     ReviewsPage,
 ];
@@ -401,7 +389,7 @@ pub const AGENTS: &[Component] = &[AgentsPage, Fold, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
 pub const SESSIONS: &[Component] =
-    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, pager::Pager, SessionsPage];
+    &[platform::ui::select::Select, platform::ui::dialog::Dialog, RecordCard, pager::Pager, SessionsPage];
 
 /// Create listing's page and its script.
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
@@ -426,21 +414,21 @@ pub const SELLER_LISTING: &[Component] = &[
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState, PhoneSummary];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, PhoneSummary];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats, EmptyState];
+pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
-pub const MONEY: &[Component] = &[MoneyPage, EmptyState, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
+pub const MONEY: &[Component] = &[MoneyPage, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
 pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
@@ -470,7 +458,6 @@ pub const GUEST_CLAIM: &[Component] = &[PaymentPage, Fold, platform::auth::passk
 /// Stripe.js loader it imports.
 pub const PAYMENT_METHODS: &[Component] = &[
     platform::ui::dialog::Dialog,
-    EmptyState,
     RecordCard,
     PaymentMethodsPage,
     payment_methods_page::PaymentSetup,
@@ -488,14 +475,13 @@ pub const SUPPORT: &[Component] = &[
     corten_ui::CheckboxGroup,
     corten_ui::RequiredWhen,
     platform::ui::checkboxes::Checkboxes,
-    EmptyState,
 ];
 
 /// The Seller Desk's repricing page (`/account/desk/repricing`), the script that applies an
 /// editor's choice as it changes, and the kit's Stats for the preview's and activity's counts.
 pub const REPRICING: &[Component] = &[RepricingPage, Fold, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
 /// The pricing recommendations (`/account/repricing`) and the kit's Stats for its signals.
-pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
+pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats];
 /// Pricing health (`/account/desk/pricing-health`) and the kit it is drawn with: a check's figures, the
 /// goals compared in a table, the question before a switch and the disclosures under them.
 pub const PRICING_HEALTH: &[Component] = &[
@@ -508,19 +494,18 @@ pub const PRICING_HEALTH: &[Component] = &[
 ];
 /// The channel screens (`/account/channels`), with the folds their forms and explanations are in and
 /// the kit's Steps for a manual sync's.
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState, Fold, platform::ui::steps::Steps];
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, Fold, platform::ui::steps::Steps];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
 /// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
 /// notices, figures and empty list.
-pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::stats::Stats, EmptyState];
+pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::stats::Stats];
 /// The buyer's offers (`/account/offers/submitted`) and one offer's page, a card each, with their
 /// automatic prices. Each dialog opens with `command="show-modal"`, which needs no script.
 pub const SUBMITTED_OFFERS: &[Component] = &[
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,
-    EmptyState,
     RecordCard,
     Fold,
     SubmittedOffersPage,
@@ -531,7 +516,6 @@ pub const SUBMITTED_OFFERS: &[Component] = &[
 /// The account's orders (`/account/purchases` and `/account/sales`), with the kit's figures, notices and the
 /// dialog that asks before one is cancelled, and what the sales earned.
 pub const ORDERS: &[Component] = &[
-    EmptyState,
     platform::ui::stats::Stats,
     Fold,
     platform::ui::checkbox::Checkbox,
@@ -548,7 +532,6 @@ pub const ORDERS: &[Component] = &[
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[
     ShipmentPage,
-    EmptyState,
     platform::ui::accordion::Accordion,
     platform::ui::select::Select,
     platform::ui::steps::Steps,

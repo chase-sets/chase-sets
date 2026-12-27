@@ -10,11 +10,11 @@ use corten::{
 use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     ui::{
-        empty_state::EmptyState,
         alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
         button::{Button as KitButton, ButtonSize, ButtonVariant},
         card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };

@@ -46,6 +46,14 @@ paint one of its own: `check:corten-paint-drift` counts the page rules that fill
 color and lets the count only go down. What it still counts in admin and public are badges, toasts,
 and previews, not notices.
 
+Nothing to show, and could not show it, never look alike. A list with nothing in it is the shared
+`EmptyState`: what is empty in a few words, why or what would fill it when that is not obvious, and at
+most one button for the next step. It is not a warning, and it never stands for a read that failed: a
+part that could not be read says so in a `Callout` with a way to try again, and a whole page that
+could not be shown (not found, refused, offline) is `RecoveryState`, whose one leading button is the
+way on. After a write with no answer, neither offers to repeat it. A dashed edge means "put a file
+here" or "a picture is missing"; `check:corten-paint-drift` refuses it anywhere else.
+
 A list or a form that most visits do not need goes behind its title, in Corten with the shared
 `Fold`. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
 fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part

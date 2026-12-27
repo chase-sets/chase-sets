@@ -9,7 +9,7 @@ use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::primary,
     heading::{HeadStack, PageTitle, PartTitle},
-    ui::{table::CellLabel, empty_state::EmptyState},
+    ui::{empty_state::EmptyState, table::CellLabel},
 };
 
 use crate::{

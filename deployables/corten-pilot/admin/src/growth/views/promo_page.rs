@@ -11,8 +11,8 @@ use platform::{
     buttons::{destructive, outline, primary},
     heading::{Eyebrow, HeadStack, LeadTitle, PageTitle, PartTitle},
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };

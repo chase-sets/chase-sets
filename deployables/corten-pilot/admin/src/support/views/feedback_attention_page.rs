@@ -9,9 +9,9 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
         button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },

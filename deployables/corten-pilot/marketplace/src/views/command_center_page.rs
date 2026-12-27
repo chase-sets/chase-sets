@@ -17,9 +17,9 @@ use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
-        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::Button,
+        empty_state::EmptyState,
         icon::Icon,
         stack::{Gap, StackStart},
     },

@@ -16,9 +16,9 @@ use platform::{
     callout::Callout,
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     ui::{
-        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         steps::{Step, StepState, Steps, StepsLayout},
     },
 };

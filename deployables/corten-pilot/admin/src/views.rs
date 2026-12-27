@@ -30,7 +30,6 @@ mod admin_nav;
 mod index_page;
 mod lifecycle;
 mod live_status;
-mod offline_page;
 mod pager;
 mod policy_fields;
 mod policy_sheet;
@@ -44,7 +43,6 @@ pub use admin_nav::{AdminNav, SectionNav, SectionNavId, section_label};
 pub use index_page::{HomeSection, IndexPage};
 pub use lifecycle::{ActivateForm, CloneForm, Lifecycle, RetireForm};
 pub use live_status::{LiveStatus, LiveWords};
-pub use offline_page::OfflinePage;
 pub use pager::Pager;
 pub use platform::section::{Banner, PageHeader, Section};
 pub use policy_fields::{CreateForm, FlagsNoLongerOffered, PolicyFields, ReviseForm};
@@ -62,7 +60,7 @@ pub use table_sheet::{SheetRows, TableSheet};
 /// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
 /// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
 /// because no area can be at `/`, and the error page's (`RecoveryState`, its `Button` and mark)
-/// because any address can fail. Its `Badge` is every area's statuses and tags (`toned`), and
+/// because any address can fail; the offline page draws it too. Its `Badge` is every area's statuses and tags (`toned`), and
 /// `Chip` its lists' status filters, and `EmptyState` what a list says with nothing in it.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
@@ -105,9 +103,6 @@ pub const COMPONENTS: &[Component] = &[
 /// Signing in (`/access/sign-in`, its magic link and account selection): the page's stylesheet and the
 /// passkey step's script.
 pub const SIGN_IN: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT];
-
-/// The offline page (`/offline`), which the service worker keeps for a navigation it cannot make.
-pub const OFFLINE: &[Component] = &[OfflinePage];
 
 /// A live stream's status, which the catalog and the Operations Attention queue render: both areas
 /// list it, so its stylesheet is one those two share. Its Live badge's dot is the kit's `LiveDot`,

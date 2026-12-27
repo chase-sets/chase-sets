@@ -11,9 +11,9 @@ use platform::{
     heading::{HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         stack::{Gap, StackStart},
         table::{CellLabel, Table as KitTable, TableLayout},
     },

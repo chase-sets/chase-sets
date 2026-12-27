@@ -1,7 +1,10 @@
 use corten::{prelude::*, view::Id};
 use platform::{
     buttons::{outline, primary},
-    ui::{badge::{Badge, BadgeEmphasis, BadgeTone}, empty_state::EmptyState},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
+    },
 };
 
 use super::{Fold, WriteForm, marketplace};

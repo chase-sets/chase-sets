@@ -4,7 +4,10 @@ use corten::{
 };
 use platform::{
     heading::PartTitle,
-    ui::{table::{CellLabel, Table as KitTable, TableLayout}, empty_state::EmptyState},
+    ui::{
+        empty_state::EmptyState,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use super::{Pager, StatusBadge, TableSheet, keep, small};

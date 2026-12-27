@@ -19,9 +19,9 @@ use platform::{
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
-        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
     },

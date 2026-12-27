@@ -5,8 +5,8 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 use platform::ui::empty_state::EmptyState;
+use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 use platform::{
     callout::Callout,
     heading::{HeadStack, PageTitle, PartTitle},

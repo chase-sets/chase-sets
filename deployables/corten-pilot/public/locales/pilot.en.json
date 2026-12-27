@@ -14,7 +14,11 @@
     "summary": "{name}: {count} points, from {min} to {max}."
   },
   "error": {
-    "failed": "This page could not be loaded. Try again in a moment."
+    "failed_title": "Something went wrong",
+    "failed": "This page could not be loaded. Try again in a moment.",
+    "unconfirmed": "What you sent may not have been saved. Go back and check before you send it again.",
+    "not_completed": "This request could not be completed. Go back and start again.",
+    "retry": "Try again"
   },
   "home": {
     "highlight": "Marketing highlight",

@@ -13,8 +13,8 @@ use platform::{
     buttons::{destructive, outline, primary},
     heading::PartTitle,
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },

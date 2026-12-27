@@ -37,9 +37,9 @@ use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
-        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
         motion::{Effect, Motion},
     },
 };

@@ -19,8 +19,8 @@ use platform::{
     heading::{PageTitle, PartTitle},
     theme::gap_3,
     ui::{
-        empty_state::EmptyState,
         badge::BadgeTone,
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
         tab_strip::TabStrip,
         table::{CellLabel, Table as KitTable, TableLayout},

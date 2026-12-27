@@ -11,11 +11,11 @@ use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     theme::gap_4,
     ui::{
-        empty_state::EmptyState,
         accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
         button::{Button, ButtonSize, ButtonVariant},
         card::{Card, CardContent, CardHeader, CardSize, CardSurface},
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
         table::{CellLabel, Table, TableLayout},
     },

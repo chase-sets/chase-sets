@@ -1,7 +1,10 @@
 use corten::prelude::*;
 use platform::{
     heading::{HeadRow, PageTitle},
-    ui::{table::{CellLabel, Table as KitTable, TableLayout}, empty_state::EmptyState},
+    ui::{
+        empty_state::EmptyState,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use super::{SelectAll, SelectRow, StatusPill, dialog::format_target};
