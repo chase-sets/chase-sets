@@ -307,7 +307,7 @@ export function checkWayBack(styles, views) {
     if (ownWayBack.has(file)) continue;
     for (const head of source.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
       for (const link of head[0].matchAll(
-        /<a\b(?![^>]*primary\(\))[^>]*>\s*\{[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b/g,
+        /<a\b(?![^>]*primary\(\))[^>]*>\s*\{(?:[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b|\*?label\})/g,
       )) {
         const line = source.slice(0, head.index + link.index).split("\n").length;
         violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);

@@ -2066,6 +2066,7 @@
     "check_status_title": "Check status"
   },
   "agents": {
+    "back": "Back to connected agents",
     "mandate_saved": "Your spending limits were saved.",
     "webhook_saved": "The webhook endpoint was saved.",
     "webhook_disabled": "The webhook was disabled.",

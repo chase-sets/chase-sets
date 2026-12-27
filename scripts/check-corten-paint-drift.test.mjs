@@ -199,6 +199,7 @@ describe("Corten paint drift guard", () => {
     const head = (link) =>
       `<header class={HeadStack {}}>\n  ${link}\n  <h1 class={PageTitle {}}>{t.title()}</h1>\n</header>`;
     const button = "<a class={outline()} href={url::Money::default()}>{p.money_back()}</a>";
+    const passed = "<a class={outline()} href={href}>{*label}</a>";
     expect(
       checkWayBack(
         {
@@ -221,6 +222,7 @@ describe("Corten paint drift guard", () => {
       `${views}order_page.css:2: draw the way back with platform::heading::BackLink instead of a page's own rule.`,
       `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
     ]);
+    expect(checkWayBack({}, { [`${views}agents_page.rs`]: head(passed) })).toHaveLength(1);
   });
 
   it("leaves a field's border and fill to the platform", () => {

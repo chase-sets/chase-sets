@@ -2,7 +2,7 @@
 //! assistant (the connector URL with Copy, Learn more and each assistant's steps; folded once one is
 //! connected, so the ones connected are not a screen down), then one card per grant (its name and
 //! status, scope count, spend and when it was connected) linking to its page. A grant's page: the
-//! breadcrumb, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
+//! way back, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
 //! the revoke's state, then its agent, scopes by family, spend, the spending mandate's form, the
 //! webhook's form (a new secret shown once, with Copy) and its activity. The consent: who asks,
 //! where the answer goes and as which account, the access by family, Approve and Deny, and Use
@@ -13,7 +13,7 @@ use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -190,11 +190,11 @@ pub fn AgentsPage<'a>(
         ),
     ];
     html! {
-        <header class={Header}>
-            <h1 class={PageTitle {}}>{t.list_connected_agents()}</h1>
+        <header class={(HeadStack {}, Header)}>
             if let Some((href, label)) = &back {
-                <a class={outline()} href={href}>{*label}</a>
+                <BackLink href={href} label={*label} />
             }
+            <h1 class={PageTitle {}}>{t.list_connected_agents()}</h1>
         </header>
         <div class={How}>
             <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
@@ -312,16 +312,14 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
     let stuck = revocation.is_some_and(Revocation::stuck);
     let r = RevokeInput::FIELDS;
     html! {
-        <nav class={Crumbs} aria-label={t.list_connected_agents()}>
-            <a href={url::Agents}>{t.list_connected_agents()}</a>
-            <span aria-hidden="true">"/"</span>
-            <span aria-current="page">{name}</span>
-        </nav>
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
+            <BackLink href={&url::Agents.href()} label={p.agents_back()} />
             <h1 class={PageTitle {}}>{name}</h1>
-            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
-                {status(t, &grant.status)}
-            </span>
+            <p>
+                <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
+                    {status(t, &grant.status)}
+                </span>
+            </p>
         </header>
         <div class={Status} role="status" aria-live="polite">
             if let Some((tone, text)) = banner {

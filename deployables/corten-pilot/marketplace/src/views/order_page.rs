@@ -16,7 +16,7 @@ use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
     glyphs,
-    heading::{BackLink, LeadTitle, PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, LeadTitle, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     theme::gap_1,
@@ -481,16 +481,26 @@ pub struct CancelDialogId;
 #[component(css)]
 pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a OrderScreen) -> impl Render {
     let href = list_href(screen.side, crate::orders::Paging::default());
-    let (back, pending) = match screen.side {
-        Side::Buyer => (t.list_all_purchases(), p.orders_purchase_pending()),
-        Side::Seller => (t.list_all_sales(), p.orders_sale_pending()),
+    let (back, kind, pending) = match screen.side {
+        Side::Buyer => (t.list_all_purchases(), t.detail_purchase(), p.orders_purchase_pending()),
+        Side::Seller => (t.list_all_sales(), t.detail_sale(), p.orders_sale_pending()),
     };
     html! {
         <div class={Page}>
-            <BackLink href={&href} label={back} />
             if let Some(order) = &screen.order {
-                <OrderView t={t} p={p} clock={clock} facts={Known::of(screen, order)} notice={screen.notice.as_deref()} />
+                <OrderView
+                    t={t}
+                    p={p}
+                    clock={clock}
+                    facts={Known::of(screen, order)}
+                    back={(&href, back)}
+                    notice={screen.notice.as_deref()}
+                />
             } else {
+                <header class={HeadStack {}}>
+                    <BackLink href={&href} label={back} />
+                    <h1 class={PageTitle {}}>{kind}</h1>
+                </header>
                 <div role="status">
                     <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{pending}</p></Alert>
                 </div>
@@ -501,15 +511,23 @@ pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a OrderScre
 
 /// The order: who it is with, where it stands, then what it holds, costs and is sent to.
 #[component(css = OrderPage)]
-fn OrderView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: Known<'a>, notice: Option<&'a str>) -> impl Render {
+fn OrderView<'a>(
+    t: OrdersMsg,
+    p: Pilot,
+    clock: Clock,
+    facts: Known<'a>,
+    back: (&'a str, &'a str),
+    notice: Option<&'a str>,
+) -> impl Render {
+    let (href, label) = back;
     let order = facts.order;
-    let label = match facts.side {
+    let kind = match facts.side {
         Side::Buyer => t.detail_purchase(),
         Side::Seller => t.detail_sale(),
     };
     let title = t
         .detail_order_title(crate::text::orders_msg::DetailOrderTitle {
-            projection_label: label,
+            projection_label: kind,
             order_reference: &order.display_reference,
         })
         .to_string();
@@ -525,7 +543,8 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: Known<'a>, notice:
     let events = if facts.side == Side::Buyer { events(clock, t, order) } else { Vec::new() };
     let more = review.is_some() || !events.is_empty() || !facts.cases().is_empty();
     html! {
-        <header class={Heading}>
+        <header class={HeadStack {}}>
+            <BackLink href={href} label={label} />
             <h1 class={PageTitle {}}>{&title}</h1>
             <p class={Muted}>
                 {&who}
