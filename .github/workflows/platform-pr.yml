@@ -1379,10 +1379,10 @@ jobs:
           entry_smoke platform-worker "@chase-sets/app-platform-worker" \
             "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."
 
-      # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
-      # before enabling it, build without the native host cache above or decide to trust that cache.
       - name: Push boot-smoked merge-group image
         id: push
+        # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
+        # before enabling it, build without the native host cache above or decide to trust that cache.
         if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != ''
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
