@@ -18112,7 +18112,7 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
     let page = text(&html);
     assert!(page.contains("1 of 3 listings changed. Charizard: changed") && page.contains(RETRY_NOTE), "{page}");
     // Each by its title, or that the page does not show it; never its id.
-    let refused = "A listing on another page: not changed, because only a listing that&#39;s on sale can be paused";
+    let refused = "A listing on another page: not changed. Only a listing that&#39;s on sale can be paused, so check its status.";
     assert!(page.contains(refused), "{page}");
     assert!(page.contains("A listing on another page: not confirmed, you can try it again"), "{page}");
     assert!(!page.contains("lst_"), "{page}");
@@ -18142,6 +18142,13 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(text(&html).contains("We couldn&#39;t confirm your change yet."), "{html}");
     assert_eq!(sent_to(&pilot, RETRY).len(), 2);
+    // One with nothing unconfirmed offers no second try.
+    let body = format!("intent=bulk-pause-listings&attempt={}&listingIds=lst_active&listingIds=lst_locked", new_attempt());
+    let (_, headers, _) = pilot.send(post(LISTINGS, "lister", &body, false)).await;
+    let (_, _, html) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("lister"))).await;
+    let page = text(&html);
+    assert!(page.contains("1 of 2 listings changed.") && page.contains(refused), "{page}");
+    assert!(!page.contains(RETRY_NOTE) && !page.contains("Try the unconfirmed ones again"), "{page}");
     // One that applied to every listing leaves nothing to do, so the next can be made from the same page.
     let body = format!("intent=bulk-pause-listings&attempt={}&listingIds=lst_active", new_attempt());
     let (_, headers, _) = pilot.send(post(LISTINGS, "lister", &body, false)).await;

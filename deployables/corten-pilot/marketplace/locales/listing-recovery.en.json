@@ -7,7 +7,7 @@
   "outcome.succeeded": "changed",
   "outcome.conflict": "not changed, it conflicts with an earlier change",
   "outcome.error": "not changed",
-  "outcome.pause_refused": "not changed, because only a listing that's on sale can be paused",
+  "outcome.pause_refused": "not changed. Only a listing that's on sale can be paused, so check its status.",
   "outcome.unknown": "not confirmed, you can try it again",
   "outcome.ambiguous": "not confirmed",
   "reenter": "Nothing is saved yet. Enter the same details again to finish this change; different details won't be sent.",

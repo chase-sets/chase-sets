@@ -9347,7 +9347,7 @@ export const englishTranslations = {
   "marketplace.listingRecovery.outcome.ambiguous": "not confirmed",
   "marketplace.listingRecovery.outcome.conflict": "not changed, it conflicts with an earlier change",
   "marketplace.listingRecovery.outcome.error": "not changed",
-  "marketplace.listingRecovery.outcome.pauseRefused": "not changed, because only a listing that's on sale can be paused",
+  "marketplace.listingRecovery.outcome.pauseRefused": "not changed. Only a listing that's on sale can be paused, so check its status.",
   "marketplace.listingRecovery.outcome.succeeded": "changed",
   "marketplace.listingRecovery.outcome.unknown": "not confirmed, you can try it again",
   "marketplace.listingRecovery.partial": "{succeeded} of {total} listings changed.",

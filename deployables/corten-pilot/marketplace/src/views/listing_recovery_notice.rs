@@ -15,7 +15,8 @@ use crate::{
     text::{ListingRecoveryMsg, listing_recovery_msg},
 };
 
-/// `pausing` is a change that pauses listings, which Marketplace refuses only for one not on sale.
+/// `pausing` is a change that pauses listings. The outcome carries no reason, so one that wasn't
+/// paused is said with the rule it most often breaks, not as the cause.
 fn outcome(t: ListingRecoveryMsg, outcome: TargetOutcome, pausing: bool) -> &'static str {
     match outcome {
         TargetOutcome::Succeeded => t.outcome_succeeded(),
