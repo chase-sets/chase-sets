@@ -10066,6 +10066,9 @@ fn promo_api(method: &Method, rest: &str, body: &str) -> Response {
     if body.contains(r#""title":"refuse""#) {
         return refusal(StatusCode::UNPROCESSABLE_ENTITY, "invalid_promo_bar_message", "Title must be shorter.");
     }
+    if method == Method::DELETE && !rest.ends_with("/pbm_off") {
+        return refusal(StatusCode::CONFLICT, "promo_bar_message_changed", "This message just changed.");
+    }
     Json(json!({})).into_response()
 }
 
@@ -10160,6 +10163,16 @@ async fn promo_bar_writes_send_admin_webs_bodies_and_a_refusal_keeps_what_was_ty
     let sheet = sheet.split_once("</dialog>").unwrap().0;
     assert!(sheet.contains(r#"role="alert" tabindex="-1" autofocus"#) && sheet.contains("Title must be shorter."), "{sheet}");
     assert!(sheet.contains(r#"value="refuse""#), "{sheet}");
+    // So does a refused deletion, unless its message is gone: then the page says it.
+    for (id, asks_again) in [("pbm_live", true), ("pbm_gone", false)] {
+        let delete = format!("intent=delete&id={id}");
+        let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", &delete, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let body = page_body(&html);
+        let (page, sheet) = body.split_once("<dialog").unwrap_or((body, ""));
+        assert_eq!(sheet.contains("This message just changed."), asks_again, "{id}: {body}");
+        assert_eq!(page.contains("This message just changed."), !asks_again, "{id}: {body}");
+    }
     let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", "intent=update", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("No promo bar change was applied."), "{html}");
