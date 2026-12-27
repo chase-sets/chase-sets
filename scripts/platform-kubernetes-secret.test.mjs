@@ -115,6 +115,37 @@ describe("platform Kubernetes secret", () => {
     expect(resetSource).not.toContain("CHANNELS_CREDENTIAL_KEYRING_JSON");
     expect(resetSource).not.toContain("CATALOG_OPERATOR_SESSION_KEYRING_JSON");
   });
+  it("gives every preview key the GitHub secret of its own name, with these exceptions", () => {
+    const workflow = parseYaml(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
+    const { env, run } = workflow.jobs["preview-deploy-smoke"].steps.find(
+      ({ name }) => name === "Apply preview Kubernetes runtime secrets",
+    );
+    const bound = Object.fromEntries(
+      Object.entries(env).map(([name, value]) => [name, /secrets\.(\w+)/.exec(value)?.[1] ?? value]),
+    );
+    const { data } = buildPlatformSecretBundle({
+      env: { ...bound, CHASE_SETS_HELM_RELEASE: "chase-sets-pr-1" },
+      namespace: "chase-sets-pr-1",
+    }).runtimeSecret;
+    const values = Object.entries(data)
+      .filter(([key]) => !isDatabaseSecretKey(key))
+      .map(([key, value]) => [key, Buffer.from(value, "base64").toString()]);
+
+    expect(run).toBe('node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+    expect(env.STRIPE_CONNECT_WEBHOOK_SECRET).toBe(
+      "${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}",
+    );
+    expect(Object.fromEntries(values.filter(([key, value]) => key !== value))).toEqual({
+      CATALOG_ASSET_S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
+      CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
+      OTEL_EXPORTER_OTLP_HEADERS: "",
+      PLATFORM_PREVIEW_POSTGRES_ADMIN_URL: expect.stringMatching(/^postgresql:\/\/postgres:/),
+      UCP_BUSINESS_SIGNING_ALG: "ES256",
+      UCP_BUSINESS_SIGNING_KEY_ID: "",
+      UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS: "[]",
+      UCP_BUSINESS_SIGNING_PRIVATE_JWK: "",
+    });
+  });
   it("reconciles a rotated keyring on the same values through stdin only", async () => {
     const values = buildPlatformHelmValues();
     const env = Object.fromEntries(collectPlatformSecretKeys(values).map((key) => [key, ""]));

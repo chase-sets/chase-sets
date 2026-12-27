@@ -250,12 +250,12 @@ pub struct Review {
 #[derive(Deserialize)]
 pub struct Request {
     // The host supplies the already decoded path parameter and first query values.
-    reference: String,
-    role: Option<String>,
-    limit: Option<String>,
-    offset: Option<String>,
-    listings_after: Option<String>,
-    listing_count: Option<String>,
+    pub reference: String,
+    pub role: Option<String>,
+    pub limit: Option<String>,
+    pub offset: Option<String>,
+    pub listings_after: Option<String>,
+    pub listing_count: Option<String>,
 }
 
 /// A page cursor's update time in microseconds, currency, price and Listing id; anything else is
@@ -344,6 +344,17 @@ fn binding(n: f64) -> Value {
 pub struct Statement {
     sql: String,
     params: Vec<Value>,
+}
+
+impl Statement {
+    pub fn sql(&self) -> &str {
+        &self.sql
+    }
+
+    /// Texts, and the whole numbers of a page.
+    pub fn params(&self) -> &[Value] {
+        &self.params
+    }
 }
 
 fn statement(sql: &str, params: Vec<Value>) -> Statement {

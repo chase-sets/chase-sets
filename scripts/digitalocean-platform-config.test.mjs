@@ -1859,22 +1859,30 @@ describe("Platform Deploy staging recovery", () => {
   ])("applies the real release dispatch audit: $label", ({ reason, dispatchRunId, commit, exit, error }) => {
     const step = resolve.steps.find((step) => step.id === "dispatch_contract");
     const selected = { ...recovery, reason: reason ?? recovery.reason, dispatch_run_id: dispatchRunId ?? "" };
-    const result = spawnSync(operatorBash, ["-c", step.run], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GITHUB_OUTPUT: "/dev/null",
-        ...Object.fromEntries(
-          Object.entries(step.env)
-            .filter(([name]) => name !== "GH_TOKEN" && name !== "RELEASE_COMMIT")
-            .map(([name, expression]) => [name, String(evalExpression(expression, selected))]),
-        ),
-        RELEASE_COMMIT: commit ?? recovery.release_ref,
-      },
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(exit);
-    if (error) expect(result.stderr).toContain(error);
+    const directory = mkdtempSync(join(tmpdir(), "release-dispatch-audit-"));
+    const output = join(directory, "output");
+    writeFileSync(output, "");
+    try {
+      const result = spawnSync(operatorBash, ["-c", step.run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_OUTPUT: output,
+          ...Object.fromEntries(
+            Object.entries(step.env)
+              .filter(([name]) => name !== "GH_TOKEN" && name !== "RELEASE_COMMIT")
+              .map(([name, expression]) => [name, String(evalExpression(expression, selected))]),
+          ),
+          RELEASE_COMMIT: commit ?? recovery.release_ref,
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(exit);
+      if (error) expect(result.stderr).toContain(error);
+      expect(readFileSync(output, "utf8")).toBe(exit === 0 ? "dispatch_created_at=\n" : "");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it.each([
@@ -5688,7 +5696,6 @@ cat "$GITHUB_OUTPUT"`,
     const composeJob = workflowJob(platformPrWorkflow, "compose-preview-smoke");
     const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
     const gatePlanStep = workflowStep(platformPrWorkflow, "Resolve shared gate plan");
-    const runtimeSecretsStep = workflowStep(previewJob, "Apply preview Kubernetes runtime secrets");
 
     expect(gatePlanStep).toContain("github.event.pull_request.head.repo.full_name == github.repository");
     expect(previewJob).toContain("needs['change-scope'].result == 'success'");
@@ -5731,17 +5738,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(previewJob).not.toContain('--runtime-env "STRIPE_API_BASE_URL=');
     expect(previewJob).not.toContain('--runtime-env "EASYPOST_API_BASE_URL=');
     expect(previewJob).not.toContain('--runtime-env "SES_');
-
-    const ucpSecretEnvironmentNames = [
-      ["UCP_BUSINESS_SIGNING_KEY_ID", "ucp_business_signing_key_id"],
-      ["UCP_BUSINESS_SIGNING_ALG", "ucp_business_signing_alg"],
-      ["UCP_BUSINESS_SIGNING_PRIVATE_JWK", "ucp_business_signing_private_jwk"],
-      ["UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS", "ucp_business_signing_previous_public_jwks"],
-    ];
-    for (const [environmentName, terraformName] of ucpSecretEnvironmentNames) {
-      expect(runtimeSecretsStep).toContain(`TF_VAR_${terraformName}:`);
-      expect(runtimeSecretsStep).toContain(`export ${environmentName}="\${TF_VAR_${terraformName}`);
-    }
 
     expect(requiredJob).toContain(
       'require_job "Deploy Preview and Smoke" "${{ needs[\'preview-deploy-smoke\'].result }}" "${{ needs[\'change-scope\'].outputs.preview_deploy_smoke_required }}"',

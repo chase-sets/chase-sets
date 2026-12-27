@@ -108,6 +108,17 @@ pub struct Statement {
     params: Vec<Value>,
 }
 
+impl Statement {
+    pub fn sql(&self) -> &str {
+        self.sql
+    }
+
+    /// The whole numbers of a page.
+    pub fn params(&self) -> &[Value] {
+        &self.params
+    }
+}
+
 impl Read {
     pub fn statements(&self) -> Vec<Statement> {
         match *self {

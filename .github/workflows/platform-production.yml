@@ -220,31 +220,7 @@ jobs:
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
           RELEASE_REF: ${{ inputs.release_ref }}
-        run: |
-          set -euo pipefail
-          node ./scripts/release-dispatch-contract.mjs
-          if [[ "$STAGING_RECOVERY_ONLY" = true && "${RELEASE_REF,,}" != "$RELEASE_COMMIT" ]]; then
-            echo "Staging-only recovery must resolve to the requested commit SHA." >&2
-            exit 1
-          fi
-
-          dispatch_created_at=""
-          if [ "$DISPATCH_SOURCE" = "automatic" ]; then
-            dispatch_run="$(gh api "repos/${{ github.repository }}/actions/runs/${DISPATCH_RUN_ID}")"
-            if ! jq -e \
-              --arg commit "$RELEASE_COMMIT" \
-              --argjson attempt "$DISPATCH_ATTEMPT" \
-              '.name == "Platform Release Candidate Dispatch" and
-               .event == "push" and
-               .head_branch == "main" and
-               .head_sha == $commit and
-               .run_attempt == $attempt' <<<"$dispatch_run" >/dev/null; then
-              echo "Automatic dispatch provenance does not match the selected release commit." >&2
-              exit 1
-            fi
-            dispatch_created_at="$(jq -r '.created_at' <<<"$dispatch_run")"
-          fi
-          echo "dispatch_created_at=${dispatch_created_at}" >> "$GITHUB_OUTPUT"
+        run: node ./scripts/release-dispatch-contract.mjs
 
       - name: Validate release checks
         env:
