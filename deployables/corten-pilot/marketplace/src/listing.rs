@@ -230,6 +230,10 @@ pub(crate) async fn list(
     if matches!(session, Some(Session::Unavailable)) {
         return Err(corten::Error::status(StatusCode::BAD_GATEWAY));
     }
+    // Before the form is checked: nothing in it helps until the email is verified.
+    if listing_unverified(session) {
+        return unable(&req, session, &slug, LISTINGS_MANAGE);
+    }
     let viewer = match session {
         Some(Session::Account(viewer)) => Some(viewer.actor.account_id.clone()),
         _ => None,
@@ -283,7 +287,7 @@ pub(crate) async fn list(
         return Ok(res);
     }
     if !listing_features(session) {
-        return unable(&req, session, &slug, LISTINGS_MANAGE);
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
     // One attempt for the form's three writes: the stock's ensure applies once per attempt, and
     // the listing's id is made from it.
