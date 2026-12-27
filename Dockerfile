@@ -48,8 +48,8 @@ COPY --from=category-host-sources /out/ /src/
 WORKDIR /src/deployables/platform-worker/native
 # The build id digests exactly these sources and how they are built (toolchain,
 # target, features, linker flags and C toolchain; any input that fails aborts), so the host attests the binary it
-# runs. The worker reads it from the image, never from deploy configuration. The
-# host ships only if its tests pass; build output never stays in a cached layer.
+# runs. The worker reads it from the image, never from deploy configuration. Native
+# Crate Tests run its tests; build output never stays in a cached layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     set -eu; \
@@ -69,7 +69,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       "CARGO_TARGET_${target_env}_RUSTFLAGS=$rustflags" \
       "CC_${cc_env}=musl-gcc" \
       "CHASE_SETS_BUILD_ID=$build"; \
-    cargo test "$@"; \
     cargo build "$@"; \
     install -D -m 0555 "target/$target/release/discovery-projections" /out/discovery-projections; \
     printf '%s\n' "$build" > /out/discovery-projections.build; \
@@ -112,7 +111,7 @@ ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 COPY --from=api-host-sources /out/ /src/
 
 WORKDIR /src/deployables/platform-api/native
-# Its tests read the TypeScript it answers for, which is not projected; Native Crate Tests run them.
+# Native Crate Tests run its tests: they read the TypeScript it answers for, which is not projected.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     set -eu; \

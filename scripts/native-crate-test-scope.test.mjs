@@ -150,7 +150,7 @@ describe("native crate test scope", () => {
     expect(select(["README.md", "bounded-contexts/a/read-model/other.ts"])).toEqual([]);
   });
 
-  it("selects the platform API's native host, which builds on a crate that is tested elsewhere", async () => {
+  it("selects a native host, which builds on a crate that is tested elsewhere", async () => {
     const root = fixture();
     write(root, "deployables/pilot/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["platform", "web"]\n');
     crate(root, "deployables/pilot/platform", "pilot-platform", {
@@ -241,6 +241,21 @@ describe("native crate test scope", () => {
     expect(dependents).toContain(host);
     for (const file of ["deployables/platform-api/src/app.ts", "infrastructure/observability/native/src/lib.rs"])
       expect(select([file])).toContain(host);
+    // The worker's host compiles every runner it registers, so a change to one runs the host's tests too.
+    const worker = "deployables/platform-worker/native";
+    expect(dependents).toContain(worker);
+    expect(select([worker + "/src/projections/tests.rs"])).toEqual([worker]);
+    expect(select([runner + "/src/lib.rs"])).toEqual([runner, worker]);
+  }, 60_000);
+
+  it("runs the native hosts' tests here because their image build does not", async () => {
+    const stages = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8").replaceAll("\r\n", "\n").split("\nFROM ");
+    const built = stages.filter((stage) => stage.includes("cargo build --release") || stage.includes('cargo build "$@"'));
+    const hosts = built.map((stage) => /^WORKDIR \/src\/(\S+)$/m.exec(stage)?.[1]);
+    expect(hosts).toEqual(["deployables/platform-worker/native", "deployables/platform-api/native"]);
+    for (const stage of stages) expect(stage).not.toContain("cargo test");
+    const tested = (await nativeCrateInputs(repoRoot)).map((entry) => entry.crate);
+    for (const host of hosts) expect(tested).toContain(host);
   }, 60_000);
 
   it("lets PR Required skip Native Crate Tests only for an empty selection", () => {
