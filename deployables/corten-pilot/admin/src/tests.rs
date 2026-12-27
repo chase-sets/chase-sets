@@ -6237,10 +6237,7 @@ async fn creating_the_chosen_sets_says_what_became_of_each_and_offers_their_sync
     assert!(html.contains(r#"href="/catalog/scope-coverage/scp_tsp""#), "where to review it: {html}");
     assert!(html.contains("It needs a release date."), "what is missing, in words: {html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_chr""#), "the set it may already be: {html}");
-    assert!(
-        html.contains("Send the proposal again to finish it.") && html.contains("reached. Create it again."),
-        "{html}"
-    );
+    assert!(html.contains("Send the proposal again to finish it.") && html.contains("reached. Create it again."), "{html}");
     assert!(html.contains(r#"value="scp_tsp,scp_mir""#), "the sync preview takes the sets that exist: {html}");
     assert!(html.contains(r#"value="MB1""#), "what was typed stays on a set that is still proposed: {html}");
     assert!(html.contains(r#"product_domain=magic""#), "the list keeps its filter: {html}");
