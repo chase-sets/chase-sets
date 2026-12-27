@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   createRepresentativeCatalogAssetPreparation,
+  preparedPictureKey,
   REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY,
 } from "./representative-catalog-asset-preparation";
 
@@ -35,7 +36,7 @@ describe("representative Catalog asset preparation", () => {
     const result = prepare([source(1), source(2), source(1), source(3)]);
     expect(normalize).toHaveBeenCalledTimes(3);
     for (const resolve of release.reverse()) resolve();
-    expect([...(await result).keys()]).toEqual([source(1).sourceHash, source(2).sourceHash, source(3).sourceHash]);
+    expect([...(await result).keys()]).toEqual([source(1), source(2), source(3)].map(preparedPictureKey));
   });
 
   it("settles every started worker before reporting the original preparation failure", async () => {
@@ -116,21 +117,20 @@ describe("representative Catalog asset preparation", () => {
     const prepare = createRepresentativeCatalogAssetPreparation(normalize);
     const first = await prepare([source(1)]);
     const second = await prepare([source(1)]);
-    expect(first.get(source(1).sourceHash)).toBe(second.get(source(1).sourceHash));
+    expect(first.get(preparedPictureKey(source(1)))).toBe(normalized);
+    expect(second.get(preparedPictureKey(source(1)))).toBe(normalized);
     expect(normalize).toHaveBeenCalledTimes(1);
     await createRepresentativeCatalogAssetPreparation(normalize)([source(1)]);
     expect(normalize).toHaveBeenCalledTimes(2);
   });
 
-  it("prepares one source again for another shape", async () => {
-    const normalize = vi.fn(async () => normalized);
-    const prepare = createRepresentativeCatalogAssetPreparation(normalize);
-    await prepare([source(1)]);
-    await prepare([{ ...source(1), shape: "as-pictured" }]);
-    expect(normalize.mock.calls).toEqual([
-      [source(1).body, "pokemon-card"],
-      [source(1).body, "as-pictured"],
-    ]);
+  it("keeps one source's two shapes apart in the same batch", async () => {
+    const prepare = createRepresentativeCatalogAssetPreparation(async (_body, shape) => ({ ...normalized, shape }));
+    const card = source(1);
+    const picture = { ...source(1), shape: "as-pictured" as const };
+    const prepared = await prepare([card, picture]);
+    expect(prepared.get(preparedPictureKey(card))?.shape).toBe("pokemon-card");
+    expect(prepared.get(preparedPictureKey(picture))?.shape).toBe("as-pictured");
   });
 
   it("rejects a mismatched source hash before normalization", async () => {

@@ -37,6 +37,7 @@ import {
 } from "./product-asset-normalization";
 import {
   createRepresentativeCatalogAssetPreparation,
+  preparedPictureKey,
   REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY,
 } from "./representative-catalog-asset-preparation";
 import { recoverObservationPackAssetReferences } from "./observation-pack-asset-references";
@@ -253,7 +254,10 @@ async function replayRepresentativeCatalogPack(input: {
       });
     for (const entry of batch) {
       input.signal?.throwIfAborted();
-      const productAssetSource = { ...entry.asset, preparedSource: normalizedSources.get(entry.asset.sourceHash) };
+      const productAssetSource = {
+        ...entry.asset,
+        preparedSource: normalizedSources.get(preparedPictureKey(entry.asset)),
+      };
       const detail = await input.services.sourceObservations.getSourceObservationDetail(
         entry.observation.observationId,
       );

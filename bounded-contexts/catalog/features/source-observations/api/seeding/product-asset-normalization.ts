@@ -597,13 +597,12 @@ export const sharpImageProcessor: CatalogImageProcessor = {
  */
 async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Sharp | null> {
   const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
+  // Decoded first: sharp trims before it adds an alpha channel, and would take a black border for transparency.
+  const decoded = await sharp(body).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: sourceWidth, height: sourceHeight, channels: sourceChannels } = decoded.info;
+  const raw = { width: sourceWidth, height: sourceHeight, channels: sourceChannels };
   for (const trim of [{ background: transparent, threshold: TRIM_THRESHOLD }, { threshold: TRIM_THRESHOLD }]) {
-    const { data, info } = await sharp(body)
-      .toColourspace("srgb")
-      .ensureAlpha()
-      .trim(trim)
-      .raw()
-      .toBuffer({ resolveWithObject: true });
+    const { data, info } = await sharp(decoded.data, { raw }).trim(trim).raw().toBuffer({ resolveWithObject: true });
     const { width, height, channels } = info;
     const proportions = Math.min(width, height) / Math.max(width, height);
     if (proportions < CARD_PROPORTIONS.min || proportions > CARD_PROPORTIONS.max) continue;

@@ -1998,6 +1998,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(during.item().productAssetSets).toEqual([]);
     });
 
+    it("is left alone when its Item is removed, before or while its sizes were being made", async () => {
+      const remove = (item: CatalogItemState) => decideCatalogItem(item, { type: "RemoveDraftCatalogItem" });
+      const removed = await arrangeUncut();
+      removed.recordItem(remove(removed.item()));
+      await expectUntouched(removed);
+
+      const during = await arrangeUncut();
+      const uncut = during.item().productAssetSets;
+      const read = during.getObject.getMockImplementation()!;
+      during.getObject.mockImplementation(async (key) => {
+        during.recordItem(remove(during.item()));
+        return read(key);
+      });
+      await expect(during.apply("job_synthetic_corners")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(during.item()).toMatchObject({ status: "removed", productAssetSets: uncut });
+    });
+
     it("is left alone beside another picture, and so is a picture Catalog did not make this way", async () => {
       const several = await arrangeUncut();
       const [uncut] = several.item().productAssetSets;
@@ -2042,6 +2059,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     it.each([
       ["is missing", async () => null],
       ["is not the one it was made from", async () => ({ body: await sharp(onePixel).webp().toBuffer() })],
+      ["cannot be read", () => Promise.reject(new Error("synthetic storage failure"))],
     ])("is kept and reported when its stored source %s", async (_case, stored) => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const fixture = await arrangeUncut();

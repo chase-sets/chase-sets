@@ -1134,8 +1134,8 @@ async function backfillAppliedCandidateItem(
   const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
   const diagnostic = diagnosticCode ? { diagnosticCode } : {};
   const events = [
-    ...(recut?.picture && isDeepStrictEqual(target.productAssetSets, [uncutPicture])
-      ? replacePicture(target, uncutPicture!, recut.picture)
+    ...(recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
+      ? replacePicture(target, uncutPicture, recut.picture)
       : []),
     ...(assets?.productAssetSets && assets.imageUrls
       ? [

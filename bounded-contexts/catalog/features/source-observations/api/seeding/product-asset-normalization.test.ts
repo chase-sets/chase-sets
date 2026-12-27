@@ -194,6 +194,18 @@ describe("product asset normalization", () => {
     expect([picture.alpha(315, 0), picture.alpha(0, 440), picture.alpha(33, 33)]).toEqual([255, 255, 255]);
   });
 
+  it("keeps a black border, which a picture without an alpha channel also has", async () => {
+    const drawn = '<rect x="30" y="30" width="570" height="820" fill="#c62"/>';
+    const opaque = await sharp(await flatPicture(630, 880, "#000", drawn))
+      .removeAlpha()
+      .webp({ lossless: true });
+    const source = new Uint8Array(await opaque.toBuffer());
+    expect((await sharp(source).metadata()).hasAlpha).toBe(false);
+    const picture = await displayPixels(source, "magic-card-print");
+    expect([picture.width, picture.height]).toEqual([630, 880]);
+    expect(picture.cornerRadii().map((radius) => Math.round(radius))).toEqual([27, 27, 27, 27]);
+  });
+
   it("cuts a sideways card by its short side", async () => {
     const picture = await displayPixels(await flatPicture(880, 630, "#111"), "pokemon-card");
     expect(picture.cornerRadii().map((radius) => Math.round(radius))).toEqual([31, 31, 31, 31]);

@@ -39,7 +39,7 @@ Takedown, source revocation, or policy/legal removal requests use the Catalog as
 1. Freeze new imports or promotions for the affected provider/unit if the source approval is in doubt.
 2. Locate Product Asset Sets by source provider key, source URL hash or host, source hash, storage key, public URL, Catalog Item id, or Source Observation id.
 3. Remove the Catalog Item image URLs and Product Asset Sets through Catalog commands so projections drop the public references.
-4. Delete the source and generated variant objects from the environment bucket/CDN origin.
+4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more.
 5. Record redacted audit evidence with the source provider key, Catalog-owned storage keys or hashes, actor, reason, and removal timestamp.
 
 The target removal SLA is 30 days after an approved takedown/removal request, or sooner when legal/security requires it. Do not retain provider image bytes, screenshots, raw payload bodies, cookies, seller/account facts, prices, inventory, quantities, listings, or provider console captures in issue comments, fixtures, logs, metrics, traces, PR bodies, or UAT evidence.
