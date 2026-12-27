@@ -973,22 +973,27 @@ impl Config {
     pub fn idle_readers(&self) -> Option<Vec<Reader<'_>>> {
         let mut readers = Vec::new();
         for (context, pooled) in &self.idle.as_ref()?.pooled {
-            let mut watched = Watched::default();
-            for replay in replays(&self.search, &self.picker, &self.shared, &self.multi)
-                .filter(|replay| replay.target == *context)
-            {
-                if !watched.projections.contains(&replay.projection) {
-                    watched.projections.push(replay.projection);
-                }
-                watched.checkpoints.push(replay.checkpoint);
-            }
             let endpoint = Endpoint {
                 url: &pooled.url,
                 ..self.bound(context)?.endpoint(None)
             };
-            readers.push(Reader::new(context, endpoint, watched)?);
+            readers.push(Reader::new(context, endpoint, self.watched(context))?);
         }
         Some(readers)
+    }
+
+    /// The hosted groups that write a context, and their checkpoints.
+    pub fn watched(&self, context: &str) -> Watched {
+        let mut watched = Watched::default();
+        for replay in replays(&self.search, &self.picker, &self.shared, &self.multi)
+            .filter(|replay| replay.target == context)
+        {
+            if !watched.projections.contains(&replay.projection) {
+                watched.projections.push(replay.projection);
+            }
+            watched.checkpoints.push(replay.checkpoint);
+        }
+        watched
     }
 
     /// A job's attested binding: its contexts, then the control plane.

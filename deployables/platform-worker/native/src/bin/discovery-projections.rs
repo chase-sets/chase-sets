@@ -10,8 +10,8 @@
 //! of its group's reset and replay, its rebuild verb (`*.rebuild`), an operator's
 //! rebuild: the same step, resetting even a current group, and its retry verb
 //! (`*.retry`), an operator's retry of one blocked stream. A job has only its run
-//! verb, and the idle check only `idle.check`. Readiness is local admission after startup verification, not
-//! projection freshness.
+//! verb, and the idle check only `idle.check`. Readiness is local admission after
+//! startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
