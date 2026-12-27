@@ -1,7 +1,7 @@
 use crate::{
     resolution::{Form, Resolution, Statement, Target, candidate_json, resolve},
     selection::{Choice, Schema, Unreadable, choices_json, read_choices},
-    vocabulary::{Facts, is_foil},
+    vocabulary::{Facts, shared_printing},
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
@@ -70,15 +70,15 @@ pub(crate) const READ_FORM: &str = "SELECT assertion,
   to_char(asserted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS asserted_at
 FROM inventory_channel_sku_form_assertions
 WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
-/// Catalog's references for a SKU: its own, and the item its product maps to. A
-/// foil is listed under its nonfoil's product, so a foil SKU means the card's
-/// active foil item when Catalog has one.
+/// Catalog's references for a SKU: its own, and the item its product maps to.
+/// Several printings of a card are listed under one product, so such a SKU means
+/// its printing's own active item when Catalog has one.
 pub(crate) const REFERENCES: &str = "SELECT exact.catalog_item_id AS exact_item,
   exact.selected_options::text AS exact_options, COALESCE(
-    (SELECT foil.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS foil
-     JOIN inventory_catalog_items AS item ON item.catalog_item_id = foil.catalog_item_id
-     WHERE $3::boolean AND foil.provider_key = 'tcgplayer'
-       AND foil.external_key = 'product:' || $2::text || ':foil' AND item.status = 'active'),
+    (SELECT shared.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS shared
+     JOIN inventory_catalog_items AS item ON item.catalog_item_id = shared.catalog_item_id
+     WHERE shared.provider_key = 'tcgplayer'
+       AND shared.external_key = 'product:' || $2::text || ':' || $3::text AND item.status = 'active'),
     (SELECT product.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS product
      WHERE product.provider_key = 'tcgplayer' AND product.external_key = 'product:' || $2::text)
   ) AS product_item
@@ -386,9 +386,9 @@ async fn statement(handler: &Handler<'_>, account: &String) -> Result<Option<Sta
 /// `catalogTarget`, with the item held for the rest of the transaction.
 async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, Error> {
     let references = handler.prepare(REFERENCES).await?;
-    let foil = is_foil(&facts.printing);
+    let shared = shared_printing(&facts.printing);
     let rows = handler
-        .query(&references, &[&facts.sku, &facts.product, &foil])
+        .query(&references, &[&facts.sku, &facts.product, &shared])
         .await?;
     let row = rows.first().ok_or(Error::State)?;
     let text = |name: &str| row.try_get(name).map_err(|_| Error::State);

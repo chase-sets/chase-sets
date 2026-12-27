@@ -1,0 +1,276 @@
+import {
+  tcgplayerSharedProductKey,
+  type TcgplayerSharedPrinting,
+} from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import type { SourceObservationExternalCatalogItemReference } from "../../../domain/domain";
+import {
+  dropRepeatedCatalogItemReferencesAcrossVariants,
+  extractCatalogProviderExternalReferences,
+} from "../../promotion/provider-external-reference-extractor";
+import type { CatalogProviderIntegrationProfile, CatalogProviderVariantRule } from "../profile-types";
+
+type JsonRecord = Readonly<Record<string, unknown>>;
+
+export type PokemonCardVariant = Readonly<{
+  key: string;
+  displayName: string;
+  sourceKey: string | null;
+  isPrimaryImage: boolean;
+  parallelSet: boolean;
+}>;
+
+type TcgdexCardVariants = Readonly<{
+  /** Which kinds the card was printed in. Shadowless and the Poke Ball foils are not among them. */
+  variants?: Readonly<Record<string, boolean>>;
+  /** Every version of the card, stamped and jumbo ones too, each with its own marketplace products. */
+  variants_detailed?: readonly JsonRecord[];
+}>;
+
+/**
+ * How ordinary a version of a card is, best first. A version printed for an event, with an error or
+ * oversized has its own marketplace product, which must not stand for the ordinary card.
+ */
+const versionRank = { ordinary: 0, otherFoil: 1, stampedOrMisprinted: 2, oversized: 3 } as const;
+type CardVersion = Readonly<{ variantKey: string; rank: number; sourceKey: string; detail: JsonRecord }>;
+
+/** Versions TCGdex names only in the detailed list, by the words it uses there. */
+const detailedOnlySubtypes: ReadonlySet<string> = new Set(["shadowless", "shadowless-red-cheek"]);
+const detailedOnlyReverseFoils: ReadonlySet<string> = new Set(["pokeball", "masterball"]);
+/** The subtypes a first print carries. The red-cheeked Pikachu is a card of its own beside it. */
+const firstEditionSubtypes: ReadonlySet<string> = new Set(["", "unlimited", "shadowless"]);
+
+function cardVersion(profile: CatalogProviderIntegrationProfile, detail: JsonRecord): CardVersion | null {
+  const type = text(detail.type);
+  if (!type) return null;
+  const subtype = text(detail.subtype);
+  const foil = text(detail.foil);
+  const stamps = [detail.stamp ?? []].flat().map(text).filter(Boolean);
+  const oversized = !["", "standard"].includes(text(detail.size));
+  const version = (sourceKey: string, rank: number): CardVersion => ({
+    variantKey: normalizeVariantKey(profile, sourceKey),
+    rank: oversized ? versionRank.oversized : rank,
+    sourceKey,
+    detail,
+  });
+
+  if (stamps.length === 1 && stamps[0] === "1st-edition") {
+    const plain = firstEditionSubtypes.has(subtype) && !foil;
+    return version("firstEdition", plain ? versionRank.ordinary : versionRank.stampedOrMisprinted);
+  }
+  if (stamps.length === 0 && detailedOnlySubtypes.has(subtype)) return version(subtype, versionRank.ordinary);
+  if (stamps.length === 0 && !subtype && type === "reverse" && detailedOnlyReverseFoils.has(foil)) {
+    return version(foil, versionRank.ordinary);
+  }
+  if (stamps.length > 0 || !["", "unlimited"].includes(subtype)) return version(type, versionRank.stampedOrMisprinted);
+  return version(type, foil ? versionRank.otherFoil : versionRank.ordinary);
+}
+
+function cardVersions(profile: CatalogProviderIntegrationProfile, card: TcgdexCardVariants): readonly CardVersion[] {
+  return (card.variants_detailed ?? []).flatMap((detail) => cardVersion(profile, detail) ?? []);
+}
+
+/** Whether a variant is known from the detailed list alone, so nothing recorded for the whole card is about it. */
+function detailedOnly(sourceKey: string | null): boolean {
+  return sourceKey !== null && (detailedOnlySubtypes.has(sourceKey) || detailedOnlyReverseFoils.has(sourceKey));
+}
+
+/**
+ * The variants a card was printed in, each its own Catalog Item, in the profile's order. The primary
+ * one keeps the card's own source key; a variant only the detailed list names never takes it.
+ */
+export function tcgdexCardVariants(
+  profile: CatalogProviderIntegrationProfile,
+  card: TcgdexCardVariants,
+): readonly PokemonCardVariant[] {
+  const marked = distinctSourceKeys(
+    profile,
+    Object.entries(card.variants ?? {})
+      .filter(([key, value]) => value === true && key.trim().length > 0)
+      .map(([key]) => key.trim()),
+  );
+  const detailed = distinctSourceKeys(
+    profile,
+    cardVersions(profile, card)
+      .filter((version) => version.rank === versionRank.ordinary && detailedOnly(version.sourceKey))
+      .map((version) => version.sourceKey),
+  ).filter((key) => !marked.some((other) => normalizeVariantKey(profile, other) === normalizeVariantKey(profile, key)));
+  const variant = (sourceKey: string, isPrimaryImage: boolean): PokemonCardVariant => {
+    const key = normalizeVariantKey(profile, sourceKey);
+    return {
+      key,
+      displayName: variantLabel(profile, sourceKey),
+      sourceKey,
+      isPrimaryImage,
+      parallelSet: variantRuleByVariantKey(profile, key)?.parallelSet ?? false,
+    };
+  };
+
+  const primaryKey = marked.find((key) => normalizeVariantKey(profile, key) === "standard") ?? marked[0] ?? null;
+  if (primaryKey === null) {
+    return [
+      {
+        key: "standard",
+        displayName: "Standard Set",
+        sourceKey: null,
+        isPrimaryImage: true,
+        parallelSet: false,
+      },
+      ...detailed.map((key) => variant(key, false)),
+    ];
+  }
+  return [...marked, ...detailed]
+    .sort(compareVariantSourceKeys(profile))
+    .map((key) => variant(key, key === primaryKey));
+}
+
+/** The TCGplayer printing each variant is sold as when it shares another variant's product. */
+const sharedPrintings: Readonly<Record<string, TcgplayerSharedPrinting>> = {
+  holofoil: "foil",
+  "1st-edition": "1st-edition",
+  "reverse-holo": "reverse-holofoil",
+};
+
+/**
+ * The marketplace products of each variant, at most one per marketplace. They come from the most
+ * ordinary version TCGdex details for the variant, and only without one from what it records for the
+ * whole card. A version with several products names none of them.
+ *
+ * TCGplayer sells both editions of a card, and often its reverse holofoil, under one product, and
+ * tells them apart by the SKU's printing. The first variant keeps the plain product key and the others
+ * have the printing's shared key. Any other repeated product is about no variant in particular.
+ */
+export function tcgdexCardReferencesByVariant(input: {
+  profile: CatalogProviderIntegrationProfile;
+  card: TcgdexCardVariants;
+  cardVariants: readonly PokemonCardVariant[];
+  languageCode: string;
+}): ReadonlyMap<string, readonly SourceObservationExternalCatalogItemReference[]> {
+  const { profile, card } = input;
+  const rules = profile.externalReferenceExtractionRules.rules.filter(
+    (rule) => rule.target === "catalog-item-reference",
+  );
+  const versions = cardVersions(profile, card);
+  const sharedProducts = new Set<string>();
+  const referencesByVariant = new Map<string, readonly SourceObservationExternalCatalogItemReference[]>();
+
+  for (const variant of input.cardVariants) {
+    const scope = variantRuleByVariantKey(profile, variant.key) ?? {
+      variantKey: variant.key,
+      sourceKeys: variant.sourceKey ? [variant.sourceKey] : [],
+      pricingKeys: [variant.key],
+    };
+    const read = (payload: object) =>
+      extractCatalogProviderExternalReferences({
+        rules,
+        payload: payload as JsonObject,
+        variant: scope,
+        languageCode: input.languageCode,
+      }).externalCatalogItemReferences;
+    const own = versions.filter((version) => version.variantKey === variant.key);
+    const rank = Math.min(...own.map((version) => version.rank));
+    const fromVersions =
+      rank === versionRank.oversized
+        ? []
+        : own.filter((version) => version.rank === rank).flatMap((version) => read(version.detail));
+    const fromCard = rank === versionRank.oversized || detailedOnly(variant.sourceKey) ? [] : read(card);
+
+    const references = [...new Set(rules.map((rule) => rule.providerKey))].flatMap((providerKey) => {
+      const named = fromVersions.filter((reference) => reference.providerKey === providerKey);
+      const used = named.length > 0 ? named : fromCard.filter((reference) => reference.providerKey === providerKey);
+      const [externalKey, ...others] = new Set(used.map((reference) => reference.externalKey));
+      return externalKey && others.length === 0 ? [{ providerKey, externalKey }] : [];
+    });
+    referencesByVariant.set(
+      variant.key,
+      references.flatMap((reference) => {
+        if (reference.providerKey !== "tcgplayer") return [reference];
+        if (!sharedProducts.has(reference.externalKey)) {
+          sharedProducts.add(reference.externalKey);
+          return [reference];
+        }
+        const printing = sharedPrintings[variant.key];
+        const productId = reference.externalKey.slice("product:".length);
+        return [printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference];
+      }),
+    );
+  }
+
+  return dropRepeatedCatalogItemReferencesAcrossVariants(referencesByVariant);
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** One source key per variant, in the profile's order. */
+function distinctSourceKeys(
+  profile: CatalogProviderIntegrationProfile,
+  sourceKeys: readonly string[],
+): readonly string[] {
+  const byVariantKey = new Map<string, string>();
+  for (const sourceKey of [...sourceKeys].sort(compareVariantSourceKeys(profile))) {
+    const variantKey = normalizeVariantKey(profile, sourceKey);
+    if (!byVariantKey.has(variantKey)) byVariantKey.set(variantKey, sourceKey);
+  }
+  return [...byVariantKey.values()];
+}
+
+function compareVariantSourceKeys(profile: CatalogProviderIntegrationProfile) {
+  const order = (sourceKey: string) => variantRuleBySourceKey(profile, sourceKey)?.sortOrder ?? 100;
+  return (left: string, right: string): number => order(left) - order(right) || left.localeCompare(right);
+}
+
+function normalizeVariantKey(profile: CatalogProviderIntegrationProfile, sourceKey: string): string {
+  return (
+    variantRuleBySourceKey(profile, sourceKey)?.variantKey ??
+    sourceKey
+      .trim()
+      .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "")
+  );
+}
+
+function variantLabel(profile: CatalogProviderIntegrationProfile, sourceKey: string): string {
+  return (
+    variantRuleBySourceKey(profile, sourceKey)?.displayName ??
+    `${profile.normalizedObservationMapping.unknownVariantLabelPrefix} - ${humanizeVariantKey(sourceKey)}`
+  );
+}
+
+function compact(sourceKey: string): string {
+  return sourceKey.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function variantRuleBySourceKey(
+  profile: CatalogProviderIntegrationProfile,
+  sourceKey: string,
+): CatalogProviderVariantRule | null {
+  const wanted = compact(sourceKey);
+  return (
+    profile.normalizedObservationMapping.variantRules.find((rule) =>
+      rule.sourceKeys.some((key) => compact(key) === wanted),
+    ) ?? null
+  );
+}
+
+function variantRuleByVariantKey(
+  profile: CatalogProviderIntegrationProfile,
+  variantKey: string,
+): CatalogProviderVariantRule | null {
+  return profile.normalizedObservationMapping.variantRules.find((rule) => rule.variantKey === variantKey) ?? null;
+}
+
+function humanizeVariantKey(sourceKey: string): string {
+  return sourceKey
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
+    .join(" ");
+}

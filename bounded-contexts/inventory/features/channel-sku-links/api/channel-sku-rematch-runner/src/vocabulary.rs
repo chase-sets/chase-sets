@@ -31,6 +31,11 @@ pub const PRINTINGS: &[Synonym] = &[
     ("first-edition", &["1st Edition", "First Edition", "1st"]),
     ("limited", &["Limited", "Limited Edition"]),
     ("duel-terminal", &["Duel Terminal"]),
+    ("unlimited-holofoil", &["Unlimited Holofoil"]),
+    (
+        "first-edition-holofoil",
+        &["1st Edition Holofoil", "First Edition Holofoil"],
+    ),
     ("normal", &["Normal", "Standard"]),
     ("foil", &["Foil", "Holofoil"]),
     ("parallel", &["Parallel", "Parallel Foil"]),
@@ -43,15 +48,28 @@ pub const LANGUAGES: &[Synonym] = &[("english", &["English", "EN"])];
 
 /// The printings a Catalog Card Variant label proves.
 pub const VARIANTS: &[Synonym] = &[
-    ("Standard Set", &["normal"]),
-    ("Standard Set Foil", &["holofoil"]),
-    ("1st Edition", &[]),
+    ("Standard Set", &["normal", "unlimited"]),
+    ("Standard Set Foil", &["holofoil", "unlimited-holofoil"]),
+    ("Shadowless", &["unlimited", "unlimited-holofoil"]),
+    (
+        "Shadowless - Red Cheeks",
+        &["unlimited", "unlimited-holofoil"],
+    ),
+    ("1st Edition", &["first-edition", "first-edition-holofoil"]),
     ("Parallel Set - Reverse Foil", &["reverse-holofoil"]),
-    ("Premium Parallel Set - Poke Ball", &[]),
-    ("Premium Parallel Set - Master Ball", &[]),
+    ("Premium Parallel Set - Poke Ball", &["holofoil"]),
+    ("Premium Parallel Set - Master Ball", &["holofoil"]),
     ("Nonfoil", &["normal"]),
     ("Foil", &["foil"]),
     ("Etched Foil", &["foil"]),
+];
+
+/// The printings TCGplayer can list under another printing's product, by the
+/// ending of the Catalog key each has there.
+pub const SHARED_PRINTINGS: &[Synonym] = &[
+    ("foil", &["foil", "unlimited-holofoil"]),
+    ("1st-edition", &["first-edition", "first-edition-holofoil"]),
+    ("reverse-holofoil", &["reverse-holofoil"]),
 ];
 
 /// The language code Catalog gives each TCGplayer language.
@@ -89,9 +107,13 @@ pub fn option_keys(name: &str, synonyms: &[Synonym]) -> Vec<&'static str> {
     keys
 }
 
-/// `isTcgplayerFoilPrinting`.
-pub fn is_foil(printing: &str) -> bool {
-    option_keys(printing, PRINTINGS).contains(&"foil")
+/// `tcgplayerSharedPrinting`: None for a plain printing.
+pub fn shared_printing(printing: &str) -> Option<&'static str> {
+    let keys = option_keys(printing, PRINTINGS);
+    let shared = SHARED_PRINTINGS
+        .iter()
+        .find(|(_, meant)| meant.iter().any(|key| keys.contains(key)));
+    shared.map(|(ending, _)| *ending)
 }
 
 /// `catalogCardVariantPrintingKeys`: None when the label proves nothing either way.

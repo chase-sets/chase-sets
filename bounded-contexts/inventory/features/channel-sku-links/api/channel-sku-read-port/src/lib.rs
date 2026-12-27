@@ -74,21 +74,84 @@ fn order(sku: &str) -> (usize, &str) {
     (sku.len(), sku)
 }
 
-/// `isTcgplayerFoilPrinting`: whether TCGplayer's name for a printing can mean
-/// foil in any product line. Case, spaces and punctuation do not count.
-fn foil(printing: &str) -> bool {
-    let name: String = printing
-        .to_lowercase()
+/// `normalizeTcgplayerOptionName`: case, spaces and punctuation do not count.
+fn plain(name: &str) -> String {
+    name.to_lowercase()
         .chars()
         .filter(char::is_ascii_alphanumeric)
-        .collect();
-    FOILS.contains(&name.as_str())
+        .collect()
 }
 
-/// The names of the `foil` option key.
-const FOILS: [&str; 3] = ["foil", "holofoil", "coldfoil"];
+/// Plain names TCGplayer gives a printing, by what they are of.
+type Names = (&'static str, &'static [&'static str]);
 
-/// `tcgplayerSharedFoilProductKey`.
-fn foil_key(product: &str) -> String {
-    format!("product:{product}:foil")
+/// The printings that can be listed under another one's product, by the ending of
+/// their key there (`tcgplayerSharedPrintings`).
+const SHARED: [Names; 3] = [
+    (
+        "foil",
+        &["foil", "holofoil", "coldfoil", "unlimitedholofoil"],
+    ),
+    (
+        "1st-edition",
+        &[
+            "1stedition",
+            "firstedition",
+            "1st",
+            "1steditionholofoil",
+            "firsteditionholofoil",
+        ],
+    ),
+    (
+        "reverse-holofoil",
+        &["reverseholofoil", "reverseholo", "reverse"],
+    ),
+];
+
+/// The printings a Card Variant label proves (`catalogCardVariantPrintings`).
+const PROVEN: [Names; 11] = [
+    ("standardset", NORMAL),
+    ("standardsetfoil", HOLO),
+    ("shadowless", UNLIMITED),
+    ("shadowlessredcheeks", UNLIMITED),
+    ("1stedition", SHARED[1].1),
+    ("parallelsetreversefoil", SHARED[2].1),
+    ("premiumparallelsetpokeball", &["holofoil", "holo", "foil"]),
+    (
+        "premiumparallelsetmasterball",
+        &["holofoil", "holo", "foil"],
+    ),
+    ("nonfoil", &["normal", "standard", "nonfoil"]),
+    ("foil", &["foil", "holofoil", "coldfoil"]),
+    ("etchedfoil", &["foil", "holofoil", "coldfoil"]),
+];
+const NORMAL: &[&str] = &[
+    "normal",
+    "standard",
+    "nonfoil",
+    "unlimited",
+    "unlimitededition",
+];
+const HOLO: &[&str] = &["holofoil", "holo", "foil", "unlimitedholofoil"];
+const UNLIMITED: &[&str] = &["unlimited", "unlimitededition", "unlimitedholofoil"];
+
+/// The Catalog keys a SKU's product can have, its own printing's first.
+fn keys(product: &str, printing: &str) -> Vec<String> {
+    let printing = plain(printing);
+    let shared = SHARED
+        .iter()
+        .find(|(_, names)| names.contains(&printing.as_str()));
+    let shared = shared.map(|(ending, _)| format!("product:{product}:{ending}"));
+    shared
+        .into_iter()
+        .chain([format!("product:{product}")])
+        .collect()
+}
+
+/// `catalogCardVariantProvesPrinting`.
+fn proves(variant: Option<&str>, printing: &str) -> bool {
+    let (variant, printing) = (variant.map(plain), plain(printing));
+    PROVEN.iter().any(|(label, names)| {
+        variant.as_deref() == Some(label) && names.contains(&printing.as_str())
+    })
 }

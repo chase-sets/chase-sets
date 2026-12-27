@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  isTcgplayerFoilPrinting,
-  tcgplayerSharedFoilProductKey,
+  tcgplayerSharedPrinting,
+  tcgplayerSharedProductKey,
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import {
   readTcgplayerSkuFacts,
@@ -45,7 +45,7 @@ import {
   readMatchedChannelSkuNames,
   readTcgplayerProductIdsForSkus,
   refuseChannelSkuCandidate,
-  reopenFoilChannelSkuLinks,
+  reopenHeldOutChannelSkuPrintings,
   setChannelSkuFormAssertion,
   setChannelSkuLinkIgnored,
   writeChannelSkuResolution,
@@ -220,17 +220,19 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   const now = deps.now ?? (() => new Date().toISOString());
 
   /**
-   * The Catalog Item the SKU's TCGplayer product names. TCGplayer lists a foil under its nonfoil's
-   * product, so a foil SKU means the card's active foil Item when Catalog has one.
+   * The Catalog Item the SKU's TCGplayer product names. TCGplayer lists several printings of a card
+   * under one product (a foil under its nonfoil's, a 1st Edition under its Unlimited's), so such a
+   * SKU means its printing's own active Item when Catalog has one.
    */
   async function productReference(facts: TcgplayerSkuFacts) {
-    if (isTcgplayerFoilPrinting(facts.printing)) {
-      const foil = await deps.catalogItems.getExternalCatalogItemReference(
+    const printing = tcgplayerSharedPrinting(facts.printing);
+    if (printing !== null) {
+      const shared = await deps.catalogItems.getExternalCatalogItemReference(
         "tcgplayer",
-        tcgplayerSharedFoilProductKey(facts.productId),
+        tcgplayerSharedProductKey(facts.productId, printing),
       );
-      const item = foil ? await deps.catalogItems.getCatalogItem(foil.catalog_item_id) : null;
-      if (item?.status === "active") return foil;
+      const item = shared ? await deps.catalogItems.getCatalogItem(shared.catalog_item_id) : null;
+      if (item?.status === "active") return shared;
     }
     return deps.catalogItems.getExternalCatalogItemReference("tcgplayer", `product:${facts.productId}`);
   }
@@ -404,8 +406,8 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
   return {
     /**
      * Records the SKUs a channel export listed. New SKUs and SKUs whose row evidence changed are
-     * opened for matching; unchanged ones keep their link, so each is enriched once. Foil SKUs
-     * whose foil Item Catalog has added since they were held out are matched again.
+     * opened for matching; unchanged ones keep their link, so each is enriched once. SKUs held out
+     * for their printing are matched again once Catalog can place that printing.
      */
     async noteListedSkus(
       input: Readonly<{
@@ -447,7 +449,7 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
         if (chunk === null) return { opened, superseded: true };
         opened += chunk;
       }
-      await reopenFoilChannelSkuLinks(deps.db, { accountId: input.accountId, now: at });
+      await reopenHeldOutChannelSkuPrintings(deps.db, { accountId: input.accountId, now: at });
       return { opened };
     },
 
