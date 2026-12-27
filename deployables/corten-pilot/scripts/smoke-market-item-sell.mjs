@@ -97,7 +97,7 @@ const expected = {
   payout: `${usd(cents(terms.seller_net_unit_amount) * quantity)} after ${usd(cents(terms.marketplace_sales_fee_unit_amount) * quantity)} fee`,
   allowance: `${usd(Math.round((total * terms.shipping_allowance_percentage_bps) / 10000))} (${terms.shipping_allowance_percentage_bps / 100}%)`,
 };
-const refusal = "To accept an offer you need this item on sale in a listing of your own. List it below, then accept the offer.";
+const refusal = "To accept an offer you need this item on sale in a listing of your own. List it below, or publish one you paused, then accept the offer.";
 
 const browser = await chromium.launch();
 async function context({ javaScriptEnabled, state, viewport }) {

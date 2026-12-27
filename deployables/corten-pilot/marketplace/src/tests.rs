@@ -7890,6 +7890,8 @@ fn an_offer_is_taken_only_on_the_terms_shown_and_says_why_when_it_cannot_be() {
     let p = crate::text::Pilot::default();
     let said = |change: &dyn Fn(&mut Value, &mut Value), found: bool| {
         let mut raw = item();
+        // `acc_chase` has the product on sale.
+        raw["market_listings"][2]["product_id"] = json!(OFFERED);
         let mut matched = offer_match("off_high", "submitted", true);
         matched["product_id"] = json!(OFFERED);
         matched["price_amount"] = json!("380.00");
@@ -7899,6 +7901,12 @@ fn an_offer_is_taken_only_on_the_terms_shown_and_says_why_when_it_cannot_be() {
         crate::selling::offer_line(p, &item, &item.offer_demand_matches[0], "acc_chase", found.then_some(&matched)).err()
     };
     assert_eq!(said(&|_, _| {}, true), None);
+    assert_eq!(said(&|_, m| m["price_amount"] = json!("380"), true), None, "the same amount, written another way");
+    for (field, value) in
+        [("price_amount", json!("379.99")), ("price_currency_code", json!("EUR")), ("price_currency_code", Value::Null)]
+    {
+        assert_eq!(said(&|_, m| m[field] = value.clone(), true).as_deref(), Some(p.item_offer_changed()), "{field} {value}");
+    }
     assert_eq!(said(&|_, m| m["quantity_requested"] = json!(1), true).as_deref(), Some(p.item_offer_changed()));
     assert_eq!(said(&|_, m| m["product_id"] = json!("cat_charizard::other"), true).as_deref(), Some(p.item_offer_changed()));
     assert_eq!(said(&|_, m| m["can_fulfill"] = json!(false), true).as_deref(), Some(p.item_offer_short()));
@@ -7906,7 +7914,8 @@ fn an_offer_is_taken_only_on_the_terms_shown_and_says_why_when_it_cannot_be() {
         said(&|raw, _| raw["offer_demand_matches"][0]["buyer_account_id"] = json!("acc_chase"), true).as_deref(),
         Some(p.item_offer_own())
     );
-    // No match: this seller has the product on sale, so a listing is not what is missing.
+    // No match: a listing is not what is missing while the seller has the product on sale. One they
+    // paused is not in the item's listings, so that seller is told to publish it.
     assert_eq!(said(&|_, _| {}, false).as_deref(), Some(p.item_offer_not_now()));
     assert_eq!(said(&|_, m| m["status"] = json!("withdrawn"), true).as_deref(), Some(p.item_offer_not_now()));
     let unlisted = |raw: &mut Value, _: &mut Value| raw["market_listings"] = json!([]);
@@ -7934,7 +7943,7 @@ async fn an_account_takes_an_offer_as_a_seller_and_needs_to_manage_offers() {
     assert!(sell_calls(&pilot).is_empty());
 
     // Without a listing of its own for the item, the page says so before and after the press.
-    let needs = "To accept an offer you need this item on sale in a listing of your own. List it below, then accept the offer.";
+    let needs = "To accept an offer you need this item on sale in a listing of your own. List it below, or publish one you paused, then accept the offer.";
     let (_, _, page) = pilot.send(get(SELL_PAGE, Some("trader"))).await;
     assert!(text(&page).contains(needs), "{page}");
     let (status, _, html) = pilot.send(post(SELL_LIST, "trader", "market=sell&intent=sell-now&offer=off_high", false)).await;
