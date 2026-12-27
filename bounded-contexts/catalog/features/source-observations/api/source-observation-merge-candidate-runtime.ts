@@ -35,7 +35,7 @@ import {
   catalogMergeCandidateIdForFingerprint,
   type CatalogMergeCandidateMatchBatch,
 } from "./promotion/catalog-merge-candidate-matcher";
-import { listAcceptedProviderScopeMappingsForProviders } from "../../provider-scope-mapping/read-model/queries";
+import { listPlacingProviderScopeMappings } from "./providers/tcgplayer/placing-scope-mappings";
 import { mapBounded } from "./bounded-concurrency";
 import { planCatalogMergeCandidatePromotionCommands } from "./promotion/catalog-merge-candidate-promotion-planner";
 import { foldPromotionTargetSource } from "./promotion/promotion-target-discovery";
@@ -93,7 +93,7 @@ export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
   loadObservationRows?: (ids: readonly string[]) => Promise<readonly SourceObservationListRow[]>;
-  loadAcceptedScopeMappings?: typeof listAcceptedProviderScopeMappingsForProviders;
+  loadAcceptedScopeMappings?: typeof listPlacingProviderScopeMappings;
 }>;
 
 /**
@@ -106,7 +106,7 @@ export function createSourceObservationMergeCandidateRuntime({
   deps,
   profileVersions,
   loadObservationRows,
-  loadAcceptedScopeMappings = listAcceptedProviderScopeMappingsForProviders,
+  loadAcceptedScopeMappings = listPlacingProviderScopeMappings,
 }: SourceObservationMergeCandidateRuntimeDeps) {
   const codec = createPassthroughDomainEventCodec<CatalogMergeCandidateEvent>();
   const { commandHandler: catalogMergeCandidateCommandHandler, repository: catalogMergeCandidateRepository } =
