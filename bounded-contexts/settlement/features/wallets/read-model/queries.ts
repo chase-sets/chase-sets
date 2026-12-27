@@ -518,6 +518,9 @@ export type SettlementSpendHoldRow = Readonly<{
   expires_at: string | null;
 }>;
 
+/** How long past its time limit a hold is kept while its payment still waits for confirmation. */
+const WAITING_PAYMENT_HOLD_EXTENSION_MS = 14 * 24 * 60 * 60 * 1000;
+
 /**
  * Active spend holds whose expiry has elapsed by `now` -- the stale-hold sweep's
  * work list, so a reservation cannot leak and permanently withhold balance.
@@ -547,7 +550,7 @@ export async function listExpiredActiveSpendHolds(
        AND hold.expires_at IS NOT NULL
        AND hold.expires_at <= $1::timestamptz
        AND (
-         hold.expires_at <= $1::timestamptz - INTERVAL '14 days'
+         hold.expires_at <= $3::timestamptz
          OR NOT EXISTS (
            SELECT 1
            FROM settlement_payment_sources payment
@@ -557,7 +560,7 @@ export async function listExpiredActiveSpendHolds(
        )
      ORDER BY hold.expires_at ASC, hold.hold_id ASC
      LIMIT $2`,
-    [params.now, limit],
+    [params.now, limit, new Date(Date.parse(params.now) - WAITING_PAYMENT_HOLD_EXTENSION_MS).toISOString()],
   );
 
   return result.rows;
