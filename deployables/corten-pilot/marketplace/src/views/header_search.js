@@ -4,8 +4,9 @@
 // as `q`, and the row stays open.
 //
 // 1. `shell`: below 48rem the search row folds away as the reader scrolls down and comes back as
-//    they scroll up (`next` decides it), published as `data-search-row-state` on <body>, which the stylesheet reads. /search keeps it open, and so
-//    does focus anywhere in the header, so a keyboard reader always sees where they are.
+//    they scroll up (`next` decides it), published as `data-search-row-state` on <body>, which the
+//    stylesheet reads. /search keeps it open, and so does focus anywhere in the header, so a keyboard
+//    reader always sees where they are.
 // 2. `combobox`: the box lists "Search for" and Discovery's suggestions as the words change (the
 //    pilot's /search/suggest, 250 ms after the last key), or the recent searches while it is empty,
 //    kept in this browser as marketplace-web keeps them.
