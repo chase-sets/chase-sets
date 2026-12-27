@@ -430,7 +430,7 @@ fn published(history: &[Fact], stream: &str, item: &str) -> Option<Value> {
     Some(json!({ "catalogItemId": item, "products": products }))
 }
 
-/// `jsonValuesEqual`: numbers are doubles and key order does not count.
+/// `isDeepStrictEqual` of two payloads: numbers are doubles and key order does not count.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
