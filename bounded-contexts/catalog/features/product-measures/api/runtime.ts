@@ -221,14 +221,14 @@ type CatalogItemResolutionState = Readonly<{
 
 /**
  * Publishes one Catalog Item's Resolved Product Measures when the item is
- * published or its Categories change. The resolver reads tables that other
- * Catalog projections and the profile seed write, and those run independently
- * of this reaction. So it first waits, as a dependency wait the subscription
- * retries, until the Catalog Item projection has applied the event, the item's
- * Blueprint is projected past draft, and a Product Measure Profile exists;
- * resolving earlier would publish from a row that is behind or from tables a
- * crash emptied. An item that was removed or is not active needs no
- * publication and never holds the checkpoint.
+ * published or its Categories or Field values change. The resolver reads
+ * tables that other Catalog projections and the profile seed write, and those
+ * run independently of this reaction. So it first waits, as a dependency wait
+ * the subscription retries, until the Catalog Item projection has applied the
+ * event, the item's Blueprint is projected past draft, and a Product Measure
+ * Profile exists; resolving earlier would publish from a row that is behind or
+ * from tables a crash emptied. An item that was removed or is not active needs
+ * no publication and never holds the checkpoint.
  */
 async function resolveMeasuresForCatalogItemEvent(
   deps: CatalogRuntimeDeps,

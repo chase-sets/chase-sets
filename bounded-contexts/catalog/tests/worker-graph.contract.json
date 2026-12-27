@@ -668,7 +668,9 @@
       "handlers": {
         "catalog.catalog-item.published": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>"
+        "catalog.catalog-item.category-removed": "<function>",
+        "catalog.catalog-item.field-value-set": "<function>",
+        "catalog.catalog-item.field-value-cleared": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -679,7 +681,9 @@
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
-        "catalog.catalog-item.category-removed"
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
       ],
       "streamPrefixes": "<undefined>",
       "order": 100
@@ -891,12 +895,16 @@
       "handlers": {
         "catalog.catalog-item.published": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
-        "catalog.catalog-item.category-removed": "<function>"
+        "catalog.catalog-item.category-removed": "<function>",
+        "catalog.catalog-item.field-value-set": "<function>",
+        "catalog.catalog-item.field-value-cleared": "<function>"
       },
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
-        "catalog.catalog-item.category-removed"
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",

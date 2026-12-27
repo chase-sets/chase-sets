@@ -94,6 +94,8 @@ const baseModule = defineBoundedContextModule<CatalogServices, PgTransactionalPo
           "catalog.catalog-item.published": services.productMeasures.resolveMeasuresForCatalogItemEvent,
           "catalog.catalog-item.category-assigned": services.productMeasures.resolveMeasuresForCatalogItemEvent,
           "catalog.catalog-item.category-removed": services.productMeasures.resolveMeasuresForCatalogItemEvent,
+          "catalog.catalog-item.field-value-set": services.productMeasures.resolveMeasuresForCatalogItemEvent,
+          "catalog.catalog-item.field-value-cleared": services.productMeasures.resolveMeasuresForCatalogItemEvent,
         }),
       },
     }),

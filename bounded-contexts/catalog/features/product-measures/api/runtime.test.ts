@@ -883,6 +883,7 @@ async function createResolutionFixture(profile: ResolutionProfile = "matching") 
     status: "active",
     blueprint_id: "bp_card" as string | null,
     category_ids: ["cat_pokemon"] as string[],
+    field_values: [] as { fieldId: string; value: string }[],
     canonical_dimension_order: ["form"],
     dimension_rules: [
       { dimensionId: "form", required: true, allowedOptions: [{ optionId: "raw" }, { optionId: "graded" }] },
@@ -1036,6 +1037,37 @@ describe("Catalog Item event measure resolution", () => {
       [],
       ["cat_1::form:raw", "cat_1::form:graded"],
     ]);
+  });
+
+  it("publishes again when a Field value a profile matches is set, changed or cleared, and not for another Field", async () => {
+    const fixture = await createResolutionFixture("none");
+    for (const form of ["booster-pack", "booster-box"])
+      await fixture.services.upsertProfile({
+        ...cardProfile,
+        profileId: form,
+        key: form,
+        matchFieldValues: [{ fieldId: "fld_form", value: form }],
+      });
+    const measured = () =>
+      fixture.appended.map((input) =>
+        (input.events[0]!.payload.products as { measureVersion: string }[]).map((product) => product.measureVersion),
+      );
+    const other = { fieldId: "fld_other", value: "booster-box" };
+    await fixture.handle();
+    expect(measured()).toEqual([[]]);
+
+    for (const [type, fields] of [
+      ["set", [{ fieldId: "fld_form", value: "booster-pack" }]],
+      ["set", [{ fieldId: "fld_form", value: "booster-pack" }, other]],
+      ["set", [{ fieldId: "fld_form", value: "booster-box" }, other]],
+      ["cleared", [other]],
+      ["cleared", []],
+    ] as const) {
+      fixture.item.field_values = [...fields];
+      await fixture.handle("catalog.catalog-item.field-value-" + type);
+    }
+
+    expect(measured()).toEqual([[], ["booster-pack:v1", "booster-pack:v1"], ["booster-box:v1", "booster-box:v1"], []]);
   });
 
   it("publishes exactly one empty set for an active item that no profile matches", async () => {

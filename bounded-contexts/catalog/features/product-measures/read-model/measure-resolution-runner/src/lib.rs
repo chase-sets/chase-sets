@@ -1,10 +1,10 @@
 //! The leased passes of Catalog's Product Measure resolution reaction, its
 //! replay-only recovery and the operator's blocked-stream retry. No bootstrap,
 //! readiness or serving change. When a Catalog Item is published or its
-//! Categories change, the reaction resolves the measures of every Product the
-//! item's Blueprint allows and appends them to the item's Product Measure
-//! Publication stream, unless its latest complete publication already says the
-//! same. See the README for what it does not cover.
+//! Categories or Field values change, the reaction resolves the measures of
+//! every Product the item's Blueprint allows and appends them to the item's
+//! Product Measure Publication stream, unless its latest complete publication
+//! already says the same. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js, measures};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -15,10 +15,12 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-pub const EVENT_TYPES: [&str; 3] = [
+pub const EVENT_TYPES: [&str; 5] = [
     "catalog.catalog-item.published",
     "catalog.catalog-item.category-assigned",
     "catalog.catalog-item.category-removed",
+    "catalog.catalog-item.field-value-set",
+    "catalog.catalog-item.field-value-cleared",
 ];
 /// The checkpoint of the projection that writes the item rows this reads.
 pub const ITEM_PROJECTION_KEY: &str = "catalog-item-projection:catalog:v1";
