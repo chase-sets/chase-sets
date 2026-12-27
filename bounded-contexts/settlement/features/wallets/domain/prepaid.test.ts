@@ -318,10 +318,17 @@ describe("Prepaid Balance: a payment refund that returns wallet balance", () => 
   const paymentId = "pay_1" as never;
   const holdId = balanceCreditHoldId(paymentId);
   // 10.00 added by card and 5.00 of earnings paid for one 15.00 payment.
-  const paid = apply(initialWalletState, open, fund("wfp_1", "10.00"), earn("5.00"), hold(holdId, "15.00", { paymentId }), {
-    ...spend(balanceCreditLedgerEntryId(paymentId), "15.00", holdId),
-    paymentId,
-  } as WalletCommand);
+  const paid = apply(
+    initialWalletState,
+    open,
+    fund("wfp_1", "10.00"),
+    earn("5.00"),
+    hold(holdId, "15.00", { paymentId }),
+    {
+      ...spend(balanceCreditLedgerEntryId(paymentId), "15.00", holdId),
+      paymentId,
+    } as WalletCommand,
+  );
   const refund = (refundId: string, amount: string): WalletCommand => ({
     type: "RefundBalanceCredit",
     paymentId,

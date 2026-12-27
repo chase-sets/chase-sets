@@ -416,7 +416,9 @@ function everyProcessorRefundIsRecorded(
     amount: string,
     matches: (record: T) => boolean,
   ) => {
-    const index = records.findIndex((record) => matches(record) && compareMoney(processorRefundPart(record), amount) === 0);
+    const index = records.findIndex(
+      (record) => matches(record) && compareMoney(processorRefundPart(record), amount) === 0,
+    );
     if (index >= 0) records.splice(index, 1);
     return index >= 0;
   };
@@ -785,10 +787,16 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
           }
           const [held, ...others] = atProcessor.refunds.filter((entry) => entry.refundId === refundId);
           if (held) {
-            // One request is held at most once, for its recorded amount. A refund recorded as refused
-            // can be held only if it was sent again since, under the key an operator resumed it with.
+            // One request is held at most once, for the processor's part of its recorded amount. A
+            // refund recorded as refused can be held only if it was sent again since, under the key an
+            // operator resumed it with.
             const refusedAsHeld = refund.status === "failed" && operation.idempotency_key === operation.operation_key;
-            if (others.length > 0 || refusedAsHeld || compareMoney(held.amount, amount) !== 0) {
+            const processorAmount = await requestedRefundProcessorAmount(transaction.eventStore, {
+              paymentId,
+              refundId,
+              amount,
+            });
+            if (others.length > 0 || refusedAsHeld || compareMoney(held.amount, processorAmount) !== 0) {
               return refuse("refund_processor_mismatch");
             }
             return {
