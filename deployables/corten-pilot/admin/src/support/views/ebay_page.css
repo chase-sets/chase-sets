@@ -41,9 +41,6 @@
 .empty-title {
   font-weight: 600;
 }
-.table td {
-  min-inline-size: 8rem;
-}
 .words {
   overflow-wrap: anywhere;
 }

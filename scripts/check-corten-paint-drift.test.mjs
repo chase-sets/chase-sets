@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkChosenFill,
   checkFigureFace,
+  checkBareTables,
   checkFilterSubmits,
   checkLocalBadges,
   checkLocalChips,
@@ -239,6 +240,25 @@ describe("Corten paint drift guard", () => {
       `${views}desk_page.css:2: leave a field's border and fill to platform's page_canvas.css.`,
       `${views}cart_page.css:1: leave a field's border and fill to platform's page_canvas.css.`,
     ]);
+  });
+
+  it("refuses an admin table that is not on the shared sheet", () => {
+    const views = "deployables/corten-pilot/admin/src/growth/views/";
+    const table = (around) => `html! {\n    ${around}\n            <table aria-label="Rows">\n}`;
+    const kit = "<KitTable layout={TableLayout::Stack}>";
+    const sheet = "<div class={crate::views::TableSheet::PLAIN.tight()}>";
+    expect(
+      checkBareTables({
+        [`${views}promo_page.rs`]: table(`${sheet}\n        ${kit}`),
+        "deployables/corten-pilot/admin/src/operations/views/attention_page.rs": table(""),
+        "deployables/corten-pilot/marketplace/src/views/repricing_page.rs": table(kit),
+      }),
+    ).toEqual([]);
+    for (const around of [kit, sheet, `<div class={Rows}>\n        ${kit}`]) {
+      expect(checkBareTables({ [`${views}promo_page.rs`]: table(around) })).toEqual([
+        `${views}promo_page.rs:${around.split("\n").length + 2}: put crate::views::TableSheet and the kit's Table around the table.`,
+      ]);
+    }
   });
 
   it("holds the marketplace's statuses and tags to the kit's badge", () => {
@@ -503,6 +523,7 @@ describe("Corten paint drift guard", () => {
     ).toEqual([]);
     for (const refused of [
       form('method="get"', "primary()", "t.apply_filters()"),
+      form('action="/items"', "primary()", "t.apply_filters()"),
       form('role="search" method="get"', "small::primary()", "t.search()"),
       form('method="get"', "Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }", "t.apply()"),
     ]) {

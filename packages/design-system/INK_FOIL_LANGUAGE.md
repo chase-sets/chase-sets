@@ -85,7 +85,9 @@ instead of in a second bordered card. A section that only groups its own cards o
 
 A list of records in the admin app is the kit's `Table` on `TableSheet`: `FRAMED` on the page, `PLAIN` in
 a card, which is the box already. Its rows stack under their own headings on a phone.
-`check:corten-paint-drift` refuses a page's own table rules there.
+The two attention lists are the exception: each item is a card on a phone, with its action beside its
+name. `check:corten-paint-drift` refuses any other admin table off the sheet, and a page's own table
+borders; a page may still give one column its own width.
 
 ## Typography And Data
 

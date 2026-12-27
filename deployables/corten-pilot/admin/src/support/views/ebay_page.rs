@@ -1,5 +1,5 @@
 //! eBay Deletion Lookup (`EbayAccountDeletionLookupPage`): the user ID form, the banner when the
-//! lookup or the counts failed, the unexpired receipts (a table that scrolls on its own on a phone),
+//! lookup or the counts failed, the unexpired receipts,
 //! and Production's subject data counts with the save warning.
 use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
@@ -9,11 +9,13 @@ use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::primary,
     heading::{HeadStack, PageTitle, PartTitle},
+    ui::table::CellLabel,
 };
 
 use crate::{
     support::ebay::{EbayScreen, MAX_USER_ID, url},
     text::Sup,
+    views::{SheetRows, TableSheet},
 };
 
 /// A receipt's time, as admin-web shows it (the API's instant) when it cannot be read.
@@ -50,26 +52,25 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
                         <p class={EmptyTitle}>{t.ebay_empty()}</p>
                     </div>
                 } else {
-                    <div class={crate::views::TableSheet::FRAMED}>
-                        <table class={Table} aria-label={t.ebay_receipts()}>
-                            <thead>
-                                <tr>
-                                    <th scope="col">{t.ebay_notification()}</th>
-                                    <th scope="col">{t.ebay_event_date()}</th>
-                                    <th scope="col">{t.ebay_expires_at()}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                for receipt in matches {
-                                    <tr>
-                                        <td class={Words}>{&receipt.notification_id}</td>
-                                        <td>{when(t, &receipt.event_date)}</td>
-                                        <td>{when(t, &receipt.expires_at)}</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
+                    let head = [t.ebay_notification(), t.ebay_event_date(), t.ebay_expires_at()];
+                    <SheetRows sheet={TableSheet::FRAMED} label={t.ebay_receipts()} head={&head}>
+                        for receipt in matches {
+                            <tr>
+                                <td class={Words}>
+                                    <CellLabel>{head[0]}</CellLabel>
+                                    {&receipt.notification_id}
+                                </td>
+                                <td>
+                                    <CellLabel>{head[1]}</CellLabel>
+                                    {when(t, &receipt.event_date)}
+                                </td>
+                                <td>
+                                    <CellLabel>{head[2]}</CellLabel>
+                                    {when(t, &receipt.expires_at)}
+                                </td>
+                            </tr>
+                        }
+                    </SheetRows>
                 }
             </section>
         }
