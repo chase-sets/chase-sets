@@ -473,6 +473,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/integrations/catalog/catalog-picture-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/integrations/catalog/catalog-picture-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/integrations/catalog/catalog-picture-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/Cargo.lock
@@ -991,6 +994,7 @@ bounded-contexts/marketplace/features/channel-inbound-clamp/api/inbound-clamp-re
 bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner/**/target
 bounded-contexts/marketplace/features/listings/api/listing-command-runner/**/target
 bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/target
+bounded-contexts/marketplace/features/listings/integrations/catalog/catalog-picture-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/target
