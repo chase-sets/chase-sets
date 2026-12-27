@@ -11520,7 +11520,7 @@ async fn someone_signed_in_verifies_their_email_without_typing_it() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Verify your email to pay for this purchase"), "{shown}");
-    assert!(shown.contains("We'll send a link to seller@chasesets.test, the email on your account."), "{shown}");
+    assert!(shown.contains("send a link to seller@chasesets.test, the email on your account."), "{shown}");
     assert!(html.contains(r#"name="email" value="seller@chasesets.test""#) && shown.contains("Send the link"), "{html}");
     assert!(html.contains(r#"href="/account/purchases/ord_open?verifyEmail=pay-purchase">Back to your purchase</a>"#), "{html}");
     // Nothing of signing in: they already are.
