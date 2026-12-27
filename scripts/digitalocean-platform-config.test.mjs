@@ -5189,19 +5189,11 @@ console.log("db-prod-1");
     );
     expect(terraformObservabilityJob).not.toContain("needs['change-scope'].outputs.full_battery_required == 'true'");
     expect(terraformObservabilityJob).toContain("Terraform plan shared observability");
-    expect(terraformObservabilityJob).toContain('plan_root="${RUNNER_TEMP}/chase-sets-observability-plan"');
-    expect(terraformObservabilityJob).toContain("backend_block = '\\n  backend \"s3\" {}\\n'");
-    expect(terraformObservabilityJob).toContain("Expected observability backend block was not found.");
-    expect(terraformObservabilityJob).toContain("versions.replace(backend_block, '\\n')");
-    expect(terraformObservabilityJob).toContain(
-      'terraform -chdir="${plan_root}/infrastructure/digitalocean/observability" init -backend=false',
-    );
     expect(terraformObservabilityJob).toContain(
       'plan_artifact="infrastructure/digitalocean/observability/artifacts/terraform-plans/observability-shared-tfplan.txt"',
     );
     expect(terraformObservabilityJob).toContain("observability-shared-tfplan.txt");
     expect(terraformObservabilityJob).toContain("name: observability-shared-terraform-plan");
-    expect(terraformProductionJob).toContain('cd "$tmp"');
     expect(terraformProductionJob).toContain(
       'node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan',
     );

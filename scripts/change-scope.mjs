@@ -252,8 +252,8 @@ const contextMetadataRoutePatterns = [
 ];
 
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
-const terraformPatterns = [/^infrastructure\/digitalocean\//];
-const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
+const terraformPatterns = [/^infrastructure\/digitalocean\//, /^scripts\/terraform-offline-plan\.sh$/];
+const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//, /^scripts\/terraform-offline-plan\.sh$/];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile's category-host stage builds the native Discovery category host from
