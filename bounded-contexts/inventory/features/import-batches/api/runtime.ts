@@ -983,6 +983,19 @@ async function refreshBatchCounts(db: PgQueryable, batchId: string) {
   );
 }
 
+/** Counts one more row of a batch that is being checked. The last of them has all rows counted again. */
+async function countStoredBatchRow(db: PgQueryable, batchId: string, status: InventoryImportRowStatus) {
+  await db.query(
+    `UPDATE inventory_import_batches
+     SET total_count = total_count + 1,
+         accepted_count = accepted_count + CASE WHEN $2 = 'accepted' THEN 1 ELSE 0 END,
+         rejected_count = rejected_count + CASE WHEN $2 = 'rejected' THEN 1 ELSE 0 END,
+         updated_at = now()
+     WHERE batch_id = $1`,
+    [batchId, status],
+  );
+}
+
 /** Refuses accepted rows with one plain reason each; a row in any other state keeps what it says. */
 async function refuseAcceptedRows(db: PgQueryable, batchId: string, refusals: readonly InventoryImportRowRefusal[]) {
   const refused = await db.query(
@@ -2426,7 +2439,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     validated: ValidatedImportRow,
   ): Promise<InventoryImportBatchWorkUnitResult> {
     const rowId = rowIdForBatchRow(batchId, row.rowNumber);
-    await queryable.query(
+    const stored = await queryable.query(
       `INSERT INTO inventory_import_batch_rows (
         row_id,
         batch_id,
@@ -2497,10 +2510,33 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         validated.heldReason,
       ],
     );
-    await refreshBatchCounts(queryable, batchId);
+    if (Number(stored.rowCount ?? 0) > 0) await countStoredBatchRow(queryable, batchId, validated.status);
     return { rowId, status: validated.status };
   }
 
+  /**
+   * What a check says while rows are left, at the same cost however many there are; null once none is.
+   * For a transaction that holds the job's row, so its own count of the rows that ended is current.
+   */
+  async function openCreateParentUpdate(queryable: PgQueryable, jobId: string) {
+    const open = await queryable.query<{ completed: number; total: number }>(
+      `SELECT (job.progress->>'completed')::integer AS completed, (job.progress->>'total')::integer AS total
+       FROM inventory_import_batch_jobs AS job
+       WHERE job.job_id = $1
+         AND EXISTS (
+           SELECT 1 FROM inventory_import_batch_work_units AS unit
+           WHERE unit.job_id = job.job_id AND unit.state IN ('queued', 'running'))`,
+      [jobId],
+    );
+    const job = open.rows[0];
+    if (!job) return null;
+    return {
+      parentProgress: importBatchJobProgress("processing", job.completed + 1, job.total, null, "Validated row."),
+      completeJob: false,
+    };
+  }
+
+  /** Counts and compares every row: for a check that has no row left, or that failed. */
   async function importBatchCreateParentUpdateFromWorkUnits(
     queryable: PgQueryable,
     job: Readonly<{
@@ -2516,6 +2552,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       completeJob: boolean;
     }>
   > {
+    await refreshBatchCounts(queryable, batchId);
     const counts = await queryable.query<{ total: number; terminal: number; failed: number; outcomes: number }>(
       `SELECT COUNT(*)::integer AS total,
         COUNT(*) FILTER (WHERE unit.state IN ('completed', 'failed', 'skipped'))::integer AS terminal,
@@ -3348,6 +3385,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       parentResult: input.parentResult,
       resolveParentUpdate: async (queryable) => {
         await input.persist(queryable);
+        const open = await openCreateParentUpdate(queryable, input.jobId);
+        if (open) return open;
         const parentUpdate = await importBatchCreateParentUpdateFromWorkUnits(
           queryable,
           {
