@@ -245,6 +245,7 @@ describe("wallet-funding-capture-once", () => {
       commit: vi.fn<PrepaidRefundAuthority["commit"]>(async () => ({ outcome: "committed" })),
       release: vi.fn<PrepaidRefundAuthority["release"]>(async () => ({ outcome: "released" })),
       credit: vi.fn<PrepaidRefundAuthority["credit"]>(async () => ({ outcome: "credited" })),
+      settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async () => ({ outcome: "not-settled" })),
     };
   }
   it("recovers a missed post-commit settlement after inbox replay and restart without resubmitting the refund", async () => {
