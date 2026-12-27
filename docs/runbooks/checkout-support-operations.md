@@ -301,7 +301,8 @@ open. Resume the recorded refund instead (step 4).
    a parked refund holds both. Do not credit it with a Wallet Adjustment:
    finishing the refund would credit it a second time. A refund with no
    processor part has no provider operation, never waits here and is complete
-   as soon as it is recorded.
+   as soon as it is recorded. If the processor can never pay its part, the
+   refund stays parked with both parts held: escalate to the Payments owner.
 4. To finish a parked refund, an operator holding `support.remedies.retry`
    calls `POST /api/marketplace/admin/refunds/<rfd_ id>/resume` with a JSON
    body `{"reason": "<why it is being resumed>"}` of at most 500 characters.
@@ -336,8 +337,10 @@ open. Resume the recorded refund instead (step 4).
      Escalate to the Payments owner.
    - HTTP 409 `refund_failed_after_issue`: see step 7.
    - HTTP 409 `refund_not_resumable`: the refund is recorded but has no parked
-     submission to put back in line, for example one that failed under an
-     earlier release. Nothing changed. Escalate to the Payments owner.
+     submission to put back in line. Nothing changed. A refund with no
+     processor part answers this because it is already complete, and needs
+     nothing more. Escalate any other, for example one that failed under an
+     earlier release, to the Payments owner.
    - HTTP 404 `refund_not_found`: no refund is recorded under that id.
 5. Each resume of a recorded refund is written to
    `payments_reconciliation_runs` with kind `refund-resume`, together with the
@@ -352,6 +355,8 @@ open. Resume the recorded refund instead (step 4).
    resume answers `refund_failed_after_issue` while the processor no longer
    holds it. Escalate to the Payments owner with the
    `refund-processor-failure` run. Do not refund it by hand before they answer.
+   When the refund was split, its wallet part has already been credited and
+   only the processor's part is missing.
 8. An order event whose refund cannot be reserved at all, for example because
    the payment has no processor reference, blocks that order's stream in the
    refund effect projection. Correct the cause, then use the blocked-stream
@@ -367,7 +372,11 @@ open. Resume the recorded refund instead (step 4).
    left). If the rollback cannot wait, note the orders that are still
    `awaiting-source`. They are taken up after the roll-forward, and the
    Payments owner then checks each of them for support events delivered in
-   between.
+   between. A release that does not plan a refund's wallet part (step 3) asks
+   the processor for the whole amount. When the processor refuses such a
+   request because the payment also used wallet balance, the refund is parked
+   and the roll-forward does not split it: escalate each one to the Payments
+   owner. Do not roll back to a release that cannot read a split refund.
 10. The processor reports a refund it failed through its `refund.failed` and
     `refund.updated` events. Both must be enabled on the Payments webhook
     endpoint; the endpoint check lists an event that is not.
