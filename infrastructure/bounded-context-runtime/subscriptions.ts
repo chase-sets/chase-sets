@@ -601,9 +601,14 @@ export function createSubscriptionRunner(
         ? [...new Set(getEventCommitMetadata().committedEvents.map((event) => String(event.globalPosition)))]
         : null,
     );
-  const sourceHistoryReader = (trigger: TransportEvent, context?: ProjectionRunContext) => {
+  const sourceHistoryReader = (trigger: TransportEvent, client: PgQueryable, context?: ProjectionRunContext) => {
     // Capture the invocation, not a mutable cursor or a caller-selected stream.
     const bound = structuredClone(trigger);
+    // On a shared pool, read on the open transaction's client, as `sourceProjectionAppliedReader` does.
+    const sourceStreams: Pick<typeof sourceEventStore, "readStream"> =
+      sourcePool === targetPool
+        ? { readStream: (input) => sourceEventStore.readStreamInTransaction(client, input) }
+        : sourceEventStore;
     return async (): Promise<readonly TransportEvent[]> => {
       context?.throwIfLeaseLost?.();
       if (
@@ -621,7 +626,7 @@ export function createSubscriptionRunner(
             const pageLimit = Math.min(limit, EVENT_STORE_READ_PAGE_SIZE_MAX, bound.streamVersion - fromVersion + 1);
             let page;
             try {
-              page = await sourceEventStore.readStream({ streamId: bound.streamId, fromVersion, limit: pageLimit });
+              page = await sourceStreams.readStream({ streamId: bound.streamId, fromVersion, limit: pageLimit });
             } catch (error) {
               if (isPgRetryableTransientError(error)) {
                 throw createTransientProjectionError(
@@ -963,7 +968,7 @@ export function createSubscriptionRunner(
                   handler(event, {
                     db: client,
                     throwIfLeaseLost: context?.throwIfLeaseLost,
-                    readSourceStreamHistory: sourceHistoryReader(event, context),
+                    readSourceStreamHistory: sourceHistoryReader(event, client, context),
                     hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                   }),
                 );
@@ -1256,7 +1261,7 @@ export function createSubscriptionRunner(
                         handler(event, {
                           db: client,
                           throwIfLeaseLost: context?.throwIfLeaseLost,
-                          readSourceStreamHistory: sourceHistoryReader(event, context),
+                          readSourceStreamHistory: sourceHistoryReader(event, client, context),
                           hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                         }),
                       ),
@@ -1440,7 +1445,7 @@ export function createSubscriptionRunner(
                       handler(event, {
                         db: client,
                         throwIfLeaseLost: context?.throwIfLeaseLost,
-                        readSourceStreamHistory: sourceHistoryReader(event, context),
+                        readSourceStreamHistory: sourceHistoryReader(event, client, context),
                         hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                       }),
                     );
