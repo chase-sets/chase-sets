@@ -9,7 +9,7 @@
 //! | \`POST .../blueprint\`, \`.../metadata\`, \`.../tags\`, \`.../image-urls\`, \`.../image-fallback\` | the item's values |
 //! | \`GET .../fields\`, \`POST .../fields\`, \`POST .../fields/{field_id}/clear\` | Set Field Value (drawn when opened); sets; clears |
 //! | \`POST .../categories\`, \`.../categories/{category_id}/remove\` | assigns, removes a category |
-//! | \`POST .../catalog-item-references\`, \`.../product-references\`, each \`/unlink\` | external references |
+//! | \`POST .../catalog-item-references\`, \`.../product-references\`, each \`/unlink\`, \`/release\` | external references |
 //! | \`GET .../contents?expected_version\`, \`POST .../contents\`, \`POST .../contents/{line_id}/remove\` | Add content line (drawn when opened); adds; removes |
 //!
 //! Every write is a form that works without JavaScript and answers with the page, its receipt
@@ -45,7 +45,7 @@ use crate::{
     api::{ApiError, Caller, Method},
     app::{Shared, read_failed, refused},
     auth::{CatalogAccess, Staff, Viewer},
-    text::Cat,
+    text::{Cat, Pilot},
 };
 
 /// The screen's routes in the catalog area, with their handlers (the area's caller: `CatalogAccess`).
@@ -71,8 +71,10 @@ pub mod url {
         FallbackCleared,
         CatalogRefLinked,
         CatalogRefUnlinked,
+        CatalogRefReleased,
         ProductRefLinked,
         ProductRefUnlinked,
+        ProductRefReleased,
         ContentsUpdated,
     }
 
@@ -199,6 +201,11 @@ pub mod url {
         pub id: &'a str,
     }
 
+    #[route("/catalog/catalog-items/{id}/catalog-item-references/release", post = release_catalog_ref)]
+    pub struct CatalogRefRelease<'a> {
+        pub id: &'a str,
+    }
+
     #[route("/catalog/catalog-items/{id}/product-references", post = link_product_ref)]
     pub struct ProductRefs<'a> {
         pub id: &'a str,
@@ -206,6 +213,11 @@ pub mod url {
 
     #[route("/catalog/catalog-items/{id}/product-references/unlink", post = unlink_product_ref)]
     pub struct ProductRefUnlink<'a> {
+        pub id: &'a str,
+    }
+
+    #[route("/catalog/catalog-items/{id}/product-references/release", post = release_product_ref)]
+    pub struct ProductRefRelease<'a> {
         pub id: &'a str,
     }
 
@@ -219,8 +231,8 @@ pub mod url {
 use url::Change;
 
 impl Change {
-    /// The toast (admin-web's).
-    pub fn notice(self, t: Cat) -> String {
+    /// The toast (admin-web's; a release is the pilot's own).
+    pub fn notice(self, t: Cat, p: Pilot) -> String {
         match self {
             Change::Published => t.item_catalog_item_published().into(),
             Change::Archived => t.item_lifecycle_completed(t.item_archived()).to_string(),
@@ -238,6 +250,7 @@ impl Change {
             Change::CatalogRefUnlinked => t.item_external_catalog_item_reference_unlinked().into(),
             Change::ProductRefLinked => t.item_external_reference_linked().into(),
             Change::ProductRefUnlinked => t.item_external_reference_unlinked().into(),
+            Change::CatalogRefReleased | Change::ProductRefReleased => p.item_reference_released().into(),
             Change::ContentsUpdated => t.item_product_contents_updated().into(),
         }
     }
@@ -247,8 +260,8 @@ impl Change {
         match self {
             Change::ContentsUpdated => Some(ItemFold::Contents),
             Change::ImageUrlsUpdated => Some(ItemFold::Urls),
-            Change::CatalogRefLinked | Change::CatalogRefUnlinked => Some(ItemFold::CatalogRefs),
-            Change::ProductRefLinked | Change::ProductRefUnlinked => Some(ItemFold::ProductRefs),
+            Change::CatalogRefLinked | Change::CatalogRefUnlinked | Change::CatalogRefReleased => Some(ItemFold::CatalogRefs),
+            Change::ProductRefLinked | Change::ProductRefUnlinked | Change::ProductRefReleased => Some(ItemFold::ProductRefs),
             _ => None,
         }
     }
@@ -378,7 +391,7 @@ async fn render(
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
     let t: Cat = req.t();
-    let (notice, open) = (after.done.map(|done| done.notice(t)), after.done.and_then(Change::fold));
+    let (notice, open) = (after.done.map(|done| done.notice(t, req.t())), after.done.and_then(Change::fold));
     let view = views::item_page(req, t, req.t(), &screen, notice, open, back);
     req.screen(
         &screen,
@@ -883,6 +896,50 @@ async fn unlink(
     .await
 }
 
+/// Unlinks a reference and releases the claim an import made on it, in one write, so the next
+/// import can give it to the item it belongs to. Unlink alone leaves the claim.
+async fn release(
+    req: Req,
+    viewer: &Viewer,
+    config: Shared,
+    headers: HeaderMap,
+    id: String,
+    input: ReferenceInput,
+    refs: Refs,
+) -> HtmlResult {
+    let (provider, key) = (input.provider_key.as_str(), input.external_key.as_str());
+    let (level, done) = match refs {
+        Refs::CatalogItem => ("item", Change::CatalogRefReleased),
+        Refs::Product => ("product", Change::ProductRefReleased),
+    };
+    let errors = if provider.is_empty() || key.is_empty() {
+        not_offered(req.t())
+    } else {
+        let caller = caller(&config, &headers, None);
+        let body = json!({ "references": [{ "level": level, "providerKey": provider, "externalKey": key }] });
+        let path = ["detach-promotion-target-references"];
+        sent!(req, id, item_command(&caller, Method::POST, &id, &path, Some(&body)).await, done)
+    };
+    let p: Pilot = req.t();
+    let f = ReferenceInput::FIELDS;
+    let (kind, action) = match refs {
+        Refs::CatalogItem => ("catalog-ref-release", url::CatalogRefRelease { id: &id }.href()),
+        Refs::Product => ("product-ref-release", url::ProductRefRelease { id: &id }.href()),
+    };
+    let row = (ids::row(kind, &format!("{provider}\u{0}{key}")), action, p.item_reference_release());
+    row_refused(
+        &req,
+        viewer,
+        &config,
+        &headers,
+        &id,
+        row,
+        &[(f.provider_key.untyped(), provider), (f.external_key.untyped(), key)],
+        errors,
+    )
+    .await
+}
+
 async fn link_catalog_ref(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -907,6 +964,18 @@ async fn unlink_catalog_ref(
     unlink(req, &staff.viewer, config, headers, id, input, Refs::CatalogItem).await
 }
 
+async fn release_catalog_ref(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::CatalogRefRelease<'_>>,
+    Form(input): Form<ReferenceInput>,
+) -> HtmlResult {
+    let id = route.id;
+    release(req, &staff.viewer, config, headers, id, input, Refs::CatalogItem).await
+}
+
 async fn link_product_ref(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -929,6 +998,18 @@ async fn unlink_product_ref(
 ) -> HtmlResult {
     let id = route.id;
     unlink(req, &staff.viewer, config, headers, id, input, Refs::Product).await
+}
+
+async fn release_product_ref(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::ProductRefRelease<'_>>,
+    Form(input): Form<ReferenceInput>,
+) -> HtmlResult {
+    let id = route.id;
+    release(req, &staff.viewer, config, headers, id, input, Refs::Product).await
 }
 
 // Product contents.
@@ -996,7 +1077,7 @@ async fn contents_changed(
     id: &str,
     add: Option<ContentLineInput>,
 ) -> HtmlResult {
-    let p: crate::text::Pilot = req.t();
+    let p: Pilot = req.t();
     let mut errors = Errors::new();
     errors.refuse(corten::Refusal::Conflict, p.item_contents_changed());
     let (form_errors, page_errors) = (errors.clone(), errors.clone());

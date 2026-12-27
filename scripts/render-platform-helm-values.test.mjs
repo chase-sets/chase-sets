@@ -880,13 +880,24 @@ describe("render platform Helm values", () => {
       },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST")).toBe(false);
-    const productionWorker = buildPlatformHelmProductionValues().components["platform-worker"];
+    const { "platform-api": productionApi, "platform-worker": productionWorker } =
+      buildPlatformHelmProductionValues().components;
+    // The API connects real eBay accounts and the worker refreshes them, so both read the consent address and the switch.
+    const productionEbayEnv = [
+      { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
+      { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
+    ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      ...productionEbayEnv,
+    ]);
+    expect(productionApi.env).toEqual([
+      ...buildPlatformHelmValues({ repoRoot }).components["platform-api"].env,
+      ...productionEbayEnv,
     ]);
     // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;

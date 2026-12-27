@@ -2129,6 +2129,20 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
         line.expect(job.name());
     }
+    // The idle check names every context a hosted group reads or writes, and its pool.
+    let members = shared::MULTI_GROUPS.iter().flat_map(|group| group.members);
+    let read = shared::GROUPS
+        .iter()
+        .map(|group| group.replay)
+        .chain(members.map(|member| member.replay))
+        .flat_map(|replay| [replay.source, replay.target])
+        .collect();
+    let pooled = bound(read)
+        .split(' ')
+        .map(|context| format!("{context}/{}", "p".repeat(63)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    idle_fingerprint(&build, &pooled).expect("the idle check");
 }
 
 /// A reaction that reads several sources: every member is one, its host takes the
@@ -4310,6 +4324,176 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         reply(Ok(Some(measured))),
         "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
     );
+}
+
+#[cfg(unix)]
+const IDLE_SOCKET: &str = "/private/idle.sock";
+#[cfg(windows)]
+const IDLE_SOCKET: &str = r"\\.\pipe\chase-sets-test-idle";
+
+/// The affected-line host with the idle check on, each context at its pooler.
+fn idle_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    let at = |name: &str, pool: &str| {
+        (
+            format!(
+                "DISCOVERY_CATEGORY_{}_POOLED_URL",
+                name.to_ascii_uppercase()
+            ),
+            format!("postgresql://{name}_role:fixture@pooler:25061/{pool}"),
+        )
+    };
+    let on = [
+        ("DISCOVERY_IDLE_SOCKET".to_owned(), IDLE_SOCKET.to_owned()),
+        at("catalog", "catalog-runtime"),
+        at("discovery", "discovery-runtime"),
+        at("ordering", "ordering_runtime"),
+        at("payments", "payments-runtime"),
+        at("platform_operations", "platform-operations-runtime"),
+    ];
+    let mut all: Vec<(&str, Option<&str>)> = edits.to_vec();
+    all.extend(
+        on.iter()
+            .map(|(key, value)| (key.as_str(), Some(value.as_str()))),
+    );
+    affected_line_config(&all, marker)
+}
+
+/// The idle check comes with the pooled address of every context the hosted groups
+/// read or write, and with no other.
+#[test]
+fn the_idle_check_comes_with_a_pooled_address_for_each_context_its_groups_use() {
+    use chase_sets_projection_runner::postgres::idle::{Reader, Watched};
+    let off = affected_line_config(&[], false).unwrap();
+    assert!(off.idle.is_none() && off.idle_binding().is_none() && off.idle_readers().is_none());
+
+    let on = idle_config(&[], false).unwrap();
+    assert_eq!(on.idle.as_ref().unwrap().socket, IDLE_SOCKET);
+    let binding = on.idle_binding().unwrap();
+    assert_eq!(
+        binding,
+        "catalog=catalog_db.catalog.catalog_role@pooler:25061/catalog-runtime \
+         discovery=discovery_db.discovery.discovery_role@pooler:25061/discovery-runtime \
+         ordering=ordering_db.ordering.ordering_role@pooler:25061/ordering_runtime \
+         payments=payments_db.payments.payments_role@pooler:25061/payments-runtime \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@pooler:25061/platform-operations-runtime"
+    );
+    assert_eq!(
+        idle_fingerprint("build-1", &binding).unwrap(),
+        format!("fingerprint v1 build=build-1 check=idle {binding}\n")
+    );
+    assert!(idle_fingerprint("bad build", &binding).is_none());
+    // A context that is only read has a head and no group; a group of several sources is
+    // one projection with a checkpoint for each.
+    let readers = on.idle_readers().unwrap();
+    assert_eq!(
+        readers.iter().map(Reader::context).collect::<Vec<_>>(),
+        [
+            "catalog",
+            "discovery",
+            "ordering",
+            "payments",
+            "platform-operations"
+        ]
+    );
+    assert_eq!(on.watched("ordering"), Watched::default());
+    assert_eq!(
+        on.watched("platform-operations"),
+        Watched {
+            projections: vec!["support-affected-line-amount-projection"],
+            checkpoints: vec![
+                "support-affected-line-amount-projection:ordering:v1",
+                "support-affected-line-amount-projection:payments:v1",
+            ],
+        }
+    );
+    // The category group is always hosted.
+    assert_eq!(on.watched("discovery").projections.len(), 1);
+
+    let refused = |edits: &[(&str, Option<&str>)]| idle_config(edits, false).is_none();
+    // The socket without one of the addresses, or an address without the socket.
+    for context in [
+        "CATALOG",
+        "DISCOVERY",
+        "ORDERING",
+        "PAYMENTS",
+        "PLATFORM_OPERATIONS",
+    ] {
+        let key = format!("DISCOVERY_CATEGORY_{context}_POOLED_URL");
+        assert!(refused(&[(&key, None)]), "{context}");
+        assert!(
+            affected_line_config(&[(&key, Some("postgresql://a:b@pooler/c"))], false).is_none(),
+            "{context}"
+        );
+    }
+    // An address the check does not use: the control plane's, and a context's that no
+    // hosted group reads or writes.
+    let unused = Some("postgresql://control_role:fixture@pooler:25061/control-runtime");
+    assert!(refused(&[(
+        "DISCOVERY_CATEGORY_CONTROL_POOLED_URL",
+        unused
+    )]));
+    assert!(refused(&[(
+        "DISCOVERY_CATEGORY_INVENTORY_POOLED_URL",
+        unused
+    )]));
+    // Another role, no password, another scheme, or no pool.
+    for url in [
+        "postgresql://payments_role:fixture@pooler:25061/ordering-runtime",
+        "postgresql://ordering_role@pooler:25061/ordering-runtime",
+        "https://ordering_role:fixture@pooler:25061/ordering-runtime",
+        "postgresql://ordering_role:fixture@pooler:25061/",
+        "postgresql://ordering_role:fixture@pooler:25061/a/b",
+        "postgresql://ordering_role:fixture@pooler:25061/Ordering",
+        "ordering",
+    ] {
+        assert!(
+            refused(&[("DISCOVERY_CATEGORY_ORDERING_POOLED_URL", Some(url))]),
+            "{url}"
+        );
+    }
+    // Another service's socket, one that is not private, and the parity marker.
+    for socket in [CATEGORY_SOCKET, AFFECTED_LINE_SOCKET, "idle.sock"] {
+        assert!(
+            refused(&[("DISCOVERY_IDLE_SOCKET", Some(socket))]),
+            "{socket}"
+        );
+    }
+    assert!(idle_config(&[], true).is_none());
+}
+
+/// A reply is whole only when it ends with `end`; a context that was not read says so.
+#[test]
+fn an_idle_reply_lists_every_context_and_then_ends() {
+    let answer = idle::Answer(vec![
+        vec!["head catalog 7".into()],
+        vec!["unread ordering".into()],
+        vec![
+            "head discovery 0".into(),
+            "group discovery p 1 active 1 -".into(),
+            "member discovery p:catalog:v1 7 7 3 0 0".into(),
+        ],
+    ]);
+    assert_eq!(
+        answer.line(),
+        "head catalog 7\nunread ordering\nhead discovery 0\n\
+         group discovery p 1 active 1 -\nmember discovery p:catalog:v1 7 7 3 0 0\nend\n"
+    );
+    assert_eq!(idle::Answer(vec![]).line(), "end\n");
+}
+
+/// A context that cannot be reached is an answer, so the others' still arrives.
+#[tokio::test]
+async fn an_unreachable_context_is_answered_as_unread() {
+    let unreachable = Some("postgresql://ordering_role:fixture@127.0.0.1:1/ordering-runtime");
+    let on = idle_config(
+        &[("DISCOVERY_CATEGORY_ORDERING_POOLED_URL", unreachable)],
+        false,
+    )
+    .unwrap();
+    let mut readers = on.idle_readers().unwrap();
+    readers.retain(|reader| reader.context() == "ordering");
+    let answers = join_all(idle::asked(&readers)).await;
+    assert_eq!(answers, [["unread ordering"]]);
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.

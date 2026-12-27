@@ -471,6 +471,16 @@ const ebaySandboxOAuthDelta = ["EBAY_SANDBOX_APP_ID", "EBAY_SANDBOX_CERT_ID", "E
     purpose: "application-runtime",
   }),
 );
+// Adds production's eBay consent address at its Secret-apply step.
+const ebayProductionConnectionDelta = [
+  {
+    file: ".github/workflows/platform-production.yml",
+    jobId: "deploy-production",
+    stepAnchor: "name:Apply production Kubernetes runtime secrets#36",
+    secretName: "EBAY_PRODUCTION_RUNAME",
+    purpose: "application-runtime",
+  },
+];
 const ebayAccountDeletionDelta = [
   {
     file: ".github/workflows/platform-ephemeral-verification.yml",
@@ -2008,6 +2018,7 @@ describe("managed Postgres authority source generator", () => {
         .concat(cortenAdminImageDelta)
         .map(applyTerraformProviderCacheStepInsertions)
         .concat(ebaySandboxOAuthDelta)
+        .concat(ebayProductionConnectionDelta)
         .concat(stripeEndpointRotationDelta)
         .concat(catalogCompletionManifestDelta)
         .concat(cortenMarketplaceImageDelta)

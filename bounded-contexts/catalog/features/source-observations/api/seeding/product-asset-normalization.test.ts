@@ -8,6 +8,7 @@ import {
   normalizeProductAssetSet,
   prepareProductAssetSource,
   selectApprovedLorcanaImageEvidence,
+  sharpImageProcessor,
 } from "./product-asset-normalization";
 
 describe("product asset normalization", () => {
@@ -125,6 +126,35 @@ describe("product asset normalization", () => {
         expect.stringMatching(/catalog-detail-480w-1x-[a-f0-9]{12}-trim-alpha-v1-[a-f0-9]{12}\.webp$/),
       ]),
     );
+  });
+
+  it("keeps every visible pixel of the trimmed source in the picture its sizes are made from", async () => {
+    const pixels = (image: ReturnType<typeof sharp>) => image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const softEdges = await sharp({
+      create: { width: 300, height: 400, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    })
+      .composite([
+        {
+          input: Buffer.from(
+            '<svg width="200" height="260"><defs><radialGradient id="g"><stop offset="0" stop-color="#c33"/><stop offset="1" stop-color="#33c" stop-opacity="0"/></radialGradient></defs><rect width="200" height="260" fill="url(#g)"/></svg>',
+          ),
+        },
+      ])
+      .png()
+      .toBuffer();
+
+    for (const source of [softEdges, await transparentPaddedCardImage()]) {
+      const expected = await pixels(sharp(source).ensureAlpha().trim({ threshold: 8 }));
+      const actual = await pixels(sharp(await sharpImageProcessor.normalizeDisplaySource(source)));
+
+      expect([actual.info.width, actual.info.height]).toEqual([expected.info.width, expected.info.height]);
+      let changed = 0;
+      for (let at = 0; at < expected.data.length; at += 4) {
+        const invisible = expected.data[at + 3] === 0 && actual.data[at + 3] === 0;
+        if (!invisible && !expected.data.subarray(at, at + 4).equals(actual.data.subarray(at, at + 4))) changed++;
+      }
+      expect(changed).toBe(0);
+    }
   });
 
   it("extracts approved current One Piece image URLs without duplicates", () => {

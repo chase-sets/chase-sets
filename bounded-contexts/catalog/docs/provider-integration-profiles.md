@@ -316,8 +316,9 @@ and tests before runtime import can enable it.
 
 A One Piece sealed product's form comes from its printed name, by the rules
 TCGplayer sealed products use: a booster box or booster display is `booster-box`,
-a booster pack `booster-pack` and a deck `deck`. A case, a bundle, or a name that
-says none of these stays `sealed-product`. The form is what gives a product its
+a booster pack `booster-pack` and a deck `deck`. A case, a bundle, several packs or
+decks sold together (`[Set of 3]`, `3x Booster Packs`), or a name that says none of
+these stays `sealed-product`. The form is what gives a product its
 shipping measure, so an unclear name gets none instead of a wrong size.
 
 Every Scrydex One Piece unit must follow the bulk-first policy in the One Piece

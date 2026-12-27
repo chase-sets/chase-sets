@@ -72,7 +72,8 @@ describe("Corten admin staging deployment", () => {
       // Then for smoking the served marketplace through one tested script.
       // Then for its Smoke check using the tested live host script staging uses.
       // Then for applying its runtime Secret through one tested script shared with staging.
-      "deploy-production": "d98c1df6d9d69e2225c516a92cf365979b952bfdc8c27496c8b09342e1f83eb5",
+      // Then for reading the eBay consent address real seller accounts connect through (#9305).
+      "deploy-production": "28a9f4a3998362cf9fa422afe458c5e389a58d632b5f42ee957709428d95a017",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
@@ -122,7 +123,8 @@ describe("Corten admin staging deployment", () => {
       // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
       // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
       // Then for the native API host, which relays every production request to the TypeScript API.
-      "values.production.yaml": "c80188c5b30c4ec6d651a0176f19e94c3a06a7b4728025724acb7f7cbb93da40",
+      // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
+      "values.production.yaml": "254f2e8bd8c9707b54fd705eaf1becc8686ea527db3632d775fad1b7bf76effe",
     })) {
       expect(
         createHash("sha256")

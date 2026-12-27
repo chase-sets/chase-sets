@@ -10,6 +10,7 @@ import {
   HOST_CASCADE_BUDGET,
   groupHostFingerprint,
   hostCascadeBudget,
+  idleHostFingerprint,
   ProjectionRequestNotRunError,
   type ProjectionBinding,
 } from "@chase-sets/platform-runtime/worker";
@@ -22,6 +23,7 @@ import {
 import {
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
   categoryHostEnvironment,
+  categoryHostPools,
   categoryHostTarget,
   categoryHostTargets,
   previewHostUrl,
@@ -49,7 +51,7 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
-import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
+import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode, loadNativeIdleCheckMode } from "../src/config";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -57,6 +59,7 @@ import {
   loadNativeProjectionGroups,
   NATIVE_HOST_CONTEXTS,
   NATIVE_SHARED_GROUPS,
+  projectionContexts,
   sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
@@ -94,6 +97,15 @@ const ALLOCATION_BINDING = Object.freeze({
   eventTypes: Object.freeze(["inventory.channel-stock-allocation.set"]),
   streamPrefixes: Object.freeze(["inventory."]),
 });
+const POOLER = "private-db.example.ondigitalocean.com:25061";
+const pooledUrls = {
+  catalog: url("cs_production_catalog", "catalog-runtime", POOLER),
+  discovery: url("cs_production_discovery", "discovery-runtime", POOLER),
+  collections: url("cs_production_collections", "collections-runtime", POOLER),
+  inventory: url("cs_production_inventory", "inventory-runtime", POOLER),
+  // The worker has a query URL for every context; the check takes only those it reads.
+  identity: url("cs_production_identity", "identity-runtime", POOLER),
+};
 const build = "src-" + "a".repeat(40);
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const temporary: string[] = [];
@@ -1906,6 +1918,97 @@ describe("Discovery category host configuration", () => {
         catalog: url("cs_production_catalog", "catalog-runtime", "private-db.example.ondigitalocean.com:25061"),
       }),
     ).toThrow("refused");
+  });
+
+  it("gives the host the pooled URLs of the contexts its projections use only with the idle check", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const start = async (idle?: typeof pooledUrls) => {
+      const host = await startDiscoveryCategoryHost({
+        urls: { ...urls, collections, inventory },
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { DEPLOYMENT_ENVIRONMENT: "production" },
+        picker: true,
+        shared: ["allocation"],
+        ...(idle ? { idle } : {}),
+      });
+      const stopping = host.stop();
+      children.at(-1)!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      return { host, env: children.at(-1)!.env };
+    };
+    const without = await start();
+    expect(without.host.idle).toBeUndefined();
+    const { host, env } = await start(pooledUrls);
+    expect(host.idle!.socket).toBe(host.socket.replace(/host\.sock$/u, "idle.sock"));
+    expect(host.idle!.fingerprint).toContain(`@${POOLER}/inventory-runtime\n`);
+    expect(host.idle!.fingerprint).not.toContain("s3cret");
+    expect(Object.fromEntries(Object.entries(env).filter(([name]) => !(name in without.env)))).toEqual({
+      DISCOVERY_IDLE_SOCKET: host.idle!.socket,
+      DISCOVERY_CATEGORY_CATALOG_POOLED_URL: pooledUrls.catalog,
+      DISCOVERY_CATEGORY_DISCOVERY_POOLED_URL: pooledUrls.discovery,
+      DISCOVERY_CATEGORY_COLLECTIONS_POOLED_URL: pooledUrls.collections,
+      DISCOVERY_CATEGORY_INVENTORY_POOLED_URL: pooledUrls.inventory,
+    });
+  });
+
+  it("refuses a pooled URL the host would stop at, and a direct one in a deployed worker", () => {
+    const targets = categoryHostTargets(urls);
+    const pools = (catalog: string | undefined, environment = "production") =>
+      categoryHostPools({ ...pooledUrls, catalog }, targets, false, [], { DEPLOYMENT_ENVIRONMENT: environment });
+    expect(Object.keys(pools(pooledUrls.catalog))).toEqual(["catalog", "discovery"]);
+    for (const catalog of [
+      undefined,
+      " " + pooledUrls.catalog,
+      pooledUrls.catalog.replace("postgresql:", "https:"),
+      pooledUrls.catalog.replace(":s3cret-value", ""),
+      pooledUrls.catalog.replace("cs_production_catalog", "cs_production_discovery"),
+      pooledUrls.catalog.replace("catalog-runtime", "Catalog"),
+      pooledUrls.catalog.replace("catalog-runtime", "a/b"),
+      pooledUrls.catalog.replace("private-db", "private_db"),
+    ])
+      expect(() => pools(catalog, "test"), String(catalog)).toThrow();
+    // A direct session per context would stand outside the connection budget.
+    for (const environment of ["staging", "production"])
+      expect(() => pools(urls.catalog, environment)).toThrow("refused");
+    expect(pools(urls.catalog, "preview").catalog!.pool.pool).toBe("chase_sets_production_catalog");
+  });
+
+  it("reads the same contexts the host's projections do, with every registered group selected", () => {
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    const read = projectionContexts(true, names);
+    expect(new Set(read).size).toBe(read.length);
+    expect(read).not.toContain("control");
+    // Each has a direct binding to take its role from.
+    const bound = [...hostContexts(true, names), "catalog", "discovery"];
+    expect(read.filter((context) => !bound.includes(context))).toEqual([]);
+    const targets = categoryHostTargets(
+      Object.fromEntries(
+        [...bound, "control"].map((context) => {
+          const name = context.replaceAll("-", "_");
+          return [context, url(`cs_production_${name}`, `chase_sets_production_${name}`)];
+        }),
+      ),
+      true,
+      names,
+    );
+    // And their one line fits what the host may attest.
+    const pools = categoryHostPools(
+      Object.fromEntries(
+        read.map((context) => [
+          context,
+          url(`cs_production_${context.replaceAll("-", "_")}`, `${context}-runtime`, POOLER),
+        ]),
+      ),
+      targets,
+      true,
+      names,
+      { DEPLOYMENT_ENVIRONMENT: "production" },
+    );
+    expect(Object.keys(pools)).toHaveLength(read.length);
   });
 
   it("accepts only an image build id, never an unversioned host", async () => {
@@ -3903,6 +4006,123 @@ describe("Discovery category host supervisor", () => {
       await expect(stopping).resolves.toBe(true);
     });
 
+  for (const [attests, reason] of [
+    ["this worker's build and pools", undefined],
+    ["another build", "contract"],
+    ["nothing before its deadline", "unanswered"],
+  ] as const)
+    it(`rests groups on the idle check only when its socket attests ${attests}`, async () => {
+      if (process.platform === "win32") return;
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const logged: unknown[][] = [];
+      const record = (...args: unknown[]) => void logged.push(args);
+      const { createServer } = await import("node:net");
+      const servers: import("node:net").Server[] = [];
+      const held: import("node:net").Socket[] = [];
+      const { startup } = await nativeStartup();
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup()],
+        urls,
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: { info: () => {}, warn: record, error: record },
+        idle: pooledUrls,
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          environment: { DEPLOYMENT_ENVIRONMENT: "production" },
+          readyTimeoutMs: 5_000,
+          sharedAttest:
+            reason === "unanswered"
+              ? { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 }
+              : { attemptMs: 1_500, budgetMs: 30_000, leastMs: 50, retryMs: 10 },
+        },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const targets = categoryHostTargets(urls);
+      const line = idleHostFingerprint({
+        build: reason === "contract" ? "src-" + "b".repeat(40) : build,
+        pools: {
+          catalog: { server: POOLER, pool: "catalog-runtime" },
+          discovery: { server: POOLER, pool: "discovery-runtime" },
+        },
+        databases: {
+          catalog: targets.catalog.database,
+          discovery: targets.discovery.database,
+          control: targets.control.database,
+        },
+      });
+      for (const name of ["DISCOVERY_CATEGORY_SOCKET", "DISCOVERY_IDLE_SOCKET"]) {
+        const server = createServer({ allowHalfOpen: true }, (socket) => {
+          let request = "";
+          socket.on("data", (chunk) => void (request += chunk));
+          socket.on("error", () => {});
+          if (reason === "unanswered") return void held.push(socket);
+          socket.once("end", () => socket.end(request === "fingerprint\n" ? line : "head catalog 7\nend\n"));
+        });
+        await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
+        servers.push(server);
+      }
+      const started = await starting;
+      if (started.state !== "native") throw new Error("expected native");
+      if (reason === undefined) {
+        expect(await started.idleCheck!.unchanged({ lines: ["head catalog 7"], forMs: 1 })).toBe(true);
+        expect(await started.idleCheck!.unchanged({ lines: ["head catalog 6"], forMs: 1 })).toBe(false);
+        expect(logged).toEqual([]);
+        await started.idleCheck!.stop();
+      } else {
+        expect(started).not.toHaveProperty("idleCheck");
+        expect(logged).toEqual([
+          [expect.any(String), expect.objectContaining({ type: "native-idle-check.boot_refused", reason })],
+        ]);
+      }
+      for (const socket of held) socket.destroy();
+      for (const server of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = started.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    });
+
+  it("starts the host without the idle check when a pooled URL is refused, never echoing it", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const { createServer } = await import("node:net");
+    const { startup } = await nativeStartup();
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: { ...logger, error: (...args: unknown[]) => void errors.push(args) },
+      // Direct, which a deployed worker never reads through.
+      idle: urls,
+      launch: {
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { DEPLOYMENT_ENVIRONMENT: "production" },
+        readyTimeoutMs: 5_000,
+      },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    expect(Object.keys(children[0]!.env).filter((name) => /IDLE|POOLED/u.test(name))).toEqual([]);
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(children[0]!.env.DISCOVERY_CATEGORY_SOCKET, resolve));
+    const started = await starting;
+    expect(started).toMatchObject({ state: "native" });
+    expect(started).not.toHaveProperty("idleCheck");
+    expect(errors).toEqual([[expect.any(String), { type: "native-idle-check.boot_refused", reason: "binding" }]]);
+    await new Promise((resolve) => server.close(resolve));
+    if (started.state !== "native") throw new Error("expected native");
+    const stopping = started.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
+
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -4170,6 +4390,22 @@ describe("platform-worker category host wiring", () => {
     expect(flat.indexOf("()=>pump.stop()")).toBeLessThan(flat.indexOf("()=>discoveryCategoryHost.stop()"));
   });
 
+  it("selects the idle check only beside a native category host, over the worker's own query URLs", () => {
+    expect(loadNativeIdleCheckMode(undefined, "native")).toBe("off");
+    expect(loadNativeIdleCheckMode(" native ", "native")).toBe("native");
+    expect(() => loadNativeIdleCheckMode("native", "off")).toThrow("requires WORKER_DISCOVERY_CATEGORY_HOST=native");
+    expect(() => loadNativeIdleCheckMode("on", "native")).toThrow("must be off or native");
+    const flat = mainSource.replace(/\s+/gu, "");
+    expect(flat).toContain(
+      '...(config.nativeIdleCheck==="native"?{idle:config.discoveryLocalHost?config.discoveryCategoryHostUrls:config.contextDatabaseUrls}:{}),',
+    );
+    // Every pump asks it (see dispatchRecovery), and it ends after them and before the host.
+    expect(flat).toContain("onStatus:recordProjectionStatus,idle:nativeIdleCheck,");
+    const stopped = flat.indexOf("awaitnativeIdleCheck?.stop();");
+    expect(stopped).toBeGreaterThan(flat.indexOf("()=>pump.stop()"));
+    expect(stopped).toBeLessThan(flat.indexOf("()=>discoveryCategoryHost.stop()"));
+  });
+
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
     const flat = mainSource.replace(/\s+/gu, " ");
     const admitted = flat.indexOf("await admitDiscoveryCategoryStartup(");
@@ -4209,7 +4445,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission: { ...admission,",
