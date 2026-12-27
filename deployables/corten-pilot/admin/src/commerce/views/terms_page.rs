@@ -149,8 +149,10 @@ fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
 }
 
 /// An instant as its field holds it: in UTC, without the zone (`instant` puts it back).
+/// What is no time stays as it was typed.
 fn utc_field(at: &str) -> &str {
-    at.trim().trim_end_matches('Z')
+    let at = at.trim();
+    at.strip_suffix('Z').filter(|time| time.parse::<jiff::civil::DateTime>().is_ok()).unwrap_or(at)
 }
 
 /// The fee fields every form shares (`TermsFields`). A schedule always states a Shipping
