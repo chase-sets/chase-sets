@@ -97,7 +97,7 @@ fn says<const N: usize>(texts: [&str; N], said: &str) -> bool {
 
 /// `rowValueForKey`: the first of a row's values, blank ones aside, whose column
 /// says one of the names.
-pub fn value_called<'a>(row: &'a SourceRow, names: &[&str]) -> Option<&'a str> {
+fn value_called<'a>(row: &'a SourceRow, names: &[&str]) -> Option<&'a str> {
     let names: Vec<_> = names.iter().map(|name| plain(name)).collect();
     let mut values = row.values.iter();
     let (_, value) = values

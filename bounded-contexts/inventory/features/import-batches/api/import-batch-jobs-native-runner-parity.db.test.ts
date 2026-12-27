@@ -171,7 +171,11 @@ const terms = (quantity: readonly string[], price: readonly string[]): readonly 
   [["Currency", "Currency Code"], ...currencies],
   [["Acquired At"], ["", ...times[0]], times[1]],
   [["acquisitionCostAmount"], [""], prices[0]],
-  [["Location"], [""], places[1]],
+  [
+    ["Location", "Storage Location Name"],
+    ["", "", ...places[0]],
+    ["Nowhere", "Old shelf", "TWIN"],
+  ],
 ];
 const ids = (known: readonly string[], unknown: readonly string[]) => [known, unknown] as const;
 const ownColumns: readonly Column[] = [
@@ -254,6 +258,7 @@ const odd: Readonly<Record<string, CreateRequest>> = {
         [["Add to Quantity"], ["0", "5"], ["-3"]],
         [["TCG Marketplace Price"], ["", "4.99", "0.10"], ["12345678901.00", "4.999", "none"]],
         [["Storage Location Id"], [""], locations[1]],
+        [["Location"], ["", "back room"], ["Nowhere"]],
         [["Product ID"], [""], ["9001"]],
       ],
       (i) =>
