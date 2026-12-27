@@ -1432,6 +1432,7 @@
     "shadow_refused": "This is a check of your TCGplayer listings. Nothing in it can be applied.",
     "add_hint": "Adds each row's quantity to what you have.",
     "replace_hint": "Sets each item's quantity at its location to the number in the row. Items not in the file stay as they are.",
+    "default_location_hint": "Only for rows that don't name a storage location. A row that names one goes there, and isn't imported if you have no location with that name.",
     "draft_hint": "A row with stock, a price and its currency also starts a draft listing. In a Chase Sets CSV it needs a listing quantity limit too. A TCGplayer Live export only changes stock.",
     "unpriced_one": "{count} row has no price we can read. It only changes stock and won't start a draft listing.",
     "unpriced_other": "{count} rows have no price we can read. They only change stock and won't start draft listings.",

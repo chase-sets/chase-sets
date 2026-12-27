@@ -2169,7 +2169,7 @@ describe("inventory import batch runtime", () => {
     );
   });
 
-  it("keeps explicit and default storage location ids ahead of row labels", async () => {
+  it("stocks a row at its own location id, then the location it names, then the upload's default", async () => {
     const services = runtime(dbWithLocations());
     const batch = await services.createBatch(
       {
@@ -2178,18 +2178,61 @@ describe("inventory import batch runtime", () => {
         csvText: [
           "catalogItemId,storageLocationId,storageLocation,totalQuantity,option:condition",
           "cat_active,loc_active,Missing shelf,2,near_mint",
+          "cat_active,,active shelf,2,near_mint",
+          "cat_active,,,2,near_mint",
           "cat_active,,Missing shelf,2,near_mint",
         ].join("\n"),
       },
       context,
     );
 
-    expect(batch).toMatchObject({
-      accepted_count: 2,
-      rejected_count: 0,
-    });
-    expect(batch.rows[0]).toMatchObject({ storage_location_id: "loc_active" });
-    expect(batch.rows[1]).toMatchObject({ storage_location_id: "loc_back_room" });
+    expect(batch.rows.map((row) => [row.status, row.storage_location_id])).toEqual([
+      ["accepted", "loc_active"],
+      ["accepted", "loc_active"],
+      ["accepted", "loc_back_room"],
+      ["rejected", null],
+    ]);
+    expect(batch.rows[3]?.validation_errors).toEqual([
+      "Storage location 'Missing shelf' was not found. Valid active storage locations: Active shelf, Back Room.",
+    ]);
+  });
+
+  it("keeps a TCGplayer Live row at the location it names, until the seller picks another", async () => {
+    const services = runtime(dbWithLocations());
+    const batch = await services.createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        sourceKey: "tcgplayer-csv",
+        quantityMode: "replace",
+        defaultStorageLocationId: "loc_back_room",
+        csvText: [
+          "TCGplayer Id,Product Name,Condition,Total Quantity,Add to Quantity,Location",
+          "8001,Charizard,Near Mint,2,0,Active shelf",
+          "8002,Pikachu,Near Mint,2,0,Missing shelf",
+        ].join("\n"),
+      },
+      context,
+    );
+
+    expect(batch.rows.map((row) => row.storage_location_id)).toEqual(["loc_active", null]);
+    expect(batch.rows[1]?.validation_errors).toContain(
+      "Storage location 'Missing shelf' was not found. Valid active storage locations: Active shelf, Back Room.",
+    );
+
+    const rowId = batch.rows[1]!.row_id;
+    const fixed = await services.resolveRow(
+      {
+        accountId: "acc_1" as AccountId,
+        batchId: batch.batch_id,
+        rowId,
+        ...rowFacts(batch, rowId),
+        catalogItemId: "cat_active",
+        selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+        storageLocationId: "loc_active",
+      },
+      context,
+    );
+    expect(fixed.rows[1]).toMatchObject({ status: "accepted", storage_location_id: "loc_active" });
   });
 
   it("keeps rejected-only validation batches reviewable", async () => {
