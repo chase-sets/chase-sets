@@ -117,17 +117,20 @@ describe("pull request Terraform plans", () => {
     const steps = jobs["terraform-production-plan"].steps;
     const inspect =
       'node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan';
-    for (const [root, call] of [
-      ["platform", inspect],
-      ["doks", `${inspect} --allow-file="$GITHUB_WORKSPACE/\${DESTRUCTIVE_CHANGE_ALLOW_FILE}"`],
+    const noAppPlatform = `jq -e 'all(.planned_values.root_module.resources[]?; .type != "digitalocean_app")' tfplan.json >/dev/null`;
+    for (const [root, args, calls] of [
+      ["platform", ` ${ingress}`, ["terraform show -json tfplan > tfplan.json", noAppPlatform, inspect]],
+      ["doks", "", [`${inspect} --allow-file="$GITHUB_WORKSPACE/\${DESTRUCTIVE_CHANGE_ALLOW_FILE}"`]],
     ]) {
       const folder = `cd "$RUNNER_TEMP/offline-plan/infrastructure/digitalocean/${root}"`;
-      const { run } = steps.find((step) => step.run?.includes(folder));
-      const lines = run.trim().split("\n");
-      expect(lines[0]).toBe("set -euo pipefail");
-      expect(lines[1]).toContain(`terraform-offline-plan.sh infrastructure/digitalocean/${root}`);
-      expect(lines[2]).toBe(folder);
-      expect(lines.at(-1)).toBe(call);
+      const step = steps.find((candidate) => candidate.run?.includes(folder));
+      expect(Object.keys(step)).toEqual(["name", "run"]);
+      expect(step.run.trim().split("\n")).toEqual([
+        "set -euo pipefail",
+        `bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/${root}${args}`,
+        folder,
+        ...calls,
+      ]);
     }
   });
 
