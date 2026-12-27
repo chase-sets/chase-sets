@@ -25,6 +25,17 @@ a shell. This is not available to workers or bootstrap jobs and cannot be
 combined with a command override. Existing components still use their
 configured command.
 
+A service on the platform image can set `nativeHost.enabled`. Its pod then runs a
+second container, `<component>-native`, with that service's Rust host: today only
+[platform-api's](../../../deployables/platform-api/native/README.md), in staging and
+previews. The host takes the component's port and relays over loopback to the
+component's own container, which keeps its name and probes and moves to
+`nativeHost.upstreamPort`. The Service, the ingress and the callers do not change.
+On shutdown the host stops accepting after `drainDelaySeconds`, when the Service no
+longer lists the pod, and the component starts its own drain after
+`upstreamDrainDelaySeconds`. `kubectl exec` into such a pod needs `-c <component>`.
+Setting `nativeHost.enabled` to false gives the port back to the component.
+
 ## Ingress And TLS
 
 DOKS ingress always serves the live environment hostnames when `doksIngress.enabled=true`. In production the apex and `www` route to `public-corten`; on staging `www` routes to `public-corten` and the apex to `marketplace-corten`. `admin` routes to `admin-corten`, and marketplace hosts route to `marketplace-corten` (in production only when marketplace public exposure is enabled). A preview's `pr-<n>` and `pr-<n>-marketplace` hosts route wholly to `platform-api`, since no public or marketplace app runs in a preview. Provider webhooks, MCP, UCP, well-known, `/channel-connector`, and `/api` paths route to `platform-api` before web catch-alls.

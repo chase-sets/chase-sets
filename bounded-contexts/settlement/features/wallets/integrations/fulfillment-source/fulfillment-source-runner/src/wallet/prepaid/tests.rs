@@ -63,7 +63,7 @@ fn refund(kind: &'static str, funding: &str, amount: &str) -> Event {
     let data = json!({
         "accountId": "acc_seller", "reservationId": format!("prr_{funding}_wfr_1"),
         "fundingId": funding, "refundId": "wfr_1", "amount": amount, "reservedAt": at(6),
-        "committedAt": at(7), "releasedAt": at(7), "recordedAt": at(7),
+        "committedAt": at(7), "releasedAt": at(7), "recordedAt": at(7), "creditedAt": at(9),
     });
     (kind, data)
 }
@@ -384,6 +384,37 @@ fn a_refund_to_the_card_takes_only_what_was_paid() {
 }
 
 #[test]
+fn a_refund_that_fails_after_it_was_paid_is_back_in_its_lot() {
+    let lots = |left| [("wfp_1", left, 0), ("wfp_2", 2000, 0)];
+    let part = |kind| refund(kind, "wfp_1", "6.00");
+    let paid = || Stream::new().and([part(REFUND_RESERVED), part(REFUND_COMMITTED)]);
+    let failed = paid().and([part(REFUND_FAILURE_CREDITED)]);
+    failed.stands([5000, 0, 5000, 0], &lots(1000));
+    let wallet = fold(&failed.0).unwrap();
+    assert_eq!(wallet.spendable(), "80.00");
+    assert_eq!(wallet.updated, Some(at(9)));
+    assert!(wallet.added.reservations.is_empty());
+    // A purchase takes the whole lot again.
+    let both = [("wfp_1", "10.00"), ("wfp_2", "2.00")];
+    failed.decides(
+        post("led_spend", 1200, Prepaid::Spends),
+        &[spent("12.00", &both, json!({}))],
+    );
+    // What a lost dispute took meanwhile stays taken.
+    let whole = lost("10.00", "0.00");
+    let taken = clawed(&whole, &[("wfp_1", "4.00"), ("wfp_2", "6.00")], "0.00", 8);
+    paid()
+        .and([whole.clone()])
+        .decides(|wallet| wallet.open("acc_seller", Some(&at(9))), &[taken])
+        .and([part(REFUND_FAILURE_CREDITED)])
+        .stands([5000, 0, 5000, 0], &[("wfp_1", 600, 0), ("wfp_2", 1400, 0)]);
+    // One for a funding this wallet never had moves nothing.
+    Stream::new()
+        .and([refund(REFUND_FAILURE_CREDITED, "wfp_9", "6.00")])
+        .stands([5000, 0, 5000, 0], &lots(1000));
+}
+
+#[test]
 fn a_lost_dispute_is_taken_back_when_nothing_waits_on_its_lot() {
     // From its own lot, then available balance, which the fee comes from too.
     let whole = lost("25.89", "15.00");
@@ -553,6 +584,7 @@ fn added_funds_have_one_form() {
         funded("wfp_2", "-20.00", 2),
         refund(REFUND_RESERVED, "wfp_1", "6.0"),
         refund(REFUND_COMMITTED, "wfp_1", ""),
+        refund(REFUND_FAILURE_CREDITED, "wfp_1", "-6.00"),
         lost("10.890", "15.00"),
         lost("10.89", "-15.00"),
         placed("hold_1", "4.00", &[("wfp_1", " 4.00")]),

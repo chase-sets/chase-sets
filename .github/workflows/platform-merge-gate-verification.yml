@@ -636,12 +636,12 @@ jobs:
           pod="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             -l app.kubernetes.io/component=platform-api \
             -o jsonpath='{.items[0].metadata.name}')"
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" -- \
+          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" -c platform-api -- \
             env EPHEMERAL_VERIFICATION_NAMESPACE="$CHASE_SETS_KUBERNETES_NAMESPACE" \
               REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce' \
               REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT=/tmp/representative-commerce-state.json \
               pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production
-          kubectl cp "$CHASE_SETS_KUBERNETES_NAMESPACE/$pod:/tmp/representative-commerce-state.json" \
+          kubectl cp -c platform-api "$CHASE_SETS_KUBERNETES_NAMESPACE/$pod:/tmp/representative-commerce-state.json" \
             artifacts/merge-gate/representative-commerce-state.json
           node ./scripts/merge-gate-verification.mjs mark --file "$MERGE_GATE_PHASES_FILE" --phase representative-complete
 
