@@ -109,12 +109,12 @@ fn Values<'a>(items: &'a [(String, String)]) -> impl Render {
     }
 }
 
-/// A table under its name.
+/// A table under its name, which a screen reader hears as the table's own.
 #[component(css = SyncBatchPage)]
 fn Rows<'a, C: Render>(caption: &'a str, head: &'a [&'a str], children: C) -> impl Render {
     html! {
         <div class={Named}>
-            <p class={Caption}>{caption}</p>
+            <p class={Caption} aria-hidden="true">{caption}</p>
             <SheetRows sheet={TableSheet::PLAIN} label={caption} head={head}>{children}</SheetRows>
         </div>
     }
@@ -240,9 +240,9 @@ fn Resolved<'a>(t: Cat, resolution: &'a Resolution, action: &'a str) -> impl Ren
                             <CellLabel>{resolved_head[0]}</CellLabel>
                             {t.ssb_ui_held_set_pair_value(crate::text::cat::SsbUiHeldSetPairValue { product_line: &row.product_line, set_name: &row.set_name }).to_string()}
                         </td>
-                        <td class={Code}>
+                        <td>
                             <CellLabel>{resolved_head[1]}</CellLabel>
-                            {&row.scope_record_id}
+                            <span class={Code}>{&row.scope_record_id}</span>
                         </td>
                         <td>
                             <CellLabel>{resolved_head[2]}</CellLabel>
@@ -458,9 +458,9 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
                     let profiles = if profiles.is_empty() { t.ssb_ui_page_no_profile().to_owned() } else { profiles };
                     let requests = sample.estimated_request_count.map_or_else(|| t.ssb_ui_page_unavailable().to_owned(), |n| n.to_string());
                     <tr>
-                        <td class={Code}>
+                        <td>
                             <CellLabel>{head[0]}</CellLabel>
-                            {&sample.scope_record_id}
+                            <span class={Code}>{&sample.scope_record_id}</span>
                         </td>
                         <td>
                             <CellLabel>{head[1]}</CellLabel>
@@ -470,9 +470,9 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
                             <CellLabel>{head[2]}</CellLabel>
                             {&requests}
                         </td>
-                        <td class={Code}>
+                        <td>
                             <CellLabel>{head[3]}</CellLabel>
-                            {&mappings}" \u{b7} "{&profiles}
+                            <span class={Code}>{&mappings}" \u{b7} "{&profiles}</span>
                         </td>
                         <td>
                             <CellLabel>{head[4]}</CellLabel>
@@ -538,9 +538,9 @@ fn QuotePart<'a>(t: Cat, quote: &'a Quote, manage: bool) -> impl Render {
                         let cost = if target.source.is_some() { "0" } else { "1" };
                         let observed = target.source.as_ref().map_or(t.ssb_count_unobserved(), |s| s.observed_at.as_str());
                         <tr>
-                            <td class={Code}>
+                            <td>
                                 <CellLabel>{head[0]}</CellLabel>
-                                {&kind}
+                                <span class={Code}>{&kind}</span>
                             </td>
                             <td>
                                 <CellLabel>{head[1]}</CellLabel>
@@ -638,9 +638,9 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                     let retry = manage && ended;
                     let reason = unit.error_message.as_deref().filter(|m| ended && !m.trim().is_empty());
                     <tr>
-                        <td class={Code}>
+                        <td>
                             <CellLabel>{head[0]}</CellLabel>
-                            {&unit.scope_record_id}
+                            <span class={Code}>{&unit.scope_record_id}</span>
                         </td>
                         <td>
                             <CellLabel>{head[1]}</CellLabel>

@@ -165,24 +165,26 @@ fn Fixtures<'a>(t: Cat, p: Pilot, model: &'a Model) -> impl Render {
             if v.fixture_flows.is_empty() {
                 <Empty title={t.wb_validation_fixture_empty_title()} description={t.wb_validation_fixture_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-validation-fixtures="true">
-                        <caption class={VisuallyHidden {}}>{t.wb_validation_fixture_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_validation_fixture_table_flow()}</th>
-                                <th scope="col">{t.wb_validation_table_status()}</th>
-                                <th scope="col">{t.wb_validation_fixture_table_expected_evidence()}</th>
-                                <th scope="col">{t.wb_validation_table_diagnostics()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for flow in &v.fixture_flows {
-                                <FixtureRow t={t} p={p} flow={flow} />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-validation-fixtures="true">
+                            <caption class={VisuallyHidden {}}>{t.wb_validation_fixture_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_validation_fixture_table_flow()}</th>
+                                    <th scope="col">{t.wb_validation_table_status()}</th>
+                                    <th scope="col">{t.wb_validation_fixture_table_expected_evidence()}</th>
+                                    <th scope="col">{t.wb_validation_table_diagnostics()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for flow in &v.fixture_flows {
+                                    <FixtureRow t={t} p={p} flow={flow} />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -341,24 +343,26 @@ fn DryRuns<'a>(t: Cat, p: Pilot, model: &'a Model) -> impl Render {
             if v.dry_run_evidence.is_empty() {
                 <Empty title={t.wb_validation_dry_run_empty_title()} description={t.wb_validation_dry_run_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-validation-dry-runs="true">
-                        <caption class={VisuallyHidden {}}>{t.wb_validation_dry_run_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_validation_dry_run_table_source()}</th>
-                                <th scope="col">{t.wb_validation_table_status()}</th>
-                                <th scope="col">{t.wb_validation_dry_run_table_redacted_facts()}</th>
-                                <th scope="col">{t.wb_validation_table_diagnostics()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for evidence in &v.dry_run_evidence {
-                                <DryRunRow t={t} p={p} evidence={evidence} />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-validation-dry-runs="true">
+                            <caption class={VisuallyHidden {}}>{t.wb_validation_dry_run_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_validation_dry_run_table_source()}</th>
+                                    <th scope="col">{t.wb_validation_table_status()}</th>
+                                    <th scope="col">{t.wb_validation_dry_run_table_redacted_facts()}</th>
+                                    <th scope="col">{t.wb_validation_table_diagnostics()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for evidence in &v.dry_run_evidence {
+                                    <DryRunRow t={t} p={p} evidence={evidence} />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -519,23 +523,25 @@ fn Compare<'a>(t: Cat, p: Pilot, model: &'a Model) -> impl Render {
             if c.sections.is_empty() {
                 <Empty title={t.wb_validation_compare_empty_title()} description={t.wb_validation_compare_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-validation-compare="true">
-                        <caption class={VisuallyHidden {}}>{t.wb_validation_compare_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_validation_compare_table_section()}</th>
-                                <th scope="col">{t.wb_validation_table_status()}</th>
-                                <th scope="col">{t.wb_validation_compare_table_changes()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for section in &c.sections {
-                                <SectionRow t={t} p={p} section={section} />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-validation-compare="true">
+                            <caption class={VisuallyHidden {}}>{t.wb_validation_compare_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_validation_compare_table_section()}</th>
+                                    <th scope="col">{t.wb_validation_table_status()}</th>
+                                    <th scope="col">{t.wb_validation_compare_table_changes()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for section in &c.sections {
+                                    <SectionRow t={t} p={p} section={section} />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
             if !c.unchanged_sections.is_empty() {
                 <span class={Badges}>

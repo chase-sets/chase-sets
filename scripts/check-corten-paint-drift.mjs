@@ -232,6 +232,25 @@ export function checkLocalTables(sources) {
   return violations;
 }
 
+const onSheet = /TableSheet[^\n]*\}>\s*<(?:Kit)?Table layout=\{(?:TableLayout::\w+|layout)\}>\s*$/;
+
+/** The kit's table alone has the kit's cells, so an admin list lies on the sheet every other one does. */
+export function checkBareTables(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!file.startsWith("deployables/corten-pilot/admin/") || file.endsWith("/tests.rs")) continue;
+    if (ownTableFiles.has(file.replace(/\.rs$/, ".css"))) continue;
+    for (const table of source.matchAll(/<table\b/g)) {
+      const before = source.slice(0, table.index);
+      if (onSheet.test(before)) continue;
+      violations.push(
+        `${file}:${before.split("\n").length}: put crate::views::TableSheet and the kit's Table around the table.`,
+      );
+    }
+  }
+  return violations;
+}
+
 /** A choice drawn as a pill is the platform's, so what is chosen looks the same on every page. */
 export function checkLocalChips(sources) {
   const violations = [];
@@ -390,14 +409,15 @@ const formTag = new RegExp(String.raw`<form\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`,
 
 /**
  * Narrowing a list is never what a page is for, so Apply beside its filters is outline. Filled, it
- * outranks the create or the decision the page leads with.
+ * outranks the create or the decision the page leads with. A form without a method is a GET one. The
+ * phone's filter sheet is not one of these: "Show results" is the one thing to do there, so it leads.
  */
 export function checkFilterSubmits(sources) {
   const violations = [];
   for (const [file, source] of Object.entries(sources)) {
     if (file.endsWith("/tests.rs")) continue;
     for (const form of source.matchAll(formTag)) {
-      if (!/method="get"/.test(form[0])) continue;
+      if (/method=(?!"get")/.test(form[0])) continue;
       const start = form.index + form[0].length;
       const body = source.slice(start, source.indexOf("</form>", start));
       for (const button of body.matchAll(openerTag)) {
@@ -582,6 +602,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),
     ...checkLocalTables(styles),
+    ...checkBareTables(views),
     ...checkLocalChips(styles),
     ...checkLocalEyebrows(styles),
     ...checkWayBack(styles, views),
