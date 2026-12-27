@@ -40,7 +40,7 @@ pub(crate) const CART_OWNER: &str = "x-checkout-anonymous-cart-id";
 
 /// A read for whoever is signed in. A route that refuses a guest does so itself, because no rule asks
 /// for a permission to be missing.
-const fn account(path: &'static str, waits: Waits) -> Rule {
+const fn signed_in(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
@@ -84,7 +84,7 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
-            account(
+            signed_in(
                 LIST,
                 Waits::On(&[
                     "checkout.sell-list-projection",
@@ -93,14 +93,14 @@ pub static CONTEXT: Context = Context {
                     "checkout-seller-accounts-projection",
                 ]),
             ),
-            account(READINESS, Waits::All),
-            account(ADDRESSES, Waits::All),
-            account(MATCH, Waits::All),
+            signed_in(READINESS, Waits::All),
+            signed_in(ADDRESSES, Waits::All),
+            signed_in(MATCH, Waits::All),
             guest(GUEST_LIST, Waits::On(&["checkout.sell-list-projection"])),
-            account(SUMMARY, Waits::All),
-            account(CONFIRMATION, Waits::All),
-            account(SAVED, Waits::All),
-            account(ATTEMPT, Waits::All),
+            signed_in(SUMMARY, Waits::All),
+            signed_in(CONFIRMATION, Waits::All),
+            signed_in(SAVED, Waits::All),
+            signed_in(ATTEMPT, Waits::All),
             guest(GUEST_ATTEMPT, Waits::All),
         ],
         relayed: &[],

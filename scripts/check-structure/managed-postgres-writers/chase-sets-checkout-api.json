@@ -9,7 +9,7 @@
     "src/lib.rs": "89a45c6d6416820ae2b536c2bb0052b1b5754527cac8f823bc393420a1e59a15",
     "src/offer_match.rs": "975d1cd4c28098af0ce9df20a161b9786d28917b12feb469603c9f00627f131a",
     "src/payments.rs": "e26751eda4e2deee71ae9ca5d3d1be1ed3a302b47c7842b5d82e98076e8d92e6",
-    "src/routes.rs": "68ac13b712b5a5cea5c14bc0c53a8c187112c0b5240e78172c473e4d259e4485",
+    "src/routes.rs": "75c47c4397aca6a7b3986fc286bffab1b190a61cb9ac613d01666cfaf41f683e",
     "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2"
   }
 }
