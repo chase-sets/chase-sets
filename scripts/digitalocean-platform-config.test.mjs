@@ -2085,6 +2085,13 @@ describe("Platform Deploy staging recovery", () => {
     const save = writer.jobs.build.steps.find((step) => step.uses?.startsWith("actions/cache@"));
     expect(save.with["restore-keys"]).toBe("native-hosts-v1-");
     expect(save.with.key).toBe("native-hosts-v1-${{ github.sha }}");
+    const { run } = writer.jobs.build.steps.find((step) => step.name === "Build the native hosts");
+    expect(run).toContain("--target native-hosts");
+    expect(run).toContain('--cache-from "type=local,src=${hosts}"');
+    expect(run).toContain('--cache-to "type=local,dest=${hosts}-new,mode=min"');
+    expect(run).toMatch(
+      /hosts="\$\{RUNNER_TEMP\}\/native-hosts"[\s\S]+rm -rf "\$hosts"\n\s*mv "\$\{hosts\}-new" "\$hosts"/,
+    );
     for (const [file, job] of [
       ["platform-pr.yml", "docker-image"],
       ["platform-compose-boot-smoke.yml", "verify"],

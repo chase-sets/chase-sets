@@ -4,7 +4,8 @@ name: Native Host Image Cache
 # runner, where compiling its two native hosts is most of the build. This saves only those hosts, as a
 # BuildKit cache folder, and both restore the newest one: a host whose sources did not change is taken
 # from it, and anything else compiles as before. A pull request's save stays in that pull request's
-# cache scope, so main saves it here. Releases do not read it; they reuse the previous release's image.
+# cache scope, so main saves it here. Release builds do not read it; they reuse the previous release's
+# image. A merge group's image is built from it, and would reach releases if its push were enabled.
 on:
   push:
     branches: ["main"]
