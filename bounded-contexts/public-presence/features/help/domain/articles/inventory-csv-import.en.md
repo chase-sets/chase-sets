@@ -34,7 +34,7 @@ From the [Inventory imports](/account/inventory/imports) page, **Download templa
 A native row uses these columns:
 
 - `catalogItemId` — the Chase Sets catalog item, or leave it out when the row resolves by seller SKU.
-- `storageLocationId` — the location's id, which the template and the inventory export fill in for you. You can use `storageLocation` with the visible name of an active storage location instead.
+- `storageLocationId` — the location's id, which the template and the inventory export fill in for you. You can use `storageLocation` with the visible name of an active storage location instead. A row with neither goes to the default storage location you choose at upload.
 - `totalQuantity` — the stock count, interpreted by the quantity mode you choose at upload.
 - Option columns such as `option:form` and `option:condition` — use catalog dimension ids or their visible labels, and option ids, codes, or visible labels for the values.
 - `acquisitionCostAmount` and `acquisitionCostCurrencyCode` (three capital letters, such as `USD`) — what you paid, when you want to track cost. Include both or neither.
@@ -42,6 +42,8 @@ A native row uses these columns:
 - `sellerSku` — your own SKU for the row (see below).
 - `listingPriceAmount`, `listingPriceCurrencyCode` (such as `USD`) and `listingQuantityCap` — include all three when you want the import to create a draft listing. The cap cannot be more than `totalQuantity`.
 - `rowNote` — a free-text note for your own reference during review.
+
+If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and what to use instead. Correct the name in your file and import that row again.
 
 An example header and row:
 

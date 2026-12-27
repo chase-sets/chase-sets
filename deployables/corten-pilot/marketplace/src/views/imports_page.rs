@@ -472,6 +472,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                             </option>
                         }
                     </select>
+                    <span class={Hint}>{p.imports_default_location_hint()}</span>
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.page_csv_file()}</span>

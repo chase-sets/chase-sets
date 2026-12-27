@@ -1087,7 +1087,9 @@ async fn a_row_goes_to_one_storage_location_of_the_seller() {
         error,
         "storageLocationId or defaultStorageLocationId is required."
     );
-    let (location, error) = refusal(&[("storageLocation", "Attic")]).await;
+    // As a file's row is kept that names a location and has no id for it.
+    let named = [("storageLocationId", ""), ("storageLocation", " Attic ")];
+    let (location, error) = refusal(&named).await;
     assert_eq!(location, None);
     assert!(error.starts_with("Storage location 'Attic' was not found."));
 }

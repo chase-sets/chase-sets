@@ -90,6 +90,16 @@ function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefi
   return clean(entry?.[1]);
 }
 
+/** The storage location a row names, in the order of the profile's columns, not the file's. */
+function storageLocationName(row: ImportCsvRow, headers: readonly string[] = []) {
+  const filled = Object.entries(row.values).filter(([, value]) => value.trim());
+  for (const name of headers.map(normalizeHeader)) {
+    const column = filled.find(([header]) => normalizeHeader(header) === name);
+    if (column) return clean(column[1]);
+  }
+  return "";
+}
+
 /** Takes commas out only where they separate thousands, so "10,50" is refused rather than read as 1050. */
 function integerText(value: string) {
   const text = value.trim();
@@ -127,7 +137,9 @@ function mappedValue(
     mapping.targetKey === "ebayGrader" || mapping.targetKey === "ebayCertificate",
   );
   const fromDefault =
-    mapping.defaultFromInput === "defaultStorageLocationId" ? clean(input.defaultStorageLocationId) : "";
+    mapping.defaultFromInput === "defaultStorageLocationId" && !clean(values.storageLocation)
+      ? clean(input.defaultStorageLocationId)
+      : "";
   const fromFallback =
     mapping.fallbackValueKeys?.map((key) => values[key] ?? "").find((value) => value.trim().length > 0) ?? "";
   const raw = existing || copied || fromHeaders || fromDefault || fromFallback;
@@ -260,12 +272,17 @@ export function hasTcgplayerLiveColumns(values: Readonly<Record<string, string>>
 
 function liveStockValues(
   row: ImportCsvRow,
+  locationName: string,
   defaultStorageLocationId?: string | null,
 ): Readonly<Record<string, string>> | null {
   // Manual review re-enters the adapter with only the safe, normalized fields.
   const retained = !hasTcgplayerLiveColumns(row.values);
   if (retained && (row.values.pendingQuantityDelta === undefined || row.values.tcgplayerSku === undefined)) return null;
   const columns = new Map(Object.entries(row.values).map(([key, text]) => [normalizeHeader(key), text.trim()]));
+  const storage = {
+    storageLocationId: columns.get("storagelocationid") || (locationName ? "" : clean(defaultStorageLocationId)),
+    ...(locationName ? { storageLocation: locationName } : {}),
+  };
   const tcgplayerCustomListingId = columns.get("tcgplayercustomlistingid") || "";
   const tcgplayerId = tcgplayerCustomListingId || columns.get("tcgplayerid") || columns.get("tcgplayersku") || "";
   if (isTcgplayerCustomListingId(tcgplayerId)) {
@@ -276,7 +293,7 @@ function liveStockValues(
       tcgplayerCustomListingId: tcgplayerId,
       tcgplayerSku: "",
       tcgplayerProductId: "",
-      storageLocationId: columns.get("storagelocationid") || clean(defaultStorageLocationId),
+      ...storage,
       totalQuantity: "0",
       sourceQuantity: "0",
       pendingQuantityDelta: "0",
@@ -310,7 +327,7 @@ function liveStockValues(
   return {
     tcgplayerSku: stock.sku.id,
     tcgplayerProductId: stock.product?.id ?? "",
-    storageLocationId: columns.get("storagelocationid") || clean(defaultStorageLocationId),
+    ...storage,
     totalQuantity: String(stock.totalQuantity),
     sourceQuantity: String(stock.totalQuantity),
     pendingQuantityDelta: String(stock.pendingQuantityDelta),
@@ -333,10 +350,14 @@ function createCsvImportAdapter(profile: InventoryImportSourceProfile): Inventor
     adapterVersion: profile.adapterVersion,
     normalize: (input) =>
       rowsForInput(input).map((row) => {
+        const locationName = storageLocationName(row, profile.storageLocationNameHeaders);
         const stock =
-          profile.sourceKey === "tcgplayer-csv" ? liveStockValues(row, input.defaultStorageLocationId) : null;
+          profile.sourceKey === "tcgplayer-csv"
+            ? liveStockValues(row, locationName, input.defaultStorageLocationId)
+            : null;
         const values: Record<string, string> = stock ?? (profile.nativePassthrough ? { ...row.values } : {});
         if (!stock) {
+          if (locationName) values.storageLocation = locationName;
           for (const mapping of profile.values) {
             values[mapping.targetKey] = mappedValue(mapping, row, values, input);
           }

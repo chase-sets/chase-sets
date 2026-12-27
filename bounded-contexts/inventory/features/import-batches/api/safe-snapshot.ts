@@ -245,12 +245,6 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
   for (const [key, text] of Object.entries(row.rawRow)) {
     const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
     if (
-      ["storagelocation", "storagelocationname", "location", "locationname"].includes(normalized) &&
-      !values.storageLocation
-    ) {
-      values.storageLocation = safeText(text);
-    }
-    if (
       ["condition", "form"].includes(normalized) &&
       text.trim() &&
       !selectedOptionCandidates.some((candidate) => candidate.dimensionKey.toLowerCase() === normalized)
@@ -278,6 +272,17 @@ export function sanitizeInventoryImportLegacyRow(sourceKey: InventoryImportSourc
   return readInventoryImportSnapshotRow(safeRow(normalized)).rawRow;
 }
 
+/** Rows an old adapter normalized kept a location's name only in their raw columns. */
+function retainedLocationName(rawRow: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  const named = Object.entries(rawRow).find(
+    ([key, text]) =>
+      ["storagelocation", "storagelocationname", "location", "locationname"].includes(
+        key.toLowerCase().replace(/[^a-z0-9]/g, ""),
+      ) && text.trim(),
+  );
+  return named ? { storageLocation: named[1] } : {};
+}
+
 export function prepareInventoryImportLegacySnapshot(
   input: InventoryImportSnapshotInput,
   normalizedRows?: readonly NormalizedInventoryImportRow[],
@@ -297,6 +302,7 @@ export function prepareInventoryImportLegacySnapshot(
     const rows = normalizedRows.map((row) =>
       safeRow({
         ...row,
+        values: { ...retainedLocationName(row.rawRow ?? row.values), ...row.values },
         rawRow: row.rawRow ?? row.values,
         externalReferences: row.externalReferences ?? (row.externalReference ? [row.externalReference] : []),
         selectedOptionCandidates: row.selectedOptionCandidates ?? [],

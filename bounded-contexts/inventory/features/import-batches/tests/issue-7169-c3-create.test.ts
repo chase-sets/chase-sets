@@ -51,6 +51,14 @@ describe("issue-7169-c3-safe-rollout", () => {
     const original = prepareInventoryImportSnapshot(source);
     expect(prepareInventoryImportLegacySnapshot({ accountId: source.accountId }, original.rows)).toEqual(original);
   });
+
+  it("keeps the location an old normalized row named only in its raw columns", () => {
+    const [row] = prepareInventoryImportSnapshot(source).rows;
+    const rawRow = { ...row.values, "Location Name": "Back Room" };
+    const retained = prepareInventoryImportLegacySnapshot({ accountId: source.accountId }, [{ ...row, rawRow }]);
+    expect(retained.rows[0].values).toEqual({ ...row.values, storageLocation: "Back Room" });
+  });
+
   it("hashes normalized domain intent, not CSV bytes or JSON key order", () => {
     const original = prepareInventoryImportSnapshot(source);
     const formatted = prepareInventoryImportSnapshot({

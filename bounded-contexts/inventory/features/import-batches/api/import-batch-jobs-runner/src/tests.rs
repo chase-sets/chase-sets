@@ -55,13 +55,13 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function positiveWholeNumber",
             "function itemIdForRow",
-            0x46e0_8eb9_40be_841d,
+            0x3efa_6931_c480_1ded,
         ),
         (
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0xf267_f963_35b6_a3f4,
+            0xb1e2_e9c5_1774_5c04,
         ),
         (
             RUNTIME,
