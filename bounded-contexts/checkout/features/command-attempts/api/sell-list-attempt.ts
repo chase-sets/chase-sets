@@ -44,8 +44,12 @@ export type SellListAttemptRequest = SellListAttemptQuery &
 
 type NormalizedLine = Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash"> & Readonly<{ quantity: number }>;
 
-/** Whether a line already holds the Offer's terms and the Listing that adding it again would take. */
+/**
+ * Whether a line already holds the Offer's terms and the Listing that adding it again would take. An add
+ * that names no Listing reads no terms, so it has nothing to give the line.
+ */
 function sameSelectedOffer(line: CheckoutSellListLine, added: NormalizedLine) {
+  if (!added.listingId) return true;
   const pairs: readonly [unknown, unknown][] = [
     [line.listingId, added.listingId],
     [line.quantity, added.quantity],
