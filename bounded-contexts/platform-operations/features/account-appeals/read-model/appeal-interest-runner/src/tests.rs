@@ -347,7 +347,7 @@ fn the_statements_and_readers_are_the_incumbents() {
             ),
             "export const marketplaceListingEnforcementSources",
             Some("export type MarketplaceListingPriceTarget"),
-            (10902, 0x26a5_a847_a466_ad3b),
+            (11142, 0xbe9d_9b43_d67f_1a4e),
         ),
         (
             include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
