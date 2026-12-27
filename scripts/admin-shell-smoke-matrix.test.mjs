@@ -6,6 +6,7 @@ import {
   ADMIN_PARTIAL_ACTOR_EVIDENCE_ROWS,
   ADMIN_DEPLOYED_API_SMOKE_PROBES,
   ADMIN_DEPLOYED_PAGE_SMOKE_ROWS,
+  ADMIN_DEPLOYED_SIGNED_IN_READS,
   ADMIN_FULFILLMENT_POSTAGE_SMOKE_COVERAGE_ID,
   ADMIN_SHELL_SECTIONS,
   ADMIN_SHELL_SMOKE_MATRIX,
@@ -14,6 +15,7 @@ import {
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
 } from "./admin-shell-smoke-matrix.mjs";
+import { nativeApiContexts } from "./render-platform-helm-values.mjs";
 
 const runbook = readFileSync(resolve("docs/runbooks/admin-shell-smoke-matrix.md"), "utf8");
 const docsIndex = readFileSync(resolve("docs/README.md"), "utf8");
@@ -200,6 +202,21 @@ describe("admin shell smoke matrix", () => {
         expect(runbook).toContain(coverageId);
       }
     }
+  });
+
+  it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
+    const paths = ADMIN_DEPLOYED_SIGNED_IN_READS.map((read) => read.path);
+    for (const context of Object.keys(nativeApiContexts)) {
+      const prefix = context === "discovery" ? "/api/marketplace/" : `/api/${context}/`;
+      expect(
+        paths.some((path) => path.startsWith(prefix)),
+        context,
+      ).toBe(true);
+    }
+    const undocumented = ADMIN_DEPLOYED_SIGNED_IN_READS.flatMap((read) =>
+      [read.id, read.path].filter((value) => !runbook.includes(value)),
+    );
+    expect(undocumented).toEqual([]);
   });
 
   it("wires deployed API probes into platform smoke", () => {

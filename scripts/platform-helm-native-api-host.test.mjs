@@ -60,7 +60,10 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+  settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
