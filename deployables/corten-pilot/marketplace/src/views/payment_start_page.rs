@@ -213,7 +213,7 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                         </select>
                         <span id="start-wallet-says" class={Muted}>
                             if let Some(wallet) = &screen.wallet {
-                                {t.available_balance()} " " {money(t, &wallet.available_balance_amount)} ". "
+                                {t.available_balance()} " " {money(t, wallet.balance())} ". "
                             }
                             {&wallet_says}
                         </span>

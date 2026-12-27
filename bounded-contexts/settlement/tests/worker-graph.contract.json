@@ -250,6 +250,33 @@
       "order": 12
     },
     {
+      "subscriptionName": "settlement.wallet-funding-source-projection",
+      "handlerKind": "projection",
+      "projectionName": "settlement-wallet-funding-source-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "settlement",
+      "subscriptionVersion": 1,
+      "checkpointKey": "settlement-wallet-funding-source-projection:payments:v1",
+      "handlers": {
+        "payments.wallet-funding-captured": "<function>",
+        "payments.wallet-funding-refunded": "<function>",
+        "payments.wallet-funding-dispute-recorded": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "payments.wallet-funding-captured",
+        "payments.wallet-funding-refunded",
+        "payments.wallet-funding-dispute-recorded"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 14
+    },
+    {
       "subscriptionName": "settlement.payment-input-projection",
       "handlerKind": "projection",
       "projectionName": "settlement-payment-input-projection",
@@ -526,6 +553,13 @@
         "settlement.wallet.spend-hold-released": "<function>",
         "settlement.wallet.spend-hold-retired.v1": "<function>",
         "settlement.wallet.spend-hold-expiry-set.v1": "<function>",
+        "settlement.wallet.prepaid-funded.v1": "<function>",
+        "settlement.wallet.prepaid-refund-committed.v1": "<function>",
+        "settlement.wallet.prepaid-clawed-back.v1": "<function>",
+        "settlement.wallet.prepaid-refund-reserved.v1": "<function>",
+        "settlement.wallet.prepaid-refund-released.v1": "<function>",
+        "settlement.wallet.prepaid-refund-exception-recorded.v1": "<function>",
+        "settlement.wallet.prepaid-dispute-lost-recorded.v1": "<function>",
         "settlement.wallet-adjustment.requested": "<function>",
         "settlement.wallet-adjustment.approved": "<function>",
         "settlement.wallet-adjustment.rejected": "<function>",
@@ -550,6 +584,13 @@
         "settlement.wallet.negative-balance-entered",
         "settlement.wallet.negative-balance-recovered",
         "settlement.wallet.opened",
+        "settlement.wallet.prepaid-clawed-back.v1",
+        "settlement.wallet.prepaid-dispute-lost-recorded.v1",
+        "settlement.wallet.prepaid-funded.v1",
+        "settlement.wallet.prepaid-refund-committed.v1",
+        "settlement.wallet.prepaid-refund-exception-recorded.v1",
+        "settlement.wallet.prepaid-refund-released.v1",
+        "settlement.wallet.prepaid-refund-reserved.v1",
         "settlement.wallet.spend-hold-expiry-set.v1",
         "settlement.wallet.spend-hold-placed",
         "settlement.wallet.spend-hold-released",
@@ -779,6 +820,32 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 12
+    },
+    {
+      "subscriptionName": "settlement.wallet-funding-source-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "settlement-wallet-funding-source-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.wallet-funding-captured": "<function>",
+        "payments.wallet-funding-refunded": "<function>",
+        "payments.wallet-funding-dispute-recorded": "<function>"
+      },
+      "eventTypes": [
+        "payments.wallet-funding-captured",
+        "payments.wallet-funding-refunded",
+        "payments.wallet-funding-dispute-recorded"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 14
     },
     {
       "subscriptionName": "settlement.payment-input-projection",

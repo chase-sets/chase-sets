@@ -16,6 +16,7 @@ describeParity(
     "what only the native host refuses": async () => (await reads()).refused,
     "payout setup": async () => (await changes()).setup,
     "quick amounts": async () => (await changes()).quickAmounts,
+    "money added by card": async () => (await changes()).addedFunds,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,

@@ -38,6 +38,7 @@ export const paymentsWakeRegistryEntry = registryEntry({
     "settlement:settlement-account-risk-source-projection",
     "settlement:settlement-support-hold-projection",
     "settlement:settlement-payment-input-projection",
+    "settlement:settlement-wallet-funding-source-projection",
   ],
   routeDependencyIds: [
     "payments.checkout-status-order-input-fresh-read",

@@ -126,6 +126,31 @@ fn a_charge_is_given_back_once_and_only_when_there_was_one() {
 }
 
 #[test]
+fn what_a_label_took_from_added_funds_goes_back_to_them() {
+    let request = Request::read(&asked()).unwrap();
+    let lot = json!({
+        "accountId": "acc_1", "fundingId": "wfp_1", "requestedAmount": "3.00",
+        "feeAmount": "0.50", "currencyCode": "usd", "capturedAt": AT,
+    });
+    let portions = json!([{ "fundingId": "wfp_1", "amount": "3.00" }]);
+    let mut charge = entry("led_channel_label_pop_1", false, "4.63");
+    charge.payload["prepaidPortions"] = portions.clone();
+    let history = [
+        opened(),
+        entry("led_other", true, "10.00"),
+        fact(wallet::prepaid::FUNDED, lot),
+        charge,
+    ];
+    let given = request.give_back(&history, AT).unwrap();
+    let [(wallet::POSTED, refund)] = given.as_slice() else {
+        panic!("{given:?}");
+    };
+    assert_eq!(refund["amount"], "4.63");
+    assert_eq!(refund["prepaidPortions"], portions);
+    assert_eq!(refund["refundOfLedgerEntryId"], "led_channel_label_pop_1");
+}
+
+#[test]
 fn the_entries_and_words_are_the_incumbent_s() {
     let funding =
         include_str!("../../../../../../settlement/features/wallets/api/channel-label-funding.ts");
@@ -135,6 +160,7 @@ fn the_entries_and_words_are_the_incumbent_s() {
         "ledgerDescription(\"Refunded shipping label\", purchase.orderReferences)",
         "`${what} for order ${orderReferences.join(\", \")}`",
         "kind: \"platform-purchase\",",
+        "refundOfLedgerEntryId: charge.ledgerEntryId,",
     ] {
         assert!(funding.contains(text), "{text}");
     }

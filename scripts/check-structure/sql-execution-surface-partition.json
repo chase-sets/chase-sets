@@ -615,6 +615,7 @@
     "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/label-postage-policy.ts",
     "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.ts",
     "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
+    "bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-projection.ts",
     "bounded-contexts/settlement/features/wallets/read-model/projection.ts",
     "bounded-contexts/settlement/features/wallets/read-model/protection-reserve-summary.ts",
     "bounded-contexts/settlement/features/wallets/read-model/queries.ts",
@@ -676,7 +677,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 305,
+    "count": 310,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -773,7 +774,7 @@
       "bounded-contexts/pricing/features/repricing-policies/api/route.ts": 1,
       "bounded-contexts/public-presence/api.ts": 10,
       "bounded-contexts/settlement/features/payouts/api/route.ts": 6,
-      "bounded-contexts/settlement/features/wallets/api/route.ts": 2,
+      "bounded-contexts/settlement/features/wallets/api/route.ts": 7,
       "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts": 11,
       "bounded-contexts/settlement/support/runtime-support/seed.ts": 1,
       "deployables/platform-api/src/main.ts": 1,
