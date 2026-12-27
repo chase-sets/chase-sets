@@ -104,6 +104,13 @@ export class Twins {
   readonly #there = new Map<string, string>();
   readonly #back = new Map<string, string>();
 
+  /** Says that one side's hash is of what the other side's is of. */
+  pair(typescript: string, native: string) {
+    if (typescript === native || this.#there.has(typescript) || this.#back.has(native)) return;
+    this.#there.set(typescript, native);
+    this.#back.set(native, typescript);
+  }
+
   /** The first difference, or null. */
   difference(typescript: string, native: string): string | null {
     if (typescript === native) return null;
@@ -128,8 +135,9 @@ export class Twins {
         if (left.text.slice(0, -26) !== right.text.slice(0, -26)) return told;
         if (!this.#mintedNow(left.text) || !this.#mintedNow(right.text)) return `${told}, and was not minted here`;
         minted ||= !left.text.startsWith("evt_");
-      } else if (left.kind === "hash") hashed ??= told;
-      else if (left.text.length !== right.text.length) return told;
+      } else if (left.kind === "hash") {
+        if (this.#there.get(left.text) !== right.text) hashed ??= told;
+      } else if (left.text.length !== right.text.length) return told;
       if ((this.#there.get(left.text) ?? right.text) !== right.text) return `${told}, and already had a twin`;
       if ((this.#back.get(right.text) ?? left.text) !== left.text) return `${told}, which already had a twin`;
       this.#there.set(left.text, right.text);
@@ -221,13 +229,18 @@ export class Comparison {
 
   /**
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
-   * relayed has no header of its own, which `relayed` asks for.
+   * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash an
+   * answer must hold, where it is of something each side said on its own, such as a time.
    */
   async same(
     name: string,
     status: number,
     ask: AskOf,
-    { door = "front", relayed = door === "back" }: Readonly<{ door?: Door; relayed?: boolean }> = {},
+    {
+      door = "front",
+      relayed = door === "back",
+      hashOf,
+    }: Readonly<{ door?: Door; relayed?: boolean; hashOf?: (answer: Answer) => string | null }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
     const answers = await this.ask(ask, door);
@@ -237,6 +250,8 @@ export class Comparison {
         name,
         `answered ${typescript.status} and ${native.status}, not ${status}: ${typescript.text.slice(0, 300)} | ${native.text.slice(0, 300)}`,
       );
+    const hashes = [hashOf?.(typescript), hashOf?.(native)] as const;
+    if (hashes[0] && hashes[1]) this.twins.pair(hashes[0], hashes[1]);
     this.note(name, this.twins.difference(readable(typescript.text), readable(native.text)));
     const own = relayed ? {} : nativeHeaders;
     for (const header of new Set([

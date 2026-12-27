@@ -5,6 +5,7 @@
 use crate::{
     CONTEXT, blueprints, categories, components, dimensions, fields, references, templates,
 };
+use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
 
@@ -44,6 +45,10 @@ const CATEGORY_QUERIES: &str =
     include_str!("../../../../features/categories/read-model/queries.ts");
 const CATEGORY_WORDS: &str =
     include_str!("../../../../features/categories/ui/localization/locales/en/messages.ts");
+const CONTENT_ROUTES: &str = include_str!("../../../../features/product-contents/api/route.ts");
+const CONTENT_RUNTIME: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
+const CONTENT_QUERIES: &str =
+    include_str!("../../../../features/product-contents/read-model/queries.ts");
 const TEMPLATES: &str = include_str!("../../../../features/display-templates/domain/domain.ts");
 const TEMPLATE_CHECK: &str =
     include_str!("../../../../features/display-templates/api/validation.ts");
@@ -226,6 +231,30 @@ fn the_typescript_is_the_one_this_follows() {
             0xc734_c3c2_5449_c81b,
         ),
         (
+            CONTENT_ROUTES,
+            "export function productContentRoutes(",
+            "",
+            0x0ec2_5099_20d9_95db,
+        ),
+        (
+            CONTENT_RUNTIME,
+            "const resolverVersion",
+            "\n    projectors: [",
+            0x43d7_80ed_0703_4015,
+        ),
+        (
+            CONTENT_RUNTIME,
+            "async function replaceProductContents(",
+            "",
+            0xf425_8b71_7ad1_55e6,
+        ),
+        (
+            CONTENT_QUERIES,
+            "export async function listProductContentTypes(",
+            "",
+            0x76cd_eb5c_c69e_3f9b,
+        ),
+        (
             TEMPLATES,
             "export const initialDisplayTemplateState:",
             "\n};",
@@ -373,7 +402,7 @@ const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, the
 /// file that has it, and what of theirs many records can be changed of at once.
-const FEATURES: [(&str, &str, &str, &[&str]); 7] = [
+const FEATURES: [(&str, &str, &str, &[&str]); 8] = [
     (
         "/dimensions",
         "dimensionRoutes",
@@ -398,6 +427,12 @@ const FEATURES: [(&str, &str, &str, &[&str]); 7] = [
         "categoryRoutes",
         CATEGORY_ROUTES,
         &["/categories"],
+    ),
+    (
+        "/product-contents",
+        "productContentRoutes",
+        CONTENT_ROUTES,
+        &[],
     ),
     (
         "/display-templates",
@@ -510,20 +545,45 @@ fn the_projections_are_those_the_workers_run() {
     assert_eq!(followed, run);
 }
 
-/// `context.json` names no projections for a read of these, so it waits for all of them.
+/// `context.json` names the tables that some reads need. Any other read waits for every projection.
 #[test]
-fn the_context_names_nothing_a_read_here_waits_for() {
+fn a_read_waits_for_the_tables_the_context_names() {
     let context = json(CONTEXT_JSON);
-    let mut mounts = context["apiMounts"].as_array().unwrap().iter();
-    let mount = mounts.find(|mount| mount["mountPath"] == BASE).unwrap();
-    for route in mount["readFreshnessRoutes"].as_array().unwrap() {
-        let path = route["routePath"].as_str().unwrap();
-        for rule in CONTEXT.mount.rules {
-            let first = rule.path[BASE.len()..].split('/').nth(1);
-            assert_ne!(path.split('/').nth(1), first, "{path}");
+    let list = |value: &Value| value.as_array().unwrap().clone();
+    let mounts = list(&context["apiMounts"]);
+    let mount = mounts.iter().find(|mount| mount["mountPath"] == BASE);
+    let routes = list(&mount.unwrap()["readFreshnessRoutes"]);
+    let groups = list(&context["projectionGroups"]);
+    let mut named = 0;
+    for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            continue;
         }
-        assert!(!path.starts_with("/:") && !path.starts_with("/*"), "{path}");
+        let is_named = |route: &&Value| {
+            let wanted = route["routePath"].as_str().unwrap().split('/');
+            let path = rule.path[BASE.len()..].split('/');
+            wanted.clone().count() == path.clone().count()
+                && wanted
+                    .zip(path)
+                    .all(|(wanted, given)| wanted.starts_with(':') || wanted == given)
+        };
+        let Some(route) = routes.iter().find(is_named) else {
+            assert_eq!(rule.waits, Waits::All, "{}", rule.path);
+            continue;
+        };
+        named += 1;
+        let needed = list(&route["dependencies"]).into_iter().map(|needed| {
+            let owns =
+                |group: &&Value| list(&group["ownedTables"]).contains(&needed["readModelTable"]);
+            let group = groups.iter().find(owns).unwrap();
+            group["projectionName"].as_str().unwrap().to_owned()
+        });
+        let Waits::On(waits) = rule.waits else {
+            panic!("{} waits for {:?}", rule.path, rule.waits);
+        };
+        assert_eq!(needed.collect::<Vec<_>>(), waits, "{}", rule.path);
     }
+    assert_eq!(named, 2);
 }
 
 #[test]

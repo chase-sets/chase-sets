@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Fixture } from "./bench";
-import { accounts, id, seedCallers } from "./callers";
+import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { composeTypeScriptApi } from "./hosts";
 
@@ -107,6 +108,26 @@ export const referenceRecord = {
   signs: id("ref", 6),
   missing: id("ref", 999),
 } as const;
+
+export const item = {
+  /** A sealed product, of the Blueprint in use. */
+  box: id("cat", 1),
+  /** What is in it: the same Blueprint, and still a draft. */
+  pack: id("cat", 2),
+  /** It has no Blueprint, so it is one product. */
+  plain: id("cat", 3),
+  /** Of a Blueprint whose Dimensions have no order. */
+  old: id("cat", 4),
+  archived: id("cat", 5),
+  /** It has held something for long. */
+  held: id("cat", 6),
+  /** Of a Blueprint that is not there. */
+  astray: id("cat", 7),
+  missing: id("cat", 999),
+} as const;
+
+export const contentType = { pack: "pct_pack", card: "pct_card", retired: "pct_retired" } as const;
+export const inclusionPolicy = { sure: "pip_sure", retired: "pip_retired" } as const;
 
 export const option = (n: number) => id("chc", n);
 /** More records than a page has unless it is asked for more. */
@@ -528,6 +549,149 @@ function recordEvents(): Readonly<Record<string, readonly Event[]>> {
   };
 }
 
+function itemEvents(): Readonly<Record<string, readonly Event[]>> {
+  const created = (itemId: string, title: string): Event => [
+    "catalog.catalog-item.created",
+    { itemId, languageCode: "en", title: text(title), subtitle: null, description: text(words) },
+  ];
+  const of = (blueprintId: string): Event => ["catalog.catalog-item.blueprint-assigned", { blueprintId }];
+  const published = (blueprintId: string): Event => ["catalog.catalog-item.published", { blueprintId }];
+  return {
+    [item.box]: [created(item.box, "Box"), of(blueprint.active), published(blueprint.active)],
+    [item.pack]: [created(item.pack, "Pack"), of(blueprint.active)],
+    [item.plain]: [created(item.plain, "Plain")],
+    [item.old]: [created(item.old, "Old"), of(blueprint.old)],
+    [item.archived]: [created(item.archived, "Attic"), ["catalog.catalog-item.archived"]],
+    [item.held]: [created(item.held, "Held")],
+    [item.astray]: [created(item.astray, "Astray"), of(blueprint.missing)],
+  };
+}
+
+const inOrder = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(inOrder);
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
+  return Object.fromEntries(entries.map(([name, entry]) => [name, inOrder(entry)]));
+};
+/** The hash the Catalog gives a value, whatever order its members are in. */
+export const hashed = (value: unknown) =>
+  createHash("sha256")
+    .update(JSON.stringify(inOrder(value)))
+    .digest("hex");
+
+const typeRows = [
+  {
+    content_type_id: contentType.pack,
+    key: "pack",
+    display_name: text("Pack", { ja: "\u30d1\u30c3\u30af" }),
+    status: "active",
+    sort_order: 10,
+    discovery_search_weight: "0.50",
+  },
+  // One place for two, a weight as JavaScript writes it, and a name that is none.
+  {
+    content_type_id: contentType.card,
+    key: "card",
+    display_name: '"Card"',
+    status: "active",
+    sort_order: 10,
+    discovery_search_weight: "0.0000001",
+  },
+  {
+    content_type_id: contentType.retired,
+    key: "retired",
+    display_name: text("Retired"),
+    status: "retired",
+    sort_order: -1,
+    discovery_search_weight: null,
+  },
+];
+const policyRows = [
+  {
+    inclusion_policy_id: inclusionPolicy.sure,
+    key: "sure",
+    display_name: text("In every one"),
+    status: "active",
+    sort_order: 1,
+  },
+  {
+    inclusion_policy_id: inclusionPolicy.retired,
+    key: "retired",
+    display_name: "7",
+    status: "retired",
+    sort_order: 1,
+  },
+];
+
+/** An item in use waits for one of these before it has a size. */
+const measureProfileRow = {
+  profile_id: "pmp_parity",
+  key: "parity",
+  name: "Parity",
+  status: "active",
+  match_blueprint_id: null,
+  match_category_ids: "[]",
+  match_selected_options: "[]",
+  match_field_values: "[]",
+  measure_snapshot: JSON.stringify({
+    measureVersion: "parity:v1",
+    unitLengthInches: 3.5,
+    unitWidthInches: 2.5,
+    unitHeightInches: 0.0125,
+    unitWeightOunces: 0.064,
+    physicalFlags: [],
+    stackBehavior: "stackable-thickness",
+    source: "profile",
+    confidence: "high",
+  }),
+  precedence: 100,
+};
+
+/** What was in the one that has held something for long, when it was last said. */
+export const heldLine = { contentTypeId: contentType.pack, containedCatalogItemId: item.plain, quantity: 3 } as const;
+
+/** Three facts: of the whole item, of its one product, and of the whole again. Only the last says all a line says now. */
+function contentsEvents(): Readonly<Record<string, readonly Event[]>> {
+  const said = (containerSelectedOptions: readonly JsonObject[] | null, line: JsonObject): Event => {
+    const of = {
+      containerCatalogItemId: item.held,
+      containerSelectedOptions,
+      containedCatalogItemId: item.plain,
+      containedSelectedOptions: null,
+      contentTypeId: contentType.pack,
+      inclusionPolicyId: null,
+      provenance: {},
+    };
+    const containerProductId = containerSelectedOptions && `${item.held}::`;
+    const fact = {
+      containerCatalogItemId: item.held,
+      containerSelectedOptions,
+      containerProductId,
+      lines: [
+        {
+          ...of,
+          lineId: `pcl_${hashed(of).slice(0, 24)}`,
+          containerProductId,
+          containedProductId: null,
+          resolutionStatus: "resolved",
+          targetLifecycleStatus: "draft",
+          ...line,
+        },
+      ],
+      resolverVersion: 1,
+      resolvedAt: "2026-01-02T03:04:05.678Z",
+    };
+    return ["catalog.product-contents.resolved", { ...fact, resolvedFactHash: hashed(fact) }];
+  };
+  const now = {
+    quantity: heldLine.quantity,
+    contentTypeDisplayName: text("Pack", { ja: "\u30d1\u30c3\u30af" }),
+    contentTypeDiscoverySearchWeight: 0.5,
+    inclusionPolicyDisplayName: null,
+  };
+  return { [item.held]: [said(null, { quantity: 1 }), said([], { quantity: 2 }), said(null, now)] };
+}
+
 export async function seedCatalog(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);
   try {
@@ -546,6 +710,8 @@ export async function seedCatalog(urls: ContextUrls): Promise<Fixture> {
       ["display-template", templateEvents()],
       ["reference-type", typeEvents()],
       ["reference-record", recordEvents()],
+      ["item", itemEvents()],
+      ["product-contents", contentsEvents()],
     ] as const)
       for (const [recordId, stored] of Object.entries(streams))
         await events.appendToStream({
@@ -554,6 +720,9 @@ export async function seedCatalog(urls: ContextUrls): Promise<Fixture> {
           context,
           events: stored.map(([eventType, payload = {}]) => ({ eventType, payload })),
         });
+    for (const row of typeRows) await insert(api.pools.catalog, "catalog_product_content_types", row);
+    for (const row of policyRows) await insert(api.pools.catalog, "catalog_product_content_inclusion_policies", row);
+    await insert(api.pools.catalog, "catalog_product_measure_profiles", measureProfileRow);
     await api.sync("catalog");
     return { callers, secrets: [...tokens, words] };
   } finally {

@@ -76,27 +76,9 @@ impl Commands<'_> {
         stream: &str,
         id: &str,
         seen: Seen<R>,
-        (kind, payload): Event,
+        event: Event,
     ) -> Result<Value, Stop> {
-        let mut db = self.db.session().await?;
-        let stored = append(
-            &mut db,
-            Append {
-                stream,
-                expected: Expected::Version(seen.version),
-                context: &self.context,
-                events: &[NewEvent {
-                    kind,
-                    payload,
-                    metadata: Value::Null,
-                }],
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            StoreError::Conflict => Stop::Told(overtaken()),
-            error => error.into(),
-        })?;
+        let stored = self.append(stream, seen.version, [event]).await?;
         self.commits.record(NAME, &stored);
         let record = told(seen.now, &stored)?.ok_or(StoreError::History)?;
         let snapshot = serde_json::to_value(record).map_err(|_| unwritten())?;
@@ -106,6 +88,35 @@ impl Commands<'_> {
             "status": snapshot["status"],
             "snapshot": snapshot,
         }))
+    }
+
+    /// Writes events after the version a stream was seen at. The answer's headers name them only if
+    /// the caller records them, as the TypeScript command handler does.
+    pub async fn append(
+        &self,
+        stream: &str,
+        version: i64,
+        events: impl IntoIterator<Item = Event>,
+    ) -> Result<Vec<Stored>, Stop> {
+        let events = events.into_iter().map(|(kind, payload)| NewEvent {
+            kind,
+            payload,
+            metadata: Value::Null,
+        });
+        let events: Vec<_> = events.collect();
+        let write = Append {
+            stream,
+            expected: Expected::Version(version),
+            context: &self.context,
+            events: &events,
+        };
+        let stored = append(&mut self.db.session().await?, write).await;
+        stored.map_err(|error| match error {
+            StoreError::Conflict => Stop::Told(conflict(
+                "Expected stream version does not match current version.",
+            )),
+            error => error.into(),
+        })
     }
 }
 
@@ -118,12 +129,8 @@ fn told<R: Record>(now: Option<R>, events: &[Stored]) -> Result<Option<R>, Store
 }
 
 /// Someone else changed the record first.
-fn overtaken() -> Answer {
-    Answer::error(
-        StatusCode::CONFLICT,
-        "conflict",
-        "Expected stream version does not match current version.",
-    )
+pub fn conflict(told: &str) -> Answer {
+    Answer::error(StatusCode::CONFLICT, "conflict", told)
 }
 
 fn unwritten() -> Failed {

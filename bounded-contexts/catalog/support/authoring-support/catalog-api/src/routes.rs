@@ -5,7 +5,7 @@ use crate::{
     NAME, Stop, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, dimensions, fields,
+    components, contents, dimensions, fields,
     references::{self, ReferenceRecord, ReferenceType},
     sent,
     table::{Row, Table},
@@ -26,12 +26,21 @@ const REFUSALS: Refusals = Refusals {
 };
 
 const fn read(path: &'static str) -> Rule {
+    read_after(path, Waits::All)
+}
+
+/// A read of the lines alone, which waits for nothing but them.
+const fn read_lines(path: &'static str) -> Rule {
+    read_after(path, Waits::On(&["catalog-product-contents-projection"]))
+}
+
+const fn read_after(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access: Access::Permission("catalog.view"),
         refusals: REFUSALS,
-        waits: Waits::All,
+        waits,
     }
 }
 
@@ -130,6 +139,13 @@ pub static CONTEXT: Context = Context {
             post(categories::PUBLISH),
             post(categories::DEPRECATE),
             post(categories::ARCHIVE),
+            read(contents::TYPES),
+            read(contents::POLICIES),
+            read_lines(contents::CONTAINER),
+            put(contents::CONTAINER),
+            delete(contents::CONTAINER),
+            read(contents::AUTHORING),
+            read_lines(contents::CONTAINED),
             read(templates::ALL),
             post(templates::ALL),
             read(templates::ONE),
@@ -206,8 +222,13 @@ impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
         use references::{records, types};
         let db = &self.catalog;
-        let id = call.params.get("id");
         let rule = (rule.method.as_str(), rule.path);
+        if rule.0 == "GET"
+            && let Some(answer) = contents::read(db, rule.1, &call.params, &call.query).await?
+        {
+            return Ok(answer);
+        }
+        let id = call.params.get("id");
         Ok(match rule {
             ("GET", dimensions::ALL) => Answer::ok(dimensions::TABLE.page(db, &call.query).await?),
             ("GET", dimensions::ONE) => {
@@ -270,6 +291,8 @@ impl Routes {
             blueprints::command(&commands, rule, params, body).await?
         } else if is_about(categories::ALL) {
             authored::command::<Category>(&commands, rule, params, body).await?
+        } else if is_about(contents::ALL) {
+            contents::command(&commands, rule, params, body).await?
         } else if is_about(templates::ALL) {
             authored::command::<Template>(&commands, rule, params, body).await?
         } else if is_about(references::types::ALL) {
@@ -339,12 +362,13 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 8] = [
+    const KINDS: [(&str, &str, &str); 9] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
         (blueprints::ALL, "bpr_1", "publish"),
         (categories::ALL, "ctg_1", "publish"),
+        (contents::ALL, "cat_1", ""),
         (templates::ALL, "dtp_1", "publish"),
         (references::types::ALL, "rft_1", "publish"),
         (references::records::ALL, "ref_1", "publish"),
@@ -376,7 +400,7 @@ mod tests {
         "referenceTypeId": "rft_1", "referenceRecordId": "ref_1", "typeKey": "a",
         "componentId": "cmp_1", "blueprintId": "bpr_1", "categoryId": "ctg_1",
         "required": true, "allowedOptionIds": [], "fieldRules": [], "dimensionRules": [],
-        "canonicalDimensionOrder": [],
+        "canonicalDimensionOrder": [], "expectedVersion": 0,
         "selection": { "ids": ["dim_1"] }
     }"#;
 
@@ -393,12 +417,10 @@ mod tests {
     #[test]
     fn a_read_waits_and_asks_for_less_than_a_change() {
         for rule in CONTEXT.mount.rules {
-            let (permission, waits) = match rule.method {
-                Method::GET => ("catalog.view", Waits::All),
-                _ => ("catalog.manage", Waits::None),
-            };
+            let is_read = rule.method == Method::GET;
+            let permission = ["catalog.manage", "catalog.view"][usize::from(is_read)];
             assert_eq!(rule.access, Access::Permission(permission), "{}", rule.path);
-            assert_eq!(rule.waits, waits, "{}", rule.path);
+            assert_eq!(rule.waits != Waits::None, is_read, "{}", rule.path);
         }
     }
 
@@ -586,6 +608,28 @@ mod tests {
                 categories::PREVIEW,
                 r#"{"action":"activate"}"#,
                 "Unknown bulk action: activate.",
+            ),
+            (
+                "PUT",
+                contents::CONTAINER,
+                "/api/catalog/product-contents/containers/bpr_1",
+                r#"{"expectedVersion":0}"#,
+                "containerCatalogItemId must start with cat_.",
+            ),
+            // A body that is not JSON is read as one that says nothing.
+            (
+                "PUT",
+                contents::CONTAINER,
+                "/api/catalog/product-contents/containers/cat_1",
+                "{",
+                "Product Contents expectedVersion must be a non-negative safe integer.",
+            ),
+            (
+                "DELETE",
+                contents::CONTAINER,
+                "/api/catalog/product-contents/containers/cat_1",
+                r#"{"expectedVersion":0,"containerSelectedOptions":[{"dimensionId":"dim_1","optionId":"chc_1"},{"dimensionId":" dim_1","optionId":"chc_2"}]}"#,
+                "Product Contents selected options must be unique per dimension.",
             ),
             // Reference data is published, and nothing of it is activated.
             (

@@ -10,3 +10,6 @@ Its reader needs `SELECT` on `catalog_admin_catalog_item_detail_pages`, `catalog
 
 An active Catalog Item whose options name no Product is `Refused`, so a caller cannot mistake it for
 one that has a Product.
+
+The Catalog's own API reads an item's rules itself and uses `Blueprint` and `applicability`. A choice
+that names no Product is then a `Misfit`, in the words of `resolveProduct`.

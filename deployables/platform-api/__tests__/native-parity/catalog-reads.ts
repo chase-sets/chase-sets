@@ -5,6 +5,7 @@ import {
   component,
   dimension,
   field,
+  item,
   option,
   referenceRecord,
   referenceType,
@@ -28,7 +29,13 @@ export async function callers(bench: Bench) {
     `/blueprints/${blueprint.missing}`,
     `/categories/${category.missing}`,
   ] as const;
+  const ofContainer = `/product-contents/containers/${item.missing}`;
   await everyCaller(bench, "catalog.view", [
+    ["GET", "/product-contents/content-types", 200],
+    ["GET", "/product-contents/inclusion-policies", 200],
+    ["GET", ofContainer, 200],
+    ["GET", `${ofContainer}/authoring`, 200],
+    ["GET", `/product-contents/contained/${item.missing}`, 200],
     ["GET", "/components?limit=1", 200],
     ["GET", ofComponent, 404],
     ["GET", "/blueprints?limit=1", 200],
@@ -50,6 +57,8 @@ export async function callers(bench: Bench) {
   const fieldRule = { fieldId: field.active, required: true };
   const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
+    ["PUT", ofContainer, 400],
+    ["DELETE", ofContainer, 400],
     ["POST", "/components", 400],
     ["POST", "/components/bulk-lifecycle/preview", 400],
     ["PUT", ofComponent, 400, { body: about }],

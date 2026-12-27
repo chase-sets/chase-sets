@@ -6,6 +6,7 @@ import {
   component,
   dimension,
   field,
+  item,
   option,
   referenceRecord,
   referenceType,
@@ -18,14 +19,18 @@ import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 
 type Method = "POST" | "PUT" | "DELETE";
-type More = Omit<Ask, "path" | "method" | "body"> & Readonly<{ door?: Door }>;
+type More = Omit<Ask, "path" | "method" | "body"> &
+  Readonly<{ door?: Door; hashOf?: (answer: Answer) => string | null }>;
 
 /** Sends a change to both sides. Without a body it sends none. */
 export const changing =
   ({ compare, at }: Bench) =>
   (name: string, status: number, [method, path]: readonly [Method, string], body?: unknown, more: More = {}) => {
-    const { door, ...ask } = more;
-    return compare.same(name, status, at(path, "platform admin", { method, body, ...ask }), door ? { door } : {});
+    const { door, hashOf, ...ask } = more;
+    return compare.same(name, status, at(path, "platform admin", { method, body, ...ask }), {
+      ...(door ? { door } : {}),
+      ...(hashOf ? { hashOf } : {}),
+    });
   };
 type Change = ReturnType<typeof changing>;
 
@@ -393,7 +398,7 @@ async function last({ compare, databases }: Bench) {
   return positions[0]!;
 }
 
-/** A read that names a change waits for every projection of the Catalog. */
+/** A read that names a change waits for every projection of the Catalog, or for those it needs. */
 export async function readAfterWrite(bench: Bench) {
   const { compare, databases } = bench;
   const read = (path: string, position: number) => fresh.after(bench, path, { catalog: position }, "platform admin");
@@ -414,11 +419,14 @@ export async function readAfterWrite(bench: Bench) {
     `/reference-types/${referenceType.active}`,
     "/reference-records?limit=1",
     `/reference-records/${referenceRecord.active}`,
+    "/product-contents/content-types",
+    `/product-contents/containers/${item.box}/authoring`,
   ];
+  const lines = [`/product-contents/containers/${item.box}`, `/product-contents/contained/${item.pack}`];
   const position = await last(bench);
-  for (const path of paths) await compare.same(`${path} before it is there`, 503, read(path, position));
+  for (const path of [...paths, ...lines]) await compare.same(`${path} before it is there`, 503, read(path, position));
   await bench.sync();
-  for (const path of paths) await compare.same(`${path} when it is there`, 200, read(path, position));
+  for (const path of [...paths, ...lines]) await compare.same(`${path} when it is there`, 200, read(path, position));
 
   const { rows } = await databases.on("typescript", "catalog").query<{ name: string; version: number }>(
     `SELECT projection_name AS name, subscription_version::int AS version FROM event_subscription_checkpoints
@@ -428,6 +436,12 @@ export async function readAfterWrite(bench: Bench) {
   for (const { name, version } of rows) {
     await fresh.applied(bench, "catalog", "catalog", position - 1, [[name, version]]);
     await compare.same(`a read when ${name} is behind`, 503, read(paths[0]!, position));
+    for (const path of lines)
+      await compare.same(
+        `${path} when ${name} is behind`,
+        name === "catalog-product-contents-projection" ? 503 : 200,
+        read(path, position),
+      );
     await fresh.applied(bench, "catalog", "catalog", position, [[name, version]]);
   }
   await compare.same("a read when none is behind", 200, read(paths[0]!, position));
@@ -499,6 +513,7 @@ const tables = {
   "reference types": "SELECT to_jsonb(row)::text AS row FROM catalog_reference_types row ORDER BY reference_type_id",
   "reference records":
     "SELECT to_jsonb(row)::text AS row FROM catalog_reference_records row ORDER BY reference_record_id",
+  "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 
 /** Everything stored on both sides, and nothing a caller wrote in what the native host tells others. */
@@ -522,45 +537,70 @@ export async function stored(bench: Bench) {
   }
 }
 
-/** Runs `during` while nobody else can append to a stream, and lets go when two wait for it. */
-async function whileHeld({ databases }: Bench, side: Side, stream: string, during: () => Promise<readonly Answer[]>) {
+/** Holds a stream, so that nobody else can append to it. */
+export const heldStream = (stream: string) =>
+  ["SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", stream] as const;
+
+/**
+ * Asks while a lock is held, one after the other as each waits for it, and lets go when all of them
+ * wait. They get the lock in that order. `meanwhile` runs before that.
+ */
+export async function whileHeld(
+  { databases }: Bench,
+  side: Side,
+  [lock, key]: readonly [sql: string, key: string],
+  asks: readonly (() => Promise<Answer>)[],
+  meanwhile: () => Promise<void> = async () => {},
+) {
   const client = await databases.on(side, "catalog").connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [stream]);
-    const answers = during();
+    await client.query(lock, [key]);
     const deadline = Date.now() + 10_000;
-    for (;;) {
-      const { rows } = await client.query<{ waiting: number }>(
-        `SELECT count(*)::int AS waiting FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-      );
-      if (rows[0]!.waiting >= 2) break;
-      if (Date.now() > deadline) throw new Error("two changes did not wait for one stream");
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    const answers: Promise<Answer>[] = [];
+    for (const ask of asks) {
+      answers.push(ask());
+      for (;;) {
+        const { rows } = await client.query<{ waiting: number }>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        if (rows[0]!.waiting >= answers.length) break;
+        if (Date.now() > deadline) throw new Error(`${rows[0]!.waiting} of ${asks.length} changes waited`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     }
+    await meanwhile();
     await client.query("COMMIT");
-    return await answers;
+    return await Promise.all(answers);
   } finally {
     await client.query("ROLLBACK");
     client.release();
   }
 }
 
-/** Two callers change what both have read. One is told that the other was first. */
-export async function overtaken(bench: Bench) {
-  const { compare, at } = bench;
-  const ask = at(`/dimensions/${id("dim", 101)}/activate`, "platform admin", { method: "POST" });
+/**
+ * Two callers change what both have read, one at either host. The one at the front is told that the
+ * other was first, so that it is the native host that has to notice.
+ */
+export async function bothAtOnce(
+  bench: Bench,
+  stream: string,
+  ask: Ask,
+  hashOf: (answer: Answer) => string | null = () => null,
+) {
+  const { compare } = bench;
   const told = await Promise.all(
     sides.map(async (side) => {
-      const answers = await whileHeld(bench, side, `catalog.dimension-${id("dim", 101)}`, () =>
-        Promise.all((["front", "back"] as const).map((door) => compare.alone("overtaken", side, ask, door))),
-      );
-      return [...answers].sort((left, right) => left.status - right.status);
+      const doors = ["back", "front"] as const;
+      const asks = doors.map((door) => () => compare.alone("both at once", side, ask, door));
+      return whileHeld(bench, side, heldStream(stream), asks);
     }),
   );
   for (const [n, status] of [200, 409].entries()) {
     const [typescript, native] = [told[0]![n]!, told[1]![n]!];
+    const hashes = [hashOf(typescript), hashOf(native)] as const;
+    if (hashes[0] && hashes[1]) compare.twins.pair(hashes[0], hashes[1]);
     const found = [typescript.status, native.status];
     compare.note(
       `answer ${n}`,
@@ -569,6 +609,13 @@ export async function overtaken(bench: Bench) {
     compare.note(`answer ${n}`, compare.twins.difference(readable(typescript.text), readable(native.text)));
   }
 }
+
+export const overtaken = (bench: Bench) =>
+  bothAtOnce(
+    bench,
+    `catalog.dimension-${id("dim", 101)}`,
+    bench.at(`/dimensions/${id("dim", 101)}/activate`, "platform admin", { method: "POST" }),
+  );
 
 const crowded = 12;
 
