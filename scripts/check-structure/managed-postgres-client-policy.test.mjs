@@ -549,6 +549,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/source.rs",
     "src/postgres/member.rs",
     "src/postgres/target.rs",
+    "src/postgres/idle.rs",
     "src/postgres/lease.rs",
     "src/postgres/handler.rs",
     "src/postgres/append.rs",
@@ -704,6 +705,7 @@ describe("managed Postgres Rust client recognition", () => {
   const hostManifest = hostDir + "/Cargo.toml";
   const hostMain = hostDir + "/src/bin/discovery-projections.rs";
   const hostConfig = hostDir + "/src/projections/config.rs";
+  const hostIdle = hostDir + "/src/projections/idle.rs";
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
   const hostJobs = hostDir + "/src/projections/jobs.rs";
@@ -727,6 +729,7 @@ describe("managed Postgres Rust client recognition", () => {
   const hostSources = [
     hostMain,
     hostConfig,
+    hostIdle,
     hostTests,
     hostShared,
     hostJobs,
