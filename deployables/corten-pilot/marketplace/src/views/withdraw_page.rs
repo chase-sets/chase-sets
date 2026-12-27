@@ -152,7 +152,11 @@ fn Payment<'a>(p: Pilot, clock: Clock, row: &'a LotRow) -> impl Render {
                 }
             </dl>
             if let Some(why) = &row.refused {
-                <p><span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{p.withdraw_refused(why)}</span></p>
+                <p>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {p.withdraw_refused(why)}
+                    </span>
+                </p>
             }
             for refund in &row.refunds {
                 <Status p={p} refund={refund} />

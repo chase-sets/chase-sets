@@ -1411,7 +1411,9 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                 }
             </dl>
             if let Some(place) = &screen.add_funds {
-                <a class={platform::buttons::outline()} href={url::AddFunds { place: place.clone() }}>{p.add_funds_checkout_link()}</a>
+                <a class={platform::buttons::outline()} href={url::AddFunds { place: place.clone() }}>
+                    {p.add_funds_checkout_link()}
+                </a>
             }
             if !started && !intent {
                 <p class={StepDescription}>

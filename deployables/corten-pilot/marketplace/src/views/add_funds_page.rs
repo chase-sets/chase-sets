@@ -108,7 +108,9 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
                         if *again || *support {
                             <p class={Row}>
                                 if *again {
-                                    <a class={outline()} href={url::AddFunds { place: place.clone() }}>{p.add_funds_try_again()}</a>
+                                    <a class={outline()} href={url::AddFunds { place: place.clone() }}>
+                                        {p.add_funds_try_again()}
+                                    </a>
                                 }
                                 if *support {
                                     <a class={outline()} href={url::SupportList::default()}>{p.add_funds_support()}</a>
