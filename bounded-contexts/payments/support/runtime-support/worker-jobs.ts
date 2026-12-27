@@ -71,6 +71,22 @@ export function createPaymentsWalletFundingReconciliationRunners({
         },
       ),
     );
+    // Runs ahead of the reconciliation scan, which submits what a decision made here reserves.
+    runners.push(
+      createScheduledJobRunner(
+        "payments.refund-decisions",
+        input.paymentReconciliationIntervalMs,
+        controlPlane,
+        async () => {
+          const checked = await payments.takeUpWaitingRefundDecisions();
+          logger.info("Waiting refund decisions were tried again.", {
+            type: "payments.refund-decisions",
+            result: { checked },
+          });
+          return checked;
+        },
+      ),
+    );
     runners.push(
       createScheduledJobRunner(
         "payments.reconciliation",

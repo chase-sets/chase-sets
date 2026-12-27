@@ -6333,55 +6333,24 @@ describe("payment runtime", () => {
     };
     const unlisted = { order_id: null, payment_id: null, reason: "3 more refund decisions are waiting." };
 
-    function passWith(takeUp: () => Promise<void>) {
-      const order: string[] = [];
-      const { db } = createReconciliationDb({
-        providerOperationsNeedingReconciliation: () => {
-          order.push("submissions");
-          return [];
-        },
-      });
+    it("lists the ones that have waited too long on every pass", async () => {
+      const { db } = createReconciliationDb({ providerOperationsNeedingReconciliation: () => [] });
       const services = createPaymentRuntime({
         eventStore: createUnusedEventStore(),
         checkpointStore: createCheckpointStore(),
         db: db as never,
         processorGateway: createProcessorGateway(),
-        refundEffectWaits: {
-          takeUp: async () => {
-            order.push("take-up");
-            await takeUp();
-          },
-          listOverdue: async () => ({ listed: [waiting], unlisted }),
-        },
+        refundEffectWaits: { listOverdue: async () => ({ listed: [waiting], unlisted }) },
       });
-      return {
-        order,
-        scan: () => services.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic_worker" }, context),
-      };
-    }
 
-    it("takes them up before it submits, and lists the ones that have waited too long on every pass", async () => {
-      const { order, scan } = passWith(async () => {});
-
-      const first = await scan();
-      const second = await scan();
-
-      expect(order).toEqual(["take-up", "submissions", "take-up", "submissions"]);
-      for (const result of [first, second]) {
+      for (let pass = 0; pass < 2; pass += 1) {
+        const result = await services.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic_worker" }, context);
         expect(result).toMatchObject({ attention: 2 });
         expect(result.attention_items).toEqual([
           { kind: "refund-effect", ...waiting },
           { kind: "refund-effect", ...unlisted },
         ]);
       }
-    });
-
-    it("finishes the pass when taking them up fails", async () => {
-      const { scan } = passWith(async () => {
-        throw new Error("The database connection was lost.");
-      });
-
-      await expect(scan()).resolves.toMatchObject({ attention: 2 });
     });
   });
 

@@ -69,6 +69,8 @@ export type PaymentsServices = Readonly<{
   evidenceWindowCorrelation?: import("@chase-sets/evidence-window-provider-write").ProviderWriteCorrelation;
   payments: ReturnType<typeof createPaymentRuntime>;
   refunds: ReturnType<typeof createRefundRuntime>;
+  /** Decides the refunds that waited on a read model, and says how many it looked at. */
+  takeUpWaitingRefundDecisions: () => Promise<number>;
   publicConfig: PaymentProcessorPublicConfig;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
@@ -160,10 +162,7 @@ export function createPaymentsServices(
     notificationOutbox,
     webhookTelemetry: options.webhookTelemetry,
     listingPhotoDelivery: options.listingPhotoDelivery,
-    refundEffectWaits: {
-      takeUp: () => takeUpWaitingRefundEffects(pool, refundEffectDeciders),
-      listOverdue: () => listOverdueWaitingRefundEffects(db),
-    },
+    refundEffectWaits: { listOverdue: () => listOverdueWaitingRefundEffects(db) },
   });
 
   return {
@@ -177,6 +176,7 @@ export function createPaymentsServices(
     }),
     payments,
     refunds,
+    takeUpWaitingRefundDecisions: () => takeUpWaitingRefundEffects(pool, refundEffectDeciders),
     publicConfig: processorGateway.getPublicConfiguration(),
     projectors: [...payments.projectors, ...refunds.projectors, ...walletFunding.projectors, ...policies.projectors],
     evidenceWindowCorrelation: options.evidenceWindowCorrelation,
