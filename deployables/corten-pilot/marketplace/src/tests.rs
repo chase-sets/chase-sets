@@ -38506,7 +38506,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     let first = row(1);
     let ask = first.split("<details").find(|part| part.contains(r#"name="another""#)).expect("the action");
     assert!(!ask.starts_with(" open") && !ask.split('>').next().unwrap().contains(" open"), "{ask}");
-    let said = text(ask);
+    let said = text(ask).replace("&#39;", "'");
     assert!(said.contains("Buy another label") && said.contains("This is a new purchase, not a retry."), "{said}");
     assert!(said.contains("You will see its price before you buy."), "{said}");
     assert!(said.contains("To replace this label. It was lost or damaged.") && said.contains("To send a second box."), "{said}");
@@ -38605,7 +38605,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     let ask = format!("order={}&step=review&another=replacement", id('b'));
     let (status, _, review) = pilot.send(post(uri, "shipper", &ask, false)).await;
     assert_eq!(status, StatusCode::OK, "{review}");
-    let shown = text(&review);
+    let shown = text(&review).replace("&#39;", "'");
     assert!(shown.contains("Another label for order SHOP-52: $4.99"), "{shown}");
     assert!(shown.contains("It replaces a label that was lost or damaged."), "{shown}");
     assert!(shown.contains("It goes to the order's address."), "{shown}");
