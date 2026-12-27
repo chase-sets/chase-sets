@@ -219,6 +219,14 @@ export async function unfinishedPostageBatches(
                  AND o.subject_id=pkg->>'recordId' AND o.operation_kind='purchase-usps-label'
                  AND o.request_json->>'batch'=c.payload->>'batch'
                  AND o.status IN ('effect-applied','failed-safe'))))
+       -- Another label confirmed over 15 minutes ago with no purchase recorded is never bought.
+       AND (c.event_type <> 'fulfillment.channel-postage-batch.confirmed-another'
+         OR c.occurred_at > now() - interval '15 minutes'
+         OR EXISTS (
+           SELECT 1 FROM fulfillment_postage_label_operations o
+            WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
+              AND o.operation_kind='purchase-usps-label'
+              AND o.request_json->>'batch'=c.payload->>'batch'))
      ORDER BY c.global_position DESC LIMIT $3`,
     [input.tenantId, input.accountId, input.limit],
   );

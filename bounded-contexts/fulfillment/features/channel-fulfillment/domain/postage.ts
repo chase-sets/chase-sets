@@ -483,7 +483,9 @@ export type NotBoughtReason =
   | "unavailable"
   | "changed"
   | "test-only"
-  | "voided";
+  | "voided"
+  | "expired"
+  | "dropped";
 
 /**
  * How voiding a bought label stands. While it is `asking` the label is neither used nor given up,
@@ -530,6 +532,9 @@ export function packageState(
         "order-changed": "changed",
         "test-only": "test-only",
         "label-voided": "voided",
+        // Another label whose purchase never started: its review got too old, or the seller dropped it.
+        "review-expired": "expired",
+        "seller-dropped": "dropped",
         // The carrier took the label back before it was charged: there is no label, and none was paid for.
         "label-refunded-at-provider": "not-purchased",
       };

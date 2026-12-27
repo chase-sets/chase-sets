@@ -149,6 +149,16 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.changed":
     "Order {order} changed after you reviewed it, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.expired":
+    "Order {order}'s label was not bought, and you were not charged. Its price was more than 15 minutes old.",
+  "fulfillment.features.channelFulfillment.postage.expiredAction": "Review the price again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.dropped":
+    "This purchase was dropped, so order {order}'s label was not bought. You were not charged.",
+  "fulfillment.features.channelFulfillment.postage.droppedAction": "Review it again if you still need another label.",
+  "fulfillment.features.channelFulfillment.postage.dropRefused":
+    "This label was already being bought, so it was not dropped.",
+  "fulfillment.features.channelFulfillment.postage.dropRefusedAction":
+    "Check below how it stands. If it was bought and you don't need it, void it.",
   "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
   "fulfillment.features.channelFulfillment.postage.anotherNone": "Order {order} has no label yet.",
   "fulfillment.features.channelFulfillment.postage.anotherNoneAction":
@@ -168,6 +178,8 @@ export const channelFulfillmentEnglishTranslations = {
     "Order {order} has more than one label, so a new one can't replace just one of them.",
   "fulfillment.features.channelFulfillment.postage.anotherSeveralAction":
     "Void the label you don't need, or buy this one as a label for another box.",
+  "fulfillment.features.channelFulfillment.postage.anotherSeveralVoidAction":
+    "Void the label you don't need, then try again.",
   "fulfillment.features.channelFulfillment.postage.anotherShipped": "Order {order} is already marked shipped.",
   "fulfillment.features.channelFulfillment.postage.anotherShippedAction":
     "Another label can only be bought before the order is marked shipped.",

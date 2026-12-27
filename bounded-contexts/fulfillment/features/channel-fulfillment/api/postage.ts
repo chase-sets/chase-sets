@@ -16,6 +16,7 @@ import {
   type PostageLabelProvider,
   type PostageProviderMode,
 } from "@chase-sets/postage-labels";
+import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import {
   channelLabelVoidDigest,
   givesUpRefusedLabel,
@@ -321,6 +322,8 @@ type FrozenBatch = Readonly<{
    */
   preferences?: ChannelShippingPreferences;
 }>;
+/** A confirmed batch as read back, with when it was confirmed. */
+type ConfirmedBatch = FrozenBatch & Readonly<{ confirmedAt: string }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
 /**
  * A package as a confirmation stores it. Its first order is the package's own, already named by
@@ -624,6 +627,14 @@ const reasonText: Record<NotBoughtReason, readonly [string, string]> = {
   voided: [
     "fulfillment.features.channelFulfillment.postage.voided",
     "fulfillment.features.channelFulfillment.postage.voidedAction",
+  ],
+  expired: [
+    "fulfillment.features.channelFulfillment.postage.expired",
+    "fulfillment.features.channelFulfillment.postage.expiredAction",
+  ],
+  dropped: [
+    "fulfillment.features.channelFulfillment.postage.dropped",
+    "fulfillment.features.channelFulfillment.postage.droppedAction",
   ],
 };
 
@@ -941,6 +952,19 @@ function refusedBeforeBuying(error: unknown): NotBoughtReason | null {
   )
     return "service-unavailable";
   return null;
+}
+
+/**
+ * Whether a purchase never started: nothing is recorded of it, or it is recorded and no request
+ * holds it, began to close it or asked the provider to sell it. Nothing was bought.
+ */
+function neverStarted(operation: PostageOperationAuthority | undefined, now: Date) {
+  if (!operation) return true;
+  const claimed =
+    operation.claim_token &&
+    operation.claim_expires_at &&
+    new Date(operation.claim_expires_at).getTime() > now.getTime();
+  return operation.status === "reserved" && !operation.closed_reason && !claimed;
 }
 
 /** The provider's answer, only when it is about the shipment asked for. Anything else proves nothing. */
@@ -1580,7 +1604,12 @@ export function createChannelPostage(deps: Deps) {
             ? "ebay-second-box"
             : (labels.block ?? (another.reason === "replacement" && labelCount > 1 ? "several" : null));
       if (block) {
-        const [reason, nextAction] = anotherBlockText[block];
+        const [reason, usualAction] = anotherBlockText[block];
+        // An order that is offered no second box is never told to buy this label as one.
+        const nextAction =
+          block === "several" && !anotherReasonsFor(entry.record.providerKey).includes("second-box")
+            ? "fulfillment.features.channelFulfillment.postage.anotherSeveralVoidAction"
+            : usualAction;
         const unavailable: PostagePreview = {
           attempt,
           digest: postageDigest([], `another-${block}`),
@@ -1913,14 +1942,16 @@ export function createChannelPostage(deps: Deps) {
     const parts = history
       .filter((event) => event.eventType === confirmedPartType)
       .map((event) => event.payload as ConfirmationPart);
-    const whole = () =>
-      normalizedBatch(
+    const whole = (): ConfirmedBatch => ({
+      ...normalizedBatch(
         joinedConfirmation(
           confirmed.payload as StoredConfirmation,
           confirmed.eventType === confirmedInPartsType,
           parts,
         ),
-      );
+      ),
+      confirmedAt: confirmed.occurredAt,
+    });
     return { confirmed, whole };
   }
 
@@ -1937,6 +1968,14 @@ export function createChannelPostage(deps: Deps) {
     const visible = await deps.visible(access, frozen.recordIds);
     if (frozen.recordIds.some((id) => !visible.has(id))) return "foreign" as const;
     return frozen;
+  }
+
+  /**
+   * Whether a confirmation of another label is too old to start its purchase: as old as a review's
+   * rate may get. A seller who comes back later sees the price again before anything is bought.
+   */
+  function tooOldToStart(batch: ConfirmedBatch) {
+    return Boolean(batch.another) && now().getTime() - new Date(batch.confirmedAt).getTime() > quoteFreshMs;
   }
 
   async function ledger(batch: FrozenBatch, sellerAccountId: string) {
@@ -2198,10 +2237,66 @@ export function createChannelPostage(deps: Deps) {
     return closed !== null;
   }
 
+  /**
+   * Closes a purchase that is recorded and not started. The claim is what a purchase starts with
+   * too, so of a purchase and its closing only one ever goes on.
+   */
+  async function closeUnstarted(
+    operation: PostageOperationAuthority,
+    pkg: FrozenBatchPackage,
+    access: Payer,
+    closedReason: "review-expired" | "seller-dropped",
+  ) {
+    const claim = await operations.claimReserved(operation);
+    if (claim) await closeUnbought(claim, pkg, access, claim.closed_reason ?? closedReason);
+  }
+
   /** Finishes closing a purchase that began to close. It needs nothing about the orders now. */
   async function finishClosing(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
     const claim = await operations.claimReserved(operation);
     if (claim?.closed_reason) await closeUnbought(claim, pkg, access, claim.closed_reason);
+  }
+
+  /**
+   * Records another label's purchase, before it buys or is dropped, or finds the one recorded. It
+   * holds the target of the labels its review showed: of every intent made while the order has
+   * those same labels, one buys and the rest are refused. Its hash names the confirmed intent and
+   * not the plan, so buying it and dropping it are always the same purchase.
+   */
+  function reserveAnother(
+    batch: FrozenBatch,
+    another: AnotherLabelIntent,
+    pkg: FrozenBatchPackage,
+    sellerAccountId: string,
+    provider: Pick<PostageLabelProvider, "providerName" | "providerMode">,
+    request: StoredRequest | Readonly<{ batch: string; subjectId: string; another: AnotherLabelReason }>,
+  ) {
+    return operations.reserve({
+      tenantId: pkg.tenantId,
+      sellerAccountId,
+      subjectKind: "channel-fulfillment-record",
+      subjectId: pkg.recordId,
+      keyDigest: packageKeyDigest(batch.batch, pkg.recordId),
+      requestHash: createHash("sha256")
+        .update(
+          JSON.stringify([
+            "channel-another-label/v1",
+            batch.batch,
+            pkg.recordId,
+            another.reason,
+            another.basis,
+            another.replaces ?? null,
+            pkg.inputs ?? null,
+          ]),
+        )
+        .digest("hex"),
+      targetKey: anotherPurchaseTarget(pkg.recordId, provider.providerMode, another.basis),
+      operationKind: "purchase-usps-label",
+      providerName: provider.providerName,
+      providerMode: provider.providerMode,
+      request,
+      now: now().toISOString(),
+    });
   }
 
   async function buyOne(
@@ -2226,28 +2321,33 @@ export function createChannelPostage(deps: Deps) {
     const usable = typeof found === "object" ? found.plan : null;
     let operation = existing;
     if (!operation) {
-      const stored = usable
-        ? storedRequest(batch.batch, pkg, usable, another)
-        : { batch: batch.batch, subjectId: pkg.recordId };
+      const unplanned = { batch: batch.batch, subjectId: pkg.recordId };
+      const planned = usable && storedRequest(batch.batch, pkg, usable, another);
+      const stored = planned ?? unplanned;
       // Any failure to record the reservation throws and stops the whole batch: see work().
-      const reservation = await operations.reserve({
-        tenantId: pkg.tenantId,
-        sellerAccountId: access.accountId,
-        subjectKind: "channel-fulfillment-record",
-        subjectId: pkg.recordId,
-        keyDigest: packageKeyDigest(batch.batch, pkg.recordId),
-        requestHash: createHash("sha256").update(JSON.stringify(stored)).digest("hex"),
-        // Another label holds the target of the labels its review showed: of every intent made
-        // while the order has those same labels, one buys and the rest are refused.
-        targetKey: another
-          ? anotherPurchaseTarget(pkg.recordId, provider.providerMode, another.basis)
-          : purchaseTarget(pkg.recordId, provider.providerMode),
-        operationKind: "purchase-usps-label",
-        providerName: provider.providerName,
-        providerMode: provider.providerMode,
-        request: stored,
-        now: now().toISOString(),
-      });
+      const reservation = another
+        ? await reserveAnother(
+            batch,
+            another,
+            pkg,
+            access.accountId,
+            provider,
+            planned ?? { ...unplanned, another: another.reason },
+          )
+        : await operations.reserve({
+            tenantId: pkg.tenantId,
+            sellerAccountId: access.accountId,
+            subjectKind: "channel-fulfillment-record",
+            subjectId: pkg.recordId,
+            keyDigest: packageKeyDigest(batch.batch, pkg.recordId),
+            requestHash: createHash("sha256").update(JSON.stringify(stored)).digest("hex"),
+            targetKey: purchaseTarget(pkg.recordId, provider.providerMode),
+            operationKind: "purchase-usps-label",
+            providerName: provider.providerName,
+            providerMode: provider.providerMode,
+            request: stored,
+            now: now().toISOString(),
+          });
       if (reservation.targetConflict) return;
       operation = reservation.operation;
       if (operation.status === "provider-succeeded") return finishBought(operation, pkg, access);
@@ -2264,6 +2364,8 @@ export function createChannelPostage(deps: Deps) {
     const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
     if (claim.closed_reason) return close(claim.closed_reason);
     if (typeof found !== "object" || !usable) return close(found as "order-unavailable" | "order-changed");
+    // A purchase recorded without what it buys, as by a drop that stopped there, is never bought.
+    if (another && !(claim.request_json as Partial<StoredRequest> | null)?.package) return close("order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
     for (const order of pkg.orders.slice(1)) {
@@ -2408,7 +2510,7 @@ export function createChannelPostage(deps: Deps) {
     return batch.packages.slice(0, batch.covered ?? batch.packages.length);
   }
 
-  async function work(batch: FrozenBatch, access: Buyer) {
+  async function work(batch: ConfirmedBatch, access: Buyer) {
     const deadline = now().getTime() + budgetMs;
     const found = await ledger(batch, access.accountId);
     const pending = paidFor(batch).filter((pkg) => {
@@ -2428,6 +2530,9 @@ export function createChannelPostage(deps: Deps) {
           const existing = found.get(pkg.recordId);
           if (existing?.status === "provider-succeeded") return await finishBought(existing, pkg, access);
           if (existing?.closed_reason) return await finishClosing(existing, pkg, access);
+          // Another label confirmed too long ago starts nothing. One recorded closes; one that is
+          // not recorded has nothing to close, and stands in the way of no other purchase.
+          if (tooOldToStart(batch)) return existing && (await closeUnstarted(existing, pkg, access, "review-expired"));
           // Readiness is read again right before each purchase, so an order cancelled mid-batch is skipped.
           const ready = await deps.records(
             access,
@@ -2586,7 +2691,7 @@ export function createChannelPostage(deps: Deps) {
         audit: { performedByUserId: confirmed.performedByUserId, forAccountId: confirmed.forAccountId },
       },
     };
-    return { pkg, payer };
+    return { pkg, payer, expired: tooOldToStart(frozen) };
   }
 
   type PurchaseFollowUp = Readonly<{
@@ -2610,7 +2715,8 @@ export function createChannelPostage(deps: Deps) {
    * charged and its purchase closed. One of unknown outcome is only asked about, on its one
    * shipment: a label there is recorded and charged, unless the carrier refunded it or is deciding
    * a refund, and without one it stays as it is, because a slow purchase may still finish. One that
-   * began to close without a charge only finishes closing. The purchase is claimed first, as a
+   * began to close without a charge only finishes closing. Another label confirmed and never started
+   * is closed once its confirmation is too old to buy from. The purchase is claimed first, as a
    * seller's own request claims it, so the two never finish it together, and the charge is keyed by
    * the purchase, so it is made once. A hold that ended before the charge does not stop it, as when
    * the seller finishes it.
@@ -2631,7 +2737,8 @@ export function createChannelPostage(deps: Deps) {
         ? await operations.claimFinalization(operation)
         : operation.status === "ambiguous"
           ? await operations.claimAmbiguous(operation)
-          : operation.status === "reserved" && operation.closed_reason
+          : operation.status === "reserved" &&
+              (operation.closed_reason || (operation.request_json as Partial<StoredRequest> | null)?.another)
             ? await operations.claimReserved(operation)
             : null;
     // A request of the seller's holds it now, or finished it since it was listed.
@@ -2646,8 +2753,13 @@ export function createChannelPostage(deps: Deps) {
       const confirmed = await confirmedPurchase(claim, confirmations);
       if (!confirmed) return await leave("confirmation-unreadable");
       const { pkg, payer } = confirmed;
-      if (claim.status === "reserved" && claim.closed_reason)
-        return closing(await closeUnbought(claim, pkg, payer, claim.closed_reason), claim.closed_reason);
+      if (claim.status === "reserved") {
+        const closedReason = claim.closed_reason ?? (confirmed.expired ? "review-expired" : null);
+        if (closedReason) return closing(await closeUnbought(claim, pkg, payer, closedReason), closedReason);
+        // The seller can still buy it, or drop it.
+        await operations.release(claim);
+        return { state: "waiting" };
+      }
       if (claim.status === "provider-succeeded") {
         const label = claim.provider_result_json as BoughtPostageLabel | null;
         if (!label) return await leave("label-not-recorded");
@@ -2679,8 +2791,10 @@ export function createChannelPostage(deps: Deps) {
     }
   }
 
-  async function progress(batch: FrozenBatch, access: PickAccess): Promise<PostageBatch> {
+  async function progress(batch: ConfirmedBatch, access: PickAccess): Promise<PostageBatch> {
     const found = await ledger(batch, access.accountId);
+    const at = now();
+    const tooOld = tooOldToStart(batch);
     const unstarted = batch.packages
       .filter((pkg) => !found.has(pkg.recordId))
       .flatMap((pkg) => pkg.orders.map((order) => order.recordId));
@@ -2692,7 +2806,7 @@ export function createChannelPostage(deps: Deps) {
     // A label a later purchase replaces: that purchase names it, from the moment it is recorded
     // until it closes without buying or its label is given up. While it stands the label is
     // replaced; while nobody knows whether it bought, the label is being replaced.
-    const replaced = new Map<string, { settled: boolean; batch?: string }>();
+    const replaced = new Map<string, { settled: boolean; unstarted: boolean; batch?: string }>();
     const labeled = batch.packages
       .filter((pkg) => found.get(pkg.recordId)?.status === "effect-applied")
       .map((pkg) => pkg.recordId);
@@ -2702,6 +2816,7 @@ export function createChannelPostage(deps: Deps) {
         if (typeof request?.replaces !== "string" || replaced.get(request.replaces)?.settled) continue;
         replaced.set(request.replaces, {
           settled: other.status === "effect-applied",
+          unstarted: neverStarted(other, at),
           ...(typeof request.batch === "string" ? { batch: request.batch } : {}),
         });
       }
@@ -2715,7 +2830,6 @@ export function createChannelPostage(deps: Deps) {
       const attempt = (confirmed?.payload as Partial<StoredConfirmation> | undefined)?.attempt;
       if (typeof attempt === "string") replacedBy.set(operationId, attempt);
     }
-    const at = now();
     const paid = paidFor(batch).length;
     const packages: PostageBatchPackage[] = batch.packages.map((pkg, index) => {
       const operation = found.get(pkg.recordId);
@@ -2724,6 +2838,9 @@ export function createChannelPostage(deps: Deps) {
       if (!operation && index >= paid) {
         state = "not-bought";
         reason = "funding-insufficient";
+      } else if (!operation && tooOld) {
+        state = "not-bought";
+        reason = "expired";
       } else if (state === "waiting" && ready && pkg.orders.some((order) => !available.has(order.recordId))) {
         state = "not-bought";
         reason = "unavailable";
@@ -2754,7 +2871,10 @@ export function createChannelPostage(deps: Deps) {
           ? {
               ...(replaced.get(operation.operation_id)!.settled
                 ? { replaced: true as const }
-                : { replacing: true as const }),
+                : {
+                    replacing: true as const,
+                    ...(replaced.get(operation.operation_id)!.unstarted ? { replacementUnstarted: true as const } : {}),
+                  }),
               ...(replacedBy.has(operation.operation_id)
                 ? { replacedBy: replacedBy.get(operation.operation_id)! }
                 : {}),
@@ -2779,6 +2899,12 @@ export function createChannelPostage(deps: Deps) {
       };
     });
     const count = (state: string) => packages.filter((pkg) => pkg.state === state).length;
+    // Another label is one package. It is unstarted until it is bought, closed or being bought.
+    const anotherUnstarted =
+      batch.another &&
+      packages.some(
+        ({ state, recordId }) => (state === "waiting" || state === "buying") && neverStarted(found.get(recordId), at),
+      );
     const because = (reason: NotBoughtReason) => packages.filter((pkg) => pkg.reason === reason).length;
     const boughtCount = count("bought");
     const notices: PostageNotice[] = [];
@@ -2832,7 +2958,14 @@ export function createChannelPostage(deps: Deps) {
       done: !count("waiting") && !count("buying"),
       packages,
       notices,
-      ...(batch.another ? { another: { reason: batch.another.reason } } : {}),
+      ...(batch.another
+        ? {
+            another: {
+              reason: batch.another.reason,
+              ...(anotherUnstarted ? { unstarted: tooOld ? ("expired" as const) : ("current" as const) } : {}),
+            },
+          }
+        : {}),
       ...(batch.preferences ? { preferences: batch.preferences } : {}),
     };
   }
@@ -2974,8 +3107,9 @@ export function createChannelPostage(deps: Deps) {
      *
      * Another label for an order that has one (`another`) is confirmed the same way and is its own
      * purchase: its attempt names it, so sending it again returns the same label and never buys
-     * one more. It buys only while the order has the labels its review showed; of every intent
-     * made from that same state, by anyone, one buys.
+     * one more. Its purchase starts within 15 minutes of the confirmation or never. It buys only
+     * while the order has the labels its review showed; of every intent made from that same state,
+     * by anyone, one buys.
      */
     async buy(access: PickAccess, context: EventStoreContext, input: PostageConfirmation) {
       if (context.audit.forAccountId !== access.accountId || !deps.provider)
@@ -3023,7 +3157,10 @@ export function createChannelPostage(deps: Deps) {
             expectedVersion: "no_stream",
             wakeSourceContextName: "fulfillment",
             context,
-            events,
+            // Another label's purchase may only start for so long after this.
+            events: fresh.another
+              ? events.map((event) => ({ ...event, occurredAt: now().toISOString() as IsoUtcTimestamp }))
+              : events,
           });
         } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "concurrency_conflict")) throw error;
@@ -3138,6 +3275,41 @@ export function createChannelPostage(deps: Deps) {
     },
 
     /**
+     * Drops another label the seller confirmed and whose purchase never started, so nothing ever
+     * buys it. One recorded nowhere is recorded first, so that a confirmation sent again finds it
+     * dropped. One already being bought or bought is left as it is, and the seller is told. Only
+     * another label can be dropped: null when there is no such confirmation of this seller's.
+     */
+    async drop(access: PickAccess, context: EventStoreContext, attempt: string) {
+      const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
+      if (!frozen || frozen === "foreign") return null;
+      const [pkg] = frozen.packages;
+      if (!frozen.another || !pkg || !deps.provider) return { error: "selection_unavailable" } as const;
+      const recorded = async () => (await ledger(frozen, access.accountId)).get(pkg.recordId);
+      let operation = await recorded();
+      if (!operation && !tooOldToStart(frozen))
+        operation = (
+          await reserveAnother(frozen, frozen.another, pkg, access.accountId, deps.provider, {
+            batch: frozen.batch,
+            subjectId: pkg.recordId,
+            another: frozen.another.reason,
+          })
+        ).operation;
+      if (operation?.status === "reserved")
+        await closeUnstarted(operation, pkg, { accountId: access.accountId, context }, "seller-dropped");
+      const after = await recorded();
+      const state = await progress(frozen, access);
+      if (!after || after.status === "failed-safe" || (after.status === "reserved" && after.closed_reason))
+        return state;
+      const refused: PostageNotice = {
+        code: "drop-refused",
+        message: t("fulfillment.features.channelFulfillment.postage.dropRefused"),
+        nextAction: t("fulfillment.features.channelFulfillment.postage.dropRefusedAction"),
+      };
+      return { ...state, notices: [refused, ...state.notices] };
+    },
+
+    /**
      * Gives a bought label back to the carrier. It is refused once the package is marked shipped, and
      * from then on the package cannot be marked shipped unless the carrier refuses. With
      * `withoutRefund` the seller gives the label up even then, and its postage stays paid: it says
@@ -3192,8 +3364,9 @@ export function createChannelPostage(deps: Deps) {
 
     /**
      * Finishes the label purchases no request of the seller's finished: one bought and not yet
-     * charged, one whose outcome was never checked because the seller did not come back, and one
-     * that began to close without a charge and stopped before its money was back. It
+     * charged, one whose outcome was never checked because the seller did not come back, one
+     * that began to close without a charge and stopped before its money was back, and another label
+     * confirmed too long ago whose purchase never started. It
      * charges what the carrier already sold and never buys. It follows at most a fixed number each
      * time, the longest untouched first, and names every one it could not finish.
      */
@@ -3347,7 +3520,12 @@ export function createChannelPostage(deps: Deps) {
           // A label that was replaced does not ship while its replacement stands, nor while nobody
           // knows whether its replacement was bought.
           ...(bought.replaced && !page?.dispatchedAt ? { replaced: true as const } : {}),
-          ...(bought.replacing && !page?.dispatchedAt ? { replacing: true as const } : {}),
+          ...(bought.replacing && !page?.dispatchedAt
+            ? {
+                replacing: true as const,
+                ...(bought.replacementUnstarted ? { replacementUnstarted: true as const } : {}),
+              }
+            : {}),
           ...(superseded && bought.replacedBy && !page?.dispatchedAt ? { replacedBy: bought.replacedBy } : {}),
           ...(canBuyAnother
             ? { canBuyAnother: true as const, anotherReasons: anotherReasonsFor(lead.providerKey) }

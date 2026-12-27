@@ -429,6 +429,26 @@ describe("Channel Fulfillment Record committed authority", () => {
     // A purchase still under way keeps its batch listed.
     await purchase("open");
     expect(await list(5)).toEqual(["open"]);
+    // Another label can start for 15 minutes. One not recorded by then is never bought, and is not listed.
+    const confirmAnother = (batch: string, minutesAgo: number) =>
+      store.appendToStream({
+        streamId: `fulfillment.channel-postage-batch-${batch}`,
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context: seller as never,
+        events: [
+          {
+            eventType: "fulfillment.channel-postage-batch.confirmed-another",
+            occurredAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() as never,
+            payload: { batch, packages: [{ recordId }] },
+          },
+        ],
+      });
+    await confirmAnother("late", 20);
+    await confirmAnother("recent", 14);
+    expect(await list(5)).toEqual(["recent", "open"]);
+    await purchase("late");
+    expect(await list(5)).toEqual(["recent", "late", "open"]);
     expect(
       await unfinishedPostageBatches(pool, { tenantId: worker.tenantId, accountId: accepted.accountId, limit: 5 }),
     ).toEqual([]);

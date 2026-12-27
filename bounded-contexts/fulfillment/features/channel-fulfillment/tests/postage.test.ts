@@ -5509,6 +5509,33 @@ describe("another label for an order that already has one", () => {
     expect(standing(test, id)).toHaveLength(2);
   });
 
+  it("keeps a review the wallet cannot cover as another label, with its reason, after funds were added", async () => {
+    // The order's own label with its insurance takes the whole balance.
+    const money = wallet(999);
+    const test = setup({ funding: money.funding });
+    const id = await test.accept("parcel");
+    await test.buyAll([id]);
+    const { preview: short } = await reviewAnother(test, id, "second-box");
+    expect(short.funding).toMatchObject({ coversCount: 0, shortfallCents: 499 });
+    money.add(499);
+    const again = (await test.postage.resume(actor, context, short.attempt)) as PostagePreview;
+    expect(again).toMatchObject({
+      attempt: short.attempt,
+      canBuy: true,
+      packageCount: 1,
+      another: { reason: "second-box", labelCount: 1 },
+    });
+    const confirm = { recordIds: [id], attempt: again.attempt, digest: again.digest };
+    // Sent without its reason it is not the review that was shown, so it buys nothing.
+    expect(await test.postage.buy(actor, context, confirm)).not.toHaveProperty("boughtCount");
+    expect(test.provider.charges).toEqual([id]);
+    expect(await test.postage.buy(actor, context, { ...confirm, another: { reason: "second-box" } })).toMatchObject({
+      boughtCount: 1,
+      another: { reason: "second-box" },
+    });
+    expect(test.provider.charges).toEqual([id, id]);
+  });
+
   it("never buys again after a lost answer: Check finds the one label", async () => {
     const test = setup();
     const id = await test.accept("parcel");
@@ -5666,8 +5693,9 @@ describe("another label for an order that already has one", () => {
     const first = await test.buyAll([id]);
     const second = await buyAnother(test, id, "second-box");
     await test.postage.buy(actor, context, second.confirm);
-    expect([...funds.settled.values()]).toEqual([499, 499]);
-    expect(funds.available()).toBe(5_000 - 998);
+    // The order's own label pays for insurance as well. A box more has none.
+    expect([...funds.settled.values()]).toEqual([999, 499]);
+    expect(funds.available()).toBe(5_000 - 1_498);
     expect(new Set(funds.settled.keys()).size).toBe(2);
 
     // Giving up one label says nothing about the other.
@@ -5897,7 +5925,8 @@ describe("another label for an order that already has one", () => {
     const expired = {
       state: "not-bought",
       reason: "expired",
-      message: "Order order-1's label was not bought, and you were not charged. Its price was more than 15 minutes old.",
+      message:
+        "Order order-1's label was not bought, and you were not charged. Its price was more than 15 minutes old.",
       nextAction: "Review the price again to buy it.",
     };
 
@@ -6042,7 +6071,10 @@ describe("another label for an order that already has one", () => {
       const closed = await read(test, stale.preview.attempt);
       expect(closed).toMatchObject({ boughtCount: 0, done: true, packages: [expired] });
       expect(closed.another).toEqual({ reason: "second-box" });
-      expect(await test.postage.buy(actor, context, stale.confirm)).toMatchObject({ boughtCount: 0, packages: [expired] });
+      expect(await test.postage.buy(actor, context, stale.confirm)).toMatchObject({
+        boughtCount: 0,
+        packages: [expired],
+      });
       expect(test.provider.charges).toEqual([id, id]);
       expect(standing(test, id)).toHaveLength(1);
       expect((await buyAnother(test, id, "second-box")).batch).toMatchObject({ boughtCount: 1 });
@@ -6062,7 +6094,10 @@ describe("another label for an order that already has one", () => {
         expect(await read(test, preview.attempt)).toMatchObject({ done: false, another: { unstarted: "expired" } });
         expect(await slip(test, first.preview.attempt)).toMatchObject({ replacing: true, replacementUnstarted: true });
         if (by === "seller")
-          expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ boughtCount: 0, packages: [expired] });
+          expect(await test.postage.buy(actor, context, confirm)).toMatchObject({
+            boughtCount: 0,
+            packages: [expired],
+          });
         else
           expect(await test.postage.settlePurchases()).toEqual({
             checked: 1,
@@ -6094,7 +6129,10 @@ describe("another label for an order that already has one", () => {
       // A drop that stopped right after it recorded the purchase leaves only this much of it.
       const row = test.ledger.at(id).at(-1)!;
       const { batch } = row.request_json as { batch: string };
-      test.ledger.rows.set(row.operation_id, { ...row, request_json: { batch, subjectId: id, another: "replacement" } });
+      test.ledger.rows.set(row.operation_id, {
+        ...row,
+        request_json: { batch, subjectId: id, another: "replacement" },
+      });
       expect(await test.postage.buy(actor, context, confirm)).toMatchObject({
         boughtCount: 0,
         packages: [{ state: "not-bought", reason: "changed" }],
@@ -6108,7 +6146,9 @@ describe("another label for an order that already has one", () => {
       const id = await test.accept("parcel");
       const first = await test.buyAll([id]);
       const { preview } = await recorded(test, id, "second-box");
-      expect(await test.postage.drop(actor, context, first.preview.attempt)).toEqual({ error: "selection_unavailable" });
+      expect(await test.postage.drop(actor, context, first.preview.attempt)).toEqual({
+        error: "selection_unavailable",
+      });
       expect(await test.postage.drop(actor, context, randomUUID())).toBeNull();
       const stranger = { ...actor, accountId: "acc_other" };
       const theirs = { ...context, audit: { performedByUserId: actor.userId, forAccountId: "acc_other" } };

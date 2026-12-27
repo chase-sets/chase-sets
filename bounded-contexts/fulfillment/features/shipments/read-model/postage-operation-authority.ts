@@ -854,6 +854,9 @@ export async function listOpenChannelLabelVoids(
  * So are ones that began to close without a charge and stopped: their reason is recorded, but their
  * hold may still stand and their order can get no other label. Closing them waits on nobody, so
  * they are looked at every five minutes however old they are.
+ *
+ * And so is another label for an order that was confirmed and never started: once its confirmation
+ * is 15 minutes old it is never bought, and until it closes the label it replaces cannot ship.
  */
 export async function listUnfinishedChannelLabelPurchases(
   db: PgQueryable,
@@ -866,7 +869,10 @@ export async function listUnfinishedChannelLabelPurchases(
         AND ((status IN ('provider-succeeded', 'ambiguous') AND updated_at < now() - interval '5 minutes'
               AND (created_at > now() - interval '1 day' OR updated_at < now() - interval '6 hours'))
           OR (status = 'invoking' AND claim_expires_at < now() - interval '5 minutes')
-          OR (status = 'reserved' AND closed_reason IS NOT NULL AND updated_at < now() - interval '5 minutes'))
+          OR (status = 'reserved' AND closed_reason IS NOT NULL AND updated_at < now() - interval '5 minutes')
+          OR (status = 'reserved' AND closed_reason IS NULL AND request_json->>'another' IS NOT NULL
+              AND created_at < now() - interval '15 minutes' AND updated_at < now() - interval '5 minutes'
+              AND (claim_token IS NULL OR claim_expires_at <= now())))
       ORDER BY updated_at, operation_id LIMIT $3`,
     [input.providerName, input.providerMode, input.limit],
   );

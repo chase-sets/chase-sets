@@ -260,6 +260,8 @@ export type PostageBatchPackage = PostagePackageView &
      * one does not ship until it is.
      */
     replacing?: true;
+    /** With `replacing`: that purchase was confirmed and never started, so nothing was bought. */
+    replacementUnstarted?: true;
     /** The attempt of the batch that replaces it or is replacing it, for the seller to open. */
     replacedBy?: string;
     message?: string;
@@ -293,8 +295,12 @@ export type PostageBatch = Readonly<{
   packages: readonly PostageBatchPackage[];
   /** One line per kind of problem, in the seller's words. */
   notices: readonly PostageNotice[];
-  /** The batch is another label for an order that had one, and why it was bought. */
-  another?: Readonly<{ reason: AnotherLabelReason }>;
+  /**
+   * The batch is another label for an order that had one, and why it was bought. `unstarted`: it
+   * was confirmed and its purchase never started, so nothing was bought. While `current` the seller
+   * can still buy it by sending the same confirmation again; once `expired` it is never bought.
+   */
+  another?: Readonly<{ reason: AnotherLabelReason; unstarted?: "current" | "expired" }>;
   /** The seller's own shipping preferences when they confirmed it. A later change never alters it. */
   preferences?: ChannelShippingPreferences;
 }>;
@@ -429,6 +435,8 @@ export type PackageSlip = Readonly<{
   replaced?: true;
   /** A purchase that replaces this label is not settled, so this one cannot be marked shipped yet. */
   replacing?: true;
+  /** With `replacing`: that purchase was confirmed and never started, so nothing was bought. */
+  replacementUnstarted?: true;
   /** The attempt of the batch that replaces it or is replacing it, for the seller to open. */
   replacedBy?: string;
   /**
@@ -495,7 +503,7 @@ export type PostageDocuments = Readonly<{
 }>;
 
 export type PostageNotice = Readonly<{
-  code: "funding-insufficient" | "rate-changed" | "checking";
+  code: "funding-insufficient" | "rate-changed" | "checking" | "drop-refused";
   message: string;
   nextAction?: string;
   /** For funding: what the packages the wallet did not cover cost together. */

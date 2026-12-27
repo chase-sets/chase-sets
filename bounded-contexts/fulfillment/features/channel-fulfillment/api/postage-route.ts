@@ -471,6 +471,21 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     if (result.error === "address_stale") return failure(c, result.error, { shipTo: result.shipTo });
     return failure(c, result.error === "sources_unavailable" ? "address_unavailable" : result.error);
   });
+  // Drops another label the seller confirmed whose purchase never started, so it is never bought. One
+  // already being bought is not dropped: the batch it answers with says so.
+  app.post("/drop", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["attempt"]);
+    if (!input || typeof input.attempt !== "string" || !attemptId.test(input.attempt))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.drop(scope.actor, scope.context, input.attempt);
+    if (!result) return c.json({ error: { code: "not_found" } }, 404);
+    if ("error" in result) return failure(c, result.error);
+    return c.json(result);
+  });
   app.post("/void", async (c) => {
     if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
