@@ -808,7 +808,8 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 }
             </section>
         }
-        if batch.done && !retry.is_empty() {
+        // Seeing another label's price again closes its old purchase first, which only a buyer may do.
+        if batch.done && !retry.is_empty() && (batch.another.is_none() || can.buy) {
             <form method="post" action={url::Postage{batch:None}} data-patch>
                 for id in &retry_orders { <input type="hidden" name={f.order} value={*id}> }
                 for id in &retry_apart { <input type="hidden" name={f.separate} value={*id}> }

@@ -38833,6 +38833,8 @@ async fn another_label_that_was_confirmed_and_never_started_is_bought_reviewed_a
     let (_, _, page) = pilot.send(get(&at(1), Some("tracker"))).await;
     assert!(text(&page).contains("Nothing was bought"), "{page}");
     assert!(form(&page, "buy").is_none() && form(&page, "drop").is_none(), "{page}");
+    let (_, _, page) = pilot.send(get(&at(6), Some("tracker"))).await;
+    assert!(text(&page).contains("This purchase was dropped") && form(&page, "redo").is_none(), "{page}");
     let (status, _, _) = pilot.send(post(uri, "tracker", &step("drop", 1), false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
