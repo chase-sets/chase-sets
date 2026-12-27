@@ -112,7 +112,7 @@
   "list.intake.photos_required": "Photos are required for this problem",
   "list.intake.photos_blocked": "Keep the item and packaging. Support will collect the required photos before deciding the case.",
   "attachments.add": "Evidence photos (at least one)",
-  "attachments.description": "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos, 10 MB or smaller each.",
+  "attachments.description": "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos. Each photo must be 10 MB or smaller.",
   "attachments.drop": "Drop evidence photos here",
   "attachments.browse": "or choose photos from your device",
   "attachments.count": "{count} of {maximum} photos selected",

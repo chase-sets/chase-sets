@@ -183,7 +183,7 @@
   "fb_route.list": "Platform Feedback | Experience Admin",
   "fb_route.detail": "Platform Feedback {feedbackId} | Experience Admin",
   "att.add": "Evidence photos (at least one)",
-  "att.description": "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos, 10 MB or smaller each.",
+  "att.description": "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos. Each photo must be 10 MB or smaller.",
   "att.drop": "Drop evidence photos here",
   "att.browse": "or choose photos from your device",
   "att.count": "{count} of {maximum} photos selected",

@@ -13124,7 +13124,7 @@ export const englishTranslations = {
   "support.features.supportRequests.ui.attachments.add": "Evidence photos (at least one)",
   "support.features.supportRequests.ui.attachments.browse": "or choose photos from your device",
   "support.features.supportRequests.ui.attachments.count": "{count} of {maximum} photos selected",
-  "support.features.supportRequests.ui.attachments.description": "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos, 10 MB or smaller each.",
+  "support.features.supportRequests.ui.attachments.description": "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos. Each photo must be 10 MB or smaller.",
   "support.features.supportRequests.ui.attachments.drop": "Drop evidence photos here",
   "support.features.supportRequests.ui.attachments.fullSize": "View full-size photo {number}",
   "support.features.supportRequests.ui.attachments.invalidType": "Photos must be JPEG, PNG, or WebP images.",
