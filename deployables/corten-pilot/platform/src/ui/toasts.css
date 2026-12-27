@@ -1,4 +1,4 @@
-/* corten ui 0.1.0: toasts 0e938fefbf278af8 */
+/* corten ui 0.7.0: toasts 48891db21e77060a */
 /* Bottom right, and clear of a phone's home indicator on a page with viewport-fit=cover. A layout with
    a fixed bar along the bottom lifts it where the bar shows, on body (the theme sets :root's):
    body { --toasts-inset-bottom: calc(1rem + <the bar's height>); } inside its @media. */
@@ -19,13 +19,17 @@
   background: color-mix(in srgb, var(--destructive) 12%, var(--popover)); color: color-mix(in srgb, var(--destructive) 85%, var(--popover-foreground));
   border-color: color-mix(in srgb, var(--destructive) 50%, var(--border));
 }
-.toasts > :has([role="status"] > [data-failed]:not([hidden])) [role="status"] + button:not(:hover) { color: inherit; border-color: currentColor; }
+.toasts > :has([role="status"] > [data-failed]:not([hidden])) [role="status"] + button { color: inherit; border-color: currentColor; }
 .toasts [role="status"] + button {
   flex: none; padding: .125rem .5rem; font: inherit; font-size: .75rem; font-weight: 500; color: var(--muted-foreground);
   background: transparent; border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); cursor: pointer;
 }
-/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
-@media (hover: hover) { .toasts [role="status"] + button:hover { color: var(--foreground); background: var(--accent); } }
+@media (hover: hover) {
+  .toasts [role="status"] + button:hover { color: var(--foreground); background: var(--accent); }
+  .toasts > :has([role="status"] > [data-failed]:not([hidden])) [role="status"] + button:hover {
+    color: var(--foreground); border-color: var(--border); background: var(--accent);
+  }
+}
 .toasts [role="status"] + button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
   .toasts > :has([role="status"] > :not([hidden])) { animation: toasts-in .2s ease-out; }

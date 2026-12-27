@@ -1,4 +1,4 @@
-// corten ui 0.2.0: table 610037d8ce00ad9f
+// corten ui 0.7.0: table f21279c11b567f8c
 //! A table's look, on the `<table>` written inside it: the rows, headers and caption stay the
 //! app's markup. `layout` is `TableLayout::Scroll` for a table that keeps its columns: the wrapper
 //! scrolls sideways when the table is wider than the page, so it is a box of its own.
@@ -7,8 +7,9 @@
 //! its column's name from the `CellLabel` in it, with the rest of the cell beside it, where text
 //! wraps and each element starts a line (wrap text and an element in one `<span>` to keep them
 //! on one); a row header (`<th scope="row">`) is laid out the same, and a cell without a
-//! `CellLabel` is a block of its content. The column headers are drawn as a row when they hold a
-//! link or a button (a `SortHeader`), so the table still sorts by touch, and are hidden otherwise.
+//! `CellLabel` is a block of its content. A column header is drawn there only when it holds
+//! something to use (a `SortHeader`'s link, a "select all" checkbox), so it works by touch and
+//! by keyboard; a `CellLabel` after such a checkbox gives it words on a phone.
 //! It stays a table to a screen reader, which names each cell's column from the headers, so a
 //! `CellLabel` is hidden from it. Cells wrap as text does and headers stay on one line; a number
 //! column takes the `TableNumeric` look (aligned to its end, tabular figures, on one line), and
