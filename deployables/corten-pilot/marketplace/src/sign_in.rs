@@ -45,8 +45,9 @@ use serde_json::{Value, json};
 
 use crate::email_verification::{Purpose, RETURN_PARAMETER};
 use crate::{
-    api::{ApiError, Caller},
+    api::{AccountCalls, ApiError, Caller},
     app::{Config, Shared, url},
+    auth::{Session, Viewer},
     text::Pilot,
     views::{self, Layout},
 };
@@ -136,6 +137,23 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
     }
 }
 
+/// What the member verifies their email to do on `return_to`: its marker, on the page it is for.
+fn purpose(return_to: &str) -> Option<Purpose> {
+    let (path, query) = return_to.split_once('?')?;
+    let is = |purpose: Purpose| query.split('&').any(|pair| pair.split_once('=') == Some((RETURN_PARAMETER, purpose.key())));
+    let on = |pages: &str| path.strip_prefix(pages).is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    let (purchase, checkout) = (on("/account/purchases/"), on("/checkout/buy/session/"));
+    if purchase && is(Purpose::CancelPurchase) {
+        Some(Purpose::CancelPurchase)
+    } else if purchase && is(Purpose::PayPurchase) {
+        Some(Purpose::PayPurchase)
+    } else if checkout && is(Purpose::PayCheckout) {
+        Some(Purpose::PayCheckout)
+    } else {
+        None
+    }
+}
+
 /// What the sign-in says about where it returns to: work already saved, or an email to verify.
 pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)> {
     let (path, query) = return_to.split_once('?').unwrap_or((return_to, ""));
@@ -154,18 +172,11 @@ pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)
     if has(crate::saving::CLAIM) {
         return Some((p.sign_in_context_product(), p.sign_in_context_product_about()));
     }
-    let purchase = path.strip_prefix("/account/purchases/").is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    if purchase && is(RETURN_PARAMETER, Purpose::CancelPurchase.key()) {
-        return Some((p.sign_in_context_cancel(), p.sign_in_context_purchase_about()));
-    }
-    if purchase && is(RETURN_PARAMETER, Purpose::PayPurchase.key()) {
-        return Some((p.sign_in_context_pay(), p.sign_in_context_purchase_about()));
-    }
-    let checkout = path.strip_prefix("/checkout/buy/session/").is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    if checkout && is(RETURN_PARAMETER, Purpose::PayCheckout.key()) {
-        return Some((p.sign_in_context_checkout(), p.sign_in_context_checkout_about()));
-    }
-    None
+    purpose(return_to).map(|purpose| match purpose {
+        Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_context_purchase_about()),
+        Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_context_purchase_about()),
+        Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_context_checkout_about()),
+    })
 }
 
 /// A social sign-in's refusal, as the API names it in `socialLoginError` (`socialLoginErrorMessage`).
@@ -231,6 +242,27 @@ pub enum Notice {
     },
 }
 
+/// Someone signed in who is here only to verify their email: the page asks for no email and no
+/// password, and offers the link that verifies it.
+pub struct Verifying {
+    pub viewer: Viewer,
+    /// Their own email, which the link goes to.
+    pub email: String,
+    pub purpose: Purpose,
+    /// The page they came from.
+    pub return_to: String,
+}
+
+/// The [`Verifying`] page's facts, when the browser is signed in, came to verify its email and has
+/// not asked for another one. The sign-in page stands in for it when Identity does not answer.
+async fn verifying(caller: &Caller<'_>, session: Option<corten::prelude::Caller<Session>>, ask: &Ask) -> Option<Verifying> {
+    let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
+    let purpose = purpose(&return_to).filter(|_| ask.identifier().is_none())?;
+    let viewer = session?.0.viewer().filter(|viewer| !viewer.guest())?.clone();
+    let email = caller.actor_display().await.ok()?.user.primary_email.filter(|email| !email.trim().is_empty())?;
+    Some(Verifying { viewer, email, purpose, return_to })
+}
+
 /// The sign-in page's view model.
 pub struct SignInScreen {
     pub ask: Ask,
@@ -240,6 +272,7 @@ pub struct SignInScreen {
     pub error: Option<String>,
     pub social_error: Option<&'static str>,
     pub notice: Option<Notice>,
+    pub verifying: Option<Verifying>,
 }
 
 impl SignInScreen {
@@ -254,6 +287,7 @@ impl SignInScreen {
             method,
             error: None,
             notice: None,
+            verifying: None,
             ask,
         }
     }
@@ -308,14 +342,19 @@ pub(crate) fn complete_claim(req: &Req, config: &Config, return_to: &str, result
 
 fn render(req: &Req, status: StatusCode, screen: &SignInScreen) -> HtmlResult {
     let p: Pilot = req.t();
+    let verifying = screen.verifying.as_ref();
     let page = html! {
         <Layout
             req={req}
-            viewer={None}
-            title={p.auth_sign_in_title()}
+            viewer={verifying.map(|v| &v.viewer)}
+            title={if verifying.is_some() { p.auth_verify_email_title() } else { p.auth_sign_in_title() }}
             head={html! { <meta name="robots" content="noindex"> }}
         >
-            <views::SignInPage p={p} screen={screen} />
+            if let Some(verifying) = verifying {
+                <views::VerifyEmailPage p={p} screen={screen} verifying={verifying} />
+            } else {
+                <views::SignInPage p={p} screen={screen} />
+            }
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -335,9 +374,17 @@ pub(crate) async fn social(
 }
 
 /// The page, at the step its address is on.
-pub(crate) async fn page(req: Req, Params(route): Params<crate::app::url::sign_in::SignIn>) -> HtmlResult {
+pub(crate) async fn page(
+    req: Req,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    session: Option<corten::prelude::Caller<Session>>,
+    Params(route): Params<crate::app::url::sign_in::SignIn>,
+) -> HtmlResult {
     let ask = route.ask;
-    let screen = SignInScreen::new(req.t(), ask);
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let verifying = verifying(&caller, session, &ask).await;
+    let screen = SignInScreen { verifying, ..SignInScreen::new(req.t(), ask) };
     render(&req, StatusCode::OK, &screen)
 }
 
@@ -358,6 +405,7 @@ pub(crate) async fn write(
     State(config): State<Shared>,
     headers: HeaderMap,
     client: Option<ClientIp>,
+    session: Option<corten::prelude::Caller<Session>>,
     Params(route): Params<crate::app::url::sign_in::SignIn>,
     Form(form): Form<SignInForm>,
 ) -> HtmlResult {
@@ -365,8 +413,13 @@ pub(crate) async fn write(
     let p: Pilot = req.t();
     let caller = config.platform.caller(&headers, config.proto, None);
     let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
-    let mut screen = SignInScreen::new(p, ask);
     let intent = form.intent.as_str();
+    // The link sent from the page that verifies an email answers on that page.
+    let verifying = match intent {
+        "magic-link-request" => verifying(&caller, session, &ask).await.filter(|v| v.email == form.email.trim()),
+        _ => None,
+    };
+    let mut screen = SignInScreen { verifying, ..SignInScreen::new(p, ask) };
     // The page shows the method the form was for (`withSignInAttempt`), on the identifier it sent.
     let (identifier, method) = match intent {
         "phone-code-request" | "phone-code-consume" => (form.phone.trim(), Method::PhoneCode),
