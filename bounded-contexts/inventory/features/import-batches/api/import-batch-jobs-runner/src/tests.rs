@@ -250,6 +250,8 @@ fn a_query_is_the_incumbent_one() {
         (RUNTIME, batch::KEPT),
         (RUNTIME, store.as_str()),
         (RUNTIME, create::UNITS),
+        (RUNTIME, create::LEFT),
+        (RUNTIME, batch::COUNTED),
         (SNAPSHOT, source::HEADER),
         (MAPPINGS, mapped),
         (LEDGER, cutover::HOLDINGS),
