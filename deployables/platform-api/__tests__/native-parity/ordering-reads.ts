@@ -96,7 +96,15 @@ export async function details(bench: Bench) {
     pictured.native.json<Pictured>().lines.map(({ listing_evidence_gallery }) => listing_evidence_gallery.length);
   // Not one photo of a line that keeps none, and none without a picture of its own.
   expected(bench, "photos", pictured, galleries, [0, 4, 0]);
-  compare.note("photos", pictured.native.text.includes("https://photos.example.test/") ? null : "have no address");
+  const origins = () => {
+    const found = new Set<string>();
+    JSON.parse(pictured.native.text, (key, value: unknown) => {
+      if (key === "publicUrl" && typeof value === "string") found.add(new URL(value).origin);
+      return value;
+    });
+    return [...found];
+  };
+  expected(bench, "where the photos are", pictured, origins, ["https://photos.example.test"]);
 
   for (const [name, path] of [
     ["a purchase of another", purchase(101)],
