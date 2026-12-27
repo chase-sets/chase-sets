@@ -107,6 +107,7 @@ import {
   CONNECTOR_SHADOW_STORED_STATUS,
   holdsConnectorShadow,
   isConnectorShadowSql,
+  endReplacedConnectorShadowChecks,
   removeSupersededConnectorShadows,
 } from "../read-model/connector-shadows";
 import { CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
@@ -2688,10 +2689,14 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     resolveRow: (params, context) => resolveBatchRow(params, context),
     commitBatch: (params, context) => commitBatchRows(params, context),
     enqueueCreateBatchJob,
-    ingestConnectorLiveSnapshot: (input) => {
+    ingestConnectorLiveSnapshot: async (input) => {
       const ingest = () => ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input);
       // The marker, the supersede and the batch land together, so no read sees half of them.
-      return deps.runInTransaction ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest) : ingest();
+      const receipt = await (deps.runInTransaction
+        ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest)
+        : ingest());
+      await endReplacedConnectorShadowChecks(deps.db, input);
+      return receipt;
     },
     createSavedListImportBatch: async (params, context) => {
       if (context.audit.forAccountId !== params.accountId) {
@@ -2846,7 +2851,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         completedBefore,
         parseRetentionInstant(stagedInputCreatedBefore),
       );
-      // A superseded shadow that finished validating after its connection's last export goes here.
+      // Also ends the checks an export left open when it stopped right after it was stored.
+      await endReplacedConnectorShadowChecks(deps.db, null);
+      // A superseded shadow whose validation ended after its connection's last export goes here.
       const connectorShadows = await removeSupersededConnectorShadows(
         deps.db,
         null,
@@ -3266,7 +3273,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         ? null
         : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add", stagedInput.sourceKey);
       throwIfImportBatchJobCancelled(input);
-      const batch = await finishCreateBatchWorkUnit({
+      await finishCreateBatchWorkUnit({
         jobId: claim.job.jobId,
         batchId,
         accountId: stagedInput.accountId,
@@ -3285,7 +3292,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           if (validated) await validateAndStoreCreateBatchRow(queryable, batchId, row, validated);
         },
       });
-      void batch;
       return { processed: 1 };
     } catch (error) {
       if (error instanceof InventoryImportBatchClaimLostError) throw error;
@@ -3330,7 +3336,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     parentProgress: InventoryImportBatchJobProgress;
     parentResult: InventoryImportBatchJobResult | null;
     persist: (queryable: PgQueryable) => Promise<void>;
-  }): Promise<{ complete: boolean }> {
+  }): Promise<void> {
     const completed = await workUnitStore.recordTerminal({
       jobId: input.jobId,
       unitId: input.unitId,
@@ -3365,11 +3371,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         return parentUpdate;
       },
     });
-    if (completed !== "recorded") {
+    // A job that ended meanwhile, as when a newer export replaced it, keeps nothing of the row.
+    if (!isDurableJobWorkUnitTerminalAccepted(completed)) {
       throw new InventoryImportBatchClaimLostError("Import create claim no longer owns the validation outcome.");
     }
-    const summary = await workUnitStore.summarize({ jobId: input.jobId });
-    return { complete: summary.total > 0 && summary.total === summary.completed + summary.failed + summary.skipped };
   }
 }
 
