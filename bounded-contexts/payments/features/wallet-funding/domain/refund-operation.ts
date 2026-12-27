@@ -577,6 +577,20 @@ function ownListedRefundsExplained(
   );
 }
 
+/** Whether this is a refused creation that is still held, which is all an outside settlement can end. */
+export function isHeldRefusedCreation(operation: WalletFundingRefundOperation): boolean {
+  return (
+    operation.status === "unknown" &&
+    Boolean(operation.rejection && operation.reservationId) &&
+    operation.processorRefundReference === null
+  );
+}
+
+/** Whether two lists name the same refunds, in any order. */
+export function sameRefundReferences(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((reference) => right.includes(reference));
+}
+
 /**
  * Records an operator's request to take outside refunds off the balance and so end this refused
  * creation. The named refunds must be the whole difference between the processor's complete list and
@@ -600,13 +614,7 @@ export function requestOutsideSettlement(
   if (!by || !reason) refuse("refund_outside_settlement_reason_required");
   if (named.size === 0 || named.size !== request.processorRefundReferences.length)
     refuse("refund_outside_settlement_refunds_required");
-  if (
-    operation.status !== "unknown" ||
-    !operation.rejection ||
-    !operation.reservationId ||
-    operation.processorRefundReference !== null
-  )
-    refuse("refund_outside_settlement_not_held");
+  if (!isHeldRefusedCreation(operation)) refuse("refund_outside_settlement_not_held");
   if (!request.evidenceId.trim()) refuse("refund_absence_evidence_required");
   if (
     !ownListedRefundsExplained(operation.fundingId, request.operations, request.listed) ||
@@ -646,35 +654,67 @@ export function requestOutsideSettlement(
   };
 }
 
-/** Settlement refused the request and changed nothing: the refund stays held as it was. */
-export function dropOutsideSettlement(operation: WalletFundingRefundOperation): WalletFundingRefundOperation {
-  return operation.outsideSettlement && !operation.outsideSettlement.settledAt
+/**
+ * Settlement refused `request` and changed nothing: the refund stays held as it was. A request
+ * recorded since then is another one, whose answer is still to come, and it stays.
+ */
+export function dropOutsideSettlement(
+  operation: WalletFundingRefundOperation,
+  request: WalletFundingOutsideSettlement,
+): WalletFundingRefundOperation {
+  const recorded = operation.outsideSettlement;
+  return recorded &&
+    !recorded.settledAt &&
+    recorded.requestedAt === request.requestedAt &&
+    recorded.by === request.by &&
+    recorded.evidenceId === request.evidenceId &&
+    sameOutsideRefunds(recorded.refunds, request.refunds)
     ? { ...operation, outsideSettlement: null }
     : operation;
 }
 
-/** Settlement answered that the balance shows the outside refunds and that the reservation is released. */
+function sameOutsideRefunds(
+  left: WalletFundingOutsideSettlement["refunds"],
+  right: WalletFundingOutsideSettlement["refunds"],
+): boolean {
+  const key = (refund: WalletFundingOutsideSettlement["refunds"][number]) =>
+    `${refund.processorRefundReference} ${refund.amount}`;
+  return sameRefundReferences(left.map(key), right.map(key));
+}
+
+/**
+ * Settlement answered `request`: the balance shows `refunds` taken off and the reservation released.
+ * Only those are recorded as settled. When requests overlapped they can be the refunds of the other
+ * one, and what this request named beyond them is still on the lot.
+ */
 export function completeOutsideSettlement(
   operation: WalletFundingRefundOperation,
+  request: WalletFundingOutsideSettlement,
+  refunds: WalletFundingOutsideSettlement["refunds"],
   at: string,
 ): WalletFundingRefundOperation {
-  const settlement = operation.outsideSettlement;
-  if (!settlement) refuse("refund_outside_settlement_not_requested");
-  if (settlement.settledAt) return operation;
+  if (operation.outsideSettlement?.settledAt) return operation;
+  if (!operation.rejection || refunds.length === 0) refuse("refund_terminal_authority_conflict");
   if (
     operation.status !== "unknown" &&
     operation.status !== "failure-awaiting-release" &&
     operation.status !== "released"
   )
     refuse("refund_terminal_authority_conflict");
+  // Who asked and why are those of the request that named these refunds, when it is at hand.
+  const recorded = operation.outsideSettlement;
+  const asked =
+    !sameOutsideRefunds(request.refunds, refunds) && recorded && sameOutsideRefunds(recorded.refunds, refunds)
+      ? recorded
+      : request;
   return {
     ...operation,
     status: "released",
-    absenceEvidenceId: operation.absenceEvidenceId ?? settlement.evidenceId,
+    absenceEvidenceId: operation.absenceEvidenceId ?? asked.evidenceId,
     otherRefunds: null,
     exception: null,
     updatedAt: at,
-    outsideSettlement: { ...settlement, settledAt: at },
+    outsideSettlement: { ...asked, refunds, settledAt: at },
   };
 }
 

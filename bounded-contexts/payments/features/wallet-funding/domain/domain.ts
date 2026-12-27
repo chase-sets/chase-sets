@@ -27,6 +27,7 @@ import {
   refundObservationConflict,
   refusedCreationCover,
   type WalletFundingListedRefund,
+  type WalletFundingOutsideSettlement,
   type WalletFundingRefundAttention,
   type WalletFundingRefundOperation,
   type WalletFundingRefundObservation,
@@ -192,10 +193,12 @@ export type WalletFundingCommand =
       at: string;
     }>
   | Readonly<{
-      /** What Settlement answered to that request: it did it, or it refused and changed nothing. */
+      /** What Settlement answered to `request`. */
       type: "RecordOutsideRefundSettlement";
       refundId: string;
-      outcome: "settled" | "refused";
+      request: WalletFundingOutsideSettlement;
+      /** The refunds the balance shows taken off, or null when Settlement refused and changed nothing. */
+      settledRefunds: WalletFundingOutsideSettlement["refunds"] | null;
       at: string;
     }>
   | Readonly<{
@@ -573,9 +576,9 @@ export function decideWalletFunding(
             reason: command.reason,
             at: command.at,
           })
-        : command.outcome === "settled"
-          ? completeOutsideSettlement(prior, command.at)
-          : dropOutsideSettlement(prior);
+        : command.settledRefunds
+          ? completeOutsideSettlement(prior, command.request, command.settledRefunds, command.at)
+          : dropOutsideSettlement(prior, command.request);
     return settled === prior ? [] : [{ type: "payments.wallet-funding-refund-operation-recorded", data: settled }];
   }
   // A complete list can also show that a refund on record as not made or failed was paid after all.

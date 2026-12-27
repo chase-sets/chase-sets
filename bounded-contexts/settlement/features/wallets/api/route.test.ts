@@ -709,6 +709,30 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       });
     });
 
+    it("shows what came off when another request settled the refund with other refunds", async () => {
+      const settle = vi.fn(async () => ({
+        outcome: "settled-otherwise" as const,
+        refund: {
+          refundId,
+          status: "released",
+          outsideSettlement: {
+            refunds: [{ processorRefundReference: "re_first", amount: "30.00" }],
+            by: "usr_first",
+            reason: "First",
+            requestedAt: "2026-12-03T03:00:00.000Z",
+            settledAt: "2026-12-03T03:00:01.000Z",
+          },
+        },
+      }));
+      const response = await createApp({}, ["payouts.reconcile"], port(settle)).request(path, post(request));
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "refund_outside_settlement_already_settled" },
+        outside_refunds: [{ processor_refund_reference: "re_first", amount: "30.00" }],
+        by: "usr_first",
+      });
+    });
+
     it("needs a reason and the refunds by name, each once", async () => {
       const settle = vi.fn();
       const app = createApp({}, ["payouts.reconcile"], port(settle));

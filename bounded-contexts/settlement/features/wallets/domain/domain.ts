@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import {
   decideStagingProofCredit,
@@ -1007,132 +1008,6 @@ function negativeBalanceTransitionEvents(
   return [];
 }
 
-export type OutsidePrepaidRefundRefusalReason =
-  | PrepaidRefundRefusalReason
-  | "reservation-not-held"
-  | "adjustment-review-required";
-
-export type OutsidePrepaidRefundPlan =
-  | Readonly<{ outcome: "settled" }>
-  | Readonly<{ outcome: "apply"; events: readonly WalletEvent[] }>
-  | Readonly<{ outcome: "refused"; reason: OutsidePrepaidRefundRefusalReason }>;
-
-/** The refund id an outside refund is kept under. It can never be one of Payments' own refund ids. */
-export function outsidePrepaidRefundId(processorRefundReference: string): string {
-  return `outside_${processorRefundReference}`;
-}
-
-/**
- * The debits an operator posted by hand since `capturedAt`, reversed ones and reversals included. A
- * chargeback is an adjustment too, but it names its order and payment and no operator posted it.
- */
-export function debitAdjustmentEntriesSince(state: WalletState, capturedAt: string): readonly WalletLedgerEntry[] {
-  return state.entries.filter(
-    (entry) =>
-      entry.kind === "adjustment" &&
-      entry.direction === "debit" &&
-      entry.orderId === null &&
-      entry.paymentId === null &&
-      Date.parse(entry.postedAt) >= Date.parse(capturedAt),
-  );
-}
-
-/**
- * Decides an outside-refund settlement against the wallet's own state. `settled` means the wallet
- * already shows all of it, so a repeat changes nothing. A refusal changes nothing either.
- */
-export function planOutsidePrepaidRefunds(
-  state: WalletState,
-  command: SettleOutsidePrepaidRefundsCommand,
-): OutsidePrepaidRefundPlan {
-  const { fundingId, held } = command;
-  const refunds = command.outsideRefunds.map((refund) => {
-    const processorRefundReference = normalizeRequiredText(
-      refund.processorRefundReference,
-      "An outside refund must name the processor's refund.",
-    );
-    const refundId = outsidePrepaidRefundId(processorRefundReference);
-    const reservationId = prepaidRefundReservationId(fundingId, refundId);
-    return {
-      processorRefundReference,
-      refundId,
-      reservationId,
-      amount: normalizeMoneyAmount(refund.amount, { fieldName: "Outside refund amount" }),
-      recorded: state.prepaidRefundReservations.find((candidate) => candidate.reservationId === reservationId),
-    };
-  });
-  assert(
-    refunds.length > 0 && new Set(refunds.map((refund) => refund.refundId)).size === refunds.length,
-    "Settling outside refunds must name each of them once.",
-  );
-  const reservation = state.prepaidRefundReservations.find(
-    (candidate) => candidate.reservationId === held.reservationId,
-  );
-  if (
-    !reservation ||
-    reservation.fundingId !== fundingId ||
-    reservation.refundId !== held.refundId ||
-    compareMoney(reservation.amount, held.amount) !== 0
-  ) {
-    return { outcome: "refused", reason: "identity-conflict" };
-  }
-  const settled = refunds.every(
-    ({ recorded, amount, processorRefundReference }) =>
-      recorded &&
-      (recorded.status === "committed" || recorded.status === "credited") &&
-      recorded.processorRefundReference === processorRefundReference &&
-      compareMoney(recorded.amount, amount) === 0,
-  );
-  if (reservation.status === "released" && settled) return { outcome: "settled" };
-  if (reservation.status !== "active") return { outcome: "refused", reason: "reservation-not-held" };
-  if (refunds.some((refund) => refund.recorded)) return { outcome: "refused", reason: "identity-conflict" };
-  const lot = state.prepaidLots.find((candidate) => candidate.fundingId === fundingId);
-  if (!lot) return { outcome: "refused", reason: "unavailable" };
-  if (
-    debitAdjustmentEntriesSince(state, lot.capturedAt).some(
-      (entry) => !command.reviewedAdjustmentEntryIds.includes(entry.ledgerEntryId),
-    )
-  ) {
-    return { outcome: "refused", reason: "adjustment-review-required" };
-  }
-
-  // The reservation goes first: what it set aside is part of what the outside refunds took.
-  let next = state;
-  const events: WalletEvent[] = [];
-  const apply = (step: WalletCommand) => {
-    const decided = decideWalletCommand(next, step);
-    events.push(...decided);
-    next = decided.reduce(evolveWallet, next);
-  };
-  apply({
-    type: "ReleasePrepaidRefund",
-    reservationId: held.reservationId,
-    fundingId,
-    refundId: held.refundId,
-    amount: held.amount,
-    evidence: "create-rejected",
-    providerRequestId: held.providerRequestId,
-    rejectionCode: held.rejectionCode,
-    absenceEvidenceId: held.absenceEvidenceId,
-    releasedAt: command.settledAt,
-  });
-  for (const { refundId, reservationId, amount, processorRefundReference } of refunds) {
-    const identity = { fundingId, refundId, amount, currencyCode: command.currencyCode };
-    const decision = evaluatePrepaidRefundReservation(next, identity);
-    if (decision.outcome === "refused") return decision;
-    apply({ ...identity, type: "ReservePrepaidRefund", reservedAt: command.settledAt });
-    apply({
-      ...identity,
-      type: "CommitPrepaidRefund",
-      reservationId,
-      factId: `payments.wallet-funding-outside-refund:${fundingId}:${processorRefundReference}`,
-      committedAt: command.settledAt,
-      processorRefundReference,
-    });
-  }
-  return { outcome: "apply", events };
-}
-
 /**
  * Decides every wallet command. The wallet stream is the only authority for money: spendable
  * balance, holds, refund reservations and lost disputes are all decided here against the same
@@ -1795,6 +1670,155 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       return assertNever(command);
   }
 };
+
+export type OutsidePrepaidRefundRefusalReason =
+  | PrepaidRefundRefusalReason
+  | "reservation-not-held"
+  | "adjustment-review-required";
+
+export type OutsidePrepaidRefundPlan =
+  | Readonly<{ outcome: "settled"; refunds: SettleOutsidePrepaidRefundsCommand["outsideRefunds"] }>
+  | Readonly<{ outcome: "apply"; events: readonly WalletEvent[] }>
+  | Readonly<{ outcome: "refused"; reason: OutsidePrepaidRefundRefusalReason }>;
+
+/**
+ * The refund id an outside refund is kept under: it names the held refund it was settled with. It
+ * can never be one of Payments' own refund ids, and it does not show the processor's reference,
+ * because an account sees the refund ids of its own balance.
+ */
+export function outsidePrepaidRefundId(heldRefundId: string, processorRefundReference: string): string {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([heldRefundId, processorRefundReference]))
+    .digest("hex");
+  return `outside_${digest.slice(0, 32)}`;
+}
+
+/** The outside refunds that came off the lot in the commit that ended the held refund. */
+function outsideRefundsSettledWith(
+  state: WalletState,
+  held: Readonly<{ fundingId: string; refundId: string }>,
+): SettleOutsidePrepaidRefundsCommand["outsideRefunds"] {
+  return state.prepaidRefundReservations.flatMap(({ fundingId, refundId, amount, processorRefundReference }) =>
+    fundingId === held.fundingId &&
+    processorRefundReference !== undefined &&
+    refundId === outsidePrepaidRefundId(held.refundId, processorRefundReference)
+      ? [{ processorRefundReference, amount }]
+      : [],
+  );
+}
+
+/**
+ * The debits an operator posted by hand since `capturedAt`, reversed ones and reversals included. A
+ * chargeback is an adjustment too, but it names its order and payment and no operator posted it.
+ */
+export function debitAdjustmentEntriesSince(state: WalletState, capturedAt: string): readonly WalletLedgerEntry[] {
+  return state.entries.filter(
+    (entry) =>
+      entry.kind === "adjustment" &&
+      entry.direction === "debit" &&
+      entry.orderId === null &&
+      entry.paymentId === null &&
+      Date.parse(entry.postedAt) >= Date.parse(capturedAt),
+  );
+}
+
+/**
+ * Decides an outside-refund settlement against the wallet's own state. `settled` means an earlier
+ * commit ended this reservation that way, so a repeat changes nothing. Its `refunds` are the ones
+ * that commit took off the lot. When two requests overlapped they can differ from the ones asked for
+ * now, and the caller must go by them. A refusal changes nothing either.
+ */
+export function planOutsidePrepaidRefunds(
+  state: WalletState,
+  command: SettleOutsidePrepaidRefundsCommand,
+): OutsidePrepaidRefundPlan {
+  const { fundingId, held } = command;
+  const refunds = command.outsideRefunds.map((refund) => {
+    const processorRefundReference = normalizeRequiredText(
+      refund.processorRefundReference,
+      "An outside refund must name the processor's refund.",
+    );
+    const refundId = outsidePrepaidRefundId(held.refundId, processorRefundReference);
+    return {
+      processorRefundReference,
+      refundId,
+      reservationId: prepaidRefundReservationId(fundingId, refundId),
+      amount: normalizeMoneyAmount(refund.amount, { fieldName: "Outside refund amount" }),
+    };
+  });
+  assert(
+    refunds.length > 0 && new Set(refunds.map((refund) => refund.refundId)).size === refunds.length,
+    "Settling outside refunds must name each of them once.",
+  );
+  const reservation = state.prepaidRefundReservations.find(
+    (candidate) => candidate.reservationId === held.reservationId,
+  );
+  if (
+    !reservation ||
+    reservation.fundingId !== fundingId ||
+    reservation.refundId !== held.refundId ||
+    compareMoney(reservation.amount, held.amount) !== 0
+  ) {
+    return { outcome: "refused", reason: "identity-conflict" };
+  }
+  const settled = outsideRefundsSettledWith(state, reservation);
+  if (settled.length > 0) return { outcome: "settled", refunds: settled };
+  if (reservation.status !== "active") return { outcome: "refused", reason: "reservation-not-held" };
+  // The lot has already paid for one of them, with another held refund or as one of its own.
+  const taken = new Set(
+    state.prepaidRefundReservations
+      .filter((candidate) => candidate.fundingId === fundingId)
+      .map((candidate) => candidate.processorRefundReference),
+  );
+  if (refunds.some((refund) => taken.has(refund.processorRefundReference))) {
+    return { outcome: "refused", reason: "identity-conflict" };
+  }
+  const lot = state.prepaidLots.find((candidate) => candidate.fundingId === fundingId);
+  if (!lot) return { outcome: "refused", reason: "unavailable" };
+  if (
+    debitAdjustmentEntriesSince(state, lot.capturedAt).some(
+      (entry) => !command.reviewedAdjustmentEntryIds.includes(entry.ledgerEntryId),
+    )
+  ) {
+    return { outcome: "refused", reason: "adjustment-review-required" };
+  }
+
+  // The reservation goes first: what it set aside is part of what the outside refunds took.
+  let next = state;
+  const events: WalletEvent[] = [];
+  const apply = (step: WalletCommand) => {
+    const decided = decideWalletCommand(next, step);
+    events.push(...decided);
+    next = decided.reduce(evolveWallet, next);
+  };
+  apply({
+    type: "ReleasePrepaidRefund",
+    reservationId: held.reservationId,
+    fundingId,
+    refundId: held.refundId,
+    amount: held.amount,
+    evidence: "create-rejected",
+    providerRequestId: held.providerRequestId,
+    rejectionCode: held.rejectionCode,
+    absenceEvidenceId: held.absenceEvidenceId,
+    releasedAt: command.settledAt,
+  });
+  for (const { refundId, reservationId, amount, processorRefundReference } of refunds) {
+    const identity = { fundingId, refundId, amount, currencyCode: command.currencyCode };
+    const decision = evaluatePrepaidRefundReservation(next, identity);
+    if (decision.outcome === "refused") return decision;
+    apply({ ...identity, type: "ReservePrepaidRefund", reservedAt: command.settledAt });
+    apply({
+      ...identity,
+      type: "CommitPrepaidRefund",
+      reservationId,
+      factId: `payments.wallet-funding-outside-refund:${fundingId}:${processorRefundReference}`,
+      committedAt: command.settledAt,
+      processorRefundReference,
+    });
+  }
+  return { outcome: "apply", events };
+}
 
 export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, event) => {
   if (event.type === "settlement.wallet.staging-proof-credit-posted") {

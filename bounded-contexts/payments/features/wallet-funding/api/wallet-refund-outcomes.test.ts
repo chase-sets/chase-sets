@@ -12,7 +12,11 @@ import {
   quotedCheckoutProcessingFeePolicyValue,
 } from "../../../tests/test-support/checkout-processing-fee-policy";
 import { createWalletFundingRuntime } from "./runtime";
-import type { PrepaidRefundAuthority, PrepaidRefundReservation } from "./prepaid-refund-authority";
+import type {
+  PrepaidOutsideRefundAnswer,
+  PrepaidRefundAuthority,
+  PrepaidRefundReservation,
+} from "./prepaid-refund-authority";
 import type { WalletFundingId } from "../domain/domain";
 
 type Capture = Readonly<{
@@ -89,9 +93,9 @@ function harness(
       calls.push("credit");
       return { outcome: "credited" };
     }),
-    settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async () => {
+    settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async ({ outsideRefunds }) => {
       calls.push("settle-outside");
-      return { outcome: "settled" };
+      return { outcome: "settled", refunds: outsideRefunds };
     }),
   };
   const stripe: [string, Answer][] = [];
@@ -240,9 +244,9 @@ function switchableAuthority() {
       act("credit");
       return { outcome: "credited" };
     }),
-    settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async () => {
+    settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async ({ outsideRefunds }) => {
       act("settle-outside");
-      return { outcome: "settled" };
+      return { outcome: "settled", refunds: outsideRefunds };
     }),
   };
   return {
@@ -1662,7 +1666,7 @@ describe("wallet-refund-outside-settlement", () => {
     // Asked again, by a pass or by the operator, nothing is read, asked or written.
     const length = (await h.recorded()).length;
     expect(await h.settle()).toEqual(answer);
-    await expect(h.settle(["re_other"])).rejects.toMatchObject({ code: "refund_outside_settlement_already_settled" });
+    expect(await h.settle(["re_other"])).toEqual({ ...answer, outcome: "settled-otherwise" });
     expect(await h.runtime.reconcile(context)).toMatchObject({ attentionCount: 0, operatorAttentionCount: 0 });
     expect((await h.recorded()).length).toBe(length);
     expect(h.requests).toEqual([REFUNDS, LIST, LIST]);
@@ -1758,7 +1762,7 @@ describe("wallet-refund-outside-settlement", () => {
     await h.fund();
     h.stripe.push([REFUNDS, synthetic({ id: "re_own", status: "succeeded" })]);
     expect(await h.refund(identity)).toMatchObject({ status: "committed" });
-    h.stripe.push(list(outside));
+    // The processor is not asked at all.
     await expect(
       h.runtime.settleOutsideRefunds(
         {
@@ -1815,6 +1819,96 @@ describe("wallet-refund-outside-settlement", () => {
       true,
     ]);
     expect(h.requests).toEqual([REFUNDS, LIST, LIST]);
+  });
+
+  describe("while another request is on its way", () => {
+    const second = { id: "re_b", amount: 100 };
+    const a = { processorRefundReference: "re_outside", amount: "7.00" };
+    const b = { processorRefundReference: "re_b", amount: "1.00" };
+    type Ask = PrepaidOutsideRefundAnswer | Error;
+    /** The first request names one refund and the second both. Settlement answers when the test says so. */
+    async function overlapping() {
+      const h = await heldBeside(outside);
+      const answers: ((answer: Ask) => void)[] = [];
+      const asked = (count: number) => vi.waitFor(() => expect(answers).toHaveLength(count));
+      vi.mocked(h.authority.settleOutside).mockImplementation(async ({ confirmOnly }) => {
+        // Nothing has reached the balance yet when the second request first looks.
+        if (confirmOnly) return { outcome: "not-settled" };
+        const answer = await new Promise<Ask>((resolve) => answers.push(resolve));
+        if (answer instanceof Error) throw answer;
+        return answer;
+      });
+      h.stripe.push(list(outside));
+      const first = h.settle(["re_outside"], { by: "usr_first", reason: "First" });
+      await asked(1);
+      h.stripe.push(list(outside, second));
+      const later = h.settle(["re_outside", "re_b"], { by: "usr_second", reason: "Second" });
+      await asked(2);
+      return { ...h, first, later, answer: (index: number, value: Ask) => answers[index]!(value) };
+    }
+    const settledFirst = { outcome: "settled" as const, refunds: [a] };
+    const onlyFirst = { refunds: [a], by: "usr_first", reason: "First", settledAt };
+
+    it.each([
+      ["the first is answered first", [0, 1]],
+      ["the second is answered first", [1, 0]],
+    ])("records as settled only what came off the balance when %s", async (_name, order) => {
+      const h = await overlapping();
+      const requests = [h.first, h.later];
+      const answered = [];
+      for (const index of order) {
+        h.answer(index, settledFirst);
+        answered[index] = await requests[index]!;
+      }
+      expect(answered[0]).toMatchObject({ outcome: "settled", refund: { outsideSettlement: { refunds: [a] } } });
+      // The second asked for more. It is told what came off, and nothing says the rest did.
+      expect(answered[1]).toMatchObject({
+        outcome: "settled-otherwise",
+        refund: { outsideSettlement: { refunds: [a] } },
+      });
+      const operation = await h.operation(identity.refundId);
+      expect(operation).toMatchObject({ status: "released", outsideSettlement: { refunds: [a], settledAt } });
+      if (order[0] === 0) expect(operation.outsideSettlement).toMatchObject(onlyFirst);
+      // So the other one still holds the next refused refund.
+      h.stripe.push([REFUNDS, captured(rejected)], list(outside, second));
+      expect(await h.refund({ ...identity, refundId: "wfr_next", amount: "5.00" })).toMatchObject({
+        status: "unknown",
+        exception: "create-rejected-unknown-live-refund",
+        otherRefunds: { foreignRefunds: [{ processorRefundReference: "re_b" }] },
+      });
+    });
+
+    it("records both when the second is the one that was carried out", async () => {
+      const h = await overlapping();
+      h.answer(1, { outcome: "settled", refunds: [a, b] });
+      expect(await h.later).toMatchObject({ outcome: "settled", refund: { outsideSettlement: { by: "usr_second" } } });
+      h.answer(0, { outcome: "settled", refunds: [a, b] });
+      expect(await h.first).toMatchObject({ outcome: "settled-otherwise" });
+      expect((await h.operation(identity.refundId)).outsideSettlement).toMatchObject({
+        refunds: [a, b],
+        by: "usr_second",
+        reason: "Second",
+      });
+    });
+
+    it("keeps the second request on record when the first is refused, and the other way round", async () => {
+      const refused = { outcome: "refused" as const, reason: "insufficient-unspent" as const, adjustments: [] };
+      const h = await overlapping();
+      h.answer(0, refused);
+      expect(await h.first).toEqual(refused);
+      expect((await h.operation(identity.refundId)).outsideSettlement).toMatchObject({
+        refunds: [a, b],
+        settledAt: null,
+      });
+      h.answer(1, new Error("synthetic: connection reset"));
+      await expect(h.later).rejects.toMatchObject({ code: "refund_outside_settlement_unconfirmed" });
+
+      const other = await overlapping();
+      other.answer(1, refused);
+      expect(await other.later).toEqual(refused);
+      other.answer(0, settledFirst);
+      expect(await other.first).toMatchObject({ outcome: "settled", refund: { outsideSettlement: onlyFirst } });
+    });
   });
 
   it("asks again in full when the unanswered request was never carried out", async () => {

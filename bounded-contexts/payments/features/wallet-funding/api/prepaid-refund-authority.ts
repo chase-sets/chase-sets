@@ -57,7 +57,11 @@ export type PrepaidOutsideRefundSettlement = PrepaidRefundReservation &
   }>;
 
 export type PrepaidOutsideRefundAnswer =
-  | Readonly<{ outcome: "settled" }>
+  /** `refunds` are the ones that came off the balance. Another request can have settled other ones first. */
+  | Readonly<{
+      outcome: "settled";
+      refunds: readonly Readonly<{ processorRefundReference: string; amount: string }>[];
+    }>
   | Readonly<{ outcome: "not-settled" }>
   | Readonly<{
       outcome: "refused";

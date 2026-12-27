@@ -274,7 +274,10 @@ describe("wallet-funding-refund-return", () => {
         balance: state.prepaidBalanceAmount,
         reservedForRefund: detail.lots[0]?.reservedForRefundAmount,
         reservations: Object.fromEntries(
-          state.prepaidRefundReservations.map((reservation) => [reservation.refundId, reservation.status]),
+          state.prepaidRefundReservations.map(({ refundId, processorRefundReference, status }) => [
+            refundId.startsWith("outside_") ? `outside:${processorRefundReference}` : refundId,
+            status,
+          ]),
         ),
         exceptions: state.prepaidRefundExceptions.length,
         released: count("refund-released"),
@@ -599,7 +602,7 @@ describe("wallet-funding-refund-return", () => {
     const after = {
       balance: "70.00",
       reservedForRefund: "0.00",
-      reservations: { wfr_synthetic_refused: "released", outside_re_synthetic_elsewhere: "committed" },
+      reservations: { wfr_synthetic_refused: "released", "outside:re_synthetic_elsewhere": "committed" },
       exceptions: 0,
       released: 1,
       committed: 1,

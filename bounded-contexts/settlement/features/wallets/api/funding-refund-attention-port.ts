@@ -56,7 +56,8 @@ export type WalletFundingOutsideRefundSettlementRequest = Readonly<{
 
 export type WalletFundingOutsideRefundSettlementAnswer =
   | Readonly<{
-      outcome: "settled";
+      /** `settled-otherwise`: settled by another request, with other outside refunds than the ones named. */
+      outcome: "settled" | "settled-otherwise";
       refund: Readonly<{
         refundId: string;
         status: string;
@@ -94,9 +95,9 @@ export type WalletFundingRefundSettlementHold = "contradicted" | "unverified" | 
 /**
  * Settlement's operator view of Prepaid Balance also shows the Wallet Funding Refunds that wait for
  * a person in Payments, lets a reconciling operator have a held refused creation looked at again,
- * settle the outside refunds that hold it and acknowledge a recorded matter, and asks Payments whether a failed refund may be returned to
- * the balance. Payments owns all of it; the composition root binds it here. Unbound, the view says
- * so and a failed refund is not returned.
+ * settle the outside refunds that hold it and acknowledge a recorded matter, and asks Payments
+ * whether a failed refund may be returned to the balance. Payments owns all of it; the composition
+ * root binds it here. Unbound, the view says so and a failed refund is not returned.
  */
 export type WalletFundingRefundAttentionPort = Readonly<{
   listAttention: (params: Readonly<{ limit?: number; offset?: number; includeAcknowledged?: boolean }>) => Promise<

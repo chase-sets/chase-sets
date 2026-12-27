@@ -376,7 +376,8 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
    * debit Wallet Adjustments since the funding that stand for something else. 409 with a code, and
    * nothing changed, when the named refunds are not the whole difference the processor's list shows,
    * when the added funds cannot cover them, or when a debit adjustment is neither reversed nor named;
-   * that answer lists the adjustments. 503 when the processor or the balance could not be read:
+   * that answer lists the adjustments. 409 as well when another request settled the refund with other
+   * outside refunds: that answer shows which ones came off the added funds. 503 when the processor or the balance could not be read:
    * the same request can be sent again, and repeating one that was done changes nothing.
    */
   app.post("/wallet/prepaid/funding-refunds/:fundingId/:refundId/settle-outside-refund", async (c) => {
@@ -419,7 +420,7 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
         );
       }
       const settlement = answer.refund.outsideSettlement;
-      return c.json({
+      const settled = {
         refund_id: answer.refund.refundId,
         status: answer.refund.status,
         outside_refunds: (settlement?.refunds ?? []).map((refund) => ({
@@ -430,7 +431,10 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
         reason: settlement?.reason ?? null,
         requested_at: settlement?.requestedAt ?? null,
         settled_at: settlement?.settledAt ?? null,
-      });
+      };
+      return answer.outcome === "settled"
+        ? c.json(settled)
+        : c.json({ error: { code: "refund_outside_settlement_already_settled" }, ...settled }, 409);
     } catch (error) {
       const refusal = fundingRefundRefusal(error);
       return c.json(refusal.body, refusal.status);

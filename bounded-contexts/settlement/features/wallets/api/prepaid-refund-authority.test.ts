@@ -254,7 +254,10 @@ describe("prepaid refund authority", () => {
       commitPrepaidRefund: vi.fn(async () => ({ outcome: "committed" as const })),
       releasePrepaidRefund: vi.fn(async () => {}),
       creditPrepaidRefundFailure: vi.fn(async () => ({ outcome: "credited" as const })),
-      settleOutsidePrepaidRefunds: vi.fn(async () => ({ outcome: "settled" as const })),
+      settleOutsidePrepaidRefunds: vi.fn(async () => ({
+        outcome: "settled" as const,
+        refunds: outside.outsideRefunds,
+      })),
     };
     const authority = createPrepaidRefundAuthority(wallets);
     await authority.reserve(identity);
@@ -374,12 +377,16 @@ describe("prepaid refund authority", () => {
       expect(await authority.settleOutside({ ...outside, confirmOnly: true })).toEqual({ outcome: "not-settled" });
       expect((await wallets.loadWalletState(SELLER as AccountId)).prepaidBalanceAmount).toBe("25.00");
 
+      const settled = { outcome: "settled", refunds: outside.outsideRefunds };
       expect(await Promise.all([authority.settleOutside(outside), authority.settleOutside(outside)])).toEqual([
-        { outcome: "settled" },
-        { outcome: "settled" },
+        settled,
+        settled,
       ]);
-      expect(await authority.settleOutside(outside)).toEqual({ outcome: "settled" });
-      expect(await authority.settleOutside({ ...outside, confirmOnly: true })).toEqual({ outcome: "settled" });
+      expect(await authority.settleOutside(outside)).toEqual(settled);
+      expect(await authority.settleOutside({ ...outside, confirmOnly: true })).toEqual(settled);
+      // Asked for more than came off, it says what came off and takes nothing else.
+      const more = [...outside.outsideRefunds, { processorRefundReference: "re_b", amount: "1.00" }];
+      expect(await authority.settleOutside({ ...outside, outsideRefunds: more })).toEqual(settled);
       expect((await wallets.getPrepaidBalance(SELLER as AccountId)).lots[0]).toMatchObject({
         reservedForRefundAmount: "0.00",
         refundableAmount: "13.00",
@@ -446,7 +453,7 @@ describe("prepaid refund authority", () => {
       const authority = createPrepaidRefundAuthority(wallets);
       await authority.reserve(identity);
       for (const id of ["led_open", "led_reversed"]) await debit(wallets, id);
-      expect(await authority.settleOutside({ ...outside, unrelatedAdjustmentIds: ["adj_open"] })).toEqual({
+      expect(await authority.settleOutside({ ...outside, unrelatedAdjustmentIds: ["adj_open"] })).toMatchObject({
         outcome: "settled",
       });
       const state = await wallets.loadWalletState(SELLER as AccountId);
