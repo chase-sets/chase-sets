@@ -538,6 +538,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/request-actor",
   "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "bounded-contexts/catalog/support/request-support/product-selection",
+  "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "bounded-contexts/collections/features/saved-lists/api/collections-api",
   "bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows",
   "bounded-contexts/discovery/features/categories/read-model/category-list-backend",
