@@ -14824,7 +14824,8 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(html.contains(r#"<a href="/account/agents">Connected agents</a>"#), "{html}");
+    let mut links = html.split(r#"href="/account/agents""#).skip(1).filter_map(|rest| rest.split_once("</a>"));
+    assert!(links.any(|(link, _)| link.ends_with("Back to connected agents")), "{html}");
     assert!(!shown.contains("interrupted cleanup"), "nothing has happened to it yet: {shown}");
     assert!(shown.contains("Catalog Read catalog - Find catalog items"), "{shown}");
     assert!(shown.contains("Orders Read orders - Read order and purchase history"), "{shown}");
@@ -19945,7 +19946,7 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
         assert!(!page.contains(raw), "no code or fixed API text: {raw}: {page}");
     }
     assert!(html.contains(r#"surface__elevated" data-elevation-role="entity">"#), "{html}");
-    assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 3, "the three holds");
+    assert_eq!(html.matches(r#"surface__outlined" data-elevation-role="entity">"#).count(), 3, "the three holds");
     // The three forms are behind the shared fold, as every other form on the stock pages is.
     assert_eq!(html.matches(r#"<details class="fold__fold">"#).count(), 3, "{html}");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/holds/hld_manual/release""#), "{html}");
