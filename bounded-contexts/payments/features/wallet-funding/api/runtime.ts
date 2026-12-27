@@ -297,7 +297,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     // Without a lookup by funding, or with a payment on record, no answer proved anything.
     if (state.processorPaymentReference || !deps.processorGateway.retrievePaymentResultByPaymentId) return false;
     const claimedAt = await creationClaimedAt(fundingId);
-    if (!claimedAt || Date.parse(now()) - Date.parse(claimedAt) <= FUNDING_WAIT_MS) return false;
+    if (!claimedAt || !(Date.parse(now()) - Date.parse(claimedAt) > FUNDING_WAIT_MS)) return false;
     const ended = await command(fundingId, { type: "FailNeverCreated", at: now() }, context);
     if (!walletFundingClosed(ended.state)) return false;
     await releaseWalletFundingCreation(deps.pool, fundingId);
