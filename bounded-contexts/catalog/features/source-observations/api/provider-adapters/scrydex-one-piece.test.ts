@@ -957,6 +957,7 @@ describe("Scrydex One Piece provider adapter", () => {
         }),
         payload: {
           kind: "one-piece-card",
+          cardVariantLabel: "Nonfoil",
           card: {
             id: "op01-003",
             name: "Monkey.D.Luffy",

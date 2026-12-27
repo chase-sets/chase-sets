@@ -584,11 +584,17 @@ const authoredInkColor: AuthoredFactReader = (snapshot, authors, facts, fieldPro
 };
 
 /** The kinds whose printings or finishes are each their own Catalog Item. */
-const cardVariantKinds: ReadonlySet<string> = new Set(["pokemon-card", "magic-card-print", "lorcana-card-print"]);
+const cardVariantKinds: ReadonlySet<string> = new Set([
+  "pokemon-card",
+  "magic-card-print",
+  "lorcana-card-print",
+  "one-piece-card-print",
+]);
 
 /**
- * Each Pokemon printing (normal, holofoil, reverse foil) and each Magic or
- * Lorcana finish is its own candidate and Catalog Item, but the matcher projects
+ * Each Pokemon printing (normal, holofoil, reverse foil), each Magic or
+ * Lorcana finish and each One Piece printing (nonfoil, foil, alternate art) is
+ * its own candidate and Catalog Item, but the matcher projects
  * only the variant's key into the identity. Without its label the Items of one card look
  * the same to buyers, and a seller's SKU cannot be matched to one of them.
  */
@@ -606,7 +612,8 @@ const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, field
 
 function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefined {
   if (normalized.kind === "pokemon-card") return normalized.cardVariantLabel.trim();
-  if (normalized.kind === "lorcana-card-print") return normalized.cardVariantLabel?.trim();
+  if (normalized.kind === "lorcana-card-print" || normalized.kind === "one-piece-card-print")
+    return normalized.cardVariantLabel?.trim();
   if (normalized.kind !== "magic-card-print") return undefined;
   // Revisions recorded before each finish had its own observation call every card "Standard", also a
   // foil-only one, so the finish is read from the card itself.
@@ -617,7 +624,7 @@ function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefi
   return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
 }
 
-/** A Lorcana profile's own `cardVariant` field is the card type. */
+/** A Lorcana or One Piece profile's own `cardVariant` field is the card type. */
 function cardVariantField(fieldIds: CatalogProviderPromotionResolvedCatalogMapping["fieldIds"]): FieldId {
   return fieldIds.finish ?? fieldIds.cardVariant;
 }
