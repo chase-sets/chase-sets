@@ -151,7 +151,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
     ];
     html! {
         <div id={RecommendationsPartId} class={Part} data-recommendations-busy={if busy { "true" } else { "false" }}>
-            <header class={(HeadRow {}, Header)}>
+            <header class={HeadRow {}}>
                 <div class={HeadStack {}}>
                     <p class={Eyebrow {}}>{t.recs_seller()}</p>
                     <h1 class={PageTitle {}}>{t.recs_recommendations()}</h1>

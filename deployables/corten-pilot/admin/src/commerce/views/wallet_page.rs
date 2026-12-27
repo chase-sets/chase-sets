@@ -131,7 +131,7 @@ fn Refused<'a>(t: Com, refusal: &'a Refusal, sign_in: &'a str) -> impl Render {
 /// One of the balance's amounts, a term of the `Stats` list it is in.
 #[component]
 fn Balance<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
-    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 /// A command that asks first: the button opens a dialog that says what will happen and sends the
