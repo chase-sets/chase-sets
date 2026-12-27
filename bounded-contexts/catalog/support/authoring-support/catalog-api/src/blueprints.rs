@@ -539,7 +539,8 @@ mod tests {
     #[test]
     fn saying_that_an_older_rule_is_optional_is_no_change_to_a_blueprint_in_use() {
         let rules = |rule: Value| json!({ "dimensionRules": [rule] });
-        let old = json!({ "dimensionId": "dim_a", "allowedOptionIds": ["chc_1"], "appliesWhen": [] });
+        let old =
+            json!({ "dimensionId": "dim_a", "allowedOptionIds": ["chc_1"], "appliesWhen": [] });
         let now = Blueprint::after(created(), DIMENSIONS_SET, &rules(old));
         let mut now = Blueprint::after(now, PUBLISHED, &json!({}));
         let same = Command::SetDimensions(vec![rule("dim_a", false, &["chc_1"], &[])]);

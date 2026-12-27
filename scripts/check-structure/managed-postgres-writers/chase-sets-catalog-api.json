@@ -13,7 +13,7 @@
   ],
   "consumers": {
     "src/authored.rs": "354f63d07b873b456175120fa7a7df3cf1588d4625444308b4195afca1a04e61",
-    "src/blueprints.rs": "13d422a504514737caf7488628a3f64ecc5fe7cd89bdefdfbd34076a851657ea",
+    "src/blueprints.rs": "69ffa513abe4c5797f516b6bb08d4c4a9e2128bc9247956cdb37ac1ba7273934",
     "src/bulk.rs": "a47bdc03e982dd2eff36b998ddec3a314f63d4fbc24a60b59515244d18cc7327",
     "src/categories.rs": "4e0498bd96ce9bc3f4777a83d93d9301b51b6a472ac972c0eed7b3be98a7cd91",
     "src/command.rs": "27eb0a573ac051c9fab3d2d792d950f8ab10a2e9471777ba3e1de6a340c0865c",

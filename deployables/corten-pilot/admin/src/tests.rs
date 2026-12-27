@@ -4062,7 +4062,8 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
     assert!(headers.contains_key("corten-patch") && html.contains(r#"value="chc_a""#), "{html}");
     // A clause that never holds stays, or the change would be more than one Option. A new one does not.
     assert!(html.contains(r#"value="dim_b=chc_x, dim_c=""#), "{html}");
-    let one_more = "dimension_id=dim_seed&required=0&allowed_option_ids=chc_a%2C+chc_new&applies_when=dim_b%3Dchc_x%2C+dim_c%3D%2C+dim_d%3D";
+    let one_more =
+        "dimension_id=dim_seed&required=0&allowed_option_ids=chc_a%2C+chc_new&applies_when=dim_b%3Dchc_x%2C+dim_c%3D%2C+dim_d%3D";
     let (status, _, _) = pilot.send(post(&format!("{at}/dimension-rules"), one_more, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let sent = pilot.catalog_writes();
