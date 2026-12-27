@@ -180,9 +180,9 @@ export const supportEnglishTranslations = {
     "Photos are required for this problem",
   "support.features.supportRequests.ui.supportRequestListPage.intake.photosBlocked":
     "Keep the item and packaging. Support will collect the required photos before deciding the case.",
-  "support.features.supportRequests.ui.attachments.add": "Add evidence photos",
+  "support.features.supportRequests.ui.attachments.add": "Evidence photos (at least one)",
   "support.features.supportRequests.ui.attachments.description":
-    "Add up to 5 JPEG, PNG, or WebP photos. Each photo must be 10 MB or smaller.",
+    "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos, 10 MB or smaller each.",
   "support.features.supportRequests.ui.attachments.drop": "Drop evidence photos here",
   "support.features.supportRequests.ui.attachments.browse": "or choose photos from your device",
   "support.features.supportRequests.ui.attachments.count": "{count} of {maximum} photos selected",
