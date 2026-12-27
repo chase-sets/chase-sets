@@ -175,6 +175,7 @@
       "eventTypes": [
         "payments.wallet-funding-captured",
         "payments.wallet-funding-refunded",
+        "payments.wallet-funding-refund-failed",
         "payments.wallet-funding-dispute-recorded"
       ],
       "order": 14,
@@ -455,6 +456,11 @@
       "portName": "readCommittedManualPayoutReviewBadge",
       "providedBy": "platform-worker",
       "purpose": "Read the current manual-payout-review badge from the committed Identity Account stream for payout review hold migration."
+    },
+    {
+      "portName": "walletFundingRefundAttention",
+      "providedBy": "payments",
+      "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
     },
     {
       "portName": "termsAcceptanceResolver",
@@ -1035,6 +1041,23 @@
       },
       "proof": {
         "authoritativeResponse": "setAsideKeptFundingFact and returnKeptFundingFacts return what the single statement changed that updates settlement_wallet_funding_kept_facts and records the action in settlement_wallet_funding_kept_fact_actions: the fact's account and funding, or the number of facts returned. When that statement changed nothing they answer a refusal with its reason, read from the kept fact afterwards.",
+        "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
+      }
+    },
+    {
+      "id": "settlement.wallet-funding-refund-operator-snapshots",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck",
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge"
+      ],
+      "visibleDestination": {
+        "description": "An operator's recheck of a refused Wallet Funding Refund creation and an operator's acknowledgement of a recorded refund matter return what Payments holds for that refund or matter after the command, without waiting for a read model."
+      },
+      "proof": {
+        "authoritativeResponse": "recheckRejectedRefund returns the refund operation read from its funding stream after the processor was read and the recheck was recorded, and acknowledgeAttention returns the acknowledged matter read from the same stream.",
         "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
       }
     },

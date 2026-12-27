@@ -102,6 +102,38 @@ describe("wallet read model: Prepaid Balance", () => {
     expect(walletUpdate(calls)!.values).toEqual(["acc_seller", "-10.00", "2026-12-02T00:00:00.000Z"]);
   });
 
+  it("projects a refund that failed after it was paid as a prepaid credit, once, and leaves its reservation row", async () => {
+    const credited = {
+      accountId: "acc_seller",
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      ledgerEntryId: "led_wallet_funding_refund_failure_wfp_1_wfr_1",
+      amount: "10.00",
+      currencyCode: "usd",
+      processorRefundReference: "re_1",
+      failureReason: "expired_or_canceled_card",
+      failureBalanceTransactionReference: "txn_1",
+      factId: "fact_failed_1",
+      creditedAt: "2026-12-04T00:00:00.000Z",
+    };
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.prepaid-refund-failure-credited.v1", credited);
+    expect(entryInsert(calls)!.values.slice(0, 5)).toEqual([
+      "led_wallet_funding_refund_failure_wfp_1_wfr_1",
+      "acc_seller",
+      "wallet-funding-refund-failure",
+      "credit",
+      "10.00",
+    ]);
+    expect(walletUpdate(calls)!.values).toEqual(["acc_seller", "10.00", "2026-12-04T00:00:00.000Z"]);
+    expect(calls.some((call) => call.sql.includes("settlement_wallet_prepaid_items"))).toBe(false);
+
+    const again = createDb(["led_wallet_funding_refund_failure_wfp_1_wfr_1"]);
+    await apply(again.db, "settlement.wallet.prepaid-refund-failure-credited.v1", credited);
+    expect(walletUpdate(again.calls)).toBeUndefined();
+  });
+
   it("projects only the prepaid part of a lost dispute here, and nothing when it took none", async () => {
     const clawedBack = {
       accountId: "acc_seller",

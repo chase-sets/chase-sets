@@ -29,12 +29,13 @@ pub const FAILED: &str = "payments.wallet-funding-failed";
 pub const FRAUD_WARNING_RECORDED: &str = "payments.wallet-funding-fraud-warning-recorded";
 pub const QUOTED: &str = "payments.wallet-funding-quoted";
 pub const REFUND_ATTENTION_RECORDED: &str = "payments.wallet-funding-refund-attention-recorded";
+pub const REFUND_FAILED: &str = "payments.wallet-funding-refund-failed";
 pub const REFUND_OPERATION_RECORDED: &str = "payments.wallet-funding-refund-operation-recorded";
 pub const REFUNDED: &str = "payments.wallet-funding-refunded";
 pub const SUBMISSION_CLAIMED: &str = "payments.wallet-funding-submission-claimed";
 /// The worker graph's order (the handler set's sorted names), which the event
 /// page binds.
-pub const EVENT_TYPES: [&str; 12] = [
+pub const EVENT_TYPES: [&str; 13] = [
     AUTHORIZED,
     CANCELLED,
     CAPTURED,
@@ -44,6 +45,7 @@ pub const EVENT_TYPES: [&str; 12] = [
     FRAUD_WARNING_RECORDED,
     QUOTED,
     REFUND_ATTENTION_RECORDED,
+    REFUND_FAILED,
     REFUND_OPERATION_RECORDED,
     REFUNDED,
     SUBMISSION_CLAIMED,
@@ -258,28 +260,42 @@ pub fn evolve(
             state.insert("refunds".into(), Value::Object(refunds));
         }
         REFUND_ATTENTION_RECORDED => {
-            let entries = match state.get("refundAttention") {
+            let mut entries = match state.get("refundAttention") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(entries)) => entries.clone(),
-                // `.some` of a value that is not an array throws.
+                // `.findIndex` of a value that is not an array throws.
                 Some(_) => return Err(Stop::Poison),
             };
             let attention = Value::Object(data.clone());
-            let mut recorded = false;
-            for entry in &entries {
+            let mut recorded = None;
+            for (at, entry) in entries.iter().enumerate() {
                 if attention_key(Some(entry))? == attention_key(Some(&attention))? {
-                    recorded = true;
+                    recorded = Some(at);
                     break;
                 }
             }
-            if !recorded {
-                let mut entries = entries;
-                entries.push(attention);
-                state.insert("refundAttention".into(), Value::Array(entries));
+            match recorded.and_then(|at| entries[at].as_object_mut()) {
+                None => entries.push(attention),
+                // The same matter again says nothing new, but the first
+                // acknowledgement of it is kept on its entry, in place.
+                Some(entry) => {
+                    let acknowledgement = data.get("acknowledgement");
+                    if !truthy(acknowledgement) || truthy(entry.get("acknowledgement")) {
+                        return Ok(state);
+                    }
+                    set(entry, "acknowledgement", acknowledgement.cloned());
+                }
             }
+            state.insert("refundAttention".into(), Value::Array(entries));
         }
-        REFUNDED => {
-            let amount = add_money(state.get("refundedAmount"), data.get("refundAmount"))?;
+        // A refund that failed did not reach the card, so it no longer counts.
+        REFUNDED | REFUND_FAILED => {
+            let change = if kind == REFUNDED {
+                add_money
+            } else {
+                subtract_money
+            };
+            let amount = change(state.get("refundedAmount"), data.get("refundAmount"))?;
             let disputed = strict_eq(state.get("status"), Some(&json!("disputed")));
             state.insert("refundedAmount".into(), amount.into());
             let status = if disputed {
@@ -477,16 +493,33 @@ fn attention_key(attention: Option<&Value>) -> Result<String, Stop> {
 }
 
 /// The largest amount `contracts/primitives/money.ts` holds, in cents.
-const MONEY_AMOUNT_MAX_CENTS: u64 = 999_999_999_999;
+const MONEY_AMOUNT_MAX_CENTS: i64 = 999_999_999_999;
 
-/// `moneyToCents(value)`: a trimmed string of ASCII digits with at most two
-/// places, at most 9999999999.99. Anything else throws.
-fn money_to_cents(value: Option<&Value>) -> Result<u64, Stop> {
-    let Some(Value::String(text)) = value else {
-        // `value.trim()` of a value that is not a string throws.
-        return Err(Stop::Poison);
-    };
-    let text = js::trim(text);
+/// `value.trim()`, which throws for a value that is not a string.
+fn trimmed(value: Option<&Value>) -> Result<&str, Stop> {
+    match value {
+        Some(Value::String(text)) => Ok(js::trim(text)),
+        _ => Err(Stop::Poison),
+    }
+}
+
+/// `moneyToCents(value)`.
+fn money_to_cents(value: Option<&Value>) -> Result<i64, Stop> {
+    unsigned_cents(trimmed(value)?)
+}
+
+/// `signedMoneyToCents(value)`: the same after one optional minus sign.
+fn signed_money_to_cents(value: Option<&Value>) -> Result<i64, Stop> {
+    let text = trimmed(value)?;
+    match text.strip_prefix('-') {
+        Some(text) => Ok(-unsigned_cents(text)?),
+        None => unsigned_cents(text),
+    }
+}
+
+/// ASCII digits with at most two places, at most 9999999999.99. Anything else
+/// throws.
+fn unsigned_cents(text: &str) -> Result<i64, Stop> {
     let (whole, fraction) = match text.split_once('.') {
         Some((whole, fraction)) if (1..=2).contains(&fraction.len()) => (whole, fraction),
         Some(_) => return Err(Stop::Poison),
@@ -502,12 +535,12 @@ fn money_to_cents(value: Option<&Value>) -> Result<u64, Stop> {
     if whole.len() > 10 {
         return Err(Stop::Poison);
     }
-    let whole: u64 = if whole.is_empty() {
+    let whole: i64 = if whole.is_empty() {
         0
     } else {
         whole.parse().map_err(|_| Stop::Poison)?
     };
-    let fraction: u64 = format!("{fraction:0<2}")
+    let fraction: i64 = format!("{fraction:0<2}")
         .parse()
         .map_err(|_| Stop::Poison)?;
     let cents = whole * 100 + fraction;
@@ -524,5 +557,22 @@ fn add_money(left: Option<&Value>, right: Option<&Value>) -> Result<String, Stop
     if sum > MONEY_AMOUNT_MAX_CENTS {
         return Err(Stop::Poison);
     }
-    Ok(format!("{}.{:02}", sum / 100, sum % 100))
+    Ok(format_cents(sum))
+}
+
+/// `subtractMoney(left, right)`: signed amounts and a signed difference, which
+/// throws beyond the maximum on either side.
+fn subtract_money(left: Option<&Value>, right: Option<&Value>) -> Result<String, Stop> {
+    let difference = signed_money_to_cents(left)? - signed_money_to_cents(right)?;
+    if difference.abs() > MONEY_AMOUNT_MAX_CENTS {
+        return Err(Stop::Poison);
+    }
+    Ok(format_cents(difference))
+}
+
+/// `formatCents(cents)`.
+fn format_cents(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.abs();
+    format!("{sign}{}.{:02}", cents / 100, cents % 100)
 }
