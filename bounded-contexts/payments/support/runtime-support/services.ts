@@ -29,6 +29,7 @@ import type { ProviderModeObservation } from "../../features/payments/api/contra
 import type { ListingPhotoDelivery } from "../request-support/listing-evidence";
 import {
   createWalletFundingRuntime,
+  type PrepaidBalanceSwitch,
   type WalletFundingEligibilityResolver,
   type WalletFundingServices,
 } from "../../features/wallet-funding/api/runtime";
@@ -43,6 +44,7 @@ import {
 
 export type PaymentsServiceOptions = Readonly<{
   prepaidRefundAuthority?: PrepaidRefundAuthority;
+  prepaidBalanceSwitch?: PrepaidBalanceSwitch;
   walletFundingEligibilityResolver?: WalletFundingEligibilityResolver;
   evidenceWindowDisposition?: Pick<
     EvidenceWindowDispositionOptions,
@@ -121,6 +123,7 @@ export function createPaymentsServices(
     pool,
     processorGateway,
     prepaidRefundAuthority: options.prepaidRefundAuthority,
+    prepaidBalanceSwitch: options.prepaidBalanceSwitch,
     walletFundingEligibilityResolver: options.walletFundingEligibilityResolver,
     checkoutProcessingFeePolicyResolver: options.checkoutProcessingFeePolicyResolver,
     resolveLimits: async () => (await policies.resolvePolicy(walletFundingLimitsPolicy)).value,

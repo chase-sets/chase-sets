@@ -52,6 +52,7 @@ const hostBindings = {
     settlement: [
       "createSettlementCheckoutBalanceCreditResolver",
       "createSettlementChannelLabelFunding",
+      "createSettlementPrepaidBalanceSwitch",
       "createMountedSettlementPayoutReviewHoldPort",
     ],
     identity: ["createIdentityTermsAcceptanceResolver", "createIdentityWalletFundingEligibilityResolver"],

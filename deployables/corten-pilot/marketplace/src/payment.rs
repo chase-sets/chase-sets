@@ -113,7 +113,9 @@ pub struct Watch {
 #[derive(Clone, Debug, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
-    pub billing_details: BillingDetails,
+    /// None for a card payment into the prepaid balance: Stripe's fields ask for what they need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub billing_details: Option<BillingDetails>,
 }
 
 #[derive(Clone, Debug, Serialize, ToJson)]
@@ -166,10 +168,12 @@ pub struct Watching {
     pub guest: bool,
 }
 
-/// A status part's address: an account's payment's, or a guest's.
+/// A status part's address: an account's payment's, a guest's, or a card payment into the prepaid
+/// balance (see `add_funds`).
 pub enum WatchRoute<'a> {
     Account(url::BuyerPaymentStatus<'a>),
     Guest(url::GuestPaymentStatus<'a>),
+    Funds(url::AddedFundsStatus<'a>),
 }
 
 impl<'a> WatchRoute<'a> {
@@ -185,6 +189,7 @@ impl<'a> WatchRoute<'a> {
         match self {
             WatchRoute::Account(route) => route.href(),
             WatchRoute::Guest(route) => route.href(),
+            WatchRoute::Funds(route) => route.href(),
         }
     }
 }
@@ -252,7 +257,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
             .map(str::trim)
             .find(|e| !e.is_empty())?;
         Some(Defaults {
-            billing_details: BillingDetails {
+            billing_details: Some(BillingDetails {
                 email: email.to_owned(),
                 name: destination.map(|d| d.name.trim().to_owned()).filter(|n| !n.is_empty()),
                 address: destination.map(|d| BillingAddress {
@@ -263,7 +268,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
                     postal_code: d.postal_code.clone(),
                     country: d.country.clone(),
                 }),
-            },
+            }),
         })
     })
 }

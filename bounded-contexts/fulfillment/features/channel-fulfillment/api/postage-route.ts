@@ -212,7 +212,18 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     // A review keeps the rates it gets, as the seller who asked, so it runs in their own context.
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = selection(await c.req.json().catch(() => null), ["recordIds"], [...choices, "attempt"]);
+    const sent = await c.req.json().catch(() => null);
+    // An attempt alone asks for the review it kept when the wallet could not cover it.
+    const kept = body(sent, ["attempt"]);
+    if (kept) {
+      if (typeof kept.attempt !== "string" || !attemptId.test(kept.attempt))
+        return c.json({ error: { code: "validation_failed" } }, 400);
+      const resumed = await postage!.resume(scope.actor, scope.context, kept.attempt);
+      if (!resumed) return c.json({ error: { code: "not_found" } }, 404);
+      if ("error" in resumed) return failure(c, resumed.error);
+      return c.json(resumed);
+    }
+    const input = selection(sent, ["recordIds"], [...choices, "attempt"]);
     if (
       !input ||
       !recordIds(input.recordIds) ||

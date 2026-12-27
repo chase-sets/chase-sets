@@ -305,16 +305,16 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const projection = "bounded-contexts/payments/features/wallet-funding/read-model/projection.ts";
     const runtime = "bounded-contexts/payments/features/wallet-funding/api/runtime.ts";
     const obligations = [
-      { role: "creation identity under account lock", file: queries, lines: [12, 15], receiver: "db" },
-      { role: "rolling creation amount", file: queries, lines: [28], receiver: "db" },
-      { role: "per-attempt creation reservation", file: queries, lines: [41], receiver: "db" },
-      { role: "creation reservation release", file: queries, lines: [49], receiver: "db" },
-      { role: "account funding history", file: queries, lines: [54], receiver: "db" },
-      { role: "provider funding correlation", file: queries, lines: [61], receiver: "db" },
+      { role: "creation identity under account lock", file: queries, lines: [25, 28], receiver: "db" },
+      { role: "rolling creation amount", file: queries, lines: [8], receiver: "db" },
+      { role: "per-attempt creation reservation", file: queries, lines: [45], receiver: "db" },
+      { role: "creation reservation release", file: queries, lines: [53], receiver: "db" },
+      { role: "account funding history", file: queries, lines: [58], receiver: "db" },
+      { role: "provider funding correlation", file: queries, lines: [65], receiver: "db" },
       { role: "projection current version", file: projection, lines: [31], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [42], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [778], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [904], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [1020], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [1108], receiver: "deps.pool" },
     ];
     expect(obligations).toHaveLength(10);
     const result = classify([queries, projection, runtime]);

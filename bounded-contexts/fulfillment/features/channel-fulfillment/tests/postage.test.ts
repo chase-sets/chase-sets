@@ -1514,6 +1514,66 @@ describe("seller batch postage", () => {
     expect(provider.charges).toHaveLength(0);
   });
 
+  it("keeps a review the wallet cannot cover, so it is found again after funds were added", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider } = setup({ funding: money.funding, combine: true });
+    const [a, b] = [await accept(), await accept()];
+    const short = (await postage.preview(actor, context, [a, b], [a], { [b]: 2.5 })) as PostagePreview;
+    expect(short.funding).toMatchObject({ coversCount: 1 });
+    money.add(500);
+    const again = (await postage.resume(actor, context, short.attempt)) as PostagePreview;
+    expect(again).toMatchObject({ attempt: short.attempt, recordIds: [a, b], separate: [a, b], packageCount: 2 });
+    expect(again.packages[1]).toMatchObject({ recordId: b, weighed: true, weightOunces: 2.5 });
+    expect(again.funding).not.toHaveProperty("shortfallCents");
+    expect(
+      await postage.buy(actor, context, {
+        recordIds: again.recordIds,
+        attempt: again.attempt,
+        digest: again.digest,
+        separate: again.separate,
+        weights: { [b]: 2.5 },
+      }),
+    ).toMatchObject({ boughtCount: 2, done: true });
+    expect(provider.charges).toHaveLength(2);
+    // Another account cannot name it, and a review the wallet covered was never kept.
+    expect(await postage.resume({ ...actor, accountId: "acc_other" as never }, context, short.attempt)).toBeNull();
+    const covered = (await postage.preview(actor, context, [await accept()])) as PostagePreview;
+    expect(await postage.resume(actor, context, covered.attempt)).toBeNull();
+  });
+
+  it("keeps the services chosen in a review the wallet cannot cover, each for its own order", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider } = setup({ funding: money.funding, combine: true });
+    const [a, b] = [await accept(), await accept("letter", { shipTo: { ...fixture.shipTo, line1: "9 Main St" } })];
+    const services = { [b]: "Priority" as const };
+    const short = (await postage.preview(actor, context, [a, b], [], {}, undefined, services)) as PostagePreview;
+    expect(short.funding).toHaveProperty("shortfallCents");
+    money.add(5000);
+    const again = (await postage.resume(actor, context, short.attempt)) as PostagePreview;
+    expect(again.packages).toMatchObject([
+      { recordId: a, service: "First" },
+      { recordId: b, service: "Priority", chosen: true },
+    ]);
+    expect(again.packages[0]).not.toHaveProperty("chosen");
+    const input = { recordIds: again.recordIds, attempt: again.attempt, digest: again.digest };
+    expect(await postage.buy(actor, context, { ...input, services })).toMatchObject({ boughtCount: 2, done: true });
+    expect([...provider.shipments.values()].map(({ serviceLevel }) => serviceLevel).sort()).toEqual([
+      "First",
+      "Priority",
+    ]);
+  });
+
+  it("keeps the most orders a review takes in one event", () => {
+    const recordIds = Array.from({ length: 500 }, (_, index) => `cfr_${index.toString(16).padStart(64, "0")}`);
+    const largest = {
+      recordIds,
+      separate: recordIds.map((_, index) => index),
+      weights: recordIds.map((_, index) => [index, 1119.9]),
+      services: recordIds.map((_, index) => [index, "GroundAdvantage"]),
+    };
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBeLessThan(60 * 1024);
+  });
+
   it("refuses an order cancelled before confirmation and skips one cancelled after it", async () => {
     const { accept, postage, provider, unavailable, confirm } = setup({ concurrency: 1 });
     const ids = [await accept(), await accept()];
@@ -2889,6 +2949,8 @@ describe("combined packages and batch documents", () => {
         body: JSON.stringify(body),
       });
     expect((await post("/preview", { recordIds: [a, b], separate: ["nope"] })).status).toBe(400);
+    expect((await post("/preview", { attempt: "nope" })).status).toBe(400);
+    expect((await post("/preview", { attempt: randomUUID() })).status).toBe(404);
     const apart = (await (await post("/preview", { recordIds: [a, b], separate: [b, a] })).json()) as PostagePreview;
     expect(apart).toMatchObject({ packageCount: 2, separate: [a, b] });
     const bought = await post("/buy", {

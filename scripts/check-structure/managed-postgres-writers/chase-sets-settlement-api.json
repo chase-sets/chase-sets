@@ -11,7 +11,7 @@
   "consumers": {
     "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "ececee746ebe3f1a5920d47d17663628be2985887405daa3c1ef9b10decd826b",
+    "src/incumbent_tests.rs": "80ce43e70d3c2d21b1ffd6c7fa704706ae5a5133aad9120f94f0dcd21e1e8c10",
     "src/lib.rs": "1e45002435de3b6c40a6bd594c5333d46a733527e744729c5323637a5cfe470e",
     "src/money.rs": "5f390e501515f4cd27757364ae833eaf9178eb75616384f33fafeb646d758b82",
     "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
