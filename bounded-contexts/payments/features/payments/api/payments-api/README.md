@@ -36,8 +36,8 @@ provider, and `wallet-fundings/availability` and `wallet-fundings/{fundingId}`.
 
 1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The
    secret key and the webhook secrets stay with the TypeScript API.
-2. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` and
-   `DEPLOYMENT_ENVIRONMENT`: as for
+2. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
+   `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
 
 ## Database access

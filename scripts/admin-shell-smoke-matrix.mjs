@@ -589,13 +589,66 @@ export const ADMIN_DEPLOYED_API_SMOKE_PROBES = [
 ];
 
 // The probes above accept a refusal, so they pass on an API server that does not recognize the caller's session. Each
-// of these reads must succeed and carry its answer. There is one for every context that either API server may answer.
+// of these reads must give the one status that a recognized admin gets, with its answer. There is one for every
+// context that either API server may answer. Every read Payments has is a buyer's, which an admin is refused with 403:
+// a caller nobody recognizes gets 401.
 export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
-  { id: "SMOKE-READ-NOTIFICATIONS-UNREAD", path: "/api/notifications/center/unread-count", answerKey: "unread" },
-  { id: "SMOKE-READ-NOTIFICATIONS-PREFERENCES", path: "/api/notifications/preferences", answerKey: "items" },
-  { id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS", path: "/api/collections/saved-lists", answerKey: "savedLists" },
-  { id: "SMOKE-READ-SETTLEMENT-ADJUSTMENTS", path: "/api/settlement/wallet-adjustments?limit=1", answerKey: "items" },
-  { id: "SMOKE-READ-DISCOVERY-PRODUCT-ALERTS", path: "/api/marketplace/account/product-alerts", answerKey: "items" },
+  {
+    id: "SMOKE-READ-NOTIFICATIONS-UNREAD",
+    context: "notifications",
+    path: "/api/notifications/center/unread-count",
+    status: 200,
+    answerKey: "unread",
+  },
+  {
+    id: "SMOKE-READ-NOTIFICATIONS-PREFERENCES",
+    context: "notifications",
+    path: "/api/notifications/preferences",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS",
+    context: "collections",
+    path: "/api/collections/saved-lists",
+    status: 200,
+    answerKey: "savedLists",
+  },
+  {
+    id: "SMOKE-READ-SETTLEMENT-ADJUSTMENTS",
+    context: "settlement",
+    path: "/api/settlement/wallet-adjustments?limit=1",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-DISCOVERY-PRODUCT-ALERTS",
+    context: "discovery",
+    path: "/api/marketplace/account/product-alerts",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-ORDERING-POSTAGE-POLICY",
+    context: "ordering",
+    path: "/api/marketplace/admin/postage-policies/active",
+    status: 200,
+    answerKey: "payload",
+  },
+  {
+    id: "SMOKE-READ-PAYMENTS-FEE-POLICY-REFUSED",
+    context: "payments",
+    path: "/api/marketplace/account/marketplace-checkout-fee-policy",
+    status: 403,
+    answerKey: "error",
+  },
+  {
+    id: "SMOKE-READ-CHECKOUT-SELL-LIST",
+    context: "checkout",
+    path: "/api/marketplace/account/sell-list",
+    status: 200,
+    answerKey: "items",
+  },
 ];
 
 function requiresFulfillmentPostage(row) {
