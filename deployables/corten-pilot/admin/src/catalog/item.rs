@@ -494,6 +494,17 @@ async fn readiness_now(caller: &Caller<'_>, id: &str) -> Readiness {
     item.ok().and_then(|item| item.display_identity_publication).unwrap_or_else(Readiness::unavailable)
 }
 
+/// A publish the API refused for the item's name, in the page's words: the form says beside it why the
+/// name is not ready and what to do. Any other refusal is the API's own.
+fn name_refusal(t: Cat, errors: Errors) -> Errors {
+    if !errors.form().is_some_and(|said| said.starts_with("Display identity is ")) {
+        return errors;
+    }
+    let mut named = Errors::new();
+    named.add_form(t.item_display_identity_refused());
+    named
+}
+
 async fn publish(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -507,7 +518,7 @@ async fn publish(
     let errors =
         sent!(req, id, item_command(&caller, Method::POST, &id, &["publish"], Some(&input.body())).await, Change::Published);
     let readiness = readiness_now(&caller, &id).await;
-    let draft = Draft { input, errors };
+    let draft = Draft { input, errors: name_refusal(req.t(), errors) };
     let form = views::PublishForm { t: req.t(), id: &id, form: &draft, readiness: &readiness };
     invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Publish(draft.clone())).await
 }

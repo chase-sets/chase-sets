@@ -2548,6 +2548,27 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         }
         (Method::DELETE, "/cat_used") => refusal(StatusCode::CONFLICT, "invalid_transition", "Only draft items can be removed."),
         (Method::GET, "/cat_box" | "/cat_race") => Json(item(&rest[1..], "active")).into_response(),
+        // Drafts whose name is not ready to publish, each for its own reason (the id's last word).
+        (Method::GET, path) if path.starts_with("/cat_named_") => {
+            let (status, missing) = match &path["/cat_named_".len()..] {
+                "untemplated" => ("degraded", json!(["template"])),
+                "short" => ("degraded", json!(["field.card-number", "set-name"])),
+                "referring" => ("degraded", json!(["item.subtitle", "reference.expansion.attributes.code", "template"])),
+                "ready" => ("current-resolved", json!([])),
+                "outdated" => ("outdated", json!([])),
+                _ => ("unavailable", json!([])),
+            };
+            let mut named = item(&path[1..], "draft");
+            named["display_identity_publication"] = json!({ "status": status, "reason_code": null, "missing_tokens": missing,
+                                                            "retryable": status != "current-resolved" });
+            Json(named).into_response()
+        }
+        (Method::POST, "/cat_named_ready/publish") => {
+            refusal(StatusCode::CONFLICT, "invalid_transition", "Catalog Item blueprint must be active before publish.")
+        }
+        (Method::POST, path) if path.starts_with("/cat_named_") && path.ends_with("/publish") => {
+            refusal(StatusCode::CONFLICT, "display-identity-degraded", "Display identity is degraded. Missing: template.")
+        }
         (Method::GET, "/cat_origin") => {
             let mut origin = item("cat_origin", "active");
             origin["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
@@ -4676,6 +4697,36 @@ async fn an_items_originating_imports_open_the_pilots_workbench_for_each_provide
     }
     let origin = crate::app::admin_web_origin();
     assert!(!html.contains(&format!("{origin}/catalog/integrations")), "nothing opens admin-web's workbench: {html}");
+}
+
+#[tokio::test]
+async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
+    let pilot = Pilot::new().await;
+    let templates = r#"href="/catalog/display-templates">Open display templates</a>"#;
+    for (id, status, about) in [
+        ("untemplated", "Not ready", "No published display template covers this item"),
+        ("short", "Not ready", "The display template needs these values: card-number, set-name."),
+        ("referring", "Not ready", "The display template needs these values: subtitle, expansion code, template."),
+        ("outdated", "Built again when you publish", "Publishing builds the name again first."),
+        ("silent", "Not checked", "check the name buyers see. Check again in a minute."),
+    ] {
+        let (code, _, html) = pilot.send(get(&format!("/catalog/catalog-items/cat_named_{id}"), Some("staff"))).await;
+        assert_eq!(code, StatusCode::OK, "{html}");
+        assert!(html.contains("<dt>Name buyers see</dt>") && html.contains(&format!("<dd>{status}</dd>")), "{id}: {html}");
+        assert!(html.contains(about), "{id}: {html}");
+        assert_eq!(html.contains(templates), id == "untemplated", "{id}: {html}");
+        assert!(html.contains("Check again</button>") && !html.contains("degraded"), "{id}: {html}");
+    }
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_ready", Some("staff"))).await;
+    assert!(html.contains("<dd>Ready</dd>") && !html.contains("Check again</button>"), "{html}");
+    // A refusal for the name is in the page's words; any other is the API's.
+    let publish = |id: &str| post(&format!("/catalog/catalog-items/cat_named_{id}/publish"), "", false);
+    let (status, _, html) = pilot.send(publish("untemplated")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("because the name buyers see isn") && html.contains(templates), "{html}");
+    assert!(!html.contains("Display identity is"), "{html}");
+    let (_, _, html) = pilot.send(publish("ready")).await;
+    assert!(html.contains("Catalog Item blueprint must be active before publish."), "{html}");
 }
 
 /// What each fold on a page is titled, with the note beside it, in order.

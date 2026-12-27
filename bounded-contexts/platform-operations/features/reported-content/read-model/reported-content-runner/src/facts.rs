@@ -86,6 +86,17 @@ pub fn closed(data: &Data, keys: &[&str]) -> Result<(), Stop> {
     refuse(data.len() != keys.len() || keys.iter().any(|key| !data.contains_key(*key)))
 }
 
+/// [`closed`], and the record Marketplace adds to a fact sent as an attempt.
+fn closed_or_recovered(data: &Data, keys: &[&str]) -> Result<(), Stop> {
+    match data.get("recovery") {
+        None => closed(data, keys),
+        Some(recovery) => {
+            refuse(!recovery.is_object() || data.len() != keys.len() + 1)?;
+            refuse(keys.iter().any(|key| !data.contains_key(*key)))
+        }
+    }
+}
+
 fn text<'a>(data: &'a Data, key: &str) -> Result<&'a str, Stop> {
     data.get(key).and_then(Value::as_str).ok_or(Stop::Poison)
 }
@@ -171,7 +182,7 @@ pub fn version_one(data: &Data) -> bool {
 }
 
 pub fn marketplace_report(data: &Data) -> Result<Report, Stop> {
-    closed(
+    closed_or_recovered(
         data,
         &[
             "reportId",

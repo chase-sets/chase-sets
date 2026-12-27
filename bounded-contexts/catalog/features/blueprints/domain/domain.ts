@@ -310,6 +310,10 @@ export const decideBlueprint: AggregateDecider<BlueprintState, BlueprintCommand,
         ),
         "Published blueprints require a canonical order for every dimension.",
       );
+      assert(
+        state.dimensionRules.every((rule) => rule.allowedOptionIds.length > 0),
+        "Published blueprints require at least one allowed option for every dimension.",
+      );
 
       return [
         {
