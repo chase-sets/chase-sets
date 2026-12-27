@@ -528,10 +528,11 @@ pub const SUBMITTED_OFFERS: &[Component] = &[
     MarketFollowing,
 ];
 
-/// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
+/// The account's orders (`/account/purchases` and `/account/sales`), with the kit's figures, notices and the
 /// dialog that asks before one is cancelled, and what the sales earned.
 pub const ORDERS: &[Component] = &[
     EmptyState,
+    platform::ui::stats::Stats,
     Fold,
     platform::ui::checkbox::Checkbox,
     platform::ui::textarea::Textarea,

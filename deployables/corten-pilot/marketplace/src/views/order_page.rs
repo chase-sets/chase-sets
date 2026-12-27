@@ -24,8 +24,10 @@ use platform::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
+        empty_state::EmptyState,
         icon::Icon,
         stack::{Gap, StackStart},
+        stats::{Stat, StatTone, Stats, StatsSurface},
     },
 };
 
@@ -146,12 +148,9 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScree
         <div class={Page}>
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
             if orders.total > 0 {
-                <dl class={(Metrics, Counts)}>
+                <dl class={(Stats { surface: StatsSurface::Cards }, Counts)}>
                     for (value, label) in &metrics {
-                        <div class={Metric}>
-                            <dt class={MetricLabel}>{*label}</dt>
-                            <dd class={MetricValue}>{*value}</dd>
-                        </div>
+                        <Stat label={label} value={*value} note="" tone={StatTone::Neutral} />
                     }
                 </dl>
             }
@@ -186,7 +185,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScree
             }
             <section class={Part} aria-labelledby="order-list">
                 <div class={ListHead}>
-                    <h2 id="order-list" class={LeadTitle {}}>{all}</h2>
+                    <h2 id="order-list" class={PartTitle {}}>{all}</h2>
                     if screen.may_view_earnings && orders.total > 0 {
                         <a class={outline()} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
                     }
@@ -216,30 +215,31 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScree
 #[component(css = OrderPage)]
 fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
     html! {
-        <div class={Empty}>
-            if screen.orders.total > 0 {
-                <h3 class={PartTitle {}}>{t.list_empty_page()}</h3>
+        if screen.orders.total > 0 {
+            <EmptyState title={t.list_empty_page()}>
                 <p><a class={outline()} href={&screen.page_href(1)}>{t.list_first_page()}</a></p>
-            } else {
-                match screen.side {
-                    Side::Buyer => {
-                        <h3 class={PartTitle {}}>{t.purchases_no_purchases_yet()}</h3>
-                        <p class={Muted}>{t.purchases_your_checkout_activity_and_accepted_offers()}</p>
+            </EmptyState>
+        } else {
+            match screen.side {
+                Side::Buyer => {
+                    <EmptyState title={t.purchases_no_purchases_yet()}>
+                        <p>{t.purchases_your_checkout_activity_and_accepted_offers()}</p>
                         <p>
                             <a class={outline()} href={crate::app::url::Home::default()}>{t.list_browse_marketplace()}</a>
                         </p>
-                    }
-                    Side::Seller => {
-                        <h3 class={PartTitle {}}>{t.sales_no_sales_yet()}</h3>
-                        <p class={Muted}>{t.sales_accepted_offers_and_checkout_activity_create()}</p>
+                    </EmptyState>
+                }
+                Side::Seller => {
+                    <EmptyState title={t.sales_no_sales_yet()}>
+                        <p>{t.sales_accepted_offers_and_checkout_activity_create()}</p>
                         if screen.may_view_history {
                             <p>{p.orders_elsewhere()}</p>
-                            <p><a class={outline()} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
-                            if screen.may_view_earnings {
-                                <p>
+                            <p class={Row}>
+                                <a class={outline()} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
+                                if screen.may_view_earnings {
                                     <a class={outline()} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
-                                </p>
-                            }
+                                }
+                            </p>
                         } else {
                             <p>
                                 <a class={outline()} href={crate::app::url::SellerListings::default()}>
@@ -247,10 +247,10 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
                                 </a>
                             </p>
                         }
-                    }
+                    </EmptyState>
                 }
             }
-        </div>
+        }
     }
 }
 

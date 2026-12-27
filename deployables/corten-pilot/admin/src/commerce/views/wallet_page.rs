@@ -12,10 +12,12 @@ use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
     heading::PartTitle,
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
         button::Button,
         chip::{Chip, Chips},
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
     },
 };
@@ -125,14 +127,10 @@ fn Refused<'a>(t: Com, refusal: &'a Refusal, sign_in: &'a str) -> impl Render {
     }
 }
 
-#[component(css = WalletPage)]
-fn Figure<'a, V: Render>(label: &'a str, value: V) -> impl Render {
-    html! {
-        <div class={Figure}>
-            <span class={Muted}>{label}</span>
-            <span class={Amount}>{value}</span>
-        </div>
-    }
+/// One of the balance's amounts, a term of the `Stats` list it is in.
+#[component]
+fn Balance<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 /// A command that asks first: the button opens a dialog that says what will happen and sends the
@@ -534,15 +532,15 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
             <crate::views::PageHeader eyebrow={t.ww_settlement()} title={title} description={&reference} />
             <section class={Card} aria-labelledby="wallet-balance">
                 <h2 class={PartTitle {}} id="wallet-balance">{t.ww_balance()}</h2>
-                <div class={Figures}>
-                    <Figure label={t.ww_available()} value={money_display(t, &w.available_balance_amount, &w.currency_code)} />
-                    <Figure label={t.ww_pending()} value={money_display(t, &w.pending_balance_amount, &w.currency_code)} />
-                    <Figure
+                <dl class={KitStats { surface: StatsSurface::Plain }}>
+                    <Balance label={t.ww_available()} value={money_display(t, &w.available_balance_amount, &w.currency_code)} />
+                    <Balance label={t.ww_pending()} value={money_display(t, &w.pending_balance_amount, &w.currency_code)} />
+                    <Balance
                         label={t.ww_lifetime_credits()}
                         value={money_display(t, &w.total_credited_amount, &w.currency_code)}
                     />
-                    <Figure label={t.ww_lifetime_debits()} value={money_display(t, &w.total_debited_amount, &w.currency_code)} />
-                </div>
+                    <Balance label={t.ww_lifetime_debits()} value={money_display(t, &w.total_debited_amount, &w.currency_code)} />
+                </dl>
                 <p class={Line}>
                     <span class={toned(standing_tone)}>{standing}</span>
                     <span class={Muted}>{&updated}</span>

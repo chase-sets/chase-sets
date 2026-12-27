@@ -1,5 +1,4 @@
-/* The Wallet Workbench: the balance's figures are one to a row on a phone, two from 40rem and four
-   from 64rem; the form's amount and reason sit side by side from 40rem; the tables stack on a
+/* The Wallet Workbench: the form's amount and reason sit side by side from 40rem; the tables stack on a
    phone. Tones (good, warning, danger, info, neutral) colour a pill, a banner or a button,
    each in its own way. */
 .page {
@@ -41,20 +40,6 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0;
-}
-.figures {
-  display: grid;
-  gap: var(--space-3);
-}
-.figure {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.amount {
-  font-size: 1.125rem;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 .fields {
   margin: 0;
@@ -219,13 +204,7 @@
   justify-content: flex-end;
 }
 @media (min-width: 40rem) {
-  .figures,
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (min-width: 64rem) {
-  .figures {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
