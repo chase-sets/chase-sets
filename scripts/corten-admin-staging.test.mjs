@@ -71,7 +71,8 @@ describe("Corten admin staging deployment", () => {
       // Then for reporting its automated rollback through one tested script.
       // Then for smoking the served marketplace through one tested script.
       // Then for its Smoke check using the tested live host script staging uses.
-      "deploy-production": "7f20bff52aaa4cacba0c8634e6e69a038c61d01df25691a657095d99dbdfb03b",
+      // Then for applying its runtime Secret through one tested script shared with staging.
+      "deploy-production": "d98c1df6d9d69e2225c516a92cf365979b952bfdc8c27496c8b09342e1f83eb5",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.

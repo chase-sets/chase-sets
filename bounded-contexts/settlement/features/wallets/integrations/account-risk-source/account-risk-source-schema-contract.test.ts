@@ -62,12 +62,13 @@ const migrationIds = [
 // Fixed Settlement lifecycle evidence at abb4857e, plus the Settlement hold projection wiring in index.ts and the
 // unlogged projection migration without the dropped velocity source table, and the policy document stream version
 // column with its ledger, which index.ts spreads last. Prepaid Balance adds the wallet funding source handlers and
-// their kept-fact store to index.ts, three additive wallet read-model columns with boot expansions and a migration,
+// their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
+// additive wallet read-model columns with boot expansions and a migration,
 // the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
 // liability sum.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "8e844bfed878ab95e3fa36dcc6595ec80a3920f30088f24fa874cb84f04c47d8",
+  "bounded-contexts/settlement/index.ts": "1fc4bb2c0e4dc96e4e30f5e2d676d4ee5dfdc6241f0fc09e2f800e428e19d9ba",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":

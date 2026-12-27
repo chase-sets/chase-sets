@@ -167,6 +167,7 @@ import {
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementPrepaidRefundAuthority,
   createMountedSettlementPayoutReviewHoldPort,
+  createMountedWalletFundingRefundAttentionPort,
   createSettlementPublicPolicySources,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
@@ -616,6 +617,14 @@ export function createPlatformApiHost(
         ? ({
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(settlementPool),
           } satisfies Readonly<{ prepaidRefundAuthority: PrepaidRefundAuthority }>)
+        : {}),
+      // Settlement's operator view of Prepaid Balance also shows the refunds that wait in Payments.
+      ...(settlementPool && paymentsPool
+        ? {
+            walletFundingRefundAttention: createMountedWalletFundingRefundAttentionPort(
+              () => runtime?.services.payments,
+            ),
+          }
         : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),

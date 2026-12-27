@@ -12,6 +12,7 @@ mod tests;
 pub const FUNDED: &str = "settlement.wallet.prepaid-funded.v1";
 pub const REFUND_RESERVED: &str = "settlement.wallet.prepaid-refund-reserved.v1";
 pub const REFUND_COMMITTED: &str = "settlement.wallet.prepaid-refund-committed.v1";
+pub const REFUND_FAILURE_CREDITED: &str = "settlement.wallet.prepaid-refund-failure-credited.v1";
 pub const REFUND_RELEASED: &str = "settlement.wallet.prepaid-refund-released.v1";
 pub const REFUND_EXCEPTION: &str = "settlement.wallet.prepaid-refund-exception-recorded.v1";
 pub const DISPUTE_LOST: &str = "settlement.wallet.prepaid-dispute-lost-recorded.v1";
@@ -97,15 +98,19 @@ impl Added {
                 funding: text("fundingId")?,
                 cents: exact(data, "amount")?,
             }),
-            REFUND_COMMITTED => {
+            // A paid refund takes its money from the lot, and one that fails
+            // after that puts it back.
+            REFUND_COMMITTED | REFUND_FAILURE_CREDITED => {
                 self.end(member(data, "reservationId")?);
+                let cents = exact(data, "amount")?;
+                let paid = kind == REFUND_COMMITTED;
                 self.take(&[Portion {
                     funding: text("fundingId")?,
-                    cents: exact(data, "amount")?,
+                    cents: if paid { cents } else { -cents },
                 }]);
             }
             REFUND_RELEASED => self.end(member(data, "reservationId")?),
-            // A paid refund that nothing was reserved for takes nothing.
+            // A refund that matches nothing reserved moves nothing.
             REFUND_EXCEPTION => {}
             DISPUTE_LOST => self.disputes.push(Dispute {
                 id: text("disputeId")?,

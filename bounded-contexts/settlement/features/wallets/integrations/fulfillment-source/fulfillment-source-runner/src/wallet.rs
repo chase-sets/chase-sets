@@ -604,6 +604,7 @@ fn moment(kind: &str) -> Option<&'static str> {
         prepaid::FUNDED => "capturedAt",
         prepaid::REFUND_RESERVED => "reservedAt",
         prepaid::REFUND_COMMITTED => "committedAt",
+        prepaid::REFUND_FAILURE_CREDITED => "creditedAt",
         prepaid::REFUND_EXCEPTION | prepaid::DISPUTE_LOST => "recordedAt",
         prepaid::CLAWED_BACK => "appliedAt",
         _ => return None,

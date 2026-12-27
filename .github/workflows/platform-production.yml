@@ -1712,43 +1712,17 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
-          export CATALOG_ASSET_S3_ACCESS_KEY_ID="${TF_VAR_spaces_access_id:-}"
-          export CATALOG_ASSET_S3_SECRET_ACCESS_KEY="${TF_VAR_spaces_secret_key:-}"
-          export CHASE_SETS_DISCORD_INVITE_URL="${TF_VAR_discord_invite_url:-}"
-          export EASYPOST_API_KEY="${TF_VAR_easypost_api_key:-}"
-          export VOYAGE_API_KEY="${TF_VAR_voyage_api_key:-}"
-          export EASYPOST_WEBHOOK_SECRET="${TF_VAR_easypost_webhook_secret:-}"
-          export FACEBOOK_SOCIAL_LOGIN_CLIENT_ID="${TF_VAR_facebook_social_login_client_id:-}"
-          export FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET="${TF_VAR_facebook_social_login_client_secret:-}"
-          export GOOGLE_SOCIAL_LOGIN_CLIENT_ID="${TF_VAR_google_social_login_client_id:-}"
-          export GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET="${TF_VAR_google_social_login_client_secret:-}"
-          export OTEL_EXPORTER_OTLP_HEADERS="${TF_VAR_observability_otlp_headers:-}"
-          export PLATFORM_ADMIN_EMAIL="${TF_VAR_platform_admin_email:-}"
-          export PLATFORM_ADMIN_PASSWORD="${TF_VAR_platform_admin_password:-}"
-          export PLATFORM_INTERNAL_AUTH_SECRET="${TF_VAR_platform_internal_auth_secret:-}"
-          export SCRYDEX_API_KEY="${TF_VAR_scrydex_api_key:-}"
-          export SCRYDEX_TEAM_ID="${TF_VAR_scrydex_team_id:-}"
-          export SES_AWS_ACCESS_KEY_ID="${TF_VAR_ses_aws_access_key_id:-}"
-          export SES_AWS_SECRET_ACCESS_KEY="${TF_VAR_ses_aws_secret_access_key:-}"
-          export SES_SOURCE_ARN="${TF_VAR_ses_source_arn:-}"
-          export STRIPE_CONNECT_WEBHOOK_SECRET="${TF_VAR_stripe_connect_webhook_secret:-}"
-          export STRIPE_PUBLISHABLE_KEY="${TF_VAR_stripe_publishable_key:-}"
-          export STRIPE_SECRET_KEY="${TF_VAR_stripe_secret_key:-}"
-          export STRIPE_WEBHOOK_SECRET="${TF_VAR_stripe_webhook_secret:-}"
-          export UCP_BUSINESS_SIGNING_KEY_ID="${TF_VAR_ucp_business_signing_key_id:-}"
-          export UCP_BUSINESS_SIGNING_ALG="${TF_VAR_ucp_business_signing_alg:-ES256}"
-          export UCP_BUSINESS_SIGNING_PRIVATE_JWK="${TF_VAR_ucp_business_signing_private_jwk:-}"
-          export UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS="${TF_VAR_ucp_business_signing_previous_public_jwks:-[]}"
-
-          node ./scripts/platform-kubernetes-secret.mjs \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --deployment-environment staging \
-            --observability-enabled "${TF_VAR_observability_enabled:-true}"
+          # The release can be older than this script, so it comes from the workflow's commit.
+          applier="$RUNNER_TEMP/runtime-secret"
+          mkdir -p "$applier"
+          git archive "$GITHUB_SHA" scripts/apply-runtime-secret.mjs | tar -x -C "$applier"
+          cd "$applier"
+          node scripts/apply-runtime-secret.mjs staging "$GITHUB_WORKSPACE"
 
       - name: Reconcile staging managed Postgres CA trust
         id: staging_managed_postgres_ca
@@ -3058,43 +3032,17 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_PRODUCTION_APP_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_PRODUCTION_CERT_ID || '' }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
+          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
-          export CATALOG_ASSET_S3_ACCESS_KEY_ID="${TF_VAR_spaces_access_id:-}"
-          export CATALOG_ASSET_S3_SECRET_ACCESS_KEY="${TF_VAR_spaces_secret_key:-}"
-          export CHASE_SETS_DISCORD_INVITE_URL="${TF_VAR_discord_invite_url:-}"
-          export EASYPOST_API_KEY="${TF_VAR_easypost_api_key:-}"
-          export VOYAGE_API_KEY="${TF_VAR_voyage_api_key:-}"
-          export EASYPOST_WEBHOOK_SECRET="${TF_VAR_easypost_webhook_secret:-}"
-          export FACEBOOK_SOCIAL_LOGIN_CLIENT_ID="${TF_VAR_facebook_social_login_client_id:-}"
-          export FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET="${TF_VAR_facebook_social_login_client_secret:-}"
-          export GOOGLE_SOCIAL_LOGIN_CLIENT_ID="${TF_VAR_google_social_login_client_id:-}"
-          export GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET="${TF_VAR_google_social_login_client_secret:-}"
-          export OTEL_EXPORTER_OTLP_HEADERS="${TF_VAR_observability_otlp_headers:-}"
-          export PLATFORM_ADMIN_EMAIL="${TF_VAR_platform_admin_email:-}"
-          export PLATFORM_ADMIN_PASSWORD="${TF_VAR_platform_admin_password:-}"
-          export PLATFORM_INTERNAL_AUTH_SECRET="${TF_VAR_platform_internal_auth_secret:-}"
-          export SCRYDEX_API_KEY="${TF_VAR_scrydex_api_key:-}"
-          export SCRYDEX_TEAM_ID="${TF_VAR_scrydex_team_id:-}"
-          export SES_AWS_ACCESS_KEY_ID="${TF_VAR_ses_aws_access_key_id:-}"
-          export SES_AWS_SECRET_ACCESS_KEY="${TF_VAR_ses_aws_secret_access_key:-}"
-          export SES_SOURCE_ARN="${TF_VAR_ses_source_arn:-}"
-          export STRIPE_CONNECT_WEBHOOK_SECRET="${TF_VAR_stripe_connect_webhook_secret:-}"
-          export STRIPE_PUBLISHABLE_KEY="${TF_VAR_stripe_publishable_key:-}"
-          export STRIPE_SECRET_KEY="${TF_VAR_stripe_secret_key:-}"
-          export STRIPE_WEBHOOK_SECRET="${TF_VAR_stripe_webhook_secret:-}"
-          export UCP_BUSINESS_SIGNING_KEY_ID="${TF_VAR_ucp_business_signing_key_id:-}"
-          export UCP_BUSINESS_SIGNING_ALG="${TF_VAR_ucp_business_signing_alg:-ES256}"
-          export UCP_BUSINESS_SIGNING_PRIVATE_JWK="${TF_VAR_ucp_business_signing_private_jwk:-}"
-          export UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS="${TF_VAR_ucp_business_signing_previous_public_jwks:-[]}"
-
-          node ./scripts/platform-kubernetes-secret.mjs \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --deployment-environment production \
-            --observability-enabled "${TF_VAR_observability_enabled:-true}"
+          # The release can be older than this script, so it comes from the workflow's commit.
+          applier="$RUNNER_TEMP/runtime-secret"
+          mkdir -p "$applier"
+          git archive "$GITHUB_SHA" scripts/apply-runtime-secret.mjs | tar -x -C "$applier"
+          cd "$applier"
+          node scripts/apply-runtime-secret.mjs production "$GITHUB_WORKSPACE"
 
       - name: Reconcile production managed Postgres CA trust
         id: production_managed_postgres_ca

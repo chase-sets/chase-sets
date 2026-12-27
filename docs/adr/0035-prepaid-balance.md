@@ -75,11 +75,22 @@ Payments asks Settlement before it refunds added funds, through the `prepaidRefu
 2. `commit` turns the reservation of a refund the processor paid into one debit of that lot. The
    `payments.wallet-funding-refunded` fact drives the same command, so either may arrive first and
    both may repeat.
-3. `release` ends the reservation of a refund the processor says failed or was cancelled.
+3. `release` ends the reservation of a refund that did not happen. That is known in two ways
+   only: the processor made the refund and then says it failed or was cancelled before it was
+   paid, or the processor refused to make it and its complete list of the payment's refunds holds
+   none for it. A timeout, an outage, a rate limit, an access fault or a missing payment is none
+   of these, and keeps the reservation.
+4. `credit` returns to its lot, once, the money of a committed refund that the processor then
+   failed or cancelled. The `payments.wallet-funding-refund-failed` fact drives the same command.
+   Payments publishes that fact after the refund's own fact, so the commit is decided first. The
+   credit needs the committed reservation and the same processor refund the commit named. The
+   card fee was never part of the lot and is not returned.
 
-A reservation ends only one of those two ways, never on a timer, and neither ending is undone. A
-paid refund that matches no exact open reservation debits nothing and is recorded on the Wallet as
-a **Refund Exception** for an operator.
+A reservation ends only by commit or release, never on a timer, and neither ending is undone. The
+credit is the one step that can follow a commit, and nothing follows it: the refund is over, and
+sending that money to the card again takes a new refund. A paid refund that matches no exact open
+reservation debits nothing, a failed refund that matches no exact committed reservation credits
+nothing, and each is recorded on the Wallet as a **Refund Exception** for an operator.
 
 A Spend Hold and a Refund Reservation draw on the same unreserved money in the same commit
 boundary, so no cent is given to both, whichever is asked for first.
@@ -113,7 +124,9 @@ refundable to the card afterwards. An opened or won dispute moves no money.
 The Wallet read model carries `prepaid_balance_amount` beside the available and pending balances,
 and each ledger row carries the part of its amount that moved Prepaid Balance. Movements that
 touch only Prepaid Balance appear as rows with funds status `prepaid` and kind `wallet-funding`,
-`wallet-funding-refund` or `wallet-funding-clawback`. The account status read and the MCP wallet
+`wallet-funding-refund`, `wallet-funding-refund-failure` or `wallet-funding-clawback`. A refund
+that failed after it was paid keeps its reservation row as committed; the money coming back is
+its own credit row. The account status read and the MCP wallet
 read expose the prepaid amount additively. Liability reconciliation counts Prepaid Balance as
 money the platform owes.
 
@@ -137,6 +150,23 @@ The attention read and the two operator actions on kept facts (below) are also M
 agent operator: `settlement.list-prepaid-attention`, `settlement.set-aside-kept-funding-fact` and
 `settlement.return-kept-funding-facts`. Each needs `payouts.reconcile`, calls the same service as
 its route and answers with the same body. There is no admin page for them.
+
+The same read adds, under `wallet_funding_refund_attention`, the Wallet Funding Refunds that wait
+for a person in Payments: reports on record that contradict a refund's outcome, and refused
+creations held beside other refunds of the payment, with those refunds' ids, amounts, currencies
+and statuses. Payments owns them and the composition root binds the read; on a host without
+Payments, or when that read fails, the section is null, a status member says why, and Settlement's
+own items are still returned. Two operator actions go through Settlement to Payments: a recheck has
+a held refused creation's list read again, by the same rules as the scheduled pass, and an
+acknowledgement records who took a recorded matter on, when and why. Neither chooses an outcome
+or moves money. This section and these two actions are on the API only: the MCP attention read
+answers with Settlement's own members.
+
+Before Settlement credits a failed refund from its fact alone, it asks Payments whether a report
+that the refund was paid stands against the failure. With such a report on record the fact is
+held with the reason `refund-failure-contradicted`. While the report is unchecked, or Payments
+cannot be asked, the fact waits with the account's later facts behind it. Payments applies the
+same rule before it asks for a release or a credit itself.
 
 ## Turning it on
 
@@ -204,7 +234,8 @@ account's other fundings apply on the next pass. Setting aside moves no money. T
 settles that funding by hand, as for any held fact, or, once the cause is gone, puts the funding's
 facts back with `POST /wallet/prepaid/kept-facts/{eventId}/return`: they wait again in the order
 they arrived, with no wait left from earlier failures. A fact held for `refund-without-reservation`
-(below) cannot be returned.
+(below) or for `refund-failure-contradicted` (above) cannot be returned. A fact held for the latter
+holds only itself: its funding's other facts still apply, and it cannot be set aside.
 
 Both actions need a reason, of at most 500 characters. Who acted, when and why is written to
 `settlement_wallet_funding_kept_fact_actions` in the statement that changes the kept fact, so
@@ -240,6 +271,9 @@ fact:
   part of the lot cannot be spent or refunded a second time, but the Wallet's Prepaid Balance and
   the liability total still include it until the refund is committed. Nothing more can leave, and
   both figures are too high by the refund amount.
+- A failed refund: the money did not reach the card and is not back in the Prepaid Balance. The
+  account is owed the refund amount until the fact is returned and credited. A returned fact is
+  still checked with Payments before any credit.
 
 The same was true while the fact kept failing, so setting it aside does not create the exposure. It
 makes it the operator's to end: return the fact as soon as the cause is gone, or settle it by hand
@@ -269,10 +303,17 @@ failure itself cannot be recorded, that is logged too, the account is tried agai
 without a wait, and the pass goes on to other accounts.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
-is on or off. Payments records it for its own operators. No command edits
-a lot, so the operator posts a debit Wallet Adjustment for the refunded amount. It comes from
-available balance, so the account can show a negative balance, with payouts blocked, until earnings
-cover it.
+is on or off. Payments shows it to operators beside any refund creation the processor refuses for
+that payment, and keeps that creation's reservation while the other refund is live, because its
+money went to the card and was never taken off the lot. No command edits a lot. With no creation
+held, the operator posts a debit Wallet Adjustment for the refunded amount. It comes from available
+balance, so the account can show a negative balance, with payouts blocked, until earnings cover it.
+With a creation held, its reservation already keeps its own amount back, so the adjustment covers
+only the part of the outside refund above that amount. The refused creation stays held unless the
+processor fails the other refund, and the account cannot use what is set aside although part of it
+is owed to it. [#14116 Let an operator settle an outside refund that keeps a refused card refund on hold](https://github.com/chase-sets/chase-sets/issues/14116)
+adds the action that settles both. It must be released before the setting is turned on in
+production.
 
 ### Turning it off again
 
@@ -326,6 +367,10 @@ either way.
   hundred events, and each ignores what the other wrote. A snapshot is replaced only by one taken
   at a later event. The cost is full replays until the older image is gone; no state is read
   across versions.
+
+Returning a failed refund to its lot adds an event type and a reservation status to the Wallet's
+state. The release that does it therefore saves snapshots at version 3, by the same rule and at the
+same cost: it replays a version 2 snapshot's Wallet in full and replaces the snapshot.
 
 ## Compatibility
 
