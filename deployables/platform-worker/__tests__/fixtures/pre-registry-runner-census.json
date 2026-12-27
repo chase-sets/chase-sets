@@ -602,6 +602,11 @@
           "intervalMs": 43210
         },
         {
+          "name": "payments.refund-decisions",
+          "lease": "job:payments.refund-decisions",
+          "intervalMs": 43210
+        },
+        {
           "name": "payments.reconciliation",
           "lease": "job:payments.reconciliation",
           "intervalMs": 43210
@@ -1287,6 +1292,11 @@
           "intervalMs": 43210
         },
         {
+          "name": "payments.refund-decisions",
+          "lease": "job:payments.refund-decisions",
+          "intervalMs": 43210
+        },
+        {
           "name": "payments.reconciliation",
           "lease": "job:payments.reconciliation",
           "intervalMs": 43210
@@ -1531,6 +1541,7 @@
     "channels-order-fulfillment-observations": "context-owned migration",
     "channels.connector-liveness-sweep": "context-owned migration",
     "payments.wallet-funding-reconciliation": "context-owned migration",
+    "payments.refund-decisions": "context-owned migration",
     "payments.reconciliation": "context-owned migration",
     "ordering.payment-deadline-sweep": "context-owned migration",
     "platform-operations.support-request-deadline-sweep": "context-owned migration",

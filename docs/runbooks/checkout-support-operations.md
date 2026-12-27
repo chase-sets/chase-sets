@@ -369,8 +369,8 @@ open. Resume the recorded refund instead (step 4).
    parked. Refund decisions that are `awaiting-source` are not taken up by
    such a release either, and an event of the same refund that it delivers
    meanwhile can be applied without effect. Before rolling back, let the
-   reconciliation passes take up what is waiting (step 11 lists what is
-   left). If the rollback cannot wait, note the orders that are still
+   `payments.refund-decisions` job take up what is waiting (step 11 lists
+   what is left). If the rollback cannot wait, note the orders that are still
    `awaiting-source`. They are taken up after the roll-forward, and the
    Payments owner then checks each of them for support events delivered in
    between. A refund requested under a release that does not plan a wallet part
@@ -389,19 +389,22 @@ open. Resume the recorded refund instead (step 4).
     (`waiting_events`, with the row `awaiting-source` when nothing was
     decided for it before) and the projection goes on, so the refunds of
     other orders are not held and a release's projection sync ends normally.
-    - Every Payment reconciliation run tries up to 50 waiting decisions per
-      effect table again, longest untried first, and the refund is then
-      reserved and submitted as usual. The events of one refund are decided
-      in the order they were delivered. No one has to do anything once
-      `payments-order-input-projection` and `payments-payment-projection`
-      have caught up. A wait is never recorded as `skipped`.
+    - The `payments.refund-decisions` job runs as often as Payment
+      reconciliation does and tries up to 50 waiting decisions per effect
+      table again, longest untried first. A refund it decides is reserved
+      then, and the next Payment reconciliation run submits it. The events
+      of one refund are decided in the order they were delivered. No one has
+      to do anything once `payments-order-input-projection` and
+      `payments-payment-projection` have caught up. A wait is never recorded
+      as `skipped`.
     - A decision that has waited more than ten minutes is reported by every
-      run as an attention item of kind `refund-effect`, with the order and
-      the reason it waits. The reason names the read model that is behind.
-      If that read model has the order's or the payment's stream blocked,
-      use the blocked-stream retry there; the next run then decides the
-      refund. A run lists at most 50 per effect table and adds one item that
-      says how many more are waiting.
+      Payment reconciliation run as an attention item of kind
+      `refund-effect`, with the order and the reason it waits. The reason
+      names the read model that is behind. If that read model has the
+      order's or the payment's stream blocked, use the blocked-stream retry
+      there; the job then decides the refund on its next run. Payment
+      reconciliation lists at most 50 per effect table and adds one item
+      that says how many more are waiting.
     - A reason that starts with "The refund could not be reserved" means the
       read models have caught up and the refund itself is refused as things
       stand, as in step 8. It stays listed, with later events of the same
