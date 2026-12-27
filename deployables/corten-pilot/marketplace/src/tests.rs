@@ -36270,6 +36270,8 @@ async fn a_paid_guest_order_is_saved_to_an_account_with_a_passkey_or_a_claim_lin
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/payments/pay_paid?afterWrite="), "{headers:?}");
     assert!(cookies_set(&headers)["chase_sets_session"].starts_with("chase_sets_session=tok_claimed"), "{headers:?}");
     assert_eq!(claim_sent(&pilot, "claim-with-continuation"), [json!({ "continuation": "cc_1", "paymentId": "pay_paid" })]);
+    let read = Some("91".to_owned());
+    assert_eq!(session_reads(&pilot, "tok_claimed"), [read.clone(), read], "readable first, after the passkey and the link");
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_old", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
     assert!(text(&html).contains("This link to save your order doesn’t work any more."), "{html}");
