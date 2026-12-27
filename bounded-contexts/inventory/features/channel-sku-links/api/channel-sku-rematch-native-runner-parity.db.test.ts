@@ -273,12 +273,15 @@ const conditions = [
 const printings = [
   ...["Normal", "Normal", "Holofoil", "Holofoil", "Foil", "Reverse Holofoil", "Standard", "Non-Foil", "1st Edition"],
   ...["Unlimited", "Limited", "Parallel Foil", "Cold Foil", "Alt Art", "Foil Etched", "Cosmos Holo", "Sealed"],
+  ...["Unlimited Holofoil", "1st Edition Holofoil"],
 ];
 const languages = ["English", "English", "English", "English", "EN", "Japanese", "Chinese (S)", "german", "Phyrexian"];
 const variants = [
   ...[null, null, "Standard Set", "Standard Set", "Standard Set Foil", "Foil", "Etched Foil", "nonfoil", "1st Edition"],
-  ...["Parallel Set - Reverse Foil", "Premium Parallel Set - Poke Ball", "Character", ""],
+  ...["Parallel Set - Reverse Foil", "Premium Parallel Set - Poke Ball", "Shadowless", "Character", ""],
 ];
+/** How the Catalog key ends for a printing listed under another one's product. */
+const sharedEndings = [":foil", ":1st-edition", ":reverse-holofoil"] as const;
 const numbers = [
   ...["25", "025/165", "26", "TG05/TG30", "TG5", "GG05/GG70", "LOB-EN001", "LOB-001", "LOB-DE001", "MRD-EN001"],
   ...["SWSH050", "SM050", "0", "000", "Promo", "", "5a", "A-5-6", "É12", "12-E"],
@@ -290,6 +293,9 @@ const provenPrintings = {
   nonfoil: "Normal",
   "Standard Set Foil": "Holofoil",
   "Parallel Set - Reverse Foil": "Reverse Holofoil",
+  "1st Edition": "1st Edition Holofoil",
+  "Shadowless - Red Cheeks": "Unlimited",
+  "Premium Parallel Set - Master Ball": "Holofoil",
   Foil: "Foil",
   "Etched Foil": "Foil",
 } as const;
@@ -487,11 +493,12 @@ function randomSeed(count: number, fitting = false): Seed {
         external_key: `product:${product}`,
         catalog_item_id: chance(0.02) ? "cat_missing" : pick(items).catalog_item_id,
       });
-    if (chance(fitting ? 0.05 : 0.3))
-      references.push({
-        external_key: `product:${product}:foil`,
-        catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
-      });
+    for (const ending of sharedEndings)
+      if (chance(fitting ? 0.05 : 0.3))
+        references.push({
+          external_key: `product:${product}${ending}`,
+          catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
+        });
   }
   const links = Array.from({ length: count }, (_, at) => {
     const sku = String(at + firstSku);
@@ -716,7 +723,7 @@ it.skipIf(!config)(
             const { sku_id, facts } = seed.links.find(({ sku_id }) => failure === `${sku_id}:match-refused`)!;
             const keys = [`sku:${sku_id}`, `product:${(facts as { productId: string }).productId}`];
             const named = [...seed.products, ...seed.references].filter(({ external_key }) =>
-              [...keys, `${keys[1]}:foil`].includes(external_key),
+              [...keys, ...sharedEndings.map((ending) => `${keys[1]}${ending}`)].includes(external_key),
             );
             const items = named.map(({ catalog_item_id }) => catalog_item_id);
             expect(unanswerable.some(({ catalog_item_id }) => items.includes(catalog_item_id))).toBe(true);

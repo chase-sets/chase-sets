@@ -8,9 +8,10 @@ SKUs. It is a library: the job calls it in a pass of its own, on the shared runn
   lists that is new, or that the export says something else of, 5,000 at a time. Each
   part locks the SKUs' fences first, in SKU order, so it waits for a stock commit of
   the same SKUs and such a commit waits for it. An export older than one already
-  noted opens nothing. Then it opens the foils again that were held out until Catalog
-  had their Item. The caller says how far into its pass another part may begin, and
-  notes an export again that has more.
+  noted opens nothing. Then it opens the SKUs again that were held out for their
+  printing and that Catalog can place now: the product names another Item for them, or
+  the Item's Card Variant proves the printing. The caller says how far into its pass
+  another part may begin, and notes an export again that has more.
 - `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
   SKU is, or that the seller ignored it.
 
@@ -25,14 +26,14 @@ The parity spec of the job that calls it grants exactly these, on Inventory:
 
 ## Differences from the incumbent
 
-- The foils are read and opened again in one transaction. The incumbent reads them
-  outside one.
+- The SKUs held out for their printing are read and opened again in one transaction. The
+  incumbent reads them outside one.
 - The caller names each SKU once. The incumbent takes one that is named twice with the
   same evidence; Channels never sends it that.
 
 ## Evidence
 
 The unit tests compare the digests with the incumbent's for the same text, and pin its
-statements, its names for a foil and the functions that are translated here. Against a
+statements, its names for the printings and the functions that are translated here. Against a
 database it is proven through its caller, by
 `live-export-snapshots-native-runner-parity.db.test.ts` in Channels.

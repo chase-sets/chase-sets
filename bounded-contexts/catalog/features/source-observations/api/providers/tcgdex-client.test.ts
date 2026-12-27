@@ -504,7 +504,7 @@ describe("TCGdex client", () => {
       const response = responses.get(String(input));
       return response ? new Response(JSON.stringify(response), { status: 200 }) : new Response(null, { status: 404 });
     };
-    const referencesFor = async (languageCode: string) =>
+    const observationsFor = async (languageCode: string) =>
       normalizeTcgdexObservationPayloads(
         await fetchTcgdexSetObservationPayloads({
           profile: tcgdexPokemonTcgProviderProfile,
@@ -512,18 +512,26 @@ describe("TCGdex client", () => {
           setId: "sv8",
           fetch: fetcher,
         }),
-      ).map((observation) => observation.normalized.externalCatalogItemReferences);
+      );
+    const references = (observation: { normalized: { externalCatalogItemReferences?: unknown } }) =>
+      observation.normalized.externalCatalogItemReferences;
 
-    expect(await referencesFor("ja")).toEqual([
+    const japanese = await observationsFor("ja");
+    expect(japanese.map(references)).toEqual([
       [
         { providerKey: "tcgplayer", externalKey: "product:587699" },
         { providerKey: "cardmarket", externalKey: "product:793597" },
       ],
     ]);
-    expect(await referencesFor("zh-tw")).toEqual([[]]);
+    // Its daily prices are no fact about the card, so they never make an Observation look changed.
+    expect(japanese[0]?.sourcePayload).toMatchObject({
+      variants_detailed: [{ type: "holo", thirdParty: { cardmarket: 793597, tcgplayer: 587699 } }],
+    });
+    expect(JSON.stringify(japanese[0]?.sourcePayload)).not.toContain("pricing");
+    expect((await observationsFor("zh-tw")).map(references)).toEqual([[]]);
   });
 
-  it("keeps each variant's own thirdParty product ids and skips ids repeated across variants", async () => {
+  it("keeps each variant's own thirdParty product ids and tells apart the variants of one TCGplayer product", async () => {
     const responses = new Map<string, unknown>([
       [
         "https://api.tcgdex.net/v2/en/sets/sv1",
@@ -560,7 +568,7 @@ describe("TCGdex client", () => {
           category: "Pokemon",
           set: { id: "sv1", name: "Scarlet & Violet" },
           variants: { normal: true, reverse: true },
-          // TCGdex gives both prints one TCGplayer and one Cardmarket product.
+          // Both prints are one TCGplayer and one Cardmarket product. Only TCGplayer's SKUs name the print.
           variants_detailed: [
             { type: "normal", thirdParty: { tcgplayer: 490003, cardmarket: 880003 } },
             { type: "reverse", thirdParty: { tcgplayer: 490003, cardmarket: 880003 } },
@@ -591,8 +599,8 @@ describe("TCGdex client", () => {
         { providerKey: "tcgplayer", externalKey: "product:490002" },
         { providerKey: "cardmarket", externalKey: "product:880002" },
       ],
-      [],
-      [],
+      [{ providerKey: "tcgplayer", externalKey: "product:490003" }],
+      [{ providerKey: "tcgplayer", externalKey: "product:490003:reverse-holofoil" }],
     ]);
   });
 
@@ -668,8 +676,9 @@ describe("TCGdex client", () => {
         "Standard Set",
         "1st Edition",
       ]);
-      expect(observations[0]?.normalized.externalCatalogItemReferences).toEqual([
-        { providerKey: "tcgplayer", externalKey: "product:45148" },
+      expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([
+        [{ providerKey: "tcgplayer", externalKey: "product:45148" }],
+        [{ providerKey: "tcgplayer", externalKey: "product:45148:1st-edition" }],
       ]);
       expect(observations[0]?.sourcePayload).toMatchObject({ variants: { reverse: true } });
     });
@@ -693,7 +702,7 @@ describe("TCGdex client", () => {
     });
   });
 
-  it("skips marketplace product ids that TCGdex repeats across variants", async () => {
+  it("tells variants with one priced TCGplayer product apart and skips a repeated Cardmarket one", async () => {
     const responses = new Map<string, unknown>([
       [
         "https://api.tcgdex.net/v2/en/sets/swsh3",
@@ -739,7 +748,10 @@ describe("TCGdex client", () => {
       }),
     );
 
-    expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([[], []]);
+    expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([
+      [{ providerKey: "tcgplayer", externalKey: "product:219333" }],
+      [{ providerKey: "tcgplayer", externalKey: "product:219333:reverse-holofoil" }],
+    ]);
   });
 
   it("reports set import progress while fetching cards", async () => {

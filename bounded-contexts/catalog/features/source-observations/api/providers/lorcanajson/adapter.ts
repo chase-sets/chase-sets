@@ -1,6 +1,6 @@
 import { catalogFixtureTransports, catalogProductionTransport } from "../catalog-fixture-transports";
 import { sendCatalogProviderRequest } from "../provider-send-admission";
-import { tcgplayerSharedFoilProductKey } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
+import { tcgplayerSharedProductKey } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { createHash } from "node:crypto";
 
 import { t } from "../../../ui/localization/translator";
@@ -734,7 +734,7 @@ function createLorcanajsonCardPayload(input: {
           providerKey: "tcgplayer" as const,
           // TCGplayer lists a card's nonfoil and foil under one product.
           externalKey: input.finish.key
-            ? tcgplayerSharedFoilProductKey(tcgplayerProductId)
+            ? tcgplayerSharedProductKey(tcgplayerProductId, "foil")
             : `product:${tcgplayerProductId}`,
         },
       ]

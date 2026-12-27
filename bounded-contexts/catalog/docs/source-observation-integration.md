@@ -144,6 +144,7 @@ Known TCGdex variant keys are translated into official Pokemon set-bucket langua
 - `holo` -> `Standard Set Foil`
 - `reverse` -> `Parallel Set - Reverse Foil`
 - `firstEdition` / `1stEdition` -> `1st Edition`
+- `shadowless` -> `Shadowless`
 - `pokeBall` / `pokeball` -> `Premium Parallel Set - Poke Ball`
 - `masterBall` / `masterball` -> `Premium Parallel Set - Master Ball`
 

@@ -2321,14 +2321,34 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     const matched = [heldOut[0], ["7004002", "matched", null, "cat_sliver_foil"]];
     expect(await state()).toEqual(matched);
 
-    // A foil SKU held out against the foil Item itself is not reopened by every export.
+    // A foil SKU held out against the foil Item itself is not reopened by every export, while the
+    // Item's label does not prove its printing or the Item models its printing itself.
     await pools.inventory.query(
       `UPDATE inventory_channel_sku_links SET state = 'excluded', reason = 'printing-not-in-catalog'
        WHERE sku_id = '7004002'`,
     );
     const again = await revisions();
+    for (const [label, productSchema] of [
+      ["Nonfoil", conditionOnly],
+      [null, conditionOnly],
+      ["Foil", schema],
+    ] as const) {
+      await pools.inventory.query(
+        "UPDATE inventory_catalog_items SET card_variant = $1, product_schema = $2::jsonb WHERE catalog_item_id = 'cat_sliver_foil'",
+        [label, JSON.stringify(productSchema)],
+      );
+      await list(["7004001", "7004002"]);
+      expect(await revisions()).toEqual(again);
+    }
+
+    // Once the label proves the printing, the next export matches it again.
+    await pools.inventory.query(
+      "UPDATE inventory_catalog_items SET card_variant = 'Foil', product_schema = $1::jsonb WHERE catalog_item_id = 'cat_sliver_foil'",
+      [JSON.stringify(conditionOnly)],
+    );
     await list(["7004001", "7004002"]);
-    expect(await revisions()).toEqual(again);
+    expect(await service.rematchKnownFacts()).toBe(1);
+    expect(await state()).toEqual(matched);
 
     // A foil listed for the first time goes straight to the foil Item.
     await list(["7004003"]);
@@ -2340,6 +2360,89 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
     await list(["7004004"]);
     await enrich({ "7004004": "Foil" });
     expect((await state())[3]).toEqual(["7004004", "excluded", "catalog-reference-conflict", "cat_sliver"]);
+  });
+
+  it("gives each printing TCGplayer lists under one Pokemon product its own Item", async () => {
+    const conditionOnly = {
+      canonicalDimensionOrder: [schema.canonicalDimensionOrder[0]!],
+      dimensions: [schema.dimensions[0]!],
+    };
+    const item = (itemId: string, cardVariant: string) =>
+      pools.inventory.query(
+        `INSERT INTO inventory_catalog_items (catalog_item_id, language_code, title, status, product_schema, card_variant)
+         VALUES ($1, 'en', 'Dark Raichu', 'active', $2::jsonb, $3)`,
+        [itemId, JSON.stringify(conditionOnly), cardVariant],
+      );
+    const refer = (externalKey: string, itemId: string) =>
+      pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key, external_key, catalog_item_id)
+         VALUES ('tcgplayer', $1, $2) ON CONFLICT (provider_key, external_key)
+         DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id`,
+        [externalKey, itemId],
+      );
+    await item("cat_raichu", "Standard Set Foil");
+    await item("cat_raichu_first", "1st Edition");
+    // The product key first names the wrong card, as an earlier import left it.
+    await refer("product:87370", "cat_raichu_first");
+    const service = links();
+    const printings: Readonly<Record<string, string>> = {
+      "7006001": "Unlimited Holofoil",
+      "7006002": "1st Edition Holofoil",
+      "7006003": "Reverse Holofoil",
+    };
+    const list = () =>
+      service.noteListedSkus({
+        accountId: "acc_seller",
+        connectionId: "conn_1",
+        listings: Object.keys(printings).map((skuId) => ({ skuId, listing: listing("Dark Raichu") })),
+      });
+    const state = async () =>
+      (
+        await pools.inventory.query<{ sku_id: string; state: string; item: string | null }>(
+          "SELECT sku_id, state, catalog_item_id AS item FROM inventory_channel_sku_links ORDER BY sku_id",
+        )
+      ).rows.map((row) => [row.sku_id, row.state, row.item]);
+    await list();
+    await service.recordEnrichment({
+      accountId: "acc_seller",
+      results: (await claimAll()).map((work) => ({
+        skuId: work.skuId,
+        evidenceDigest: work.evidenceDigest,
+        claim: work.claim,
+        outcome: {
+          kind: "observed",
+          facts: facts(work.skuId, { productId: "87370", printing: printings[work.skuId]! }),
+        },
+      })),
+    });
+    expect(await state()).toEqual([
+      ["7006001", "excluded", "cat_raichu_first"],
+      ["7006002", "matched", "cat_raichu_first"],
+      ["7006003", "excluded", "cat_raichu_first"],
+    ]);
+
+    // Catalog gives the ordinary print the plain key and the 1st Edition its own.
+    await refer("product:87370", "cat_raichu");
+    await refer("product:87370:1st-edition", "cat_raichu_first");
+    await list();
+    expect(await service.rematchKnownFacts()).toBe(2);
+    const placed = [
+      ["7006001", "matched", "cat_raichu"],
+      ["7006002", "matched", "cat_raichu_first"],
+      ["7006003", "excluded", "cat_raichu"],
+    ];
+    expect(await state()).toEqual(placed);
+    // The printing Catalog does not have stays held out, and no export reopens it.
+    await list();
+    expect(await service.rematchKnownFacts()).toBe(0);
+    expect(await state()).toEqual(placed);
+
+    // Its Item, once published, takes it.
+    await item("cat_raichu_reverse", "Parallel Set - Reverse Foil");
+    await refer("product:87370:reverse-holofoil", "cat_raichu_reverse");
+    await list();
+    expect(await service.rematchKnownFacts()).toBe(1);
+    expect(await state()).toEqual([placed[0], placed[1], ["7006003", "matched", "cat_raichu_reverse"]]);
   });
 
   it("keeps a foil SKU the seller ignored out of stock when its foil Item appears", async () => {
