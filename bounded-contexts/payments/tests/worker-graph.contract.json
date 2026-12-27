@@ -386,6 +386,7 @@
         "payments.wallet-funding-refund-operation-recorded": "<function>",
         "payments.wallet-funding-refund-attention-recorded": "<function>",
         "payments.wallet-funding-refunded": "<function>",
+        "payments.wallet-funding-refund-failed": "<function>",
         "payments.wallet-funding-dispute-recorded": "<function>",
         "payments.wallet-funding-fraud-warning-recorded": "<function>"
       },
@@ -405,6 +406,7 @@
         "payments.wallet-funding-fraud-warning-recorded",
         "payments.wallet-funding-quoted",
         "payments.wallet-funding-refund-attention-recorded",
+        "payments.wallet-funding-refund-failed",
         "payments.wallet-funding-refund-operation-recorded",
         "payments.wallet-funding-refunded",
         "payments.wallet-funding-submission-claimed"

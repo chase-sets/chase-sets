@@ -367,6 +367,35 @@ it.each([
   }
 });
 
+it.each([
+  { answer: "a decline", status: 402, error: declined, expected: rejection },
+  { answer: "an unreadable refusal", status: 402, error: { ...declined, payment_intent: undefined } },
+  { answer: "a provider failure", status: 503, error: { type: "api_error" } },
+])("a new card names its declined payment only for a decline: $answer", async ({ status, error, expected }) => {
+  const fetch = vi.fn(async (_url: string, init: RequestInit) =>
+    init.method === "GET"
+      ? Response.json({ payment_method_preview: { type: "card" } })
+      : Response.json({ error }, { status }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const failure = await createStripePaymentProcessorGateway({
+    secretKey: "sk_live_SYNTHETIC",
+    publishableKey: "pk_live_SYNTHETIC",
+    webhookSecret: "whsec_SYNTHETIC",
+    apiBaseUrl: "https://stripe.test",
+    evidenceWindowCorrelation: { currentOpenWindow: async () => null },
+  })
+    .createPaymentSession({
+      ...rejectionInput,
+      confirmationTokenId: "ctoken_SYNTHETIC",
+      creationDispatch: { claim: async () => Infinity },
+    })
+    .catch((caught: unknown) => caught);
+  expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST"]);
+  if (expected) expect(failure).toMatchObject({ name: "PaymentCreateRejected", rejection: expected });
+  else expect(failure).not.toBeInstanceOf(PaymentCreateRejected);
+});
+
 it("J4 a concurrent same-key replay answered 409 idempotency_key_in_use stays pending, then ambiguous, never failed", async () => {
   const journal = casJournal();
   let release!: () => void;

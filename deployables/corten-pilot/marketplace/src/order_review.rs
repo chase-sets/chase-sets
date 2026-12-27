@@ -7,7 +7,7 @@
 //! issue, and a closed window says so. The form posts to the page. Marketplace asks a buyer who
 //! rates two stars or less, or ticks a problem, to resolve the order first before it submits; its
 //! script stops the form to ask. The pilot asks with the page: such a submit draws the form again
-//! with Resolve this order first? open (Open an order issue, the support page with the order and
+//! with Resolve this order first? open (Report a problem, the support page with the order and
 //! the problem's flow; or Continue with feedback only, once it is acknowledged; or Go back), so it
 //! works without a script. Problem with this order? opens it for anyone. What the API refuses is
 //! the form again with what was typed, the closed authoring codes saying how to fix it. A sent
@@ -18,7 +18,7 @@
 //! again, and one that cannot be confirmed, or whose attempt was another review's, keeps what was
 //! typed without Submit until the page is opened again (where a review written is its page).
 //!
-//! With JavaScript, following Open an order issue keeps the form in the tab's session storage and
+//! With JavaScript, following Report a problem keeps the form in the tab's session storage and
 //! the form takes it back the next time it opens, as marketplace's does, and the resolution
 //! funnel's events go to window listeners and `dataLayer` (`views/order_review_draft.js`).
 //!
@@ -36,6 +36,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::{
+    accounts::ReviewNotice,
     api::{ApiError, Caller as ApiCaller, ReviewCalls as _, ReviewOpportunity},
     app::{Shared, read_failed, sign_in, url},
     auth::{Reviewer, Viewer},
@@ -83,13 +84,13 @@ pub struct ReviewInput {
     pub feedback_only_acknowledged: String,
 }
 
-/// A refused review: what to say, whether the words are at fault (a rate limit is not), whether
-/// it is one of the closed authoring codes, and why Submit is off, when it is.
-#[derive(Clone, Debug)]
+/// A refused review: what to say, whether the words are at fault (a rate limit is not) or the
+/// rating is, and why Submit is off, when it is.
+#[derive(Clone, Debug, Default)]
 pub struct Refused {
     pub message: String,
     pub field: bool,
-    pub recovery: bool,
+    pub rating: bool,
     pub locked: Option<Locked>,
 }
 
@@ -98,6 +99,7 @@ pub struct Refused {
 pub struct OrderReviewScreen {
     pub opportunity: ReviewOpportunity,
     pub intake_available: bool,
+    /// The stars chosen, 0 until some are.
     pub rating: i64,
     pub feedback: String,
     pub problems: Vec<String>,
@@ -123,12 +125,12 @@ impl OrderReviewScreen {
         self.refused.as_ref().and_then(|r| r.locked)
     }
 
-    /// The support page for the order (Track order issue).
+    /// The support page for the order (View support case).
     pub fn support(&self) -> String {
         support(&self.opportunity.order_id, None)
     }
 
-    /// Open an order issue: the support page for the order and the first problem's flow.
+    /// Report a problem: the support page for the order and the first problem's flow.
     pub fn resolve(&self) -> String {
         let flow = self.problems.first().and_then(|p| PROBLEMS.iter().find(|(key, _)| key == p)).map(|(_, flow)| *flow);
         support(&self.opportunity.order_id, flow)
@@ -247,7 +249,7 @@ async fn page(
         Read::Open(opportunity) => opportunity,
         Read::Answer(answer) => return answer,
     };
-    let screen = screen(opportunity, which, id, &ask, 5, String::new(), Vec::new());
+    let screen = screen(opportunity, which, id, &ask, 0, String::new(), Vec::new());
     draw(req, viewer, which, &screen, StatusCode::OK)
 }
 
@@ -319,7 +321,7 @@ async fn submit(
         Read::Open(opportunity) => opportunity,
         Read::Answer(answer) => return answer,
     };
-    // `Number(value ?? 0)`: what is not a number is sent as 0, for Reputation to refuse.
+    // What is not a number is no stars, as a form sent without them is.
     let rating = input.rating.trim().parse::<i64>().unwrap_or(0);
     let mut problems = Vec::new();
     for (key, _) in PROBLEMS {
@@ -329,6 +331,14 @@ async fn submit(
     }
     let mut screen = screen(opportunity, which, id, &ask, rating, input.feedback.clone(), problems);
     let buyer = screen.buyer();
+    let p: Pilot = req.t();
+    // The stars are the one thing a review cannot go without: asked for before anything else, unless
+    // the person is on the way to or back from resolving the order.
+    if !matches!(input.intent.as_str(), "edit" | "resolve") && !(1..=5).contains(&rating) {
+        screen.resolve_first = input.intent == "feedback-only";
+        screen.refused = Some(Refused { message: p.reviews_choose_rating().to_owned(), rating: true, ..Refused::default() });
+        return draw(req, viewer, which, &screen, StatusCode::UNPROCESSABLE_ENTITY);
+    }
     match input.intent.as_str() {
         "edit" => return draw(req, viewer, which, &screen, StatusCode::OK),
         "resolve" => {
@@ -349,9 +359,8 @@ async fn submit(
     }
     let order = if screen.opportunity.order_id.is_empty() { id.to_owned() } else { screen.opportunity.order_id.clone() };
     let subject = screen.opportunity.subject_account_id.clone();
-    let t: ReviewsMsg = req.t();
     let Some(attempt) = marketplace_attempt::presented(attempt_text(&input.attempt)) else {
-        screen.refused = Some(Refused { message: t.attempt_not_sent().to_owned(), field: false, recovery: false, locked: None });
+        screen.refused = Some(Refused { message: p.reviews_not_sent().to_owned(), ..Refused::default() });
         return draw(req, viewer, which, &screen, StatusCode::UNPROCESSABLE_ENTITY);
     };
     match caller.submit_review(attempt, &order, &subject, rating, &input.feedback).await {
@@ -375,8 +384,8 @@ async fn submit(
                 }
                 Observed::Conflict => locked(req, viewer, which, screen, Locked::Conflict),
                 Observed::Absent => {
-                    let message = t.attempt_not_observed().to_owned();
-                    screen.refused = Some(Refused { message, field: false, recovery: false, locked: None });
+                    let message = p.reviews_not_found().to_owned();
+                    screen.refused = Some(Refused { message, ..Refused::default() });
                     draw(req, viewer, which, &screen, StatusCode::BAD_GATEWAY)
                 }
                 Observed::Unsettled => locked(req, viewer, which, screen, Locked::Unconfirmed),
@@ -389,13 +398,9 @@ async fn submit(
 /// A review whose result cannot be confirmed, or whose attempt was another review's: the form
 /// again with what was typed, and no Submit.
 fn locked(req: &Req, viewer: &Viewer, which: For, mut screen: OrderReviewScreen, locked: Locked) -> HtmlResult {
-    let t: ReviewsMsg = req.t();
-    let (message, status) = match locked {
-        Locked::Conflict => (t.attempt_changed_request(), StatusCode::CONFLICT),
-        Locked::Unconfirmed => (t.attempt_unconfirmed(), StatusCode::BAD_GATEWAY),
-    };
-    screen.refused = Some(Refused { message: message.to_owned(), field: false, recovery: false, locked: Some(locked) });
-    draw(req, viewer, which, &screen, status)
+    let message = views::unsettled(req.t(), locked).1.to_owned();
+    screen.refused = Some(Refused { message, locked: Some(locked), ..Refused::default() });
+    draw(req, viewer, which, &screen, ReviewNotice::locked_status(locked))
 }
 
 /// A refused review: the form again with what was typed and why.
@@ -409,15 +414,15 @@ fn refused(req: &Req, viewer: &Viewer, which: For, mut screen: OrderReviewScreen
     let code = error.code().unwrap_or_default();
     let (said, answer) = if let Some(message) = crate::review::recovery(t, code) {
         let status = status.filter(StatusCode::is_client_error).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
-        (Refused { message: message.to_owned(), field: code != "rate_limited", recovery: true, locked: None }, status)
+        (Refused { message: message.to_owned(), field: code != "rate_limited", ..Refused::default() }, status)
     } else if status.is_some_and(|s| s.is_client_error()) {
         let message = error.refusal().unwrap_or(p.reviews_submit_failed()).to_owned();
-        (Refused { message, field: false, recovery: false, locked: None }, StatusCode::UNPROCESSABLE_ENTITY)
+        (Refused { message, ..Refused::default() }, StatusCode::UNPROCESSABLE_ENTITY)
     } else {
         // The API failed: nothing says it was sent, and the words are kept.
         tracing::warn!("a review could not be submitted: {error}");
         let message = p.reviews_submit_failed().to_owned();
-        (Refused { message, field: false, recovery: false, locked: None }, StatusCode::BAD_GATEWAY)
+        (Refused { message, ..Refused::default() }, StatusCode::BAD_GATEWAY)
     };
     screen.refused = Some(said);
     draw(req, viewer, which, &screen, answer)

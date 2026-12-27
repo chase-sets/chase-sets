@@ -276,6 +276,47 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
   const marketColumn = (name: string) =>
     marketAlias ? `${marketAlias}${name === "visible_quantity" ? "total_visible_quantity" : name}` : itemColumn(name);
   const normalizedCategories = normalizeCategorySet(params.categories);
+  // Compares the stored elements of one filter group with the selected values.
+  const pushFacetGroupElements = (
+    column: string,
+    idKey: string,
+    valueKey: string,
+    id: string,
+    selected: readonly string[],
+  ) => {
+    conditions.push(
+      `EXISTS (
+         SELECT 1
+         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
+         WHERE facet.value->>'${idKey}' = $${paramIndex}
+           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
+       )`,
+    );
+    values.push(id, selected);
+    paramIndex += 2;
+  };
+  // One condition per field or reference group, the same in every statement, so
+  // each can use the token index on its column and the planner has the tokens'
+  // statistics.
+  const pushFacetGroupMatch = (
+    column: string,
+    idKey: string,
+    valueKey: string,
+    id: string,
+    selected: readonly string[],
+  ) => {
+    const tokens = selected.map((value) => facetToken(id, value));
+    if (tokens.includes(null)) {
+      // The index holds no text this long, so compare the stored elements themselves.
+      pushFacetGroupElements(column, idKey, valueKey, id, selected);
+      return;
+    }
+    conditions.push(
+      `discovery_search_facet_tokens(${itemColumn(column)}, '${idKey}', '${valueKey}') && $${paramIndex}::text[]`,
+    );
+    values.push(tokens);
+    paramIndex++;
+  };
   const hasPriceBounds = params.priceMin !== undefined || params.priceMax !== undefined;
 
   conditions.push(`${itemColumn("status")} = $${paramIndex}`);
@@ -370,16 +411,7 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("field_filter_values")}) AS facet(value)
-         WHERE facet.value->>'fieldId' = $${paramIndex}
-           AND facet.value->>'value' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(fieldId, selectedValues);
-    paramIndex += 2;
+    pushFacetGroupMatch("field_filter_values", "fieldId", "value", fieldId, selectedValues);
   }
 
   for (const [typeKey, selectedReferenceIds] of groupReferenceFilters(params.referenceFilters).entries()) {
@@ -387,16 +419,7 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("reference_filter_values")}) AS facet(value)
-         WHERE facet.value->>'typeKey' = $${paramIndex}
-           AND facet.value->>'referenceId' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(typeKey, selectedReferenceIds);
-    paramIndex += 2;
+    pushFacetGroupMatch("reference_filter_values", "typeKey", "referenceId", typeKey, selectedReferenceIds);
   }
 
   for (const [dimensionId, selectedOptionIds] of dimensionFilterGroups.entries()) {
@@ -404,16 +427,8 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("dimension_filter_values")}) AS facet(value)
-         WHERE facet.value->>'dimensionId' = $${paramIndex}
-           AND facet.value->>'optionId' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(dimensionId, selectedOptionIds);
-    paramIndex += 2;
+    // Dimension values have no token index.
+    pushFacetGroupElements("dimension_filter_values", "dimensionId", "optionId", dimensionId, selectedOptionIds);
   }
 
   if (params.marketActivity) {
@@ -589,6 +604,20 @@ function selectedOptionMatchValues(dimensionFilters: ReadonlyMap<string, readonl
   return [...dimensionFilters.entries()].flatMap(([dimensionId, optionIds]) =>
     optionIds.map((optionId) => JSON.stringify([{ dimensionId, optionId }])),
   );
+}
+
+// The longest text, in characters, discovery_search_facet_tokens keeps. An index
+// entry has a size limit, so longer texts are left out of the index.
+const FACET_TOKEN_MAX_CHARACTERS = 512;
+
+// The text discovery_search_facet_tokens holds for one stored element: the id's
+// length in characters, a colon, the id, then the value. The length keeps two
+// different pairs from sharing a text. A string iterates by code point, which is
+// how PostgreSQL counts the characters. Null when the text is longer than the
+// function keeps.
+function facetToken(id: string, value: string): string | null {
+  const token = `${Array.from(id).length}:${id}${value}`;
+  return Array.from(token).length <= FACET_TOKEN_MAX_CHARACTERS ? token : null;
 }
 
 function groupFieldFilters(filters: readonly DiscoveryFieldFilter[] | undefined): Map<string, string[]> {

@@ -6,29 +6,6 @@
 .live {
   display: block;
 }
-.header {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 48rem;
-  min-width: 0;
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -48,9 +25,6 @@
 }
 .hint[data-tone="danger"] {
   color: var(--color-danger);
-}
-.header > nav {
-  margin-block-start: var(--space-2);
 }
 .row {
   display: flex;
@@ -86,25 +60,6 @@
 }
 .card > p {
   margin: 0;
-}
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 .badges {
   display: flex;

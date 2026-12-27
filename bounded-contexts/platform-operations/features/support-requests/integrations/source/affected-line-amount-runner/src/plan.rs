@@ -1,7 +1,7 @@
 //! The incumbent handlers' payload reads, as pure plans. Each plan holds the
 //! values node-postgres would bind, in read order, up to the first read that
 //! stops the fact. The handlers in `postgres` run the incumbent's statements
-//! from them, and the decode census plans stored facts with them.
+//! from them.
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 

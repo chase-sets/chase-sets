@@ -1,0 +1,595 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{CONTEXT, adjustments, operations, payouts, wallet};
+use chase_sets_api_mounts::{Refusals, Waits};
+use http::Method;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+const API: &str = include_str!("../../../../../api.ts");
+const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
+const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
+const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
+const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
+const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
+const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
+const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
+const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
+const WALLET_QUERIES: &str = include_str!("../../../../wallets/read-model/queries.ts");
+const ADJUSTMENT_QUERIES: &str =
+    include_str!("../../../../wallets/read-model/wallet-adjustment-queries.ts");
+const ADJUSTMENT_REPORT: &str =
+    include_str!("../../../../wallets/read-model/wallet-adjustment-reconciliation.ts");
+const READINESS_ROUTES: &str = include_str!("../../../../payout-readiness/api/route.ts");
+const READINESS_QUERIES: &str = include_str!("../../../../payout-readiness/read-model/queries.ts");
+const SETUP_PROGRESS: &str = include_str!("../../../../payout-readiness/domain/setup-progress.ts");
+const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
+const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
+const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
+const PAYOUT_PRIMITIVES: &str = include_str!("../../payout-primitives.ts");
+const BOUNDS_ROUTES: &str = include_str!("../../payout-bounds-policy-route.ts");
+const PAYOUT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const PAYOUT_SUMMARY: &str = include_str!("../../../read-model/payout-summary.ts");
+const PAYOUT_OPERATIONS: &str = include_str!("../../../read-model/payout-operations.ts");
+const SELLER_FAILURE: &str = include_str!("../../../domain/seller-failure.ts");
+const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
+const DURABLE_JOBS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const MONEY_WORDS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
+const WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/settlement.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            API,
+            "app.get(\"/account-status\"",
+            "\n  app.route(",
+            0x5eb1_5e74_8c25_a9e2,
+        ),
+        (
+            WALLET_ROUTES,
+            "function requireWalletAccess(",
+            "\n}\n",
+            0xc53c_58f8_6fa5_d38f,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet\",",
+            "\n  });\n",
+            0x70ec_1ad5_a0ec_940a,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/entries\"",
+            "\n  app.post(",
+            0xe376_fc60_cbbe_864f,
+        ),
+        (
+            WALLET_RUNTIME,
+            "async getSpendableBalanceAmount(wallet) {",
+            "\n    },\n",
+            0xfd7d_dc3e_4975_e948,
+        ),
+        (
+            HOLD_ROUTES,
+            "app.get(\"/accounts/:accountId/payout-review-hold\"",
+            "\n  app.post(",
+            0x539e_7668_4227_aa0b,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    get: async (accountId) => {",
+            "\n    },\n",
+            0xf431_6248_bba6_89dd,
+        ),
+        (
+            HOLD,
+            "export const initialPayoutReviewHoldState",
+            "\n};\n",
+            0x7df0_e8af_e44b_baed,
+        ),
+        (
+            HOLD,
+            "export const evolvePayoutReviewHold",
+            "",
+            0xdf34_0615_4bb0_93e3,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "const MAX_PAGE_LIMIT",
+            "\ntype AdjustmentStatus ",
+            0x8c65_2d9b_67b4_a0f0,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0xabf9_583c_bfc9_4bc2,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function parseAccountId(",
+            "\nfunction parseUserId(",
+            0x7b4b_cdb9_11cf_24d9,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function parseStatusFilter(",
+            "\nfunction parseOptionalString(",
+            0x6ff0_1c41_54fc_e660,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function handleWriteError(",
+            "\n  if (error instanceof StaleWalletBalanceError",
+            0xfc90_993d_f950_236b,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "app.get(\"/wallet-adjustments/accounts/:accountId/summary\"",
+            "\n  app.post(",
+            0x8e19_eb5d_93d4_a120,
+        ),
+        (
+            WALLET_QUERIES,
+            "export function accountLedgerEntry(",
+            "\n}\n",
+            0x94b6_7e65_ebdb_96bb,
+        ),
+        (
+            WALLET_QUERIES,
+            "const walletSelect",
+            "\nexport async function listNegativeBalanceAccounts(",
+            0x6722_eb76_ae43_f3a1,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function listWalletEntries(",
+            "\n}\n",
+            0xedde_d832_08c0_8b6a,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function getAccountActiveSpendHoldAmount(",
+            "\n}\n",
+            0xbc8f_aaad_c2c5_c090,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function getAccountActiveSupportHoldAmount(",
+            "\n}\n",
+            0x17e2_823e_ea44_653a,
+        ),
+        (
+            ADJUSTMENT_QUERIES,
+            "const walletAdjustmentSelect =",
+            "\nexport async function sumWalletAdjustmentTargetAccountActivity(",
+            0x5384_36d5_ac13_4159,
+        ),
+        (
+            ADJUSTMENT_REPORT,
+            "const REMEDIATION",
+            "",
+            0xd33d_677b_0579_9525,
+        ),
+        (
+            READINESS_ROUTES,
+            "function requirePayoutReadinessAccess(",
+            "\n}\n",
+            0x18a1_b6a7_5ee4_bbc5,
+        ),
+        (
+            READINESS_ROUTES,
+            "app.get(\"/payout-readiness\"",
+            "\n  app.post(",
+            0x8fe4_5b97_91e3_8c8c,
+        ),
+        (
+            READINESS_QUERIES,
+            "function normalizeStatus(",
+            "\nexport async function getPayoutReadinessByProviderReference(",
+            0x4e80_1c13_f4ec_5a6e,
+        ),
+        (
+            SETUP_PROGRESS,
+            "export const PAYOUT_SETUP_STALE_AFTER_DAYS",
+            "",
+            0xa014_6aed_5cb8_38ab,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "function requirePayoutAccess(",
+            "\n}\n",
+            0xb8da_49cb_75bf_0602,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "export function createPayoutRoutes(",
+            "\n  app.get(\"/payouts/platform-balance-forecast\"",
+            0x3dd1_4c4f_6aa8_d8d3,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.get(\"/payouts/reconciliation/jobs/:jobId\", ",
+            "\n  });\n",
+            0x6211_e71d_efa5_3fb9,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.get(\"/payouts/:id\", ",
+            "\n  app.post(",
+            0x3a92_e08c_9d70_41ca,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "async function requireExistingPayout(",
+            "\n}\n",
+            0xf749_3fdf_8d53_5d2f,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "async function resolvePayoutBoundsPolicy(",
+            "\ntype ResolvedPayoutFeePolicy ",
+            0x185e_62a8_a1a7_803f,
+        ),
+        (
+            PAYOUT_LIFECYCLE,
+            "    listPayouts: (params) =>",
+            "\n    async previewPayoutRequest(",
+            0x8fa2_fc58_231f_72a2,
+        ),
+        (
+            PAYOUT_RUNTIME,
+            "export function toPayoutReconciliationJobStatus(",
+            "\n}\n",
+            0xea74_7af1_168a_de00,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function payoutAmounts(",
+            "\n}\n",
+            0xf4e2_b3b9_9e88_9362,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "const payoutColumns =",
+            "\nexport async function getPayoutByProviderPayoutReference(",
+            0xbe2d_e465_d2b6_6d95,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "const unsettledFailedPayout =",
+            "\n  if (params.claimOwnerId) {",
+            0xa639_aa5b_4b16_6c94,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function getPayout(",
+            "\n}\n",
+            0xdf61_0822_9e2b_887f,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function getAccountPayoutRiskSummary(",
+            "\n}\n",
+            0x52e0_e6be_c0a9_c570,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function listSettlementProviderIdempotencyKeys(",
+            "\n}\n",
+            0x4e41_982d_da55_8480,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "export async function listSettlementReconciliationRuns(",
+            "\n}\n",
+            0xc716_d313_33d7_b113,
+        ),
+        (
+            PAYOUT_SUMMARY,
+            "export const PAYOUT_SUMMARY_HARD_CAP",
+            "",
+            0xb827_ad30_24a9_7565,
+        ),
+        (
+            PAYOUT_OPERATIONS,
+            "export const STALE_RECONCILIATION_AFTER_MINUTES",
+            "",
+            0x84c1_7caf_ed27_f87a,
+        ),
+        (
+            SELLER_FAILURE,
+            "const ownReasons",
+            "",
+            0x389d_38c0_dad3_966b,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export function capPayoutAmountToPolicy(",
+            "\n}\n",
+            0xfa22_c003_42fe_24ba,
+        ),
+        (
+            DURABLE_JOBS,
+            "export function toDurableJobPublicSnapshot<",
+            "\n}\n",
+            0x1f55_e585_a726_27bf,
+        ),
+        (
+            TYPED_ID,
+            "export class TypedIdBoundaryDomainError",
+            "\nexport function parseOptionalTypedIdBoundary<",
+            0xf841_d33e_c084_a568,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+const BASE: &str = "/api/settlement";
+
+/// The function `api.ts` calls for the routes of each feature, and the file that has it.
+const FEATURES: [(&str, &str); 8] = [
+    ("createWalletRoutes", WALLET_ROUTES),
+    ("createPayoutReviewHoldRoutes", HOLD_ROUTES),
+    ("createWalletAdjustmentRoutes", ADJUSTMENT_ROUTES),
+    ("createStagingProofCreditRoutes", CREDIT_ROUTES),
+    ("createPayoutReadinessRoutes", READINESS_ROUTES),
+    ("createPayoutRoutes", PAYOUT_ROUTES),
+    ("createClearancePolicyRoutes", CLEARANCE_ROUTES),
+    ("createPayoutBoundsPolicyRoutes", BOUNDS_ROUTES),
+];
+
+/// The reads that stay with the TypeScript API. README.md says why.
+const LEFT: [&str; 13] = [
+    "/clearance-policy",
+    "/clearance-policy/{id}",
+    "/money-health",
+    "/payout-bounds-policy",
+    "/payout-bounds-policy/{id}",
+    "/payouts/platform-balance-forecast",
+    "/payouts/reconciliation/jobs/{jobId}/events",
+    "/provider-health",
+    "/wallet/prepaid-funding-candidates",
+    "/wallet/prepaid-funding-candidates/{fundingId}",
+    "/wallet/prepaid/accounts/{accountId}",
+    "/wallet/prepaid/attention",
+    "/wallet/staging-proof-credits/{accountId}",
+];
+
+/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
+fn reads(code: &str, mount: &str) -> Vec<String> {
+    let registered = code.split("app.get(\"").skip(1);
+    registered
+        .map(|rest| {
+            let (path, _) = rest.split_once('"').unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            format!("{mount}{}", path.trim_end_matches('/'))
+        })
+        .collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_is_left_to_typescript() {
+    let api = part(API, "export function buildSettlementApi(", "\n}\n");
+    let mut offered = reads(&api, "");
+    for mounted in api.split("app.route(\"").skip(1) {
+        let (mount, rest) = mounted.split_once("\", ").unwrap();
+        let (function, _) = rest.split_once('(').unwrap();
+        let mut features = FEATURES.iter();
+        let (_, source) = features
+            .find(|(name, _)| *name == function)
+            .unwrap_or_else(|| panic!("{function} is not known here"));
+        let code = part(source, &format!("export function {function}("), "\n}\n");
+        offered.extend(reads(&code, mount.trim_end_matches('/')));
+    }
+    let here = CONTEXT.mount.rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path.strip_prefix(BASE).unwrap().to_owned()
+    });
+    let mut told: Vec<String> = here.chain(LEFT.map(String::from)).collect();
+    told.sort_unstable();
+    offered.sort_unstable();
+    assert_eq!(told, offered);
+}
+
+/// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
+fn takes(pattern: &str, path: &str) -> bool {
+    let (wanted, given) = (pattern.split('/'), path.split('/'));
+    wanted.clone().count() == given.clone().count()
+        && wanted
+            .zip(given)
+            .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
+}
+
+/// The host relays what no rule matches. What a rule would take must be relayed by name.
+#[test]
+fn a_read_left_to_typescript_is_not_answered_by_another_rule() {
+    let left = LEFT.map(|path| format!("{BASE}{path}"));
+    let rules = CONTEXT.mount.rules;
+    let taken: Vec<&str> = left
+        .iter()
+        .filter(|path| rules.iter().any(|rule| takes(rule.path, path)))
+        .map(String::as_str)
+        .collect();
+    let relayed = CONTEXT.mount.relayed.iter().map(|one| {
+        assert_eq!(one.method, Method::GET);
+        one.path
+    });
+    assert_eq!(relayed.collect::<Vec<_>>(), taken);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, but for a projection that needs
+/// a port only they have: the TypeScript API does not know it runs. None of it is applied inside a
+/// request, which this host could not do.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let context = json(CONTEXT_JSON);
+    let workers_only: Vec<&str> = list(&context["eventSubscriptions"])
+        .iter()
+        .filter(|of| !of["deferUntilHostPort"].is_null())
+        .map(|of| of["projectionName"].as_str().unwrap())
+        .collect();
+    assert_eq!(workers_only, ["settlement-fulfillment-source-projection"]);
+    let run: BTreeSet<[&str; 4]> = list(&graph["runners"])
+        .iter()
+        .filter(|runner| !workers_only.contains(&runner["projectionName"].as_str().unwrap()))
+        .map(|runner| {
+            assert_eq!(runner["handlerKind"], "projection");
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: BTreeSet<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// A read waits for the tables `context.json` names for its path, and one it does not name waits
+/// for every projection. A path it names with a parameter stands for the fixed ones beside it too.
+#[test]
+fn a_read_waits_for_the_tables_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let filled_by = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    let [mount, _providers] = list(&context["apiMounts"]) else {
+        panic!("two mounts");
+    };
+    assert_eq!(mount["mountPath"], BASE);
+    let named = list(&mount["readFreshnessRoutes"]);
+    assert_eq!(named.len(), 2);
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let projections: BTreeSet<&str> = named
+            .iter()
+            .filter(|route| takes(route["routePath"].as_str().unwrap(), path))
+            .flat_map(|route| list(&route["dependencies"]))
+            .map(|table| filled_by(&table["readModelTable"]))
+            .collect();
+        let waits: BTreeSet<&str> = match rule.waits {
+            Waits::None => panic!("{path} waits for nothing"),
+            Waits::On(projections)
+            | Waits::Through {
+                on: projections, ..
+            } => projections.iter().copied().collect(),
+            Waits::All => BTreeSet::new(),
+        };
+        assert_eq!(waits, projections, "{path}");
+    }
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let said = |key: &str, told: &str| {
+        let key = format!("\"settlement.features.{key}\": \"");
+        assert_eq!(part(WORDS, &key, "\",\n"), format!("{key}{told}"));
+    };
+    for rule in CONTEXT.mount.rules {
+        let Refusals {
+            signed_out,
+            forbidden,
+        } = rule.refusals;
+        if rule.path.ends_with("/payout-review-hold") {
+            assert_eq!((signed_out, forbidden), (None, None));
+            continue;
+        }
+        for route in [
+            "payouts.api.route",
+            "payoutReadiness.api.route",
+            "wallets.api.route",
+            "wallets.api.wallet-adjustment-route",
+        ] {
+            let required = format!("{route}.authentication.required");
+            said(&required, signed_out.unwrap());
+            said(&format!("{route}.forbidden"), forbidden.unwrap());
+        }
+    }
+    for (key, told) in [
+        ("payouts.api.route.payout.not.found", payouts::NO_PAYOUT),
+        ("payouts.api.route.job.not.found", operations::NO_JOB),
+        (
+            "wallets.api.route.wallet.adjustment.not.found",
+            wallet::NO_ADJUSTMENT,
+        ),
+        (
+            "wallets.api.wallet-adjustment-route.adjustment.not-found",
+            wallet::NO_ADJUSTMENT,
+        ),
+        (
+            "wallets.api.wallet-adjustment-route.account.not-found",
+            adjustments::NO_ACCOUNT,
+        ),
+    ] {
+        said(key, told);
+    }
+    for (code, message) in payouts::REASONS {
+        let line = format!("\"{code}\": \"{message}\",\n");
+        assert_eq!(MONEY_WORDS.matches(&line).count(), 1, "{code}");
+    }
+}

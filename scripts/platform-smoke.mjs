@@ -8,6 +8,7 @@ import {
   ADMIN_TOPOLOGY_MODES,
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
+  selectAdminDeployedSignedInReads,
 } from "./admin-shell-smoke-matrix.mjs";
 import { hasRetiredAdminVerifiedChip } from "./admin-shell-smoke-assertions.mjs";
 import {
@@ -592,6 +593,18 @@ async function expectAdminDeployedApiProbes(adminOrigin, sessionToken) {
   }
 }
 
+async function expectAdminDeployedSignedInReads(adminOrigin, sessionToken) {
+  for (const { id, path, answerKey } of selectAdminDeployedSignedInReads({ topologyMode: adminTopologyMode })) {
+    const response = await expectOk(`${id} ${path}`, `${adminOrigin}${path}`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${sessionToken}` },
+    });
+    const body = await response.json();
+    if (!Object.hasOwn(body ?? {}, answerKey)) {
+      throw new Error(`${id} ${path} did not answer with '${answerKey}'.`);
+    }
+  }
+}
+
 async function expectRedirect(label, input, expectedAuthority) {
   const response = await fetchWithRetry(label, input, { redirect: "manual" }, (candidate) => candidate.status === 302);
 
@@ -792,6 +805,7 @@ async function main() {
       await expectAdminDeployedPageMatrix(adminUrl, authBody.sessionToken);
     }
     await expectAdminDeployedApiProbes(adminUrl, authBody.sessionToken);
+    await expectAdminDeployedSignedInReads(adminUrl, authBody.sessionToken);
   } else {
     console.warn("Skipping authenticated admin smoke; admin credentials were not provided.");
   }

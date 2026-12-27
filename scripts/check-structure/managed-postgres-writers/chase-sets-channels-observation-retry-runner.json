@@ -1,13 +1,16 @@
 {
   "dir": "bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner",
-  "holds": "Binds Channels' fulfillment observation retry to the shared runner, which writes a connection's reads, orders and issues and appends each order's fulfillment facts, and reads the shared Fact.",
-  "manifest": "7c3ad322e1c908349d60628b45a78ef6df4a44820c4d77c1a1562e62692dc5f3",
+  "holds": "Binds Channels' fulfillment observation retry and its scheduled job over every TCGplayer connection to the shared runner, which writes a connection's reads, orders and issues and appends each order's fulfillment facts, and reads the shared Fact.",
+  "manifest": "d69568b04927772d33bab08fabd67833563c0e7455612eb0277e45f75b3af3a9",
   "consumers": {
     "examples/channel_observation_retry_runner_parity.rs": "f9dfa02866db066f7af42badceb39e0f124d044dd7d5af4ec6f00c1249921ca2",
-    "src/lib.rs": "b10e0ab56e19aacc3d9882c8e71673a6dbe249d65c65438385327e6d80cffceb",
-    "src/observation.rs": "3431c7a914329011ee22f3e44882fded795c0d347880717c79b57228123f3501",
-    "src/page.rs": "112d4a6f41686ccfedca1c94d7f9b05181dbb65b9cadeeafe00197ade9a68254",
-    "src/postgres.rs": "ce21c7d27198cc06fe63876dd9828bc5516678b6d26aa7368f6f6281e8cf30e8",
-    "src/tests.rs": "0f8f31b9a0cab0308f012e3d94bb4d0c00e5ade4535e771f1b14d04b9bb1bce3"
+    "examples/channels_order_observations_parity.rs": "f5f750ab1fe222b371bd55cdf43b1c5e3b8d6adbbbeb0edd32e2328239e80b12",
+    "src/lib.rs": "b50f47d54199710e3ab306fa1be4ff56c364000d559636106652732a36545e92",
+    "src/observation.rs": "47572eeff489fec273bc84544ab7ddf818379a331399df51e8bcda5688d8cb97",
+    "src/page.rs": "2bb91ffc071dd51f797983ab2edd5edb467038c1f3707c68c5de30f200af1519",
+    "src/postgres.rs": "302f04a52d5304c16ae257e6dc24a3f631551d5446532cbb0c3b3f8c321ffad8",
+    "src/postgres/due.rs": "fe8427db807576042cb43f655e5e4be0e7e96291ae12c78595cbec8d99494569",
+    "src/tests.rs": "496c84b549c3807233833559b842106ebe4175327cb5f9b29ad6a146f97b0549",
+    "src/unlinked.rs": "3db57a5990ad49787d9f498e76c6e2d278ad876db695118657c753ad6df705b7"
   }
 }

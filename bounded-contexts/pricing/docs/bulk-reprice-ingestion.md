@@ -18,8 +18,8 @@ demand. To keep that promise honest, `features/bulk-reprice-ingestion/` is built
 mechanical:
 
 - **Everything this feature owns lives in that directory**: domain (CSV parsing, policy dials), read-model
-  (job tables, row-outcome table), api (job engine, HTTP routes), ui (the upload/status page),
-  and localization (the English catalog and its metadata contribution).
+  (job tables, row-outcome table), api (job engine, HTTP routes), and localization (the English
+  catalog and its metadata contribution).
 - **Nothing outside that directory imports from it**, except the handful of documented mount points listed
   below. Verified by `bounded-contexts/pricing/tests/bulk-reprice-ingestion-removability.test.ts`, which
   greps the whole repo for imports of the feature directory and fails if anything beyond the documented
@@ -63,7 +63,7 @@ git rm -r -- bounded-contexts/pricing/features/bulk-reprice-ingestion/
 ```
 
 This removes all domain logic, the read-model schema (job tables + row-outcome table), the job engine, the
-HTTP routes, the UI page, and the feature-owned localization catalog and `metadata.json`.
+HTTP routes, and the feature-owned localization catalog and `metadata.json`.
 The metadata generator discovers tracked catalogs through the Git index, so the catalog deletion
 must be staged before regeneration. If the directory was already deleted from the worktree,
 stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-reprice-ingestion/`.
@@ -79,10 +79,7 @@ stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-re
 | `bounded-contexts/pricing/support/runtime-support/schema.ts` | Remove the `pricingBulkRepriceIngestionSchemaSql` and `pricingBulkRepriceIngestionSchemaMigrations` imports, their entries in `pricingSchemaSql` and `pricingFeatureSchemaMigrations`, and the comments for Bulk Reprice Ingestion. Keep the `platformPolicySchemaSql` entry used by market-stat hygiene and market-analytics display. Leave the historical tables in place unless a separate data-purge decision is approved. |
 | `bounded-contexts/pricing/support/runtime-support/worker-jobs.ts` | Remove `createBulkRepriceIngestionJobRunners`, including its read of `pricing?.bulkRepriceIngestion`. Keep the other Pricing runners and generic worker composition. |
 | `bounded-contexts/pricing/support/runtime-support/policy-console-source.ts` | Remove the `bulkRepriceIngestionPolicy` import and its entry in the Pricing policy-definition list. |
-| `bounded-contexts/pricing/support/request-support/api-client.ts` | Remove the `createBulkRepriceClient` import and its `...createBulkRepriceClient(client.account["bulk-reprice"], headers)` spread. Keep the other feature client factories. |
-| `bounded-contexts/pricing/support/request-support/api-client.test.ts` | Remove only the "Bulk reprice upload client" suite. Keep the tests for other feature client factories. |
-| `bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx` and `recommendation-list-page.test.tsx` | Remove the "Bulk reprice" link, its `bulkRepriceAvailable` prop, and the test "offers Bulk reprice only while Pricing has it on". Keep the other recommendation tests. |
-| `bounded-contexts/pricing/context.source.mjs` | Remove the feature's metadata import and the `bulkRepriceIngestion` references in `localeCatalogs`, `slices`, `ownedNouns`, `directoryIntent`, `scheduledJobs`, `mutationConsistencyInventory`, and the Marketplace route list. Keep neighboring contributions. Remove `route-support` from `allowedSupportDirectories` or `@chase-sets/inventory` from `allowedContextDependencies` only if Pricing no longer uses them. Regenerate `context.json`; do not edit it by hand. |
+| `bounded-contexts/pricing/context.source.mjs` | Remove the feature's metadata import and the `bulkRepriceIngestion` references in `localeCatalogs`, `slices`, `ownedNouns`, `directoryIntent`, `scheduledJobs`, `mutationConsistencyInventory`, and the Marketplace route list. Keep neighboring contributions. Remove `@chase-sets/inventory` from `allowedContextDependencies` only if Pricing no longer uses it. Regenerate `context.json`; do not edit it by hand. |
 | `bounded-contexts/pricing/package.json` | Remove the `@chase-sets/inventory` dependency (same condition as above). |
 | `bounded-contexts/pricing/GLOSSARY.md` | Remove the "Bulk Reprice Job" entry. |
 | `bounded-contexts/pricing/docs/bulk-reprice-ingestion.md` | Delete this doc. |
@@ -96,7 +93,7 @@ stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-re
 | `scripts/check-structure/policy-console-registration.test.mjs` | Remove only `bulkRepriceIngestionPolicy` from the fixed registration expectations and update the test title to five policies. Lower the exact cross-context registration and corresponding missing-wiring violation counts by one each (currently 32 to 31 and 33 to 32). Keep coverage for all remaining policies and do not add an exception. |
 | `scripts/check-structure/marketplace-listing-price-pair-callers.test.mjs` | Remove only the Bulk Reprice Ingestion runtime entry from `registeredCallers`. Keep the worker, recommendation and repricing-engine entries. |
 | `scripts/check-structure/marketplace-attempt-callers.mjs` | Retire the two Bulk Reprice Ingestion caller-identity entries and the `wave-outcomes.ts` special case. Keep the unrelated caller rules. |
-| `bounded-contexts/public-presence/features/policies/domain/founders-offer-terms.test.ts` | Remove the two Bulk Reprice Ingestion citations (`api/runtime.ts` and `api/wave-outcomes.ts`) and change the shared bulk route test title to two Pricing callers. Keep the remaining Pricing callers and the shared client and Marketplace route assertions. |
+| `bounded-contexts/public-presence/features/policies/domain/founders-offer-terms.test.ts` | Remove the two Bulk Reprice Ingestion citations (`api/runtime.ts` and `api/wave-outcomes.ts`) and change the shared bulk route test title to two Pricing callers. Keep the remaining Pricing callers and the Marketplace route assertions. |
 
 The Corten Pilot owner must retire the feature's Pilot callers before the source copy and route go
 away. In the same removal change, regenerate the Pilot copy and link exports via

@@ -1,50 +1,15 @@
 /* The integrations workbench's surfaces, around the UI kit's cards, tables, badges, alerts and
-   accordion (platform::ui): the header's action wraps, the metrics fill the row, and each table
+   accordion (platform::ui): the metrics fill the row, and each table
    stacks on a phone, a row a block of labelled lines. */
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
-}
-.header {
-  display: grid;
-  gap: var(--space-3);
-}
-.header h1 {
-  margin: 0;
-  font: 600 1.75rem/1.25 var(--font-display);
-}
-/* Daily work has its own review and activity links. Other integration surfaces keep their header. */
-.page:has(> [data-catalog-work-links]) > .header {
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  background:
-    radial-gradient(
-      ellipse 85% 200% at 110% 10%,
-      color-mix(in srgb, var(--color-primary) 22%, transparent),
-      transparent 72%
-    ),
-    var(--color-surface);
-}
-.page:has(> [data-catalog-work-links]) > .header .eyebrow {
-  color: var(--color-primary);
-  margin-block-end: var(--space-1);
-}
-.page:has(> [data-catalog-work-links]) > .header h1 {
-  letter-spacing: -0.035em;
-  text-wrap: balance;
-  margin-block-end: var(--space-1);
 }
 @media (width < 48rem) {
   .page:has(> [data-catalog-work-links]) {
     gap: var(--space-3);
-  }
-  .page:has(> [data-catalog-work-links]) > .header {
-    padding: var(--space-3);
-  }
-  .page:has(> [data-catalog-work-links]) > .header h1 {
-    font-size: 1.25rem;
   }
   .page:has(> [data-catalog-work-links]) > .header .muted {
     /* Keep exception reasons above the phone navigation, ahead of introductory prose. */
@@ -65,14 +30,6 @@
     grid-column: 1 / -1;
   }
 }
-.eyebrow {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
-}
 .muted {
   margin: 0;
   font-size: 0.875rem;
@@ -87,10 +44,10 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+/* Under an alert's words, whose own size is 0.875rem. */
+.control-id {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 .module-head {
   display: flex;
@@ -98,12 +55,10 @@
   gap: var(--space-3);
   align-items: flex-start;
   justify-content: space-between;
-}
-.module-head h2 {
-  margin: 0;
+  overflow-wrap: anywhere;
 }
 .module-head p {
-  margin: var(--space-1) 0 0;
+  margin-block-start: var(--space-1);
   max-width: 70ch;
 }
 .status {
@@ -138,7 +93,8 @@
   margin: 0;
 }
 .value {
-  font: 600 1.25rem/1.4 var(--font-display);
+  font: 600 1.25rem/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .trend {
@@ -174,10 +130,15 @@
   display: grid;
   gap: var(--space-1);
 }
-/* Inside a stacked row's cell the list is one column. */
+/* Inside a row's cell the list is one column, and no wider than the cell once the row stacks. */
 td .pairs {
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 12rem;
+}
+@media (width < 48rem) {
+  td .pairs {
+    min-inline-size: 0;
+  }
 }
 .cell-text {
   display: grid;
@@ -200,18 +161,4 @@ td .pairs {
 }
 .drawer .stack {
   margin-block-start: var(--space-3);
-}
-.nothing {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-@media (min-width: 40rem) {
-  .header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-  }
 }

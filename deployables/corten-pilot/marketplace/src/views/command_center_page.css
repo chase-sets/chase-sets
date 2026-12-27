@@ -1,6 +1,6 @@
-/* The seller's command center (Fulfillment's fulfillment-command-center-page.tsx). The cards are a
-   column on a phone and fill the width beside each other from 48rem. Every control is at least
-   2.75rem tall, and long references and notes wrap instead of widening the page. */
+/* The seller's command center. The cards are a column on a phone. From 48rem the channel orders' fill
+   the width beside each other, and from 64rem a shipment is one row across it. Every control is at
+   least 2.75rem tall, and long references and notes wrap instead of widening the page. */
 .page {
   display: grid;
   gap: var(--space-6);
@@ -20,15 +20,6 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.section-title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
-.card-title {
-  margin: 0;
-  font: 600 1rem/1.4 var(--font-display);
-  overflow-wrap: anywhere;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -42,7 +33,8 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.cards {
+.cards,
+.shipments {
   display: grid;
   gap: var(--space-3);
   margin: 0;
@@ -66,42 +58,18 @@
   box-shadow: var(--shadow-sm);
 }
 
-.primary,
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 600 0.875rem/1.2 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
+/* The next action has a phone's whole width, the quiet ones share the line under it. */
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: start;
 }
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
+.card-actions > :is(form, a:not(:last-child)) {
+  flex: 1 1 100%;
 }
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-  .secondary:hover {
-    background: var(--color-surface-2);
-  }
-}
-.controls:disabled .primary,
-.controls:disabled .secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface-2);
-  color: var(--color-text-secondary);
-  cursor: not-allowed;
+.card-actions > .more[open] {
+  flex: 1 1 100%;
 }
 
 /* More actions: the summary is a button; the actions open below it. */
@@ -116,6 +84,14 @@
 .more > summary::-webkit-details-marker {
   display: none;
 }
+/* The arrow says this one opens more, where the buttons beside it act or leave the page. */
+.more > summary svg {
+  flex: none;
+  width: 1rem;
+}
+.more[open] > summary svg {
+  rotate: 180deg;
+}
 .more-actions {
   display: grid;
   gap: var(--space-3);
@@ -123,6 +99,37 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
+}
+
+/* A shipment as a row: what it is, whose it is, and what to do, with a problem across the row under
+   them. More actions then opens over the rows below, so no button moves under the pointer. */
+@media (min-width: 64rem) {
+  .shipments > .card {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) auto;
+    gap: var(--space-3) var(--space-5);
+  }
+  .shipments .trouble {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .shipments .card-actions {
+    grid-area: 1 / 3;
+    justify-content: end;
+  }
+  .card-actions > :is(form, a:not(:last-child), .more[open]) {
+    flex: none;
+  }
+  .more {
+    position: relative;
+  }
+  .more-actions {
+    position: absolute;
+    inset-block-start: calc(100% + var(--space-1));
+    inset-inline-end: 0;
+    z-index: 1;
+    width: 20rem;
+    background: var(--color-surface-elevated);
+    box-shadow: var(--shadow-lg);
+  }
 }
 
 .write {
@@ -142,17 +149,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 0.9375rem/1.4 var(--font-body);
-}
 .unavailable {
   margin: 0;
   color: var(--color-danger);
@@ -160,44 +156,10 @@
   font-weight: 600;
 }
 
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.banner:focus {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-.info {
-  border-color: transparent;
-  background: var(--color-info-soft);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
 .status {
   display: grid;
   gap: var(--space-3);
 }
 .status:has(> form:only-child) {
   display: none;
-}
-
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  justify-items: center;
-  padding: var(--space-8) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
 }

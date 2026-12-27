@@ -8,7 +8,15 @@
 //! the Discord share's copied message and the analytics events.
 use corten::prelude::*;
 use corten_ui::{Copied, CopyButton};
-use platform::ui::progress::{Progress as KitProgress, ProgressSize, ProgressTone};
+use platform::{
+    buttons::{outline, primary},
+    heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, Chips},
+        progress::{Progress as KitProgress, ProgressSize, ProgressTone},
+    },
+};
 
 use super::home_page::handlers;
 use crate::{
@@ -50,26 +58,26 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
             on:connect={handlers::welcome(target)}
         >
             <header class={Header}>
-                <p class={Eyebrow}>{t.welcome_eyebrow()}</p>
-                <h1 class={Title}>{t.waitlist_success_title()}</h1>
+                <p class={Eyebrow {}}>{t.welcome_eyebrow()}</p>
+                <h1 class={ReadingTitle {}}>{t.waitlist_success_title()}</h1>
                 <p class={Muted}>{t.waitlist_success_description()}</p>
             </header>
             if screen.asks_wave() {
                 <WaveForm t={t} p={p} screen={screen} saved={saved} />
             }
             <section class={Section} aria-labelledby="welcome-next">
-                <h2 class={SectionTitle} id="welcome-next">{t.welcome_what_next_title()}</h2>
+                <h2 class={LeadTitle {}} id="welcome-next">{t.welcome_what_next_title()}</h2>
                 <ul class={Points}>
                     <li>{t.welcome_what_next_point_review()}</li>
                     <li>{t.welcome_what_next_point_founders()}</li>
                     <li>{t.welcome_what_next_point_email()}</li>
                     <li>{t.welcome_what_next_point_discord()}</li>
                 </ul>
-                <p><a class={(Button, Secondary, Small)} href={url::Founders}>{t.nav_founders_terms()}</a></p>
+                <p><a class={outline()} href={url::Founders}>{t.nav_founders_terms()}</a></p>
             </section>
             <section class={Section} aria-labelledby="welcome-referral">
                 <div class={SectionHead}>
-                    <h2 class={SectionTitle} id="welcome-referral">{t.welcome_referral_title()}</h2>
+                    <h2 class={LeadTitle {}} id="welcome-referral">{t.welcome_referral_title()}</h2>
                     <p class={Muted}>{t.welcome_referral_description(&goal)}</p>
                 </div>
                 <div class={Columns}>
@@ -92,7 +100,6 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                         <label class={Label} for={WelcomeReferralLinkId}>{t.welcome_referral_link_label()}</label>
                         <div class={LinkRow} on:Copied={handlers::counted(event)}>
                             <input
-                                class={Input}
                                 id={WelcomeReferralLinkId}
                                 type="url"
                                 readonly
@@ -103,7 +110,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                                 text={WelcomeReferralLinkId}
                                 label={t.welcome_referral_copy_action()}
                                 copied={t.welcome_referral_copied_action()}
-                                class={CopyLink}
+                                class={outline()}
                             />
                         </div>
                         <div class={Progress}>
@@ -131,14 +138,16 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                             </p>
                         </div>
                         if screen.goal_reached() {
-                            <span class={Badge}>{t.welcome_referral_progress_complete()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.welcome_referral_progress_complete()}
+                            </span>
                         }
                     </div>
                     <div class={Card}>
-                        <h3 class={CardTitle}>{t.welcome_referral_share_title()}</h3>
+                        <h3 class={PartTitle {}}>{t.welcome_referral_share_title()}</h3>
                         <div class={Actions}>
                             <a
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 href={&x}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -149,7 +158,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                             </a>
                             if let Some(discord) = &screen.discord {
                                 <a
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     href={discord}
                                     target="_blank"
                                     rel="noopener noreferrer"
@@ -164,7 +173,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                     </div>
                 </div>
             </section>
-            <p><a class={(Button, Secondary)} href={url::files::Home}>{t.welcome_back_home()}</a></p>
+            <p><a class={outline()} href={url::files::Home}>{t.welcome_back_home()}</a></p>
         </div>
     }
 }
@@ -178,16 +187,16 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
     html! {
         <section class={Section} aria-labelledby="welcome-wave">
             <div class={SectionHead}>
-                <h2 class={SectionTitle} id="welcome-wave">{t.welcome_wave_placement_title()}</h2>
+                <h2 class={LeadTitle {}} id="welcome-wave">{t.welcome_wave_placement_title()}</h2>
                 <p class={Muted}>{t.welcome_wave_placement_description()}</p>
             </div>
             <form class={(Card, Wave)} method="post" action={action} data-patch on:change={handlers::wave(event)}>
                 <fieldset class={Games}>
                     <legend class={Label}>{t.waitlist_games_label()}</legend>
                     <p class={Note}>{t.waitlist_games_description()}</p>
-                    <div class={Chips}>
+                    <div class={Chips {}}>
                         for game in Game::ALL {
-                            <label class={Chip}>
+                            <label class={Chip {}}>
                                 <input type="checkbox" name="games" value={game.slug()} checked={games.contains(&game)}>
                                 <span>{game.label(t)}</span>
                             </label>
@@ -197,7 +206,7 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
                 <div class={Fields}>
                     <label class={Field}>
                         <span class={Label}>{t.waitlist_inventory_size_label()}</span>
-                        <select class={Input} name="inventory_size">
+                        <select name="inventory_size">
                             <option value="">{t.waitlist_inventory_size_placeholder()}</option>
                             for size in SIZES {
                                 <option value={size}>{size_label(t, size)}</option>
@@ -207,11 +216,11 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
                     <label class={Field}>
                         <span class={Label}>{t.welcome_wave_placement_store_link_label()}</span>
                         <span class={Note}>{t.welcome_wave_placement_store_link_why()}</span>
-                        <input class={Input} type="url" name="store_url" placeholder={t.waitlist_store_url_placeholder()}>
+                        <input type="url" name="store_url" placeholder={t.waitlist_store_url_placeholder()}>
                     </label>
                 </div>
                 <div class={Actions}>
-                    <button class={(Button, Primary)} type="submit" name="field" value="all" data-wave-save>
+                    <button class={primary()} type="submit" name="field" value="all" data-wave-save>
                         {p.welcome_save()}
                     </button>
                     <button type="submit" name="field" value="games" hidden data-wave-field="games"></button>

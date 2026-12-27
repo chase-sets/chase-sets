@@ -250,6 +250,7 @@
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
         "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>",
         "inventory.external-channel-sale.recorded": "<function>",
         "inventory.item.offline-sale-recorded": "<function>"
       },
@@ -268,7 +269,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 20
@@ -290,6 +292,8 @@
         "marketplace.listing.quantity-cap-updated": "<function>",
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
+        "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>",
         "marketplace.offer.submitted": "<function>",
         "marketplace.offer.price-updated": "<function>",
@@ -307,6 +311,8 @@
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.offer.submitted",
         "marketplace.offer.price-updated",
@@ -576,6 +582,8 @@
         "marketplace.listing.quantity-cap-updated": "<function>",
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
+        "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>"
       },
       "inlineApply": false,
@@ -590,6 +598,8 @@
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn"
       ],
       "streamPrefixes": "<undefined>",
@@ -891,6 +901,7 @@
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
         "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>",
         "inventory.external-channel-sale.recorded": "<function>",
         "inventory.item.offline-sale-recorded": "<function>"
       },
@@ -903,7 +914,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -930,6 +942,8 @@
         "marketplace.listing.quantity-cap-updated": "<function>",
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
+        "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>",
         "marketplace.offer.submitted": "<function>",
         "marketplace.offer.price-updated": "<function>",
@@ -941,6 +955,8 @@
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.offer.submitted",
         "marketplace.offer.price-updated",
@@ -1135,6 +1151,8 @@
         "marketplace.listing.quantity-cap-updated": "<function>",
         "marketplace.listing.published": "<function>",
         "marketplace.listing.paused": "<function>",
+        "marketplace.listing.auto-unlisted": "<function>",
+        "marketplace.listing.operator-unlisted": "<function>",
         "marketplace.listing.withdrawn": "<function>"
       },
       "eventTypes": [
@@ -1143,6 +1161,8 @@
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn"
       ],
       "streamPrefixes": "<undefined>",

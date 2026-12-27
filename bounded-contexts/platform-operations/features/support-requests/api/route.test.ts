@@ -5,16 +5,10 @@ import type { SupportApiEnv } from "./http";
 import { createAccountSupportRequestRoutes } from "./route";
 import {
   projectSupportFlow,
-  type SupportFlowDetail,
   type SupportParticipantAction,
   type SupportParticipantPolicy,
 } from "./support-flow-projection";
-import type { SupportRequestDetailResponse, SupportRequestParticipantDetailResponse } from "../ui/contracts";
-import type {
-  SupportOperationsRequestDetailRow,
-  SupportOperationsRequestListRow,
-  SupportRequestDetailRow,
-} from "../read-model/queries";
+import type { SupportOperationsRequestDetailRow, SupportOperationsRequestListRow } from "../read-model/queries";
 import type { SupportRequesterRole } from "../domain/common";
 import type { SupportRequestServices } from "./runtime";
 import type { SupportRemedyOffer } from "../domain/remedy-offer";
@@ -293,7 +287,17 @@ describe("customer list authority", () => {
         expect(body).toMatchObject({ total: 102, count: 2 });
         expect(body.items).toHaveLength(2);
         for (const [index, row] of body.items.entries()) {
-          expect(row).toMatchObject({ ...rows[index], nextDeadline: "2026-07-20T00:00:00.000Z" });
+          expect(row).toMatchObject({
+            support_request_id: `sup_${index}`,
+            order_id: rows[index]!.order_id,
+            status: rows[index]!.status,
+            seller_response_due_at: "2026-07-20T00:00:00.000Z",
+            support_review_due_at: "2026-07-18T00:00:00.000Z",
+            seller_condition_attestation_due_at: "2026-07-17T00:00:00.000Z",
+            nextDeadline: "2026-07-20T00:00:00.000Z",
+          });
+          expect(row.remedy).toEqual(remedy ? { status: remedy.status } : null);
+          expect(row).not.toHaveProperty("remedy_approval");
           const state =
             expected === "refund-confirmed" && role === "seller" ? "settlement-reconciliation-pending" : expected;
           if (state === null) expect(row.customerRemedyStatus).toBeNull();
@@ -1442,6 +1446,7 @@ function supportRequestDetail(): SupportOperationsRequestDetailRow {
       refundCap: null,
       refundPrefill: null,
     },
+    returnEnding: null,
     support_request_id: "sup_1",
     display_reference: "SUP-00000001",
     order_id: "ord_1",
@@ -1677,6 +1682,48 @@ describe("support request routes", () => {
     });
     expect(invalidRemedyId.status).toBe(400);
     expect(recordRemedyEffect).toHaveBeenCalledTimes(1);
+  });
+
+  describe("remedy command keys", () => {
+    const actions = [
+      ["proposeRemedy", "remedy-proposals", {}, 200],
+      ["approveRemedy", "remedy-proposals/approve", {}, 200],
+      ["requestRemedyCorrection", "remedy-corrections", {}, 200],
+      ["recordRemedyEffect", "remedies/rmd_1/effects", { effect: "operator-release" }, 200],
+      ["retryRemedyEffect", "remedies/rmd_1/effects/refund-completion/retry", {}, 512],
+      ["overrideRemedyEffect", "remedies/rmd_1/effects/facility-intake/override", {}, 512],
+    ] as const;
+
+    it.each(actions)("%s takes a key up to its limit and refuses the rest", async (service, path, body, limit) => {
+      const command = vi.fn(async (_input: { idempotencyKey: string }, _context: unknown) => ({
+        supportRequestId: "sup_1",
+        remedyId: "rmd_1",
+        version: 9,
+        status: "approval-pending",
+      }));
+      const app = buildApp(createServices({ [service]: command } as never));
+      const send = (idempotencyKey?: string) =>
+        app.request(`/support-requests/ops/sup_1/${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, idempotencyKey }),
+        });
+
+      for (const [key, message] of [
+        [undefined, "The idempotency key is required."],
+        ["k".repeat(limit + 1), `The idempotency key must be ${limit} characters or fewer.`],
+        ["remedy\u0000key", "The idempotency key contains characters that cannot be used."],
+      ] as const) {
+        const refused = await send(key);
+        expect(refused.status).toBe(400);
+        await expect(refused.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
+      }
+      expect(command).not.toHaveBeenCalled();
+
+      const longest = "k".repeat(limit);
+      expect((await send(longest)).status).toBe(200);
+      expect(command.mock.calls[0]?.[0].idempotencyKey.startsWith(longest)).toBe(true);
+    });
   });
 
   it("requires the purpose-specific waiver permission for remedy overrides", async () => {
@@ -2319,12 +2366,6 @@ describe("support-request-detail-participant-policy", () => {
   });
 
   it("adds participantPolicy as the only new key from one row read and leaves the operations detail without it", async () => {
-    expectTypeOf<SupportRequestDetailResponse>().toEqualTypeOf<
-      SupportRequestDetailRow & Readonly<{ flow: SupportFlowDetail }>
-    >();
-    expectTypeOf<SupportRequestParticipantDetailResponse>().toEqualTypeOf<
-      SupportRequestDetailResponse & Readonly<{ participantPolicy: SupportParticipantPolicy }>
-    >();
     expectTypeOf<SupportParticipantPolicy>().toEqualTypeOf<
       Readonly<{
         nextActor: SupportRequesterRole | null;

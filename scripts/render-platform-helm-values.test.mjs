@@ -360,7 +360,8 @@ describe("render platform Helm values", () => {
         { name: requirement, value: "false" },
       ]);
     }
-    // The chart default is false, so the deploy has to pass the environment's own value.
+    // The chart default is false, so the deploy has to pass the environment's own value. deploy-runtime-env.test.mjs
+    // runs this step and checks what it passes.
     const { env, steps } = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs[
       "deploy-production"
     ];
@@ -369,12 +370,10 @@ describe("render platform Helm values", () => {
     );
     const deploy = steps.filter((step) => step.run?.includes("platform:kubernetes-deployment -- deploy"));
     expect(deploy).toHaveLength(1);
-    expect(deploy[0].run).toContain(
-      `--runtime-env "${requirement}=\${TF_VAR_tax_provider_backed_quotes_required:-false}"`,
-    );
+    expect(deploy[0].run).toContain("node scripts/deploy-runtime-env.mjs production ");
   });
 
-  it("uses EasyPost's versioned API, except in production until live postage is approved", () => {
+  it("uses EasyPost's versioned API in every environment", () => {
     const name = "EASYPOST_API_BASE_URL";
     const hosts = ["platform-api", "platform-worker"];
     const base = buildPlatformHelmValues({ repoRoot });
@@ -387,14 +386,10 @@ describe("render platform Helm values", () => {
       {},
       buildPlatformHelmStagingValues({ repoRoot }),
       buildPlatformHelmPreviewValues({ repoRoot }),
+      buildPlatformHelmProductionValues({ repoRoot }),
     ]) {
       expect(hosts.map((host) => address(overlay, host))).toEqual(hosts.map(() => "https://api.easypost.com/v2"));
     }
-    // Production runs a live key, and marketplace and return labels have no other purchase switch. EasyPost
-    // answers 404 at this address, so nothing is bought there until PRODUCTION_FULFILLMENT_POSTAGE_APPROVED
-    // is decided; removing this override is what turns live labels on.
-    const production = buildPlatformHelmProductionValues({ repoRoot });
-    expect(hosts.map((host) => address(production, host))).toEqual(hosts.map(() => "https://api.easypost.com"));
   });
 
   it("keeps generated values current", () => {
@@ -439,9 +434,10 @@ describe("render platform Helm values", () => {
     expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 3));
     const runtimeRequest = Object.entries(values.components)
       .filter(([name]) => name !== "platform-bootstrap")
-      .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 512);
-    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi.
-    expect(runtimeRequest).toBe(2880);
+      .flatMap(([, component]) => [component, ...(component.nativeHost ? [component.nativeHost] : [])])
+      .reduce((sum, { resources }) => sum + mebibytes(resources.requests.memory), 512);
+    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi, then 2880 without the API's native host.
+    expect(runtimeRequest).toBe(2912);
     expect(512 + mebibytes(values.components["platform-bootstrap"].resources.requests.memory)).toBe(1408);
   });
 
@@ -475,7 +471,6 @@ describe("render platform Helm values", () => {
       CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: lorcanaUnitKeys,
       CATALOG_INTEGRATION_REAPPLY_DISABLED: "tcgdex,ygoprodeck,ygojson",
       CHASE_SETS_PUBLIC_INDEXING: "true",
-      EASYPOST_API_BASE_URL: "https://api.easypost.com",
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
       PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "public-presence",
       REALTIME_BACKGROUND_MAINTENANCE_ENABLED: "true",

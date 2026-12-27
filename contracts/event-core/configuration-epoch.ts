@@ -25,6 +25,8 @@ export type ConfigurationClosureStatus = Readonly<{
   status: "OPEN" | "PENDING" | "BLOCKED";
   pendingConsumers: readonly ConfigurationConsumer[];
   reason?: string;
+  /** Another attempt fails the same way until someone repairs the consumer's route, identity or history. */
+  permanent?: boolean;
 }>;
 export type ConfigurationEpochHistory = Readonly<{
   sourceIncarnation: string;
@@ -42,6 +44,15 @@ export class ConfigurationEpochError extends Error {
     super(`Configuration epoch: ${message}`);
     this.name = "ConfigurationEpochError";
   }
+}
+/** A step ran out of time, or another driver moved the closure on. Any other epoch error is a fault. */
+export function isConfigurationEpochWait(error: unknown): boolean {
+  return (
+    error instanceof ConfigurationEpochError &&
+    /^Configuration epoch: (participation (connection|query) timed out; closure remains pending|not CLOSING|stale closure driver)$/.test(
+      error.message,
+    )
+  );
 }
 export function assertConfigurationText(value: string): void {
   if (typeof value !== "string" || !value.length || value.length > 512 || value.includes("\u0000"))

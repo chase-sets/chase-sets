@@ -58,6 +58,7 @@ export function createPaymentTransactionRunner(
           eventStore: {
             readStream: (input) => store.readStreamInTransaction(client, input),
             appendToStream: (input) => store.appendToStreamInTransaction(client, input),
+            appendToStreams: (inputs) => store.appendToStreamsInTransaction(client, inputs),
             readAll: async () => {
               throw new Error("A payment transaction cannot read all streams.");
             },

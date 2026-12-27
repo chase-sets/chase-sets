@@ -5,7 +5,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createPostgresAggregateSnapshotStore, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import type { AccountId, LedgerEntryId, OrderId, PaymentId, PayoutId } from "@chase-sets/primitives/typed-ids";
@@ -14,14 +14,23 @@ import {
   getLedgerSaleCreditTotalForMonth,
   getWallet,
   listExpiredActiveSpendHolds,
+  listOpenPrepaidItems,
   listNegativeBalanceAccounts,
   listNegativeBalanceCollectionsCandidates,
   listPendingCreditEntriesMaturedBy,
+  hasLedgerEntry,
   listWalletEntries,
   type SettlementLedgerEntryRow,
+  type SettlementOpenPrepaidItems,
   type SettlementWalletRow,
 } from "../read-model/queries";
 import { buildWalletProjectionHandlers } from "../read-model/projection";
+import {
+  createKeptWalletFundingFactStore,
+  keptFactSetAsideRefusal,
+  walletShowsFact,
+  type KeptFactSetAsideRefusal,
+} from "../integrations/wallet-funding-source/wallet-funding-source-projection";
 import { buildWalletAdjustmentProjectionHandlers } from "../read-model/wallet-adjustment-projection";
 import {
   getWalletAdjustmentForAccount,
@@ -31,8 +40,17 @@ import {
   decideWallet,
   evolveWallet,
   initialWalletState,
+  prepaidFundingLedgerEntryId,
+  walletSpendableBalanceAmount,
   type ChargeSpendHoldCommand,
+  type CommitPrepaidRefundCommand,
+  type CreditPrepaidRefundFailureCommand,
+  type PrepaidRefundNonExecutionEvidence,
+  type CreditPrepaidFundingCommand,
   type CreditSellerCaptureCommand,
+  type RecordPrepaidDisputeLostCommand,
+  type ReleasePrepaidRefundCommand,
+  type ReservePrepaidRefundCommand,
   type WalletLedgerEntryPostedEvent,
   type PlaceSpendHoldCommand,
   type RefundBalanceCreditCommand,
@@ -45,7 +63,27 @@ import {
   type WalletState,
 } from "../domain/domain";
 import {
+  evaluatePrepaidRefundCommit,
+  evaluatePrepaidRefundFailureCredit,
+  evaluatePrepaidRefundReservation,
+  hasPendingPrepaidDispute,
+  prepaidLotHeldAmount,
+  prepaidLotRemainingAmount,
+  prepaidLotReservedAmount,
+  prepaidLotUnreservedAmount,
+  prepaidRefundableAmount,
+  type PrepaidRefundRefusalReason,
+  type WalletPrepaidDispute,
+  type WalletPrepaidRefundException,
+  type WalletPrepaidRefundExceptionReason,
+  type WalletPrepaidRefundReservation,
+} from "../domain/prepaid";
+import { isPrepaidBalanceEnabled, PREPAID_BALANCE_OFF_MESSAGE } from "./prepaid-balance-setting";
+import type { WalletPrepaidFundingLots } from "./prepaid-funding-candidates";
+import {
   SettlementDomainError,
+  addMoney,
+  compareMoney,
   normalizeCurrencyCode,
   normalizeLedgerEntryDirection,
   normalizeLedgerEntryFundsStatus,
@@ -66,6 +104,8 @@ type WalletRuntimeDeps = Readonly<{
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
   /** Enqueues Wallet Adjustment account notices; omitted in tests that don't exercise notifications. */
   notificationOutbox?: NotificationOutbox;
+  /** Whether prepaid events may be written. Absent reads the deployment setting, which is off by default. */
+  prepaidBalanceEnabled?: () => boolean;
 }>;
 
 export type NegativeBalancePolicy = Readonly<{
@@ -93,6 +133,44 @@ export type PostedLedgerEntrySnapshot = Readonly<{
   posted_at: string;
   available_at: string | null;
   updated_at: string;
+}>;
+
+/**
+ * An account's Prepaid Balance as the wallet stream holds it, lot by lot. `refundableAmount` is what
+ * a refund to the card could reserve right now; `spendableAmount` is what a new purchase could use.
+ * Both are zero while a lost dispute is waiting on the lot, and a lot with any lost dispute is never
+ * refundable.
+ */
+export type WalletPrepaidBalanceDetail = Readonly<{
+  accountId: AccountId;
+  currencyCode: CurrencyCode | null;
+  prepaidBalanceAmount: string;
+  lots: readonly Readonly<{
+    fundingId: string;
+    capturedAt: string;
+    requestedAmount: string;
+    feeAmount: string;
+    grossAmount: string;
+    spentAmount: string;
+    refundedAmount: string;
+    clawedBackAmount: string;
+    remainingAmount: string;
+    heldAmount: string;
+    reservedForRefundAmount: string;
+    spendableAmount: string;
+    refundableAmount: string;
+  }>[];
+  refundReservations: readonly WalletPrepaidRefundReservation[];
+  disputes: readonly WalletPrepaidDispute[];
+  refundExceptions: readonly WalletPrepaidRefundException[];
+}>;
+
+type PrepaidRefundParams = Readonly<{
+  accountId: AccountId;
+  fundingId: string;
+  refundId: string;
+  amount: string;
+  currencyCode: CurrencyCode;
 }>;
 
 export type WalletServices = Readonly<{
@@ -137,6 +215,12 @@ export type WalletServices = Readonly<{
       description?: string | null;
       postedAt?: string;
       allowNegativeBalance?: boolean;
+      /** Marks a wallet spend, which uses Prepaid Balance before available balance. See `PostLedgerEntryCommand`. */
+      spendHoldId?: string;
+      /** Marks a wallet spend that has no hold. See `PostLedgerEntryCommand`. */
+      spendFromPrepaid?: boolean;
+      /** Marks the return of an earlier spend, which gives its prepaid part back to the same lots. */
+      refundOfLedgerEntryId?: LedgerEntryId;
     }>,
     context: EventStoreContext,
   ) => Promise<{ accountId: AccountId; version: number; entry: PostedLedgerEntrySnapshot }>;
@@ -229,11 +313,148 @@ export type WalletServices = Readonly<{
   ) => Promise<{ escalated: number; skipped: number }>;
   /** Cross-context read for platform-operations' tape-vs-ledger GMV reconciliation drift alarm. */
   getLedgerSaleCreditTotalForMonth: (params: Readonly<{ yearMonth: string }>) => Promise<string>;
+  /** Credits a captured Wallet Funding Payment to Prepaid Balance as its own lot. A repeat credits nothing. */
+  creditPrepaidFunding: (
+    params: Omit<CreditPrepaidFundingCommand, "type"> & Readonly<{ accountId: AccountId }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
+  /**
+   * Sets aside part of one lot for one refund to the card, in the same wallet commit boundary that
+   * grants spend holds. Repeating it with the same facts answers with the same reservation; it never
+   * opens a wallet and never reads the read model.
+   */
+  reservePrepaidRefund: (
+    params: PrepaidRefundParams & Readonly<{ reservedAt?: string }>,
+    context: EventStoreContext,
+  ) => Promise<
+    | Readonly<{ outcome: "reserved"; reservationId: string }>
+    | Readonly<{ outcome: "refused"; reason: PrepaidRefundRefusalReason }>
+  >;
+  /**
+   * Turns a refund the processor paid into the one debit of its reservation. `exception` means no
+   * exact open reservation matched: the fact is recorded on the wallet and nothing was debited.
+   */
+  commitPrepaidRefund: (
+    params: Omit<CommitPrepaidRefundCommand, "type" | "committedAt"> &
+      Readonly<{ accountId: AccountId; committedAt?: string }>,
+    context: EventStoreContext,
+  ) => Promise<
+    Readonly<{ outcome: "committed" }> | Readonly<{ outcome: "exception"; reason: WalletPrepaidRefundExceptionReason }>
+  >;
+  /** Ends the reservation of a refund that did not happen. Throws for a paid refund or one that does not match. */
+  releasePrepaidRefund: (
+    params: Readonly<{
+      accountId: AccountId;
+      reservationId: string;
+      fundingId: string;
+      refundId: string;
+      amount: string;
+      releasedAt?: string;
+    }> &
+      PrepaidRefundNonExecutionEvidence,
+    context: EventStoreContext,
+  ) => Promise<void>;
+  /**
+   * Returns to its lot, once, the money of a committed refund that the processor then failed or
+   * cancelled. `exception` means no exact committed reservation of that processor refund matched:
+   * the report is recorded on the wallet and nothing was credited.
+   */
+  creditPrepaidRefundFailure: (
+    params: Omit<CreditPrepaidRefundFailureCommand, "type" | "creditedAt"> &
+      Readonly<{ accountId: AccountId; creditedAt?: string }>,
+    context: EventStoreContext,
+  ) => Promise<
+    Readonly<{ outcome: "credited" }> | Readonly<{ outcome: "exception"; reason: WalletPrepaidRefundExceptionReason }>
+  >;
+  /** Records a lost card dispute once. Its amount and fee are taken back as soon as nothing reserved earlier depends on the lot. */
+  recordPrepaidDisputeLost: (
+    params: Omit<RecordPrepaidDisputeLostCommand, "type"> & Readonly<{ accountId: AccountId }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
+  /**
+   * Whether this process may write prepaid events. While it is off, `reservePrepaidRefund` refuses
+   * as unavailable and the other prepaid writes throw without touching the wallet stream.
+   */
+  prepaidBalanceEnabled: () => boolean;
+  /**
+   * Reads Prepaid Balance, its lots, refund reservations, disputes and exceptions from the wallet
+   * stream, for an operator looking at one account.
+   */
+  getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
+  /** The same read with the wallet version it was made at, for a reader that needs every lot. */
+  getPrepaidFundingLots: (accountId: AccountId) => Promise<WalletPrepaidFundingLots>;
+  /** Whether the balance `getWallet` answers already includes this funding. The wallet stream holds it a moment sooner. */
+  isPrepaidFundingShown: (accountId: AccountId, fundingId: string) => Promise<boolean>;
+  /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
+  listOpenPrepaidItems: (
+    params?: Readonly<{
+      limit?: number;
+      offset?: number;
+      heldOffset?: number;
+      failingOffset?: number;
+      actionsOffset?: number;
+    }>,
+  ) => Promise<SettlementOpenPrepaidItems>;
+  /**
+   * Sets aside the kept Wallet Funding fact an account is stuck on, so the account's other fundings
+   * are applied. Only a waiting fact that has failed several times in a row can be set aside, and
+   * never one that is being applied or that the wallet already shows. It moves no money: the
+   * operator settles what the account is owed for that funding by hand, or returns the fact. Who
+   * did it, when and why is recorded with the change and kept after the fact is gone.
+   *
+   * Refusals: `not-found` (no such kept fact), `already-held`, `not-failing` (it has not failed often
+   * enough), `being-applied` (a pass has begun applying it; ask again at `retry_at`) and
+   * `already-applied` (the wallet shows it, so nothing is left to settle by hand). `changed` means
+   * the fact changed while this was decided: read it again before asking again.
+   */
+  setAsideKeptFundingFact: (
+    eventId: string,
+    operator: Readonly<{ reason: string }>,
+    context: EventStoreContext,
+  ) => Promise<
+    | Readonly<{ outcome: "set-aside"; event_id: string; account_id: string; funding_id: string }>
+    | (Readonly<{ outcome: "refused" }> &
+        (KeptFactSetAsideRefusal | Readonly<{ reason: "not-found" | "already-applied" | "changed" }>))
+  >;
+  /**
+   * Returns the kept facts of a funding an operator set aside, to be applied again in the order they
+   * arrived. Who did it, when and why is recorded with the change. Refusals: `not-found` (no such
+   * kept fact) and `not-set-aside` (it is not held because an operator set it aside).
+   */
+  returnKeptFundingFacts: (
+    eventId: string,
+    operator: Readonly<{ reason: string }>,
+    context: EventStoreContext,
+  ) => Promise<
+    | Readonly<{ outcome: "returned"; returned_fact_count: number }>
+    | Readonly<{ outcome: "refused"; reason: "not-found" | "not-set-aside" }>
+  >;
+  /**
+   * What a purchase can use from this wallet. A wallet that holds no Prepaid Balance answers its
+   * available balance, as before. One that does is read from the wallet stream: unreserved prepaid
+   * money plus available balance, less what holds reserve and less money owed, never below zero.
+   */
+  getSpendableBalanceAmount: (
+    wallet: Pick<SettlementWalletRow, "account_id" | "available_balance_amount" | "prepaid_balance_amount">,
+  ) => Promise<string>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
 /** Bounded compare-and-set attempts for Wallet commits (matches the commercial-terms policy-window commit). */
 const WALLET_MAX_COMMIT_ATTEMPTS = 5;
+
+/**
+ * Raise this for any change to what `evolveWallet` makes of a history: a new event type, a new or renamed
+ * state member, a different calculation. A snapshot of another version is ignored and the wallet is
+ * replayed in full, so an image never decides money from a state another image folded differently.
+ */
+export const WALLET_SNAPSHOT_SCHEMA_VERSION = 3;
+/**
+ * A wallet keeps every ledger entry, and folding one event copies them all, so a full replay grows with the
+ * square of the history. A command folds only the events since the last snapshot. The snapshot holds every
+ * entry too, so it is rewritten for one event in a hundred, not for each.
+ */
+const WALLET_SNAPSHOT_EVERY_N_EVENTS = 100;
 
 function isConcurrencyConflict(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
@@ -260,12 +481,21 @@ function postedEntrySnapshot(event: WalletLedgerEntryPostedEvent): PostedLedgerE
 
 export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
   const negativeBalancePolicy = deps.negativeBalancePolicy ?? defaultNegativeBalancePolicy;
+  const prepaidBalanceEnabled = deps.prepaidBalanceEnabled ?? (() => isPrepaidBalanceEnabled());
+  const requirePrepaidBalance = () => {
+    if (!prepaidBalanceEnabled()) throw new SettlementDomainError(PREPAID_BALANCE_OFF_MESSAGE);
+  };
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<WalletEvent>(),
     initialState: () => initialWalletState,
     evolve: evolveWallet,
     decide: decideWallet,
+    snapshots: {
+      store: createPostgresAggregateSnapshotStore<WalletState>({ db: deps.db }),
+      schemaVersion: WALLET_SNAPSHOT_SCHEMA_VERSION,
+      everyNEvents: WALLET_SNAPSHOT_EVERY_N_EVENTS,
+    },
   });
 
   /**
@@ -357,6 +587,80 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
     throw new SettlementDomainError("Spend hold change did not converge.");
   }
 
+  /**
+   * Commits one prepaid command with the same bounded compare-and-set retry as spend holds. Every
+   * attempt decides again against the freshly loaded wallet, so a refund reservation that loses a
+   * race to a spend hold (or the other way round) sees the winner's reservation.
+   */
+  async function commitPrepaidChange(
+    accountId: AccountId,
+    command:
+      | CreditPrepaidFundingCommand
+      | ReservePrepaidRefundCommand
+      | CommitPrepaidRefundCommand
+      | ReleasePrepaidRefundCommand
+      | CreditPrepaidRefundFailureCommand
+      | RecordPrepaidDisputeLostCommand,
+    context: EventStoreContext,
+  ) {
+    for (let attempt = 0; attempt < WALLET_MAX_COMMIT_ATTEMPTS; attempt += 1) {
+      try {
+        return await commandHandler({ streamId: `settlement.wallet-${accountId}`, command, context });
+      } catch (error) {
+        if (!isConcurrencyConflict(error) || attempt === WALLET_MAX_COMMIT_ATTEMPTS - 1) throw error;
+      }
+    }
+    throw new SettlementDomainError("Prepaid balance change did not converge.");
+  }
+
+  async function loadPrepaidFundingLots(accountId: AccountId): Promise<WalletPrepaidFundingLots> {
+    const { state, version } = await repository.load(`settlement.wallet-${accountId}`);
+    const refundable = prepaidRefundableAmount(state);
+    // What a lost dispute left in its lot can be spent and never refunded.
+    const undisputed = state.prepaidLots
+      .filter((lot) => !state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId))
+      .reduce((total, lot) => addMoney(total, prepaidLotUnreservedAmount(state, lot)), "0.00");
+    return {
+      revision: version,
+      refundableTotalAmount: compareMoney(undisputed, refundable) <= 0 ? undisputed : refundable,
+      detail: {
+        accountId,
+        currencyCode: state.currencyCode,
+        prepaidBalanceAmount: state.prepaidBalanceAmount,
+        lots: state.prepaidLots.map((lot) => {
+          const unreserved = prepaidLotUnreservedAmount(state, lot);
+          const disputed = state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId);
+          return {
+            ...lot,
+            remainingAmount: prepaidLotRemainingAmount(lot),
+            heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
+            reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
+            spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
+            refundableAmount: disputed ? "0.00" : compareMoney(unreserved, refundable) <= 0 ? unreserved : refundable,
+          };
+        }),
+        refundReservations: state.prepaidRefundReservations,
+        disputes: state.prepaidDisputes,
+        refundExceptions: state.prepaidRefundExceptions,
+      },
+    };
+  }
+
+  /**
+   * Opens the wallet before a prepaid command. Two first writers to an account with no wallet yet
+   * race on its first event; the one that loses finds the wallet open on its next attempt.
+   */
+  async function ensureWalletForPrepaid(params: Parameters<typeof ensureWallet>[0], context: EventStoreContext) {
+    for (let attempt = 0; attempt < WALLET_MAX_COMMIT_ATTEMPTS; attempt += 1) {
+      try {
+        await ensureWallet(params, context);
+        return;
+      } catch (error) {
+        if (!isConcurrencyConflict(error) || attempt === WALLET_MAX_COMMIT_ATTEMPTS - 1) throw error;
+      }
+    }
+  }
+
   return {
     async commandHandler(input) {
       if ((input.command as WalletCommand).type === "PostStagingProofCredit") {
@@ -425,6 +729,11 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
               description: params.description ?? null,
               postedAt,
               allowNegativeBalance: params.allowNegativeBalance,
+              ...(params.spendHoldId === undefined ? {} : { spendHoldId: params.spendHoldId }),
+              ...(params.spendFromPrepaid === true ? { spendFromPrepaid: true } : {}),
+              ...(params.refundOfLedgerEntryId === undefined
+                ? {}
+                : { refundOfLedgerEntryId: params.refundOfLedgerEntryId }),
             },
             context,
           });
@@ -651,6 +960,127 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       return { escalated, skipped };
     },
     getLedgerSaleCreditTotalForMonth: (params) => getLedgerSaleCreditTotalForMonth(deps.db, params),
+    prepaidBalanceEnabled,
+    async creditPrepaidFunding({ accountId, ...funding }, context) {
+      requirePrepaidBalance();
+      await ensureWalletForPrepaid(
+        { accountId, currencyCode: funding.currencyCode, openedAt: funding.capturedAt },
+        context,
+      );
+      await commitPrepaidChange(accountId, { ...funding, type: "CreditPrepaidFunding" }, context);
+    },
+    async reservePrepaidRefund({ accountId, reservedAt, ...refund }, context) {
+      if (!prepaidBalanceEnabled()) return { outcome: "refused", reason: "unavailable" };
+      const identity = { ...refund, amount: normalizeMoneyAmount(refund.amount, { fieldName: "Refund amount" }) };
+      const { state } = await commitPrepaidChange(
+        accountId,
+        { ...identity, type: "ReservePrepaidRefund", reservedAt: reservedAt ?? new Date().toISOString() },
+        context,
+      );
+      // The committed wallet state is the answer: a granted or repeated reservation is in it, and a
+      // refusal left it unchanged.
+      const decision = evaluatePrepaidRefundReservation(state, identity);
+      if (decision.outcome === "existing") {
+        return { outcome: "reserved", reservationId: decision.reservation.reservationId };
+      }
+      if (decision.outcome === "refused") return decision;
+      throw new SettlementDomainError("Refund reservation has no durable acknowledgement.");
+    },
+    async commitPrepaidRefund({ accountId, committedAt, ...refund }, context) {
+      requirePrepaidBalance();
+      const paidAt = committedAt ?? new Date().toISOString();
+      // A paid refund is never dropped: even with no wallet yet, one is opened to hold its exception.
+      await ensureWalletForPrepaid({ accountId, openedAt: paidAt }, context);
+      const { state } = await commitPrepaidChange(
+        accountId,
+        { ...refund, type: "CommitPrepaidRefund", committedAt: paidAt },
+        context,
+      );
+      const decision = evaluatePrepaidRefundCommit(state, {
+        ...refund,
+        amount: normalizeMoneyAmount(refund.amount, { fieldName: "Refund amount" }),
+      });
+      if (decision.outcome === "committed") return { outcome: "committed" };
+      if (decision.outcome === "exception") return decision;
+      throw new SettlementDomainError("Refund commit has no durable acknowledgement.");
+    },
+    async releasePrepaidRefund({ accountId, releasedAt, ...refund }, context) {
+      requirePrepaidBalance();
+      await commitPrepaidChange(
+        accountId,
+        { ...refund, type: "ReleasePrepaidRefund", releasedAt: releasedAt ?? new Date().toISOString() },
+        context,
+      );
+    },
+    async creditPrepaidRefundFailure({ accountId, creditedAt, ...failure }, context) {
+      requirePrepaidBalance();
+      const failedAt = creditedAt ?? new Date().toISOString();
+      // A failure report is never dropped: even with no wallet yet, one is opened to hold its exception.
+      await ensureWalletForPrepaid({ accountId, openedAt: failedAt }, context);
+      const { state } = await commitPrepaidChange(
+        accountId,
+        { ...failure, type: "CreditPrepaidRefundFailure", creditedAt: failedAt },
+        context,
+      );
+      const decision = evaluatePrepaidRefundFailureCredit(state, {
+        ...failure,
+        amount: normalizeMoneyAmount(failure.amount, { fieldName: "Refund amount" }),
+      });
+      if (decision.outcome === "credited") return { outcome: "credited" };
+      if (decision.outcome === "exception") return decision;
+      throw new SettlementDomainError("Refund failure credit has no durable acknowledgement.");
+    },
+    async recordPrepaidDisputeLost({ accountId, ...dispute }, context) {
+      requirePrepaidBalance();
+      await ensureWalletForPrepaid(
+        { accountId, currencyCode: dispute.currencyCode, openedAt: dispute.recordedAt },
+        context,
+      );
+      await commitPrepaidChange(accountId, { ...dispute, type: "RecordPrepaidDisputeLost" }, context);
+    },
+    listOpenPrepaidItems: (params = {}) => listOpenPrepaidItems(deps.db, params),
+    async setAsideKeptFundingFact(eventId, operator, context) {
+      const kept = createKeptWalletFundingFactStore(deps.db);
+      const action = { by: context.audit.performedByUserId, reason: operator.reason, at: new Date().toISOString() };
+      const before = await kept.find(eventId);
+      if (!before) return { outcome: "refused", reason: "not-found" };
+      const refusal = keptFactSetAsideRefusal(before, action.at);
+      if (refusal) return { outcome: "refused", ...refusal };
+      // A fact the wallet already shows was applied, whatever its kept row says: a pass may have
+      // stopped between the wallet command and removing the row. It is not the operator's to settle.
+      const { state } = await repository.load(`settlement.wallet-${before.fact.accountId}`);
+      if (walletShowsFact(state, before.fact)) return { outcome: "refused", reason: "already-applied" };
+      // The statement decides. A pass that began applying the fact since the read above has marked
+      // it, so it refuses, and a fact that was applied and removed since then is no longer there.
+      const fact = await kept.setAside(eventId, action);
+      if (fact) {
+        return { outcome: "set-aside", event_id: eventId, account_id: fact.accountId, funding_id: fact.fundingId };
+      }
+      const after = await kept.find(eventId);
+      if (!after) return { outcome: "refused", reason: "already-applied" };
+      return { outcome: "refused", ...(keptFactSetAsideRefusal(after, action.at) ?? { reason: "changed" }) };
+    },
+    async returnKeptFundingFacts(eventId, operator, context) {
+      const kept = createKeptWalletFundingFactStore(deps.db);
+      const returned = await kept.returnToWaiting(eventId, {
+        by: context.audit.performedByUserId,
+        reason: operator.reason,
+        at: new Date().toISOString(),
+      });
+      if (returned > 0) return { outcome: "returned", returned_fact_count: returned };
+      return { outcome: "refused", reason: (await kept.find(eventId)) ? "not-set-aside" : "not-found" };
+    },
+    async getSpendableBalanceAmount(wallet) {
+      if (compareMoney(wallet.prepaid_balance_amount ?? "0.00", "0.00") <= 0) return wallet.available_balance_amount;
+      const { state } = await repository.load(`settlement.wallet-${wallet.account_id}`);
+      return walletSpendableBalanceAmount(state);
+    },
+    async getPrepaidBalance(accountId) {
+      return (await loadPrepaidFundingLots(accountId)).detail;
+    },
+    getPrepaidFundingLots: loadPrepaidFundingLots,
+    isPrepaidFundingShown: (accountId, fundingId) =>
+      hasLedgerEntry(deps.db, { accountId, ledgerEntryId: prepaidFundingLedgerEntryId(fundingId) }),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "settlement-wallet-projection",

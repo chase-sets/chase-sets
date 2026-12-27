@@ -305,16 +305,16 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const projection = "bounded-contexts/payments/features/wallet-funding/read-model/projection.ts";
     const runtime = "bounded-contexts/payments/features/wallet-funding/api/runtime.ts";
     const obligations = [
-      { role: "creation identity under account lock", file: queries, lines: [12, 15], receiver: "db" },
-      { role: "rolling creation amount", file: queries, lines: [28], receiver: "db" },
-      { role: "per-attempt creation reservation", file: queries, lines: [41], receiver: "db" },
-      { role: "creation reservation release", file: queries, lines: [49], receiver: "db" },
-      { role: "account funding history", file: queries, lines: [54], receiver: "db" },
-      { role: "provider funding correlation", file: queries, lines: [61], receiver: "db" },
-      { role: "projection current version", file: projection, lines: [30], receiver: "db" },
-      { role: "projection version-fenced upsert", file: projection, lines: [41], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [555], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [669], receiver: "deps.pool" },
+      { role: "creation identity under account lock", file: queries, lines: [25, 28], receiver: "db" },
+      { role: "rolling creation amount", file: queries, lines: [8], receiver: "db" },
+      { role: "per-attempt creation reservation", file: queries, lines: [45], receiver: "db" },
+      { role: "creation reservation release", file: queries, lines: [53], receiver: "db" },
+      { role: "account funding history", file: queries, lines: [58], receiver: "db" },
+      { role: "provider funding correlation", file: queries, lines: [65], receiver: "db" },
+      { role: "projection current version", file: projection, lines: [31], receiver: "db" },
+      { role: "projection version-fenced upsert", file: projection, lines: [42], receiver: "db" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [1044], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [1124], receiver: "deps.pool" },
     ];
     expect(obligations).toHaveLength(10);
     const result = classify([queries, projection, runtime]);
@@ -330,7 +330,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 236, "db"],
-      ["infrastructure/event-core-postgres/types.ts", 59, "client"],
+      ["infrastructure/event-core-postgres/types.ts", 92, "client"],
       [
         "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
         190,
@@ -338,7 +338,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       ],
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
       ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 183, "deps.db"],
-      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 369, "options.auth.db"],
+      ["bounded-contexts/auth/support/ucp-support/oauth.ts", 352, "options.auth.db"],
       ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235, "db"],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],
       ["infrastructure/event-core-postgres/postgres-db-test-support.ts", 24, "adminPool"],
@@ -348,7 +348,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
         38,
         "resolveProjectionDb(context, db)",
       ],
-      ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 82, "db"],
+      ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 90, "db"],
       ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 92, "db"],
       [fixtureFile, 29, "db"],
       [fixtureFile, 33, "db"],
@@ -463,7 +463,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);
     }
-    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 882)?.outcome).toBe("not-sql");
+    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 865)?.outcome).toBe("not-sql");
     expect(callAt(result, "bounded-contexts/customer-feedback/features/attention/api/route.ts", 64)?.outcome).toBe(
       "not-sql",
     );
@@ -1024,8 +1024,8 @@ describe("repository-wide SQL execution partition", () => {
         "bounded-contexts/channels/features/credentials/domain/contracts.ts",
         "bounded-contexts/channels/features/credentials/read-model/schema.ts",
         "infrastructure/platform-runtime/secret-envelope.ts",
-        "bounded-contexts/pricing/features/repricing-policies/ui/policy-controls.ts",
-        "bounded-contexts/pricing/features/repricing-policies/ui/presets.ts",
+        "bounded-contexts/pricing/features/repricing-policies/domain/authoring-intent.ts",
+        "bounded-contexts/pricing/features/repricing-policies/domain/domain.ts",
       ]),
     );
     expect(partition.sqlExecuting).toContain("bounded-contexts/channels/features/reconciliation/read-model/detail.ts");

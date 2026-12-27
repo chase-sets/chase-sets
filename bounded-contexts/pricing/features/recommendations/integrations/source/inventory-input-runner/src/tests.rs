@@ -278,13 +278,19 @@ fn the_statements_are_the_incumbent_text() {
             HOLD_CONVERTED,
             HOLD_EXTENDED,
             HOLD_RELEASED,
-            HOLD_EXPIRED
+            HOLD_EXPIRED,
+            HOLD_CONSUMED
         ]
     );
-    for (status, at) in [("released", "releasedAt"), ("expired", "expiredAt")] {
+    let inputs = inputs.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (status, at) in [
+        ("released", "releasedAt"),
+        ("expired", "expiredAt"),
+        ("consumed", "consumedAt"),
+    ] {
         assert_eq!(
             inputs
-                .matches(&format!("        status: \"{status}\",\n        releasedAt: data.{at},\n        recordedAt: event.timing.recordedAt,\n        streamVersion: event.streamVersion,\n"))
+                .matches(&format!("status: \"{status}\", releasedAt: data.{at}, recordedAt: event.timing.recordedAt, streamVersion: event.streamVersion,"))
                 .count(),
             1
         );
@@ -530,6 +536,22 @@ fn holds_follow_the_incumbent() {
                 s("h_1"),
                 s("expired"),
                 s("2026-12-03T00:00:00Z"),
+                s(AT),
+                s("2")
+            ]
+        )]
+    );
+    assert_eq!(
+        steps(
+            HOLD_CONSUMED,
+            json!({"holdId": "h_1", "consumedAt": "2026-12-04T00:00:00Z", "releasedAt": "x"})
+        ),
+        [run(
+            HOLD_TERMINAL,
+            vec![
+                s("h_1"),
+                s("consumed"),
+                s("2026-12-04T00:00:00Z"),
                 s(AT),
                 s("2")
             ]

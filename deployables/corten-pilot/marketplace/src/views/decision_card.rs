@@ -1,11 +1,18 @@
 use corten::{prelude::*, view::Id};
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
+    },
+};
 
-use super::{WriteForm, marketplace};
+use super::{Fold, WriteForm, marketplace};
 use crate::{
     api::{Decision, segment},
     app::url,
     auth::Viewer,
+    clock::Clock,
     form::DecisionInput,
     recovery::Family,
     text::{Msg, Restock},
@@ -18,6 +25,10 @@ pub struct RestockFormId<'a>(pub &'a str);
 /// A decision's Write off form.
 #[derive(Id, Clone, Copy)]
 pub struct WriteOffFormId<'a>(pub &'a str);
+
+/// A decision's item, which its links and its two actions are about.
+#[derive(Id, Clone, Copy)]
+pub struct DecisionItemId<'a>(pub &'a str);
 
 /// A decision form's values and what is wrong with them.
 #[derive(Clone, Debug)]
@@ -49,15 +60,6 @@ impl Decided {
 }
 
 /// How the decision came back (`sourceLabel`): another source is shown as the API names it.
-/// A time the API sent, in the request's locale (`formatDateTime`: `Mar 22, 2026, 12:00 PM UTC`),
-/// or the text itself when it is not a time.
-fn when(t: Restock, at: &str) -> String {
-    match corten::i18n::parse_timestamp(at) {
-        Some(at) => t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string(),
-        None => at.to_owned(),
-    }
-}
-
 fn source(t: Restock, decision: &Decision) -> &str {
     match decision.source.as_str() {
         "order-cancelled-after-dispatch" => t.queue_source_cancelled_after_dispatch(),
@@ -80,14 +82,15 @@ pub fn DecisionList<C: Render>(children: C) -> impl Render {
 /// No decision is pending (marketplace's tinted card).
 #[component(css = DecisionCard)]
 pub fn NoDecisions(t: Restock) -> impl Render {
-    html! { <p class={Empty}>{t.queue_empty()}</p> }
+    html! { <EmptyState title={t.queue_empty()}>{""}</EmptyState> }
 }
 
 /// One decision: how it came back and how many, the item, when, its order and ledger (marketplace's
-/// pages), the return's reason, and the two forms.
+/// pages), the return's reason, Restock, and Write off behind its fold.
 #[component(css)]
 pub fn DecisionCard<'a>(
     t: Restock,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     decision: &'a Decision,
@@ -108,24 +111,24 @@ pub fn DecisionCard<'a>(
                 </span>
             </div>
             <div class={Item}>
-                <p class={Title}>{title}</p>
+                <p id={DecisionItemId(id)} class={Title}>{title}</p>
                 if let Some(subtitle) = &decision.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
-                <p class={(Muted, Small)}>{when(t, &decision.pending_at)}</p>
+                <p class={(Muted, Small)}>{clock.moment(&decision.pending_at)}</p>
             </div>
             <div class={Links}>
-                <a class={Link} href={order}>{t.queue_view_order(&decision.order_id)}</a>
-                <a class={Link} href={ledger}>{t.queue_view_ledger()}</a>
+                <a class={outline()} href={order} aria-describedby={DecisionItemId(id)}>{t.queue_view_order()}</a>
+                <a class={outline()} href={ledger} aria-describedby={DecisionItemId(id)}>{t.queue_view_ledger()}</a>
             </div>
             if let Some(reason) = &decision.return_reason {
                 <p class={Reason}>{reason}</p>
             }
-            <div class={Actions}>
+            <div class={Actions} role="group" aria-labelledby={DecisionItemId(id)}>
                 <RestockForm t={t} m={m} viewer={viewer} id={id} draft={restock} enabled={enabled} />
-                <div class={WriteOff}>
+                <Fold title={t.queue_write_off()} note={None} open={!write_off.errors.is_empty()}>
                     <WriteOffForm t={t} m={m} viewer={viewer} id={id} draft={write_off} enabled={enabled} />
-                </div>
+                </Fold>
             </div>
         </li>
     }
@@ -155,7 +158,7 @@ pub fn RestockForm<'a>(
             enabled={enabled}
         >
             <input type="hidden" name={f.expected_version} value={&draft.input.expected_version}>
-            <div class={Buttons}><button type="submit">{t.queue_restock()}</button></div>
+            <div class={Buttons}><button type="submit" class={primary()}>{t.queue_restock()}</button></div>
         </WriteForm>
     }
 }
@@ -189,24 +192,7 @@ pub fn WriteOffForm<'a>(
                 <span class={Label}>{t.queue_damage_note()}</span>
                 <textarea name={f.damage_note} rows="2">{&draft.input.damage_note}</textarea>
             </label>
-            <div class={Buttons}><button type="submit" class={Secondary}>{t.queue_write_off()}</button></div>
+            <div class={Buttons}><button type="submit" class={outline()}>{t.queue_write_off()}</button></div>
         </WriteForm>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// Corten writes a time as Chase Sets' `formatDateTime` does in `en`, in UTC.
-    #[test]
-    fn a_time_is_written_as_chase_sets_writes_it() {
-        use corten::i18n::Messages as _;
-        let t = crate::text::Restock::for_locale("en");
-        let when = |at: &str| super::when(t, at);
-        assert_eq!(when("2026-03-22T12:00:00.000Z"), "Mar 22, 2026, 12:00 PM UTC");
-        assert_eq!(when("2026-02-23T21:26:00.000Z"), "Feb 23, 2026, 9:26 PM UTC", "formatDateTime's own test");
-        assert_eq!(when("2026-01-05T00:05:00Z"), "Jan 5, 2026, 12:05 AM UTC");
-        assert_eq!(when("2026-03-22 12:00:00+00"), "Mar 22, 2026, 12:00 PM UTC", "timestamptz text");
-        assert_eq!(when("2026-03-22T07:00:00-05:00"), "Mar 22, 2026, 12:00 PM UTC", "in UTC");
-        assert_eq!(when("not a time"), "not a time");
     }
 }

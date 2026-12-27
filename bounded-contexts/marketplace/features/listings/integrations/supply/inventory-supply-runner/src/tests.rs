@@ -1,6 +1,6 @@
 use super::*;
 use crate::listing::{Listing, Status};
-use crate::policy::{Document, Facts, Policy, Snapshot};
+use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
@@ -125,6 +125,39 @@ fn each_statement_is_the_incumbents() {
     }
 }
 
+/// The tenant and user decide who may change the listing afterwards.
+#[cfg(feature = "native-postgres")]
+#[test]
+fn marketplace_changes_a_listing_as_the_incumbent_does() {
+    let context = crate::postgres::system("acc_seller");
+    let audit = &context.audit;
+    assert_eq!(audit.for_account_id, "acc_seller");
+    assert!(context.trace_id.is_none() && context.span_id.is_none());
+    let runtime = include_str!("../../../../api/runtime.ts");
+    for line in [
+        format!(
+            "const SELLER_LISTING_TENANT_ID = \"{}\" as TenantId;\n",
+            audit.tenant_id
+        ),
+        format!(
+            "const MARKETPLACE_SYSTEM_USER_ID = \"{}\" as UserId;\n",
+            audit.performed_by_user_id
+        ),
+        "function createMarketplaceSystemContext(accountId: string): EventStoreContext {
+  return {
+    tenantId: SELLER_LISTING_TENANT_ID,
+    audit: {
+      performedByUserId: MARKETPLACE_SYSTEM_USER_ID,
+      forAccountId: accountId as AccountId,
+    },
+  };
+}
+"
+        .into(),
+    ] {
+        assert!(runtime.contains(&line));
+    }
+}
 #[test]
 fn a_location_is_written_with_its_address_as_json() {
     let data = json!({
@@ -186,6 +219,24 @@ fn an_item_is_reconciled_once_it_is_written() {
 }
 
 #[test]
+fn shipped_units_reconcile_when_their_hold_ends() {
+    let shipped = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": "sale-consumed" });
+    let shipped = planned("inventory.item.adjusted", shipped);
+    assert_eq!(shipped.first.values, some(&["inv_1", "-2", AT, "7"]));
+    assert_eq!(shipped.then, Then::Nothing);
+    for reason in [
+        json!(null),
+        json!(5),
+        json!(["sale-consumed"]),
+        json!("count"),
+    ] {
+        let other = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": reason });
+        let other = planned("inventory.item.adjusted", other);
+        assert_eq!(other.then, Then::Reconcile(Some("inv_1".into())));
+    }
+}
+
+#[test]
 fn a_hold_without_a_purpose_has_one_from_its_reason() {
     let data = json!({
         "holdId": "hold_1", "accountId": "acc_1", "itemId": "inv_1", "quantity": 2,
@@ -219,19 +270,26 @@ fn a_hold_without_a_purpose_has_one_from_its_reason() {
 
 #[test]
 fn an_ended_hold_reconciles_the_item_it_held() {
-    let data =
-        json!({ "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "releaseReason": "why" });
+    let data = json!({
+        "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "consumedAt": "c",
+        "releaseReason": "why",
+    });
     let released = planned("inventory.hold.released", data.clone());
     assert_eq!(
         released.first.values,
         some(&["hold_1", "released", "r", "why", AT, "7"])
     );
-    let expired = planned("inventory.hold.expired", data);
+    let expired = planned("inventory.hold.expired", data.clone());
     assert_eq!(
         expired.first.values,
         some(&["hold_1", "expired", "e", "checkout-expired", AT, "7"])
     );
-    for plan in [released, expired] {
+    let consumed = planned("inventory.hold.consumed", data);
+    let mut values = some(&["hold_1", "consumed", "c"]);
+    values.push(None);
+    values.extend(some(&[AT, "7"]));
+    assert_eq!(consumed.first.values, values);
+    for plan in [released, expired, consumed] {
         assert_eq!(plan.first.sql, HOLD_TERMINAL);
         assert_eq!(plan.then, Then::ReconcileReturned);
     }
@@ -677,6 +735,32 @@ fn rules_that_share_a_slot_ask_for_the_stricter() {
     assert_eq!(requirements["minimumPhotoCount"], 2);
     assert_eq!(requirements["buyerAcknowledgment"], "required");
     assert_eq!(snapshot.stored["explanationCodes"], json!(["why"]));
+}
+
+/// Every rule that matches has its say, and none of it is in what is stored.
+#[test]
+fn a_graded_card_takes_each_matching_rules_certificate_format() {
+    let digits = |least, most| json!({ "minimumDigits": least, "maximumDigits": most });
+    let policy = policy(json!([
+        { "outcome": { "certificateNumber": digits(8, 10) } },
+        { "selector": { "gradedItem": false }, "outcome": { "certificateNumber": digits(1, 2) } },
+        { "outcome": { "minimumPhotoCount": 1 } },
+        { "outcome": { "certificateNumber": digits(8, 10) } },
+        { "outcome": { "certificateNumber": digits(7, 9) } },
+    ]))
+    .unwrap();
+    let graded = Facts {
+        graded: true,
+        ..facts()
+    };
+    let snapshot = asked(&policy, &graded);
+    let format = |minimum_digits, maximum_digits| Digits {
+        minimum_digits,
+        maximum_digits,
+    };
+    let formats = [format(8, 10), format(8, 10), format(7, 9)];
+    assert_eq!(snapshot.certificates, formats);
+    assert!(!snapshot.stored.to_string().contains("Digits"));
 }
 
 #[test]

@@ -47,8 +47,8 @@ export const catalogShellSupportEnglishTranslations = {
   "catalog.support.shellSupport.ui.bulkLifecycleActions.result.description":
     "{succeeded} succeeded, {skipped} skipped, {failed} failed.",
   "catalog.support.shellSupport.ui.bulkLifecycleActions.result.title": "Bulk {action} Result",
-  "catalog.support.shellSupport.ui.bulkLifecycleActions.matching": "{count} matching {entityName}",
-  "catalog.support.shellSupport.ui.bulkLifecycleActions.selected": "{count} {entityName} selected",
+  "catalog.support.shellSupport.ui.bulkLifecycleActions.matching": "Matching {entityName}: {count}",
+  "catalog.support.shellSupport.ui.bulkLifecycleActions.selected": "Selected {entityName}: {count}",
   "catalog.support.shellSupport.ui.bulkLifecycleActions.status": "Status",
   "catalog.support.shellSupport.ui.bulkLifecycleActions.truncated": "Showing {shown} of {total} records.",
   "catalog.support.shellSupport.ui.entityListPage.all": "All",

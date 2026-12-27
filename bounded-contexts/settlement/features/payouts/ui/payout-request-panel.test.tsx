@@ -32,6 +32,7 @@ const available: PayoutAvailability = {
   can_request: true,
   unavailable_reasons: [],
   unavailable_reason_details: [],
+  paused_until: null,
 };
 
 const unavailable: PayoutAvailability = {
@@ -40,6 +41,7 @@ const unavailable: PayoutAvailability = {
   unavailable_reason_details: [
     { code: "no-available-wallet-balance", message: payoutUnavailableReasonLabel("no-available-wallet-balance") },
   ],
+  paused_until: null,
 };
 
 describe("SettlementPayoutRequestPanel", () => {

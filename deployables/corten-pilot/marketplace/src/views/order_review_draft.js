@@ -1,6 +1,6 @@
 // @ts-check
 // The review form's draft and its resolution analytics, after marketplace's `ReviewSubmissionPage`
-// and `trackReviewResolutionEvent`: a buyer who leaves to open an order issue keeps what they
+// and `trackReviewResolutionEvent`: a buyer who leaves to report a problem keeps what they
 // wrote in this tab's session storage, and the form takes it back the next time it opens. Each
 // event goes to window listeners and dataLayer with category labels, booleans and counts only,
 // never the review's words; nothing goes to the server. Without the script nothing is kept or
@@ -41,8 +41,9 @@ function draft(form) {
  * Why the form asks to resolve first (`resolutionTriggerReason`).
  * @param {{ rating: number, problemCategories: string[] }} draft
  */
-function trigger({ rating, problemCategories }) {
-  const low = rating <= LOW_RATING;
+function trigger({ rating: stars, problemCategories }) {
+  // No stars chosen yet is not a low number of them.
+  const low = stars > 0 && stars <= LOW_RATING;
   const problem = problemCategories.length > 0;
   if (low && problem) return "low-rating-and-problem-indicator";
   if (low) return "low-rating";
@@ -74,7 +75,11 @@ export function resume(form, order) {
     if (typeof kept.feedback === "string" && words instanceof HTMLTextAreaElement) words.value = kept.feedback;
     if (Array.isArray(kept.problemCategories)) {
       for (const box of form.querySelectorAll('input[name="problemCategories"]')) {
-        if (box instanceof HTMLInputElement) box.checked = kept.problemCategories.includes(box.value);
+        if (!(box instanceof HTMLInputElement)) continue;
+        box.checked = kept.problemCategories.includes(box.value);
+        // What was ticked is shown, not left folded away.
+        const fold = box.closest("details");
+        if (box.checked && fold) fold.open = true;
       }
     }
     sessionStorage.removeItem(key(order));
@@ -88,7 +93,7 @@ export function resume(form, order) {
  * Resolve this order first? joined the page.
  * @param {HTMLElement} group
  * @param {boolean} buyer
- * @param {boolean} intake whether an order issue can be opened
+ * @param {boolean} intake whether a problem can be reported
  */
 export function shown(group, buyer, intake) {
   const form = group.closest("form");
@@ -103,7 +108,7 @@ export function shown(group, buyer, intake) {
 }
 
 /**
- * Open an order issue followed: the form is kept for this order, then counted.
+ * Report a problem followed: the form is kept for this order, then counted.
  * @param {HTMLAnchorElement} link
  * @param {string} order
  */
@@ -122,7 +127,7 @@ export function resolveFirst(link, order) {
 }
 
 /**
- * Track order issue followed while the review is held.
+ * View support case followed while the review is held.
  * @param {boolean} buyer
  */
 export function existingCase(buyer) {

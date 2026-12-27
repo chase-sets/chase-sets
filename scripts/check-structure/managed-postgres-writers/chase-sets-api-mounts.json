@@ -1,0 +1,18 @@
+{
+  "dir": "infrastructure/bounded-context-runtime/native-api-mounts",
+  "holds": "What the native platform API's contexts share reads projection checkpoints and failures, and the policy documents that set rate limits.",
+  "manifest": "c004d6118968dded65460ef1d19c95d8080db184ca27df3c2818aaa449c217de",
+  "through": ["chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/coerce.rs": "4675e0491694d985911f1873ae09c18f78b16e048202fc362eadb771b0f26241",
+    "src/commits.rs": "cac8f89d6719491593727034ebe38f37d9efbc03a71576361c4457f4f9f198a2",
+    "src/freshness.rs": "ac3ce37cff800bb77506ee07d403fb0c8045681eaf28f3a0846bfb0d6cd37e2d",
+    "src/incumbent_tests.rs": "d38b616adaf748393b07045a2348898edc32f85704f1ca66da1ab087be65d598",
+    "src/lib.rs": "322e7ed8bd6d9d07f4d00c43f06c98fafcb6cdfb167b683489b5e6933568b894",
+    "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
+    "src/page.rs": "c4f7faf6b7b419a83937f46a6dd99b6e011a268a36b13f2bb76e2fd08d9ae5db",
+    "src/query.rs": "e84cf9c7017b260dd839cb674066fc3cd87bff41801f12fc52288d2483777c4b",
+    "src/reaction.rs": "941a34824736b486cb55fd5bd1e4c1b4eb1b87e0923f66ccb05f47039cbdb799",
+    "src/rows.rs": "cef700a77ab87c12f3104545bfbe2cc727aa411868c20b9f9ace1e0bd373bdb7"
+  }
+}

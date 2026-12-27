@@ -1,10 +1,20 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import {
   createDurableJobLaneRunners,
+  createScheduledJobRunner,
   type WorkerJobInput,
   type WorkerJobLogger,
 } from "@chase-sets/platform-runtime/worker-jobs";
 import type { InventoryServices } from "./services";
+
+/** Who a pass acts as. Each Hold is ended under its own tenant and seller account. */
+const SYSTEM_CONTEXT = {
+  tenantId: "tnt_identity" as never,
+  audit: {
+    performedByUserId: "usr_identity_system" as never,
+    forAccountId: "acc_identity_system" as never,
+  },
+};
 
 export function createInventoryDurableJobRetentionTasks(
   services: unknown,
@@ -59,6 +69,29 @@ export function createInventoryChannelSkuRematchRunners({
     runLane: async () => ({ processed: await links.rematchKnownFacts(), lastGlobalPosition: "0" as never }),
   });
 }
+
+/** Gives stock back when the checkout that held it was abandoned. */
+export function createInventoryCheckoutHoldExpiryRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<Readonly<Record<string, never>>>,
+  "services" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const holds = (services.inventory as InventoryServices | undefined)?.holds;
+  if (!holds?.sweepDueCheckoutHolds) return [];
+  const type = "inventory.checkout-hold-expiry";
+  return [
+    createScheduledJobRunner(type, 60_000, controlPlane, async () => {
+      const { problems, ...result } = await holds.sweepDueCheckoutHolds({}, SYSTEM_CONTEXT);
+      for (const problem of problems) logger.warn("A lapsed checkout hold was not ended.", { type, ...problem });
+      if (result.checked > 0) logger.info("Lapsed checkout holds followed up.", { type, result });
+      return result.checked;
+    }),
+  ];
+}
+
 type CreateInventoryJobRunnersConfig = Readonly<{
   inventoryImportBatchJobLaneCount: number;
   workerId: string;
@@ -82,9 +115,13 @@ export function createInventoryJobRunners({
     workflowName: "inventory.import-batch-jobs",
     laneCount: input.inventoryImportBatchJobLaneCount,
     runLane: async (lane) => {
-      const draftDeliveryResult = processNextImportDraftListingDelivery
-        ? await processNextImportDraftListingDelivery()
-        : { outcome: "idle" as const };
+      // Its claim runs out, so a delivery that stopped is tried again. The seller's import doesn't wait for that.
+      const draftDeliveryResult = (await processNextImportDraftListingDelivery?.().catch((error: unknown) => {
+        logger.error("Inventory draft listing delivery stopped before it was stored.", {
+          type: "inventory.import-draft-listing.delivery.interrupted",
+          error,
+        });
+      })) ?? { outcome: "idle" as const };
       if (draftDeliveryResult.outcome === "requeued") {
         logger.warn("Inventory draft listing delivery requeued.", {
           type: "inventory.import-draft-listing.delivery.requeued",

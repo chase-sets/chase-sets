@@ -1,4 +1,4 @@
-import { resolveProjectionDb } from "@chase-sets/event-core/projector";
+import { defineProjectorHandlers, resolveProjectionDb } from "@chase-sets/event-core/projector";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { buildProductMeasurePublicationHandlers } from "@chase-sets/event-core-postgres";
 import contextManifest from "../../../../context.json" with { type: "json" };
@@ -9,6 +9,7 @@ import {
   normalizeMarketplaceReviewSubmittedScoring,
 } from "@chase-sets/event-core/review-scoring-facts";
 import type {
+  ChaseSetsEventPayloads,
   InventoryHoldPurpose,
   InventoryHoldReleaseReason,
   InventoryHoldSourceRef,
@@ -559,7 +560,7 @@ async function markMarketplaceSupplyHoldTerminal(
   db: PgQueryable,
   params: Readonly<{
     holdId: string;
-    status: "released" | "expired";
+    status: "released" | "expired" | "consumed";
     releasedAt: string;
     releaseReason: InventoryHoldReleaseReason | null;
     recordedAt: string;
@@ -724,6 +725,7 @@ export function buildMarketplaceInventoryProjectionHandlers(
       const data = event.data as {
         itemId: string;
         quantityDelta: number;
+        reasonCode?: string;
       };
 
       await db.query(
@@ -736,6 +738,10 @@ export function buildMarketplaceInventoryProjectionHandlers(
         [data.itemId, data.quantityDelta, event.timing.recordedAt, event.streamVersion],
       );
 
+      // Shipped units leave the total here and their hold in the paired
+      // `inventory.hold.consumed`, which reconciles. Between the two they count
+      // twice, and reconciling then would pause listings that still fit.
+      if (data.reasonCode === "sale-consumed") return;
       await options.onInventoryItemChanged?.(data.itemId);
     },
     "inventory.hold.placed": async (event) => {
@@ -875,6 +881,23 @@ export function buildMarketplaceInventoryProjectionHandlers(
         await options.onInventoryItemChanged?.(itemId);
       }
     },
+    ...defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "inventory.hold.consumed">>({
+      "inventory.hold.consumed": async (event) => {
+        const { data } = event;
+
+        const itemId = await markMarketplaceSupplyHoldTerminal(db, {
+          holdId: data.holdId,
+          status: "consumed",
+          releasedAt: data.consumedAt,
+          releaseReason: null,
+          recordedAt: event.timing.recordedAt,
+          streamVersion: event.streamVersion,
+        });
+        if (itemId) {
+          await options.onInventoryItemChanged?.(itemId);
+        }
+      },
+    }),
   };
 }
 

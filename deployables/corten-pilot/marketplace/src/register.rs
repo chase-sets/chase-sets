@@ -1,5 +1,4 @@
-//! Creating an account: marketplace's `register` route and its auth host's register action
-//! (`createRegisterAction`, bounded-contexts/auth/support/route-support/auth-host.ts).
+//! Creating an account: marketplace's `register` route.
 //!
 //! The page offers marketplace's four ways, in its order: a passkey (recommended), a phone code, a
 //! magic link and a password. Marketplace switches between them with a segmented control; here
@@ -15,11 +14,11 @@
 //! | `phone-code-consume` | `POST /api/auth/phone-code/consume` | the session |
 //! | `magic-link-register` | `POST /api/auth/magic-link/request` | the page, saying the link is sent |
 //!
-//! Unlike marketplace, "Email me a magic link" sends one: marketplace's action reads the intent
+//! Unlike marketplace, "Email link" sends one: marketplace's action reads the intent
 //! as a password and creates the account at once, with no password and no email sent
 //! ([chase-sets/chase-sets#10245](https://github.com/chase-sets/chase-sets/issues/10245)). The
-//! link creates the account when it is used, under a name the API makes from the email; the name
-//! typed here is not sent.
+//! link creates the account when it is used, under a name the API makes from the email, so that
+//! form asks for no name.
 //!
 //! A new account lands on `returnTo`, or the account's page read after the identity's write
 //! (`after_write`, marketplace's scoped continuation). Marketplace adds `authPrompt=add-passkey`
@@ -48,7 +47,7 @@ use crate::{
     api::ApiError,
     app::{Shared, url},
     sign_in::{Authenticated, DEFAULT_SUCCESS, call, call_written, complete, context, refusal, safe_return_to, social_error},
-    text::{Pilot, SignInMsg},
+    text::Pilot,
     views::{self, Layout},
 };
 
@@ -98,12 +97,12 @@ impl Method {
         }
     }
 
-    pub fn label(self, t: SignInMsg) -> &'static str {
+    pub fn label(self, p: Pilot) -> &'static str {
         match self {
-            Method::Passkey => t.register_passkey(),
-            Method::PhoneCode => t.register_phone_code(),
-            Method::MagicLink => t.register_magic_link(),
-            Method::Password => t.register_password(),
+            Method::Passkey => p.sign_in_method_passkey(),
+            Method::PhoneCode => p.sign_in_method_code(),
+            Method::MagicLink => p.sign_in_method_link(),
+            Method::Password => p.sign_in_method_password(),
         }
     }
 
@@ -195,14 +194,14 @@ pub struct RegisterScreen {
 }
 
 impl RegisterScreen {
-    fn new(t: SignInMsg, join: Join) -> Self {
+    fn new(p: Pilot, join: Join) -> Self {
         let return_to = safe_return_to(join.return_to.as_deref(), DEFAULT_SUCCESS);
         RegisterScreen {
             opened: false,
             failed: None,
             method: Method::shown(join.registration_method.as_deref()),
-            context: context(t, &return_to),
-            social_error: join.social_login_error.as_deref().map(|code| social_error(t, code)),
+            context: context(p, &return_to),
+            social_error: join.social_login_error.as_deref().map(|code| social_error(p, code)),
             error: None,
             notice: None,
             typed: RegisterForm::default(),
@@ -226,7 +225,7 @@ struct PasskeyRegistered {
 }
 
 fn render(req: &Req, status: StatusCode, screen: &RegisterScreen) -> HtmlResult {
-    let (t, p): (SignInMsg, Pilot) = (req.t(), req.t());
+    let p: Pilot = req.t();
     let page = html! {
         <Layout
             req={req}
@@ -234,14 +233,14 @@ fn render(req: &Req, status: StatusCode, screen: &RegisterScreen) -> HtmlResult 
             title={p.auth_register_title()}
             head={html! { <meta name="robots" content="noindex"> }}
         >
-            <views::RegisterPage t={t} screen={screen} />
+            <views::RegisterPage p={p} screen={screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
 }
 
-/// Where a new account goes (`completeBrowserAuthentication`): `returnTo`, and the account's
-/// page read after the write when that is where it goes.
+/// Where a new account goes: `returnTo`, and the account's page read after the write when that is
+/// where it goes.
 pub fn landing(return_to: &str, receipt: Option<&Receipt>) -> String {
     match (Local::parse(return_to), receipt) {
         (Some(local), Some(receipt)) if local.path() == DEFAULT_SUCCESS => {
@@ -257,12 +256,12 @@ pub(crate) async fn page(req: Req, Params(route): Params<url::Register>) -> Html
     render(&req, StatusCode::OK, &screen)
 }
 
-/// Marketplace's classification of a refused form (`authApiActionError`), the reason its
-/// analytics give: `FIELD` for a phone the API refused, `FORM` for a refusal the page names, and
-/// `INDETERMINATE` for anything else. The pilot's client keeps no rejection details, so every
-/// `validation_failed` of a phone code's form counts as the missing phone marketplace checks for.
+/// How a refused form is classified, the reason the page's analytics give: `FIELD` for a phone the
+/// API refused, `FORM` for a refusal the page names, and `INDETERMINATE` for anything else. The
+/// API client here keeps no rejection details, so every `validation_failed` of a phone code's form
+/// counts as a missing phone.
 fn classification(intent: &str, error: &ApiError) -> &'static str {
-    // No answer: marketplace says sign-in is unavailable, a form failure.
+    // No answer: the page says sign-in is unavailable, a form failure.
     let Some(status) = error.status() else { return "FORM" };
     let code = error.code();
     let consent = matches!(
@@ -293,17 +292,19 @@ pub(crate) async fn write(
     Params(route): Params<url::Register>,
     Form(form): Form<RegisterForm>,
 ) -> HtmlResult {
-    let (t, p): (SignInMsg, Pilot) = (req.t(), req.t());
+    let p: Pilot = req.t();
     let caller = config.platform.caller(&headers, config.proto, None);
-    let mut screen = RegisterScreen::new(t, route.join);
+    let mut screen = RegisterScreen::new(p, route.join);
     let intent = form.intent.clone();
     screen.method = Method::of_intent(&intent);
     screen.typed = form.typed();
     let failed = |mut screen: RegisterScreen, error| {
         // A magic link's refusals are the sign-in's request's.
         let asked = if intent == "magic-link-register" { "magic-link-request" } else { intent.as_str() };
-        let (status, message) = refusal(t, asked, &error);
-        screen.error = Some(message);
+        let (status, message) = refusal(p, asked, &error);
+        // Whatever was wrong, never that the account exists: the way to sign in is offered for all of it.
+        let unsaid = message == p.sign_in_error_failed();
+        screen.error = Some(if unsaid { p.sign_in_register_error_failed().to_owned() } else { message });
         screen.failed = Some(classification(asked, &error));
         render(&req, status, &screen)
     };
@@ -342,7 +343,7 @@ pub(crate) async fn write(
         }
         // No credential: the step's script did not run, or the browser has no passkeys.
         "passkey-register" if form.credential().is_missing() => {
-            screen.error = Some(t.register_passkey_registration_failed().to_owned());
+            screen.error = Some(p.sign_in_register_passkey_missing().to_owned());
             screen.failed = Some("browser-passkey-failed");
             return render(&req, StatusCode::UNPROCESSABLE_ENTITY, &screen);
         }
@@ -381,9 +382,8 @@ pub(crate) async fn write(
     }
 }
 
-/// The pilot's page, back to `back`: for a return the pilot's page acts on (a draft listing's or
-/// the Sell List's claim, an item's page). A return only marketplace's page acts on (a product
-/// alert's or a saved list's claim) keeps marketplace's registration.
+/// The page, back to `back`: a page that goes on with what the guest started (a draft listing, the
+/// Sell List, a Watch alert, a product for a list).
 pub fn href(back: &str) -> String {
     url::Register { join: Join::back_to(back) }.href()
 }

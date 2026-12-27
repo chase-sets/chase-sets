@@ -8,6 +8,7 @@
 //! (`/account/listings/new`), the seller's listings (`/account/listings`) and each listing's page, and signing in (`/sign-in`, `/sign-in/magic`, `/account/select`, `/sign-out`). See README.md.
 mod account_home;
 mod accounts;
+mod add_funds;
 mod addresses;
 mod agents;
 mod api;
@@ -19,11 +20,13 @@ mod bulk_reprice;
 mod buying;
 mod cart;
 mod cart_attempt;
+mod category_names;
 mod channels;
 mod checkout;
 mod checkout_entry;
 mod checkout_start;
 mod chrome;
+mod clock;
 mod command_center;
 mod consents;
 mod desk;
@@ -60,6 +63,7 @@ mod payment_start;
 mod payout_setup;
 mod picks;
 mod postage;
+mod postage_settings;
 mod pricing_health;
 mod public_listing;
 mod public_read_cache;
@@ -99,6 +103,7 @@ mod unlisted_stock;
 mod uploads;
 mod views;
 mod watching;
+mod withdraw;
 
 #[cfg(test)]
 mod route_parity;

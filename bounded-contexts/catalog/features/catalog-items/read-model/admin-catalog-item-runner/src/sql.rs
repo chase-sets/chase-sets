@@ -295,7 +295,7 @@ pub const RELATED_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
      FROM matched_records
      ORDER BY reference_ordinal ASC, reference_record_id ASC"#;
 /// `enqueueCatalogItemDisplayIdentityRecomputeWork`.
-pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recompute_work (
+pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recompute_work AS work (
        catalog_item_id,
        reason,
        source_event_type,
@@ -308,7 +308,7 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
        updated_at,
        completed_at
      )
-     SELECT item_id, $2, $3, $4, $5, 'pending', 0, NULL, now(), now(), NULL
+     SELECT item_id, $2, $3, $4, $5, 'pending', 0, NULL, now() + interval '2 minutes', now(), NULL
      FROM unnest($1::text[]) AS item_id
      ON CONFLICT (catalog_item_id) DO UPDATE SET
        reason = EXCLUDED.reason,
@@ -316,9 +316,16 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
        source_stream_id = EXCLUDED.source_stream_id,
        source_recorded_at = EXCLUDED.source_recorded_at,
        status = 'pending',
-       attempts = 0,
-       last_error = NULL,
-       available_at = now(),
+       attempts = CASE WHEN work.status = 'completed' THEN 0 ELSE work.attempts END,
+       last_error = CASE WHEN work.status = 'completed' THEN NULL ELSE work.last_error END,
+       available_at = CASE
+         WHEN work.status = 'completed' THEN EXCLUDED.available_at
+         ELSE GREATEST(
+           LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes'),
+           CASE WHEN work.last_error IS NOT NULL THEN LEAST(work.available_at, now() + interval '15 minutes') END
+         )
+       END,
+       created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END,
        updated_at = now(),
        completed_at = NULL"#;
 /// `enqueueAllCatalogItemDisplayIdentityRecomputeWork`'s items.

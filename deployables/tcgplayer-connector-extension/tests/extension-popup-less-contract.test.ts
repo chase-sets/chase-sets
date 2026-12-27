@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { chromeAction, optionalHosts, workRefusedTitle } from "../src/adapters/chrome-action";
 import { buildConnectorManifest } from "@chase-sets/channels";
 import { connectorHostRegistry } from "../src/host-registry";
+import { lastFailureText } from "../src/last-failure";
 import { chromeStorage } from "../src/adapters/chrome-storage";
 import { chromeSession } from "../src/adapters/chrome-session";
 import { chromeFixture } from "./chrome-test-support";
@@ -202,6 +203,43 @@ describe("extension-popup-less-contract", () => {
     expect(fixture.chrome.action.setTitle).toHaveBeenCalledExactlyOnceWith({
       title: "2 listings on hold. Check your listings on TCGplayer.",
     });
+  });
+  it("shows the last failure in words, behind a refused pairing, a hold and the access prompt", async () => {
+    const fixture = chromeFixture();
+    const permissions = { contains: vi.fn(async () => false), request: vi.fn(async () => true) };
+    vi.stubGlobal("chrome", { ...fixture.chrome, permissions });
+    await fixture.chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+    const lastFailure = { kind: "sign-in", at: "2026-10-07T12:00:00.000Z" } as const;
+    const status = {
+      state: "paired-idle",
+      connectionId: "secret-id-marker",
+      pauseReason: null,
+      pollWindowSeconds: 60,
+      pollWindowClamped: false,
+      needsHistoryAccess: false,
+      lastFailure,
+    } as const;
+    const orders = optionalHosts(connectorHostRegistry, ["order-history", "sku-resolution", "market-evidence"], 4);
+    const action = chromeAction(orders, optionalHosts(connectorHostRegistry, "buyer-messages", 1));
+    const shown = async (value: Parameters<typeof action.setTitle>[0]) => {
+      await action.setBadge(value);
+      await action.setTitle(value);
+      return [
+        fixture.chrome.action.setBadgeText.mock.lastCall![0],
+        fixture.chrome.action.setTitle.mock.lastCall![0],
+      ] as const;
+    };
+    const title = lastFailureText(lastFailure)!;
+    expect(title).toContain("Sign in to TCGplayer in this browser");
+    expect(await shown(status)).toEqual([{ text: "!" }, { title }]);
+    expect(await shown({ ...status, workRefused: true })).toEqual([{ text: "!" }, { title: workRefusedTitle }]);
+    const stagedHold = { heldListings: 1, summary: "1 listing on hold.", nextAction: "" };
+    expect(await shown({ ...status, stagedHold })).toEqual([{ text: "!" }, { title: "1 listing on hold." }]);
+    expect((await shown({ ...status, needsHistoryAccess: true }))[1]).toEqual({
+      title: expect.stringMatching(/^Allow Chase Sets to read/),
+    });
+    const { lastFailure: _ended, ...clear } = status;
+    expect(await shown(clear)).toEqual([{ text: "ON" }, { title: "paired-idle" }]);
   });
   it("shows a pairing refused work as needing attention, ahead of an earlier hold and without asking for access", async () => {
     const fixture = chromeFixture();

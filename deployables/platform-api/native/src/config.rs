@@ -1,0 +1,368 @@
+//! What this process reads from its environment. Anything it cannot use stops it before it
+//! listens: a host that guessed would answer for the wrong server.
+
+use crate::{
+    ownership::{Ownership, OwnershipRefused},
+    relay::{Upstream, UpstreamRefused},
+    wakes::Wakes,
+};
+use chase_sets_api_mounts::{Context, Patience};
+use chase_sets_event_store::Limits;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    time::Duration,
+};
+
+/// The contexts this process answers, separated by commas. Unset, it answers none and relays all.
+pub const CONTEXTS: &str = "PLATFORM_API_NATIVE_CONTEXTS";
+/// Single routes of those contexts handed back to the TypeScript API.
+pub const EXCEPT: &str = "PLATFORM_API_NATIVE_EXCEPT";
+/// The TypeScript API.
+pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
+/// Corten's own setting: the names it answers to. An owned route refuses any other.
+const HOSTS: &str = "HOSTS";
+
+/// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
+/// against the certificate authority the chart mounts for that release.
+const PREVIEW_PLAINTEXT: &str = "?sslmode=disable";
+const PREVIEW_VERIFIED: &str = "?sslmode=verify-full&sslrootcert=/var/run/secrets/chase-sets/preview-postgres/ca.crt&uselibpqcompat=true";
+
+/// What every native context needs beside its own database: who is calling, and the rate limits.
+pub const AUTH: &str = "auth";
+pub const IDENTITY: &str = "identity";
+pub const PLATFORM_OPERATIONS: &str = "platform-operations";
+
+/// The databases of the contexts the enabled handlers read, and how their connections are kept.
+/// The names, defaults and fallback are the TypeScript API's.
+pub struct Databases {
+    pub urls: BTreeMap<&'static str, String>,
+    pub limits: Limits,
+}
+
+impl fmt::Debug for Databases {
+    /// Without the addresses, which hold passwords.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Databases")
+            .field("contexts", &self.urls.keys())
+            .field("limits", &self.limits)
+            .finish()
+    }
+}
+
+#[derive(Debug)]
+pub struct Config {
+    pub upstream: Upstream,
+    pub ownership: Ownership,
+    /// Empty when no context is enabled.
+    pub databases: Databases,
+    /// What the enabled contexts read of the environment themselves.
+    pub settings: HashMap<&'static str, String>,
+    pub patience: Patience,
+    pub wakes: Wakes,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum ConfigRefused {
+    MissingUpstream,
+    Upstream(UpstreamRefused),
+    Ownership(OwnershipRefused),
+    /// Without the public name every owned route would answer 421.
+    MissingHosts,
+    MissingDatabase(String),
+    /// A setting that an enabled context needs.
+    MissingSetting(&'static str),
+    NotPositive(&'static str),
+}
+
+impl fmt::Display for ConfigRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingUpstream => write!(f, "{UPSTREAM} is not set"),
+            Self::Upstream(refused) => write!(f, "{UPSTREAM}: {refused}"),
+            Self::Ownership(refused) => write!(f, "{CONTEXTS} or {EXCEPT}: {refused}"),
+            Self::MissingHosts => write!(
+                f,
+                "{HOSTS} must name the hosts the native contexts are called by"
+            ),
+            Self::MissingDatabase(name) => write!(f, "neither {name} nor DATABASE_URL is set"),
+            Self::MissingSetting(name) => write!(f, "{name} is not set"),
+            Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
+        }
+    }
+}
+
+impl Config {
+    pub fn from(
+        var: impl Fn(&str) -> Option<String>,
+        known: &[&'static Context],
+    ) -> Result<Self, ConfigRefused> {
+        let set = |name: &str| {
+            var(name)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        let positive = |name: &'static str| {
+            set(name)
+                .map(|value| {
+                    let parsed: Option<f64> = value.parse().ok();
+                    parsed
+                        .filter(|number| number.is_finite() && *number > 0.0)
+                        .ok_or(ConfigRefused::NotPositive(name))
+                })
+                .transpose()
+        };
+        let duration = |name: &'static str| {
+            positive(name)?
+                .map(|ms| {
+                    Duration::try_from_secs_f64(ms / 1_000.0)
+                        .map_err(|_| ConfigRefused::NotPositive(name))
+                })
+                .transpose()
+        };
+        let ms = Duration::from_millis;
+
+        let upstream = set(UPSTREAM)
+            .ok_or(ConfigRefused::MissingUpstream)?
+            .parse()
+            .map_err(ConfigRefused::Upstream)?;
+        let ownership = Ownership::new(
+            known,
+            &set(CONTEXTS).unwrap_or_default(),
+            &set(EXCEPT).unwrap_or_default(),
+        )
+        .map_err(ConfigRefused::Ownership)?;
+
+        let mut urls = BTreeMap::new();
+        if !ownership.contexts().is_empty() {
+            if set(HOSTS).is_none() {
+                return Err(ConfigRefused::MissingHosts);
+            }
+            let shared = set("DATABASE_URL");
+            let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
+            let read = ownership
+                .contexts()
+                .iter()
+                .flat_map(|context| context.reads.iter().chain([&context.mount.name]));
+            for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
+                let own = format!(
+                    "DATABASE_URL_{}",
+                    context.replace('-', "_").to_ascii_uppercase()
+                );
+                let url = set(&own)
+                    .or_else(|| shared.clone())
+                    .ok_or(ConfigRefused::MissingDatabase(own))?;
+                // The connector still refuses every server but the preview's own.
+                let url = match url.strip_suffix(PREVIEW_PLAINTEXT) {
+                    Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
+                    _ => url,
+                };
+                urls.insert(*context, url);
+            }
+        }
+        let mut settings = HashMap::new();
+        for setting in ownership.contexts().iter().flat_map(|one| one.settings) {
+            match set(setting.name) {
+                Some(value) => _ = settings.insert(setting.name, value),
+                None if setting.is_needed => {
+                    return Err(ConfigRefused::MissingSetting(setting.name));
+                }
+                None => {}
+            }
+        }
+        let limits = Limits {
+            connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
+            idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
+            wait: duration("DATABASE_POOL_CONNECTION_TIMEOUT_MS")?.unwrap_or(ms(5_000)),
+            idle_transaction: duration("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS")?,
+        };
+        let patience = Patience {
+            timeout: duration("READ_CONSISTENCY_TIMEOUT_MS")?.unwrap_or(ms(2_500)),
+            poll: duration("READ_CONSISTENCY_POLL_INTERVAL_MS")?.unwrap_or(ms(75)),
+        };
+        Ok(Self {
+            upstream,
+            ownership,
+            databases: Databases { urls, limits },
+            settings,
+            patience,
+            wakes: Wakes::from(var),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
+    use corten::http::Method;
+
+    static LISTS: Context = Context {
+        mount: &Mount {
+            name: "saved-lists",
+            rules: &[Rule {
+                method: Method::GET,
+                path: "/api/lists",
+                access: Access::SignedIn,
+                refusals: Refusals {
+                    signed_out: None,
+                    forbidden: None,
+                },
+                waits: Waits::None,
+            }],
+            relayed: &[],
+            projections: &[],
+        },
+        reads: &["catalog"],
+        settings: &[
+            Setting {
+                name: "PHOTO_BASE_URL",
+                is_needed: true,
+            },
+            Setting {
+                name: "PHOTO_STORAGE",
+                is_needed: false,
+            },
+        ],
+        answers: |_| unreachable!("nothing is answered here"),
+    };
+
+    const RELAYED: (&str, &str) = (UPSTREAM, "http://platform-api:8080");
+    const NATIVE: [(&str, &str); 5] = [
+        RELAYED,
+        (CONTEXTS, "saved-lists"),
+        (HOSTS, "chasesets.test"),
+        ("DATABASE_URL", "postgresql://api:secret@shared:5432/all"),
+        ("PHOTO_BASE_URL", " https://photos.test "),
+    ];
+
+    fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigRefused> {
+        Config::from(
+            |name| {
+                vars.iter()
+                    .rfind(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            },
+            &[&LISTS],
+        )
+    }
+
+    fn with(more: &[(&str, &str)]) -> Result<Config, ConfigRefused> {
+        config(&[&NATIVE, more].concat())
+    }
+
+    #[test]
+    fn it_relays_everything_and_needs_no_database_until_told_otherwise() {
+        for more in [&[][..], &[(CONTEXTS, " "), (EXCEPT, "")]] {
+            let relay_only = config(&[&[RELAYED], more].concat()).unwrap();
+            assert!(relay_only.ownership.contexts().is_empty());
+            assert!(relay_only.databases.urls.is_empty());
+            assert!(relay_only.settings.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_native_context_brings_every_database_its_requests_need() {
+        let own = (
+            "DATABASE_URL_SAVED_LISTS",
+            "postgresql://api@lists:5432/lists",
+        );
+        let native = with(&[
+            own,
+            ("DATABASE_POOL_MAX", "4"),
+            ("READ_CONSISTENCY_TIMEOUT_MS", "900"),
+        ])
+        .unwrap();
+        let databases: Vec<_> = native.databases.urls.keys().copied().collect();
+        assert_eq!(
+            databases,
+            [
+                "auth",
+                "catalog",
+                "identity",
+                "platform-operations",
+                "saved-lists"
+            ]
+        );
+        assert_eq!(native.databases.urls["saved-lists"], own.1);
+        assert_eq!(native.databases.urls["catalog"], NATIVE[3].1);
+        assert_eq!(native.databases.limits.connections, 4);
+        assert_eq!(native.databases.limits.wait, Duration::from_secs(5));
+        assert_eq!(native.patience.timeout, Duration::from_millis(900));
+        assert_eq!(
+            native.settings,
+            HashMap::from([("PHOTO_BASE_URL", "https://photos.test".to_owned())])
+        );
+        let said = format!("{native:?}");
+        assert!(
+            !said.contains("secret") && !said.contains("shared"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn only_a_preview_reaches_its_plaintext_database_over_a_verified_connection() {
+        let plain = "postgresql://api:secret@preview-postgres:5432/all?sslmode=disable";
+        let url = |more: &[(&str, &str)]| {
+            let config = with(&[&[("DATABASE_URL", plain)], more].concat()).unwrap();
+            config.databases.urls["catalog"].clone()
+        };
+        assert_eq!(
+            url(&[("DEPLOYMENT_ENVIRONMENT", "preview")]),
+            "postgresql://api:secret@preview-postgres:5432/all?sslmode=verify-full\
+             &sslrootcert=/var/run/secrets/chase-sets/preview-postgres/ca.crt&uselibpqcompat=true"
+        );
+        assert_eq!(url(&[("DEPLOYMENT_ENVIRONMENT", "staging")]), plain);
+        assert_eq!(url(&[]), plain);
+        let managed = "postgresql://api:secret@managed:25061/all?sslmode=verify-full";
+        let preview = [
+            ("DATABASE_URL", managed),
+            ("DEPLOYMENT_ENVIRONMENT", "preview"),
+        ];
+        assert_eq!(url(&preview), managed);
+    }
+
+    #[test]
+    fn it_does_not_start_on_a_setting_it_cannot_use() {
+        assert_eq!(config(&[]).unwrap_err(), ConfigRefused::MissingUpstream);
+        assert_eq!(
+            config(&[(UPSTREAM, "https://platform-api")]).unwrap_err(),
+            ConfigRefused::Upstream(UpstreamRefused)
+        );
+        assert!(matches!(
+            config(&[RELAYED, (CONTEXTS, "list")]).unwrap_err(),
+            ConfigRefused::Ownership(_)
+        ));
+        assert!(matches!(
+            config(&[RELAYED, (EXCEPT, "GET /api/lists")]).unwrap_err(),
+            ConfigRefused::Ownership(_)
+        ));
+        assert_eq!(
+            with(&[(HOSTS, "")]).unwrap_err(),
+            ConfigRefused::MissingHosts
+        );
+        assert_eq!(
+            with(&[
+                ("DATABASE_URL", ""),
+                ("DATABASE_URL_CATALOG", "postgresql://a@b/c")
+            ])
+            .unwrap_err(),
+            ConfigRefused::MissingDatabase("DATABASE_URL_SAVED_LISTS".into())
+        );
+        assert_eq!(
+            with(&[("PHOTO_BASE_URL", " ")]).unwrap_err(),
+            ConfigRefused::MissingSetting("PHOTO_BASE_URL")
+        );
+        for wrong in ["0", "-1", "ten", "Infinity"] {
+            assert_eq!(
+                with(&[("DATABASE_POOL_MAX", wrong)]).unwrap_err(),
+                ConfigRefused::NotPositive("DATABASE_POOL_MAX")
+            );
+        }
+        // More than a duration holds.
+        assert_eq!(
+            with(&[("READ_CONSISTENCY_TIMEOUT_MS", "1e300")]).unwrap_err(),
+            ConfigRefused::NotPositive("READ_CONSISTENCY_TIMEOUT_MS")
+        );
+    }
+}

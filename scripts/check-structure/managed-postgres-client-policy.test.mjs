@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
 import {
+  classifyTrackedFiles,
   managedPostgresClientPolicyFailures,
   managedPostgresClientPolicySource,
   managedPostgresClientPolicyVersion,
@@ -122,12 +123,16 @@ function git(root, args) {
   });
 }
 
-function fixtureRepo(overrides = {}, { removals = [] } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "managed-postgres-client-policy-"));
-  roots.push(root);
+function fixtureFiles(overrides, { removals = [] } = {}) {
   const files = { ...base, ...overrides };
   for (const removal of removals) delete files[removal];
-  for (const [path, content] of Object.entries(files)) {
+  return files;
+}
+
+function fixtureRepo(overrides = {}, options) {
+  const root = mkdtempSync(join(tmpdir(), "managed-postgres-client-policy-"));
+  roots.push(root);
+  for (const [path, content] of Object.entries(fixtureFiles(overrides, options))) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
@@ -151,6 +156,24 @@ function runGuard(root) {
 
 function member(report, path) {
   return report.members.find((entry) => entry.path === path);
+}
+
+const inMemoryHead = "fixture";
+
+// Classifies the same files the command would find in `fixtureRepo`, without creating a repository.
+function classifyFixture(overrides, options) {
+  const files = fixtureFiles(overrides, options);
+  const ignoredDirectories = files[".gitignore"].split("\n").filter(Boolean);
+  const isIgnored = (path) => ignoredDirectories.some((directory) => `/${path}`.includes(`/${directory}`));
+  return classifyTrackedFiles({
+    entries: Object.keys(files)
+      .filter((path) => !isIgnored(path))
+      .sort((left, right) => left.localeCompare(right))
+      .map((path) => ({ mode: "100644", path })),
+    readBytes: (path) => Buffer.from(files[path]),
+    isIgnored,
+    head: inMemoryHead,
+  });
 }
 
 describe("managed Postgres Rust client recognition", () => {
@@ -199,8 +222,35 @@ describe("managed Postgres Rust client recognition", () => {
   }
 
   function scanNativeFixture(files, options) {
-    return scanManagedPostgresClientPolicy({ repoRoot: fixtureRepo(files, options) });
+    return classifyFixture(files, options);
   }
+
+  // The cases below hold their files in memory. These run the same kinds of fixture through a real
+  // repository and Git, so the two inputs cannot drift apart.
+  it.each([
+    ["admitted readers and adapter", () => [nativeFiles(true)]],
+    [
+      "a raw driver beside the admitted readers",
+      () => [{ ...nativeFiles(true), [`${adapterDir}/examples/raw.rs`]: rawRustClient }],
+    ],
+    ["a missing owner", () => [nativeFiles(), { removals: [ownerManifest, ownerSource] }]],
+    [
+      "an ignored build output that runs tracked sources",
+      () => [
+        {
+          ...nativeFiles(),
+          "generated/raw.rs": rawRustClient,
+          "package.json": JSON.stringify({ name: "fixture", scripts: { start: "node dist/main.js" } }),
+        },
+      ],
+    ],
+  ])("reports the same inventory for a repository and for the same files in memory: %s", (_name, fixture) => {
+    const [files, options] = fixture();
+    const fromGit = scanManagedPostgresClientPolicy({ repoRoot: fixtureRepo(files, options), head: inMemoryHead });
+
+    expect(classifyFixture(files, options)).toEqual(fromGit);
+    expect(fromGit.members.length).toBeGreaterThan(0);
+  });
 
   it("recognizes the tracked native connector and both consumers at their Cargo dependency paths", () => {
     const report = scanNativeFixture(nativeFiles());
@@ -488,6 +538,7 @@ describe("managed Postgres Rust client recognition", () => {
   const runnerPaths = [
     "Cargo.toml",
     "src/lib.rs",
+    "src/event_store.rs",
     "src/recovery.rs",
     "src/js.rs",
     "src/package_plan.rs",
@@ -517,8 +568,10 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/handoffs.rs",
     "src/postgres/terminal_recovery.rs",
     "src/postgres/steps.rs",
+    "src/postgres/lane.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
+    "examples/durable_job_lane_runner_parity.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -553,6 +606,11 @@ describe("managed Postgres Rust client recognition", () => {
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/held_worker_lease.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease_session.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_acquire.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_lane.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_postgres.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_snapshot.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_work_units.rs",
       "src/postgres.rs",
       ...runnerPaths.map((path) => posix.join(runnerRelative, path)),
       "examples/category_projection_runner_parity.rs",
@@ -568,8 +626,8 @@ describe("managed Postgres Rust client recognition", () => {
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, writerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
     expect(member(ok, runnerDir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-    // The manifest and the six statement files precede the consumers.
-    for (const target of runnerPaths.slice(7))
+    // The manifest and the seven statement files precede the consumers.
+    for (const target of runnerPaths.slice(8))
       expect(member(ok, runnerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
     for (const target of ["src/postgres.rs", "examples/category_projection_runner_parity.rs"])
       expect(member(ok, writerDir + "/" + target)?.class).toBe("rust-validated-seam-writer");
@@ -654,6 +712,7 @@ describe("managed Postgres Rust client recognition", () => {
   const hostDurableJobs = hostDir + "/src/projections/durable_jobs.rs";
   const hostDispatchers = hostDir + "/src/projections/dispatchers.rs";
   const hostDurableJobsExample = hostDir + "/examples/durable_job_retention_runner_parity.rs";
+  const hostImportBatches = hostDir + "/src/projections/import_batches.rs";
   const hostWorkSignals = hostDir + "/src/projections/work_signals.rs";
   const hostWorkSignalsExample = hostDir + "/examples/work_signal_cleanup_runner_parity.rs";
   // The host library that compiles the registry for both binaries.
@@ -675,6 +734,7 @@ describe("managed Postgres Rust client recognition", () => {
     hostRetentionExample,
     hostDurableJobs,
     hostDispatchers,
+    hostImportBatches,
     hostDurableJobsExample,
     hostWorkSignals,
     hostWorkSignalsExample,
@@ -919,7 +979,6 @@ describe("managed Postgres Rust client recognition", () => {
       "../feed-row-projection-backend/src/row.rs",
       "Cargo.toml",
       "examples/feed_row_projection_runner_parity.rs",
-      "examples/feed_row_decode_census.rs",
       "src/envelope.rs",
       "src/lib.rs",
       "src/postgres.rs",
@@ -973,7 +1032,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/policy_projection_runner_parity.rs",
-      "examples/policy_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1021,7 +1079,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/offer_standing_runner_parity.rs",
-      "examples/offer_standing_decode_census.rs",
       "src/lib.rs",
       "src/postgres.rs",
       "src/tests.rs",
@@ -1079,7 +1136,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_page_runner_parity.rs",
-      "examples/alert_page_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1127,7 +1183,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_notification_runner_parity.rs",
-      "examples/alert_notification_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1372,7 +1427,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/affected_line_amount_runner_parity.rs",
-      "examples/affected_line_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1422,7 +1476,6 @@ describe("managed Postgres Rust client recognition", () => {
   const marketWriterTargets = [
     "Cargo.toml",
     "examples/market_projection_runner_parity.rs",
-    "examples/market_decode_census.rs",
     "src/lib.rs",
     "src/decode.rs",
     "src/listing_json.rs",
@@ -1501,7 +1554,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/item_detail_runner_parity.rs",
-      "examples/item_detail_decode_census.rs",
       "src/lib.rs",
       "src/page.rs",
       "src/plan.rs",
@@ -1558,7 +1610,6 @@ describe("managed Postgres Rust client recognition", () => {
       "../channel-allocation-projection/src/lib.rs",
       "../channel-allocation-projection/src/tests.rs",
       "Cargo.toml",
-      "examples/channel_allocation_decode_census.rs",
       "examples/channel_allocation_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
@@ -2410,12 +2461,13 @@ describe("managed Postgres Rust client recognition", () => {
     .filter((name) => name.endsWith(".json"))
     .sort()
     .map((name) => parseRegisteredWriter(name, readFileSync(new URL(name, registryDir), "utf8")));
-  function registeredFiles(writer) {
-    const files = writerFiles();
-    for (const target of ["Cargo.toml", ...Object.keys(writer.consumers)]) {
-      const path = posix.join(writer.dir, target);
+  const registeredByCrate = new Map(registered.map((writer) => [writer.crate, writer]));
+  // The crate's own files and those of every registered crate it is bound through.
+  function registeredFiles(writer, files = writerFiles()) {
+    for (const path of consumerPaths(writer))
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
-    }
+    for (const crate of writer.through)
+      if (registeredByCrate.has(crate)) registeredFiles(registeredByCrate.get(crate), files);
     return files;
   }
   const consumerPaths = (writer) =>
@@ -2427,7 +2479,7 @@ describe("managed Postgres Rust client recognition", () => {
       const manifest = readFileSync(new URL("../../" + writer.dir + "/Cargo.toml", import.meta.url), "utf8");
       expect(manifest).toMatch(new RegExp(String.raw`^name = "${writer.crate}"$`, "mu"));
       // A crate whose parity example lives in a sibling crate has no examples folder.
-      const folders = ["src", "examples"].filter((folder) =>
+      const folders = ["src", "examples", "tests"].filter((folder) =>
         existsSync(new URL("../../" + writer.dir + "/" + folder + "/", import.meta.url)),
       );
       const sources = folders.flatMap((folder) =>
@@ -2446,7 +2498,8 @@ describe("managed Postgres Rust client recognition", () => {
       const report = scanNativeFixture(files);
       expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
       expect(member(report, writer.dir + "/Cargo.toml")?.class).toBe("rust-bound-writer-manifest");
-      expect(member(report, writer.dir + "/src/postgres.rs")?.class).toBe("rust-validated-seam-writer");
+      for (const target of Object.keys(writer.consumers))
+        expect(member(report, writer.dir + "/" + target)?.class).toBe("rust-validated-seam-writer");
       const sibling = writer.dir + "/examples/unbound.rs";
       const bad = scanNativeFixture({ ...files, [sibling]: `use ${crate.replaceAll("-", "_")}::postgres;` });
       expectUnrecognizedRust(bad, sibling);
@@ -2468,6 +2521,33 @@ describe("managed Postgres Rust client recognition", () => {
       expectUnrecognizedRust(bad, member);
   });
 
+  // The crates of the native platform API, which are bound through each other.
+  const composed = registered.filter(({ through }) => through.join() !== "chase-sets-projection-runner");
+
+  it("binds a crate that is no runner through every pinned crate its manifest depends on", () => {
+    expect(composed.map(({ crate }) => crate)).toContain("chase-sets-platform-api");
+    const known = ["chase-sets-managed-postgres", "chase-sets-projection-runner", ...registeredByCrate.keys()];
+    for (const { dir, through } of composed) {
+      const manifest = readFileSync(new URL("../../" + dir + "/Cargo.toml", import.meta.url), "utf8");
+      const named = Array.from(manifest.matchAll(/^([\w-]+) = \{ path = /gmu), ([, name]) => name);
+      expect(named.filter((name) => known.includes(name)).sort()).toEqual(through);
+    }
+  });
+
+  it.each(
+    composed.flatMap((writer) =>
+      writer.through
+        .filter((crate) => registeredByCrate.has(crate))
+        .map((crate) => [writer.crate, crate, writer, registeredByCrate.get(crate)]),
+    ),
+  )("refuses the unchanged %s once %s is no longer bound", (_crate, _through, writer, through) => {
+    const files = registeredFiles(writer);
+    files[through.dir + "/src/lib.rs"] += "\n// changed\n";
+    const bad = scanNativeFixture(files);
+    expect(managedPostgresClientPolicyFailures(bad)).toEqual(["indeterminate-members"]);
+    for (const { dir } of [writer, through]) expectUnrecognizedRust(bad, dir + "/Cargo.toml");
+  });
+
   it.each([
     ["a name that is not a crate", "Chase-Sets-X.json", {}],
     ["a missing manifest", "chase-sets-x-runner.json", { manifest: undefined }],
@@ -2476,8 +2556,11 @@ describe("managed Postgres Rust client recognition", () => {
     ["an absolute directory", "chase-sets-x-runner.json", { dir: "/etc" }],
     ["an unknown key", "chase-sets-x-runner.json", { statements: {} }],
     ["no postgres source", "chase-sets-x-runner.json", { consumers: { "src/lib.rs": "a".repeat(64) } }],
+    ["nothing to be bound through", "chase-sets-x-api.json", { through: [] }],
+    ["a crate to be bound through twice", "chase-sets-x-api.json", { through: ["chase-sets-a", "chase-sets-a"] }],
+    ["a driver to be bound through", "chase-sets-x-api.json", { through: ["tokio-postgres"] }],
     [
-      "a consumer outside src and examples",
+      "a consumer outside src, examples and tests",
       "chase-sets-x-runner.json",
       { consumers: { "src/lib.rs": "a".repeat(64), "src/postgres.rs": "a".repeat(64), "../x.rs": "a".repeat(64) } },
     ],

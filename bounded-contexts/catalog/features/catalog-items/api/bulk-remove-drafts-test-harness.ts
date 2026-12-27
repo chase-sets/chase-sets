@@ -55,6 +55,20 @@ export function createBulkRemoveDraftsHarness(items: readonly (Partial<Projectio
   const db: PgQueryable = {
     query: async <T>(sql: string, values: readonly unknown[] = []) => {
       statements.push({ sql, values });
+      if (/FROM catalog_items\s+WHERE catalog_item_id = ANY\(\$1::text\[\]\)/.test(sql)) {
+        const ids = values[0] as string[];
+        const read = ids.flatMap((id) => projections.get(id) ?? []);
+        return {
+          rows: read.map(({ id, title, status }) => ({
+            catalog_item_id: id,
+            title,
+            status,
+            blueprint_id: null,
+            category_ids: [],
+            tags: [],
+          })) as T[],
+        };
+      }
       if (!sql.includes("FROM catalog_admin_catalog_item_list_pages AS item")) {
         throw new Error(`Unexpected removal harness SQL: ${sql}`);
       }

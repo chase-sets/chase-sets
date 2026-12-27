@@ -35,6 +35,23 @@ append of its own, as the incumbent's two commands do. An entry's id is a digest
 the shipment and the provider's label id, so the wallet refuses a second posting
 even when the label's row is gone.
 
+Money a seller added by card is kept apart from what they earned, in a lot for each
+funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
+moves a wallet:
+
+- A label's debit takes it first, from the oldest lot on, and the rest from available
+  balance. It leaves what a hold or a refund to the card has set aside.
+- A label's credit gives each lot back what the label took from it.
+- A lost card dispute closes its lot to new spending. The next command on that wallet
+  that finds nothing set aside in the lot takes the disputed amount back in its own
+  append: from that lot, then from the open ones, then from available balance. The
+  dispute's fee is a debit of available balance.
+- A refund to the card takes its money from its lot once it is paid. One that fails
+  after that puts the money back.
+
+`SETTLEMENT_PREPAID_BALANCE_ENABLED` decides whether such money can be added, refunded
+or disputed. Neither side reads it for the rules above.
+
 An append commits with the label's row, the fact's ledger row and the checkpoint.
 Its ledger row records no output position, because the incumbent registers a
 projection and not a reaction. The commit wake is sent only when the host names
@@ -58,7 +75,8 @@ Each of these stalls the group at its fact, so it needs a handback to pass:
 - an array or object where the incumbent binds or renders a scalar
 - a posting's time outside the ISO forms `toISOString` writes, where the incumbent
   gives it to `Date.parse`
-- a member of a stored wallet fact in a shape Settlement never writes
+- a member of a stored wallet fact in a shape Settlement never writes, such as an
+  amount of added funds without its two decimals or a second credit of one funding
 - a missing or different activation row. The incumbent's worker refuses to start
   without it, and here only this group stops.
 
@@ -67,6 +85,12 @@ Fulfillment and Settlement write none of the first four.
 One race ends better here. When another command moves the wallet's stream between
 the read and the append, this runner rolls the page back and decides the fact again
 in the same pass, up to the shared runner's limit.
+
+The incumbent starts a wallet command from the stream's aggregate snapshot where it has
+one, and stores one with its next command once the stream is a hundred events past the
+last. The native groups and jobs that move a wallet always read the whole stream and
+store none. A snapshot is a cache: the incumbent goes on from the last one, whoever
+wrote the events after it.
 
 A staging proof credit's receipt in a wallet's history is not checked here. The
 incumbent validates it on every fold, so a receipt that no longer matches its
@@ -100,6 +124,7 @@ database. It compares every column of both owned tables, the wallets' appended
 events, stream heads, ledger, quarantine and the row count of every table through:
 
 - labels debited, refunded, skipped, refused and told again
+- added funds spent, given back and taken back for lost disputes
 - handback in both directions with increasing fencing tokens
 - a replay with the labels kept and with the labels lost, and an operator's rebuild
 - a wallet that moves under its posting, and a failure after the appends

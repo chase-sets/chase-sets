@@ -2,14 +2,25 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import {
+  addMoney,
   compareMoney,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
+  normalizeSignedMoneyAmount,
   subtractMoney,
   type CurrencyCode,
 } from "../../../support/runtime-support/common";
-import { getAccountActiveSpendHoldAmount, getWallet } from "../read-model/queries";
-import { balanceCreditHoldId, spendHoldExpiresAt, type WalletSpendHoldReleaseReason } from "../domain/domain";
+import {
+  getAccountActiveSpendHoldAmount,
+  getAccountActiveSpendHoldTotalAmount,
+  getWallet,
+} from "../read-model/queries";
+import {
+  balanceCreditHoldId,
+  spendHoldExpiresAt,
+  walletSpendableBalanceAmount,
+  type WalletSpendHoldReleaseReason,
+} from "../domain/domain";
 import type { WalletServices } from "./runtime";
 
 export { balanceCreditHoldId } from "../domain/domain";
@@ -109,6 +120,12 @@ export type SettlementBalanceCreditResolverDeps = Readonly<{
    * placed (read-only / preview wirings).
    */
   walletSpendHolds?: WalletSpendHoldPort;
+  /**
+   * Reads the wallet's own state. When wired, a wallet that holds Prepaid Balance is quoted from it,
+   * because only the wallet stream knows which prepaid money a refund reservation or a lost dispute
+   * has closed to spending. A wallet without prepaid money is still quoted from the read model.
+   */
+  loadWalletState?: WalletServices["loadWalletState"];
 }>;
 
 function minMoney(...values: readonly string[]) {
@@ -152,16 +169,28 @@ export function createSettlementBalanceCreditResolver(
       // time. The authoritative cap still lives in the wallet aggregate at
       // `placeSpendHold`; this read-model subtraction keeps quotes accurate and
       // avoids a re-quote loop once a rival's hold has projected.
-      const spendableAmount = maxMoney(
+      const prepaidBalanceAmount = wallet.prepaid_balance_amount ?? "0.00";
+      let spendableAmount = maxMoney(
         "0.00",
         subtractMoney(
-          normalizeMoneyAmount(wallet.available_balance_amount, {
-            fieldName: "Available balance",
-            allowZero: true,
-          }),
+          // A refund or dispute can leave this below zero, which spends as nothing.
+          normalizeSignedMoneyAmount(wallet.available_balance_amount, "Available balance"),
           normalizeMoneyAmount(activeHoldAmount, { fieldName: "Held balance", allowZero: true }),
         ),
       );
+      // Money added by card is spent before available balance. The quote for a wallet that holds any
+      // comes from the same calculation the hold itself is decided with.
+      if (compareMoney(prepaidBalanceAmount, "0.00") > 0) {
+        spendableAmount = deps.loadWalletState
+          ? walletSpendableBalanceAmount(await deps.loadWalletState(input.buyerAccountId))
+          : maxMoney(
+              "0.00",
+              subtractMoney(
+                addMoney(prepaidBalanceAmount, wallet.available_balance_amount),
+                await getAccountActiveSpendHoldTotalAmount(db, input.buyerAccountId),
+              ),
+            );
+      }
       const eligibleAmount = minMoney(requestedAmount, spendableAmount, orderTotalAmount);
 
       if (compareMoney(eligibleAmount, "0.00") <= 0) {

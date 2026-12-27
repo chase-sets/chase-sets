@@ -240,6 +240,10 @@ function harness() {
     bulkLifecycle: {
       ...services.items.bulkLifecycle,
       preview: vi.fn<CatalogItemServices["bulkLifecycle"]["preview"]>(),
+      resolveSelection: vi.fn<CatalogItemServices["bulkLifecycle"]["resolveSelection"]>(async (selection) => ({
+        mode: "ids",
+        ids: selection.mode === "ids" ? selection.ids : [catalogItemId],
+      })),
     },
   };
   const enqueue = vi.fn<CatalogAuthoringBulkJobServices["enqueue"]>();
@@ -374,10 +378,11 @@ describe("Catalog Item MCP", () => {
       expect(h.items.previewBulkEdit).toHaveBeenLastCalledWith(ids, operation);
       const args = { selection: filter, operation, ...controls("Confirm Bulk Catalog Item Edit", operation.action) };
       expect((await h.call("confirm-bulk-catalog-item-edit", args)).isError).not.toBe(true);
+      expect(h.items.bulkLifecycle.resolveSelection).toHaveBeenLastCalledWith(filter);
       expect(h.enqueue).toHaveBeenLastCalledWith(
         expect.objectContaining({
           kind: "catalog.authoring.items.edit",
-          selection: filter,
+          selection: { mode: "ids", ids: [catalogItemId] },
           operation,
           context: expect.objectContaining({ audit }),
         }),

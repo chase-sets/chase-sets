@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -7,7 +11,12 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  eventCorePostgresSchemaSql,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { module as fulfillment } from "../../../index";
@@ -19,25 +28,28 @@ import {
 import { postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { recordDispatchedEvent } from "../integrations/package-events";
-import { accepted, largeObservation, ports, unlinkedLine } from "./fixtures";
+import { accepted, acceptedInParts, largeObservation, ports, unlinkedLine } from "./fixtures";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { countUnshippedChannelPackages, unfinishedPostageBatches } from "../read-model/pick-orders";
 
 describe("Channel Fulfillment Record committed authority", () => {
+  let pools: Record<"channels" | "fulfillment", PgTransactionalPool>;
   let pool: PgTransactionalPool;
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
     if (!url) throw new Error("TEST_DATABASE_URL required for channel record replay.");
-    const urls = createMultiContextTestDatabaseUrls(url, ["fulfillment"], "channel_records");
+    const urls = createMultiContextTestDatabaseUrls(url, ["channels", "fulfillment"], "channel_records");
     await ensureMultiContextTestDatabases(url, urls);
-    pool = createMultiContextTestPools(urls).fulfillment;
+    pools = createMultiContextTestPools(urls);
+    pool = pools.fulfillment;
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ fulfillment: pool });
+    await resetMultiContextTestSchemas(pools);
+    await pools.channels.query(eventCorePostgresSchemaSql);
     await bootstrapContextDatabase(fulfillment, pool);
   });
   afterAll(async () => {
-    if (pool) await closeMultiContextTestPools({ fulfillment: pool });
+    if (pools) await closeMultiContextTestPools(pools);
   });
 
   it("picks an order whose card is not linked to stock and explains one whose size is unknown", async () => {
@@ -74,7 +86,18 @@ describe("Channel Fulfillment Record committed authority", () => {
     });
     expect(await picks.select(actor, { recordIds: [recordId] })).toMatchObject({
       status: "ready",
-      rows: [{ unlinked: true, sku: "103", productId: null, condition: "Near Mint" }],
+      sort: "set",
+      rows: [
+        {
+          unlinked: true,
+          sku: "103",
+          productId: null,
+          itemTitle: "Umbreon",
+          setName: "Neo Discovery",
+          number: "13/75",
+          condition: "Near Mint",
+        },
+      ],
     });
   });
 
@@ -171,6 +194,15 @@ describe("Channel Fulfillment Record committed authority", () => {
     expect(await picks.session(actor, context, selection)).toMatchObject({
       rows: [{ pickedQuantity: 1, shortageQuantity: 1, allocations: [{ recordId }] }],
     });
+    // The sort a person last chose is kept for them alone, and the saved counts stay.
+    expect(await picks.sort(actor, context)).toBeUndefined();
+    for (const sort of ["name", "set", "name"] as const)
+      expect(await picks.session(actor, context, { ...selection, sort })).toMatchObject({ sort, pickedQuantity: 1 });
+    expect(await picks.session(actor, context, selection)).toMatchObject({ sort: "name", pickedQuantity: 1 });
+    expect(await picks.sort(actor, context)).toBe("name");
+    const someoneElse = { ...context, audit: { ...context.audit, performedByUserId: "usr_other" as never } };
+    expect(await picks.sort(actor, someoneElse)).toBeUndefined();
+    expect(await picks.sort(actor, { ...context, tenantId: "tnt_other" as never })).toBeUndefined();
     expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });
     expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({
       items: [],
@@ -225,6 +257,47 @@ describe("Channel Fulfillment Record committed authority", () => {
         )
       ).rows,
     ).toEqual([{ channel_fulfillment_record_id: channelFulfillmentRecordId(data), status: "resolved" }]);
+  });
+
+  it("reads an order in parts back from its source stream and holds only the order whose parts are damaged", async () => {
+    const source = createPostgresEventStore({ pool: pools.channels });
+    const whole = largeObservation(500);
+    const damaged = { ...whole, externalOrderReference: "damaged-order" };
+    const context = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: whole.accountId },
+    } as EventStoreContext;
+    const damagedParts = acceptedInParts(damaged);
+    const wholeParts = acceptedInParts(whole);
+    for (const stream of [
+      [...damagedParts.parts.slice(1), damagedParts.completed],
+      [...wholeParts.parts, wholeParts.completed],
+    ])
+      await source.appendToStream({
+        streamId: stream[0]!.streamId,
+        expectedVersion: "no_stream",
+        context,
+        events: stream.map(({ type, data }) => ({ eventType: type, payload: data })),
+      });
+    const services = fulfillment.createServices(createProjectionAwarePool(pool), ports());
+    const subscription = fulfillment.buildSubscriptions!(services).find(
+      (candidate) => candidate.projectionName === "fulfillment-channel-observation-subscription",
+    )!;
+    const runner = createSubscriptionRunner("fulfillment", pool, pools.channels, subscription);
+    const drain = async () => {
+      while ((await runner.runOnce()).processed > 0) {
+        /* Until nothing is left. */
+      }
+      expect(await runner.refreshStatus()).toMatchObject({ blockedStreamCount: 1 });
+      return createPostgresEventStore({ pool }).readAll();
+    };
+    const events = await drain();
+    expect(new Set(events.map((event) => event.streamId))).toEqual(
+      new Set([`fulfillment.channel-fulfillment-record-${channelFulfillmentRecordId(whole)}`]),
+    );
+    expect(readChannelRecordSnapshot(events)).toMatchObject({ lines: whole.lines, shipTo: whole.shipTo });
+    await runner.reset();
+    expect(await drain()).toEqual(events);
   });
 
   it("commits one record on competing accepts, survives replay and refuses postage on identity drift", async () => {
@@ -501,6 +574,70 @@ describe("Channel Fulfillment Record committed authority", () => {
       ],
     });
     expect(await documents()).toMatchObject({ packageCount: 1, omittedCount: 0, packages: [slip] });
+  });
+
+  it("counts the orders and shipments a seller still has to ship", async () => {
+    const order = (providerKey: "tcgplayer" | "ebay", externalOrderReference: string) => ({
+      providerKey,
+      connectionId: "con_1",
+      externalOrderReference,
+    });
+    const shipped = order("tcgplayer", "shipped");
+    const { unshippedOrders } = fulfillment.createServices(pool, {
+      ...ports(),
+      channelUnshippedOrderResolver: async (account) =>
+        account === accepted.accountId ? [order("tcgplayer", "waiting"), shipped, order("ebay", "waiting")] : [],
+    }).channelFulfillment;
+    const recordId = channelFulfillmentRecordId({ ...shipped, accountId: accepted.accountId });
+    await createPostgresEventStore({ pool }).appendToStream({
+      streamId: `fulfillment.channel-fulfillment-record-${recordId}`,
+      expectedVersion: "no_stream",
+      wakeSourceContextName: "fulfillment",
+      context: {
+        tenantId: "tnt_channels_worker",
+        audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+      } as never,
+      events: [
+        recordDispatchedEvent({
+          recordId,
+          sellerAccountId: accepted.accountId,
+          packageId: recordId,
+          labelReference: "lbl_1",
+          trackingIdentifier: null,
+          dispatchedAt: "2026-12-22T10:00:00.000Z",
+        }),
+      ],
+    });
+    const shipments: readonly (readonly [string, string, string | null])[] = [
+      [accepted.accountId, "awaiting-package", null],
+      [accepted.accountId, "packing", null],
+      [accepted.accountId, "awaiting-label", null],
+      [accepted.accountId, "label-attached", null],
+      [accepted.accountId, "exception", null],
+      [accepted.accountId, "exception", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "dispatched", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "delivered", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "returned", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "cancelled", null],
+      ["acc_other", "awaiting-package", null],
+    ];
+    for (const [index, [seller, status, dispatchedAt]] of shipments.entries())
+      await pool.query(
+        `INSERT INTO fulfillment_shipment_pages (
+           shipment_id, tenant_id, order_id, buyer_account_id, seller_account_id, shipping_option,
+           display_reference, status, package_status, dispatched_at, created_at, updated_at
+         ) VALUES ($1, 'tnt_1', $1, 'acc_buyer', $2, 'standard', $1, $3, 'awaiting-package', $4, now(), now())`,
+        [`shp_${index}`, seller, status, dispatchedAt],
+      );
+    expect(await unshippedOrders(accepted.accountId)).toEqual({
+      channels: [
+        { providerKey: "ebay", orders: 1 },
+        { providerKey: "tcgplayer", orders: 1 },
+      ],
+      shipments: 5,
+    });
+    expect(await unshippedOrders("acc_other")).toEqual({ channels: [], shipments: 1 });
+    expect(await unshippedOrders("acc_none")).toEqual({ channels: [], shipments: 0 });
   });
 
   it("lists a batch confirmed in parts while a package in any part is still open", async () => {

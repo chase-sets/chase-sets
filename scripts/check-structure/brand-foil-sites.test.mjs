@@ -1116,7 +1116,7 @@ function registeredAncestry(index, ruleId) {
     s("ExpressionStatement", "statements[]"),
     s("CallExpression", "expression"),
   ];
-  const title1 = ["design system components", "renders the Chase Sets logo and uses it in seller badges"];
+  const title1 = ["design system components", "renders the Chase Sets logo"];
   const title2 = [
     "raster generator literal parity",
     "holds the OG generator to the fixture's dark foil candidates and its four palette literals to their shipped bytes",

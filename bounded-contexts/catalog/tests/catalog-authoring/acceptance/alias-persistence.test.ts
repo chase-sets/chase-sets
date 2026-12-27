@@ -22,6 +22,10 @@ import {
   type TcgdexEnglishMirrorLoader,
 } from "../../../features/source-observations/api/tcgdex-alias-intake";
 import type { CatalogProviderIntegrationProfile } from "../../../features/source-observations/api/provider-integration-profiles";
+import {
+  enqueueCatalogItemDisplayIdentityRecomputeWork,
+  processCatalogItemDisplayIdentityRecomputeBatch,
+} from "../../../features/catalog-items/read-model/display-identity-recompute";
 import { createPromotionAliasReader } from "../../../features/source-observations/api/provider-promotion-alias-reader";
 import {
   writePromotionAliases,
@@ -873,10 +877,11 @@ describe("Catalog Alias persistence (DB-backed)", () => {
     const itemIds = Array.from({ length: 10 }, (_, index) => `cat_display_race_${index}`);
     for (const itemId of itemIds) await createCatalogItem(itemId, itemId);
     await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
 
     const [first, second] = await Promise.all([
-      processItemDisplayIdentityRecompute(),
-      processItemDisplayIdentityRecompute(),
+      services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 }),
+      services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 }),
     ]);
 
     expect(first.failed + second.failed).toBe(0);
@@ -884,29 +889,303 @@ describe("Catalog Alias persistence (DB-backed)", () => {
     for (const itemId of itemIds) expect(await countPublishedDisplayIdentities(itemId)).toBe(1);
   });
 
-  it("does not republish unchanged words, and dates the oldest pending work from its last queueing", async () => {
+  it("does not republish unchanged words, and dates the oldest unfinished work from its first queueing", async () => {
     await createCatalogItem("cat_display_same", "Same");
     await drainCatalogProjections();
     await processItemDisplayIdentityRecompute();
     expect(await countPublishedDisplayIdentities("cat_display_same")).toBe(1);
+    const readPublication = async () => {
+      const result = await pool.query<{ current: boolean; last_published_at: string }>(
+        `SELECT last_published_display_identity_hash = display_identity_hash AND display_identity_hash <> 'before' AS current,
+           last_published_at::text AS last_published_at
+         FROM catalog_item_display_identities WHERE catalog_item_id = 'cat_display_same'`,
+      );
+      return result.rows[0]!;
+    };
     await pool.query(
       `UPDATE catalog_item_display_identities
        SET display_identity_hash = 'before', last_published_display_identity_hash = 'before'
        WHERE catalog_item_id = 'cat_display_same'`,
     );
-    const queued = await pool.query<{ queued_at: string }>(
+    const finished = await services.items.getDisplayIdentityRecomputeHealth();
+    expect(finished).toMatchObject({ completed: 1, oldestPendingAt: null, lastCompletedAt: expect.any(String) });
+    const queued = await pool.query<{ first_queued_at: string }>(
       `UPDATE catalog_item_display_identity_recompute_work
        SET status = 'pending', available_at = now(), updated_at = now(), created_at = now() - interval '1 day'
        WHERE catalog_item_id = 'cat_display_same'
-       RETURNING updated_at::text AS queued_at`,
+       RETURNING created_at::text AS first_queued_at`,
     );
+    const published = await readPublication();
 
     const health = await services.items.getDisplayIdentityRecomputeHealth();
     expect(health.pending).toBe(1);
-    expect(health.oldestPendingAt).toBe(queued.rows[0]!.queued_at);
+    expect(health.oldestPendingAt).toBe(queued.rows[0]!.first_queued_at);
 
     await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ changed: 0, unchanged: 1 });
     expect(await countPublishedDisplayIdentities("cat_display_same")).toBe(1);
+    // The new hash is recorded, but nothing was published, so the time stays.
+    expect(await readPublication()).toEqual({ current: true, last_published_at: published.last_published_at });
+  });
+
+  it("lets a queued item settle, but not past the limit however often it is queued again", async () => {
+    const itemId = "cat_display_settling";
+    const process = () => services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 });
+    const enqueue = () => enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "catalog-item-changed");
+    const secondsFromFirstQueueing = async () => {
+      const work = await pool.query<{ seconds: number }>(
+        `SELECT EXTRACT(EPOCH FROM available_at - created_at)::int AS seconds
+         FROM catalog_item_display_identity_recompute_work WHERE catalog_item_id = $1`,
+        [itemId],
+      );
+      return work.rows[0]!.seconds;
+    };
+    const firstQueuedAgo = (age: string) =>
+      pool.query(
+        `UPDATE catalog_item_display_identity_recompute_work SET created_at = now() - $2::interval
+         WHERE catalog_item_id = $1`,
+        [itemId, age],
+      );
+    await createCatalogItem(itemId, "Settling");
+    await drainCatalogProjections();
+    await expect(process()).resolves.toMatchObject({ selected: 0 });
+
+    await firstQueuedAgo("5 minutes");
+    await enqueue();
+    expect(await secondsFromFirstQueueing()).toBeGreaterThanOrEqual(7 * 60);
+    expect(await secondsFromFirstQueueing()).toBeLessThan(8 * 60);
+    await expect(process()).resolves.toMatchObject({ selected: 0 });
+
+    await firstQueuedAgo("14 minutes");
+    await enqueue();
+    expect(await secondsFromFirstQueueing()).toBe(15 * 60);
+
+    await firstQueuedAgo("15 minutes");
+    await enqueue();
+    await expect(process()).resolves.toMatchObject({ selected: 1, processed: 1 });
+
+    // Finished work starts a new wait. The health still says when it was last finished.
+    await enqueue();
+    expect(await secondsFromFirstQueueing()).toBe(2 * 60);
+    await expect(services.items.getDisplayIdentityRecomputeHealth()).resolves.toMatchObject({
+      completed: 0,
+      lastCompletedAt: expect.any(String),
+    });
+  });
+
+  it("publishes the new words, not the old ones, when an item changes while a pass runs", async () => {
+    const itemId = "cat_display_changing";
+    const revise = (title: string) =>
+      services.items.commandHandler({
+        streamId: `catalog.item-${itemId}`,
+        command: { type: "ReviseCatalogItemMetadata", title: l10n(title) as never, subtitle: null },
+        context,
+      });
+    const publishedTitles = () => publishedDisplayTitles(itemId);
+    await createCatalogItem(itemId, "First");
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+
+    // The change lands after the projection check, so the row still says "First".
+    await expect(
+      services.items.processDisplayIdentityRecomputeBatch(context, {
+        sourcesAreCurrent: async () => {
+          await revise("Second");
+          return true;
+        },
+      }),
+    ).resolves.toMatchObject({ processed: 0, postponed: 1, failed: 0 });
+    expect(await publishedTitles()).toEqual([]);
+
+    // The change lands after the item was read, just before the append.
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(
+        pool,
+        async (input) => {
+          await revise("Third");
+          return services.items.commandHandler(input);
+        },
+        context,
+      ),
+    ).resolves.toMatchObject({ processed: 0, postponed: 1, failed: 0 });
+    expect(await publishedTitles()).toEqual([]);
+    const work = await pool.query<{ status: string; attempts: number; last_error: string | null }>(
+      `SELECT status, attempts, last_error FROM catalog_item_display_identity_recompute_work
+       WHERE catalog_item_id = $1`,
+      [itemId],
+    );
+    expect(work.rows).toEqual([{ status: "pending", attempts: 0, last_error: null }]);
+
+    await drainCatalogProjections();
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ processed: 1, changed: 1 });
+    expect(await publishedTitles()).toEqual(["Third"]);
+  });
+
+  it("ends with the current words public when a worker publishes old ones after losing its claim", async () => {
+    const itemId = "cat_display_late_worker";
+    const showTitle = (title: string) =>
+      pool.query(`UPDATE catalog_items SET title = $2 WHERE catalog_item_id = $1`, [itemId, title]);
+    const enqueue = () => enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "display-template-changed");
+    await createCatalogItem(itemId, "Current");
+    await drainCatalogProjections();
+    await processItemDisplayIdentityRecompute();
+
+    // The late worker reads old words. Before it publishes them, the words change
+    // back and another pass finds the public ones right, so it publishes nothing.
+    await showTitle("Old");
+    await enqueue();
+    await endDisplayIdentitySettleDelay();
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(
+        pool,
+        async (input) => {
+          await showTitle("Current");
+          await enqueue();
+          await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ processed: 1, unchanged: 1 });
+          return services.items.commandHandler(input);
+        },
+        context,
+      ),
+    ).resolves.toMatchObject({ processed: 1, changed: 1 });
+    expect(await publishedDisplayTitles(itemId)).toEqual(["Current", "Old"]);
+
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ processed: 1, changed: 1 });
+    expect(await publishedDisplayTitles(itemId)).toEqual(["Current", "Old", "Current"]);
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ selected: 0 });
+  });
+
+  it("fails an item that keeps being postponed, and starts counting again once it is finished", async () => {
+    const itemId = "cat_display_postponed";
+    await createCatalogItem(itemId, "Behind");
+    await drainCatalogProjections();
+    await services.items.commandHandler({
+      streamId: `catalog.item-${itemId}`,
+      command: { type: "ReviseCatalogItemMetadata", title: l10n("Ahead") as never, subtitle: null },
+      context,
+    });
+
+    for (let pass = 1; pass <= 15; pass += 1) {
+      await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ postponed: 1, failed: 0 });
+    }
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({
+      postponed: 0,
+      failed: 1,
+      newFailures: 1,
+    });
+    await expect(services.items.getDisplayIdentityRecomputeHealth()).resolves.toMatchObject({
+      pending: 1,
+      pendingWithError: 1,
+      latestFailureMessage: "Postponed too many times: the item's row has not taken its newest change.",
+    });
+
+    await drainCatalogProjections();
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ processed: 1, changed: 1 });
+    const work = await pool.query(
+      `SELECT status, postponements FROM catalog_item_display_identity_recompute_work WHERE catalog_item_id = $1`,
+      [itemId],
+    );
+    expect(work.rows).toEqual([{ status: "completed", postponements: 0 }]);
+  });
+
+  it("gives an item that is queued again while a worker has it to the next pass", async () => {
+    const itemId = "cat_display_running";
+    await createCatalogItem(itemId, "Running");
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(pool, services.items.commandHandler, context, {
+        afterPersist: async () => {
+          await enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "catalog-item-changed");
+        },
+      }),
+    ).resolves.toMatchObject({ processed: 1, changed: 1 });
+    await expect(services.items.getDisplayIdentityRecomputeHealth()).resolves.toMatchObject({
+      pending: 1,
+      running: 0,
+      completed: 0,
+    });
+
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ processed: 1, unchanged: 1 });
+    expect(await publishedDisplayTitles(itemId)).toEqual(["Running"]);
+  });
+
+  it("does not claim an item that was queued again after it was chosen", async () => {
+    await createCatalogItem("cat_display_requeued", "Requeued");
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+
+    await expect(
+      services.items.processDisplayIdentityRecomputeBatch(context, {
+        sourcesAreCurrent: async () => {
+          await pool.query(`UPDATE catalog_item_display_identity_recompute_work SET updated_at = now()`);
+          return true;
+        },
+      }),
+    ).resolves.toMatchObject({ selected: 1, processed: 0, postponed: 0, failed: 0 });
+  });
+
+  it("keeps a failing item's retry delay when it is queued again, but not beyond 15 minutes", async () => {
+    const itemId = "cat_display_failing_again";
+    await createCatalogItem(itemId, "Failing");
+    await drainCatalogProjections();
+    const queueAgainWithRetryIn = async (retryDelay: string) => {
+      await pool.query(
+        `UPDATE catalog_item_display_identity_recompute_work
+         SET status = 'pending', attempts = 9, last_error = 'append refused',
+           available_at = now() + $2::interval, created_at = now() - interval '1 day'
+         WHERE catalog_item_id = $1`,
+        [itemId, retryDelay],
+      );
+      await enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "catalog-item-changed");
+      const work = await pool.query<{ minutes: number; attempts: number; last_error: string | null }>(
+        `SELECT ROUND(EXTRACT(EPOCH FROM available_at - updated_at) / 60)::int AS minutes, attempts, last_error
+         FROM catalog_item_display_identity_recompute_work WHERE catalog_item_id = $1`,
+        [itemId],
+      );
+      return work.rows[0];
+    };
+
+    const kept = { attempts: 9, last_error: "append refused" };
+    expect(await queueAgainWithRetryIn("8 minutes")).toEqual({ minutes: 8, ...kept });
+    expect(await queueAgainWithRetryIn("4 hours")).toEqual({ minutes: 15, ...kept });
+
+    // Finished work forgets the earlier failure.
+    await pool.query(`UPDATE catalog_item_display_identity_recompute_work SET status = 'completed'`);
+    await enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "catalog-item-changed");
+    const work = await pool.query(`SELECT attempts, last_error FROM catalog_item_display_identity_recompute_work`);
+    expect(work.rows).toEqual([{ attempts: 0, last_error: null }]);
+  });
+
+  it("waits longer after each failure of an item, up to a limit", async () => {
+    await createCatalogItem("cat_display_failing", "Failing");
+    await drainCatalogProjections();
+    const refuse = async () => {
+      throw new Error("append refused");
+    };
+
+    const outcomes: unknown[] = [];
+    for (const earlierAttempts of [0, 1, 2, 8, 9, 5000]) {
+      await pool.query(`UPDATE catalog_item_display_identity_recompute_work SET attempts = $1, available_at = now()`, [
+        earlierAttempts,
+      ]);
+      const result = await processCatalogItemDisplayIdentityRecomputeBatch(pool, refuse, context);
+      const work = await pool.query<{ minutes: number }>(
+        `SELECT (EXTRACT(EPOCH FROM available_at - updated_at) / 60)::int AS minutes
+         FROM catalog_item_display_identity_recompute_work`,
+      );
+      outcomes.push([work.rows[0]!.minutes, result.failed, result.newFailures]);
+    }
+
+    expect(outcomes).toEqual([
+      [1, 1, 1],
+      [2, 1, 0],
+      [4, 1, 0],
+      [256, 1, 0],
+      [256, 1, 0],
+      [256, 1, 0],
+    ]);
   });
 
   it("publishes an empty resolved fact when the last accepted alias is revoked (#1910)", async () => {
@@ -1041,8 +1320,25 @@ describe("Catalog Alias persistence (DB-backed)", () => {
   // enqueues display-identity recompute), process display recompute, and assert
   // the English-locale display name surfaces with the native name as secondary.
   // -------------------------------------------------------------------------
+  async function endDisplayIdentitySettleDelay() {
+    await pool.query(
+      `UPDATE catalog_item_display_identity_recompute_work SET available_at = now() WHERE status = 'pending'`,
+    );
+  }
+
   async function processItemDisplayIdentityRecompute() {
+    await endDisplayIdentitySettleDelay();
     return services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 });
+  }
+
+  async function publishedDisplayTitles(catalogItemId: string): Promise<string[]> {
+    const result = await pool.query<{ title: string }>(
+      `SELECT payload->>'title' AS title FROM event_store_events
+       WHERE stream_id = $1 AND event_type = 'catalog.catalog-item.display-identity-resolved'
+       ORDER BY stream_version`,
+      [`catalog.item-${catalogItemId}`],
+    );
+    return result.rows.map((row) => row.title);
   }
 
   async function resolvedDisplayTitle(catalogItemId: string): Promise<string | undefined> {

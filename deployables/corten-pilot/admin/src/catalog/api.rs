@@ -21,7 +21,7 @@ pub struct List<T> {
     pub total: u32,
 }
 
-/// `Dimension` (features/dimensions/ui/contracts.ts), the fields shown.
+/// The Catalog API's `Dimension`, the fields shown.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Dimension {
     pub dimension_id: String,
@@ -365,9 +365,12 @@ pub struct ReviewJob {
     pub job_id: String,
     /// `merge-candidate-promote` or `merge-candidate-defer`.
     pub kind: String,
-    /// `queued`, `running`, `completed` or `failed`.
+    /// `queued`, `running`, `completed`, `failed` or `cancelled`.
     pub status: String,
     pub progress: ReviewProgress,
+    /// What a cancelled job did and what it left.
+    #[serde(default)]
+    pub cancellation: Option<ReviewCancellation>,
     #[serde(default)]
     pub result: Option<ReviewResult>,
     #[serde(default)]
@@ -379,6 +382,13 @@ pub struct ReviewJob {
 pub struct ReviewProgress {
     pub completed: u64,
     pub total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCancellation {
+    pub done: u64,
+    pub left: u64,
 }
 
 /// `CatalogMergeCandidateBulkJobResult`: the terminal counts, and each candidate's outcome.
@@ -639,7 +649,7 @@ pub struct LocalizedText {
     pub values: BTreeMap<String, String>,
 }
 
-/// `Field` (features/fields/ui/contracts.ts).
+/// The Catalog API's `Field`.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Field {
     pub field_id: String,
@@ -655,7 +665,7 @@ pub struct Field {
     pub updated_at: String,
 }
 
-/// `CategoryListItem` (features/categories/ui/contracts.ts), which the detail is too; its parent
+/// The Catalog API's `CategoryListItem`, which the detail is too; its parent
 /// is a `CategoryRef`.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Category {
@@ -672,7 +682,7 @@ pub struct Category {
     pub updated_at: String,
 }
 
-/// `Component` (features/components/ui/contracts.ts), the fields the list shows.
+/// The Catalog API's `Component`, the fields the list shows.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Component {
     pub component_id: String,
@@ -742,7 +752,7 @@ pub struct Applies {
     pub options: Vec<OptionCode>,
 }
 
-/// `Blueprint` (features/blueprints/ui/contracts.ts), the fields the list shows.
+/// The Catalog API's `Blueprint`, the fields the list shows.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Blueprint {
     pub blueprint_id: String,
@@ -854,7 +864,7 @@ pub struct AppliesIds {
     pub option_ids: Vec<String>,
 }
 
-/// `ReferenceType` (features/reference-data/ui/contracts.ts), which the detail is too.
+/// The Catalog API's `ReferenceType`, which the detail is too.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ReferenceType {
     pub reference_type_id: String,
@@ -867,7 +877,7 @@ pub struct ReferenceType {
     pub status: String,
     pub updated_at: String,
 }
-/// `ReferenceRecord` (features/reference-data/ui/contracts.ts), which the detail is too: its
+/// The Catalog API's `ReferenceRecord`, which the detail is too: its
 /// attributes are a JSON object, and each relationship names another record by id.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ReferenceRecord {
@@ -884,7 +894,7 @@ pub struct ReferenceRecord {
     pub status: String,
     pub updated_at: String,
 }
-/// `DisplayTemplate` (features/display-templates/ui/contracts.ts), which the detail is too.
+/// The Catalog API's `DisplayTemplate`, which the detail is too.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct DisplayTemplate {
     pub display_template_id: String,
@@ -914,7 +924,7 @@ impl DisplayTemplate {
     }
 }
 
-/// `CatalogItemListItem` (features/catalog-items/ui/contracts.ts), the fields the list shows.
+/// The Catalog API's `CatalogItemListItem`, the fields the list shows.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ItemRow {
     pub catalog_item_id: String,
@@ -940,7 +950,7 @@ pub struct BlueprintRef {
     pub name: String,
 }
 
-/// `CatalogItemDetail` (features/catalog-items/ui/contracts.ts), the fields the item's page shows,
+/// The Catalog API's `CatalogItemDetail`, the fields the item's page shows,
 /// and the title and subtitle in each locale, which a metadata revision sends back as they are.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ItemDetail {

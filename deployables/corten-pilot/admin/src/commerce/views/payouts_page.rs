@@ -7,12 +7,16 @@ use corten::{
     prelude::*,
 };
 
-use platform::ui::{
-    alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
-    badge::{Badge as KitBadge, BadgeEmphasis, BadgeTone},
-    button::{Button as KitButton, ButtonSize, ButtonVariant},
-    card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
+    ui::{
+        alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
+        button::{Button as KitButton, ButtonSize, ButtonVariant},
+        card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
+        chip::{Chip, Chips},
+        empty_state::EmptyState,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
@@ -21,7 +25,7 @@ use crate::{
         payouts::{FILTERS, MoneyHealth, OperationsAttention, OperationsScreen, Payout, Run, payout_href, url},
     },
     text::{Com, Ops, Pilot},
-    views::{LiveStatus, LiveWords},
+    views::{LiveStatus, LiveWords, toned_by_name},
 };
 
 pub mod ids {
@@ -42,28 +46,20 @@ fn when(t: Com, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |when| t.date_time(when, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
-/// A pill in one of the design system's tones: the kit's soft badge (admin-web's accent is the
-/// info tone), or an outlined one for any other.
-#[component]
+/// A pill in one of the design system's tones (admin-web's accent is the info tone).
+#[component(css = MoneyHealthPage)]
 fn Tone<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    let (tone, emphasis) = match tone {
-        "success" => (BadgeTone::Success, BadgeEmphasis::Soft),
-        "warning" => (BadgeTone::Warning, BadgeEmphasis::Soft),
-        "danger" => (BadgeTone::Destructive, BadgeEmphasis::Soft),
-        "accent" => (BadgeTone::Info, BadgeEmphasis::Soft),
-        _ => (BadgeTone::Neutral, BadgeEmphasis::Outline),
-    };
-    html! { <span class={KitBadge { tone, emphasis }}>{words}</span> }
+    let tone = if tone == "accent" { "info" } else { tone };
+    html! { <span class={(toned_by_name(tone), Whole)}>{words}</span> }
 }
 
 /// An empty table's words (`DataTable`'s empty state).
 #[component(css = MoneyHealthPage)]
 fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 
@@ -114,10 +110,10 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
     ];
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.mh_operations()}</p>
-                    <h1>{t.mh_money_health()}</h1>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.mh_operations()}</p>
+                    <h1 class={PageTitle {}}>{t.mh_money_health()}</h1>
                     <p class={Muted}>{t.mh_review_payout_demand_reconciliation_history_and()}</p>
                 </div>
                 <div class={Actions}>
@@ -155,30 +151,32 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
             <section class={KitCard { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby="mh-provider">
                 <header class={CardHeader {}}><h2 id="mh-provider">{t.mh_provider_diagnostics()}</h2></header>
                 <div class={CardContent {}}>
-                    <KitTable layout={TableLayout::Stack}>
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th scope="col">{t.mh_signal()}</th>
-                                    <th scope="col">{t.mh_status()}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                for (label, value) in diagnostics {
+                    <div class={crate::views::TableSheet::PLAIN}>
+                        <KitTable layout={TableLayout::Stack}>
+                            <table>
+                                <thead>
                                     <tr>
-                                        <th scope="row">
-                                            <CellLabel>{t.mh_signal()}</CellLabel>
-                                            {label}
-                                        </th>
-                                        <td class={Words}>
-                                            <CellLabel>{t.mh_status()}</CellLabel>
-                                            {value}
-                                        </td>
+                                        <th scope="col">{t.mh_signal()}</th>
+                                        <th scope="col">{t.mh_status()}</th>
                                     </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </KitTable>
+                                </thead>
+                                <tbody>
+                                    for (label, value) in diagnostics {
+                                        <tr>
+                                            <th scope="row">
+                                                <CellLabel>{t.mh_signal()}</CellLabel>
+                                                {label}
+                                            </th>
+                                            <td class={Words}>
+                                                <CellLabel>{t.mh_status()}</CellLabel>
+                                                {value}
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </KitTable>
+                    </div>
                 </div>
             </section>
             <section class={KitCard { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby="mh-negative">
@@ -190,44 +188,46 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
                             description={t.mh_accounts_with_negative_wallet_balances_appear()}
                         />
                     } else {
-                        <KitTable layout={TableLayout::Stack}>
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">{t.mh_account()}</th>
-                                        <th scope="col">{t.mh_negative_amount()}</th>
-                                        <th scope="col">{t.mh_negative_since()}</th>
-                                        <th scope="col">{t.mh_collections()}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    for row in &screen.negative_balance_accounts {
+                        <div class={crate::views::TableSheet::PLAIN}>
+                            <KitTable layout={TableLayout::Stack}>
+                                <table>
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <CellLabel>{t.mh_account()}</CellLabel>
-                                                <p class={(Strong, Words)}>{&row.account_id}</p>
-                                                <Tone
-                                                    words={&row.negative_balance_status}
-                                                    tone={if row.negative_balance_status == "collections" { "warning" } else { "neutral" }}
-                                                />
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.mh_negative_amount()}</CellLabel>
-                                                {money_display(t, &row.available_balance_amount, &row.currency_code)}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.mh_negative_since()}</CellLabel>
-                                                {row.negative_balance_started_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at))}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.mh_collections()}</CellLabel>
-                                                {row.collections_escalated_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at))}
-                                            </td>
+                                            <th scope="col">{t.mh_account()}</th>
+                                            <th scope="col">{t.mh_negative_amount()}</th>
+                                            <th scope="col">{t.mh_negative_since()}</th>
+                                            <th scope="col">{t.mh_collections()}</th>
                                         </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </KitTable>
+                                    </thead>
+                                    <tbody>
+                                        for row in &screen.negative_balance_accounts {
+                                            <tr>
+                                                <td>
+                                                    <CellLabel>{t.mh_account()}</CellLabel>
+                                                    <p class={(Strong, Words)}>{&row.account_id}</p>
+                                                    <Tone
+                                                        words={&row.negative_balance_status}
+                                                        tone={if row.negative_balance_status == "collections" { "warning" } else { "neutral" }}
+                                                    />
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.mh_negative_amount()}</CellLabel>
+                                                    {money_display(t, &row.available_balance_amount, &row.currency_code)}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.mh_negative_since()}</CellLabel>
+                                                    {row.negative_balance_started_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at))}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.mh_collections()}</CellLabel>
+                                                    {row.collections_escalated_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at))}
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </KitTable>
+                        </div>
                     }
                 </div>
             </section>
@@ -240,54 +240,56 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
                             description={t.mh_payouts_that_need_reconciliation_or_review()}
                         />
                     } else {
-                        <KitTable layout={TableLayout::Stack}>
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">{t.mh_payout()}</th>
-                                        <th scope="col">{t.payout_requested_amount()}</th>
-                                        <th scope="col">{t.payout_fee()}</th>
-                                        <th scope="col">{t.payout_net()}</th>
-                                        <th scope="col">{t.mh_updated()}</th>
-                                        <th scope="col">{t.mh_action()}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    for row in &screen.payouts_needing_attention {
+                        <div class={crate::views::TableSheet::PLAIN}>
+                            <KitTable layout={TableLayout::Stack}>
+                                <table>
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <CellLabel>{t.mh_payout()}</CellLabel>
-                                                <p class={(Strong, Words)}>{&row.payout_id}</p>
-                                                <p class={Muted}>{&row.status}</p>
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.payout_requested_amount()}</CellLabel>
-                                                {money_display(t, &row.requested_amount, &row.currency_code)}
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.payout_fee()}</CellLabel>
-                                                {money_display(t, &row.fee_amount, &row.currency_code)}
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.payout_net()}</CellLabel>
-                                                {money_display(t, &row.net_amount, &row.currency_code)}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.mh_updated()}</CellLabel>
-                                                {when(t, &row.updated_at)}
-                                            </td>
-                                            <td>
-                                                <OpenPayout
-                                                    column={t.mh_action()}
-                                                    label={t.mh_open()}
-                                                    href={payout_href(marketplace, &row.payout_id)}
-                                                />
-                                            </td>
+                                            <th scope="col">{t.mh_payout()}</th>
+                                            <th scope="col">{t.payout_requested_amount()}</th>
+                                            <th scope="col">{t.payout_fee()}</th>
+                                            <th scope="col">{t.payout_net()}</th>
+                                            <th scope="col">{t.mh_updated()}</th>
+                                            <th scope="col">{t.mh_action()}</th>
                                         </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </KitTable>
+                                    </thead>
+                                    <tbody>
+                                        for row in &screen.payouts_needing_attention {
+                                            <tr>
+                                                <td>
+                                                    <CellLabel>{t.mh_payout()}</CellLabel>
+                                                    <p class={(Strong, Words)}>{&row.payout_id}</p>
+                                                    <p class={Muted}>{&row.status}</p>
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.payout_requested_amount()}</CellLabel>
+                                                    {money_display(t, &row.requested_amount, &row.currency_code)}
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.payout_fee()}</CellLabel>
+                                                    {money_display(t, &row.fee_amount, &row.currency_code)}
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.payout_net()}</CellLabel>
+                                                    {money_display(t, &row.net_amount, &row.currency_code)}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.mh_updated()}</CellLabel>
+                                                    {when(t, &row.updated_at)}
+                                                </td>
+                                                <td>
+                                                    <OpenPayout
+                                                        column={t.mh_action()}
+                                                        label={t.mh_open()}
+                                                        href={payout_href(marketplace, &row.payout_id)}
+                                                    />
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </KitTable>
+                        </div>
                     }
                 </div>
             </section>
@@ -300,38 +302,40 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
                             description={t.mh_scheduled_and_manual_reconciliation_outcomes_appear()}
                         />
                     } else {
-                        <KitTable layout={TableLayout::Stack}>
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">{t.mh_status_2()}</th>
-                                        <th scope="col">{t.mh_counts()}</th>
-                                        <th scope="col">{t.mh_completed()}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    for row in &screen.reconciliation_runs {
+                        <div class={crate::views::TableSheet::PLAIN}>
+                            <KitTable layout={TableLayout::Stack}>
+                                <table>
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <CellLabel>{t.mh_status_2()}</CellLabel>
-                                                <Tone
-                                                    words={&row.status}
-                                                    tone={if row.error_count > 0 { "warning" } else { "success" }}
-                                                />
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.mh_counts()}</CellLabel>
-                                                {t.mh_reconciliation_counts(crate::text::com::MhReconciliationCounts { checked: row.checked_count, reconciled: row.reconciled_count, errors: row.error_count })}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.mh_completed()}</CellLabel>
-                                                {row.completed_at.as_deref().map_or_else(String::new, |at| when(t, at))}
-                                            </td>
+                                            <th scope="col">{t.mh_status_2()}</th>
+                                            <th scope="col">{t.mh_counts()}</th>
+                                            <th scope="col">{t.mh_completed()}</th>
                                         </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </KitTable>
+                                    </thead>
+                                    <tbody>
+                                        for row in &screen.reconciliation_runs {
+                                            <tr>
+                                                <td>
+                                                    <CellLabel>{t.mh_status_2()}</CellLabel>
+                                                    <Tone
+                                                        words={&row.status}
+                                                        tone={if row.error_count > 0 { "warning" } else { "success" }}
+                                                    />
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.mh_counts()}</CellLabel>
+                                                    {t.mh_reconciliation_counts(crate::text::com::MhReconciliationCounts { checked: row.checked_count, reconciled: row.reconciled_count, errors: row.error_count })}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.mh_completed()}</CellLabel>
+                                                    {row.completed_at.as_deref().map_or_else(String::new, |at| when(t, at))}
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </KitTable>
+                        </div>
                     }
                 </div>
             </section>
@@ -481,10 +485,10 @@ pub fn PayoutOperationsPage<'a>(
     let words = live_words(o);
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.po_settlement()}</p>
-                    <h1>{t.po_payout_operations()}</h1>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.po_settlement()}</p>
+                    <h1 class={PageTitle {}}>{t.po_payout_operations()}</h1>
                     <p class={Muted}>{t.po_monitor_payouts_that_may_need_provider()}</p>
                 </div>
                 <div class={Actions}>
@@ -498,7 +502,7 @@ pub fn PayoutOperationsPage<'a>(
                     <header class={CardHeader {}}><h2 id="po-run">{t.po_reconciliation()}</h2></header>
                     <div class={CardContent {}}>
                         if let Some(error) = &screen.error {
-                            <KitAlert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Outline}>
+                            <KitAlert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                                 <p>{error}</p>
                             </KitAlert>
                         }
@@ -520,68 +524,28 @@ pub fn PayoutOperationsPage<'a>(
             <section class={KitCard { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby="po-attention">
                 <header class={CardHeader {}}><h2 id="po-attention">{t.po_needs_attention()}</h2></header>
                 <div class={CardContent {}}>
-                    <KitTable layout={TableLayout::Stack}>
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th scope="col">{t.po_signal()}</th>
-                                    <th scope="col">{t.po_count()}</th>
-                                    <th scope="col">{t.po_meaning()}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                for (label, value, meaning) in needs {
-                                    <tr>
-                                        <th scope="row">
-                                            <CellLabel>{t.po_signal()}</CellLabel>
-                                            {label}
-                                        </th>
-                                        <td>
-                                            <CellLabel>{t.po_count()}</CellLabel>
-                                            <Tone
-                                                words={&count(value)}
-                                                tone={if value > 0 { "warning" } else { "success" }}
-                                            />
-                                        </td>
-                                        <td class={Prose}>
-                                            <CellLabel>{t.po_meaning()}</CellLabel>
-                                            {meaning}
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </KitTable>
-                    if let Some(readiness) = screen.readiness.as_ref().filter(|_| screen.can_reconcile) {
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.po_signal()}</th>
-                                        <th scope="col">{t.po_status()}</th>
+                                        <th scope="col">{t.po_count()}</th>
                                         <th scope="col">{t.po_meaning()}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    for (label, value, meaning) in [
-                                        (t.po_setup_status(), readiness.status.clone(), t.po_current_payout_setup_status()),
-                                        (t.po_payout_destination(), readiness.payout_destination_status.clone(), t.po_destination_status_from_provider()),
-                                        (
-                                            t.po_setup_last_updated(),
-                                            readiness.updated_at.as_deref().map_or_else(|| t.po_not_checked().to_owned(), |at| when(t, at)),
-                                            t.po_provider_readiness_snapshot(),
-                                        ),
-                                    ] {
+                                    for (label, value, meaning) in needs {
                                         <tr>
                                             <th scope="row">
                                                 <CellLabel>{t.po_signal()}</CellLabel>
                                                 {label}
                                             </th>
                                             <td>
-                                                <CellLabel>{t.po_status()}</CellLabel>
+                                                <CellLabel>{t.po_count()}</CellLabel>
                                                 <Tone
-                                                    words={&value}
-                                                    tone={if setup_blocked || setup_stale { "warning" } else { "success" }}
+                                                    words={&count(value)}
+                                                    tone={if value > 0 { "warning" } else { "success" }}
                                                 />
                                             </td>
                                             <td class={Prose}>
@@ -593,11 +557,55 @@ pub fn PayoutOperationsPage<'a>(
                                 </tbody>
                             </table>
                         </KitTable>
+                    </div>
+                    if let Some(readiness) = screen.readiness.as_ref().filter(|_| screen.can_reconcile) {
+                        <div class={crate::views::TableSheet::PLAIN}>
+                            <KitTable layout={TableLayout::Stack}>
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">{t.po_signal()}</th>
+                                            <th scope="col">{t.po_status()}</th>
+                                            <th scope="col">{t.po_meaning()}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        for (label, value, meaning) in [
+                                            (t.po_setup_status(), readiness.status.clone(), t.po_current_payout_setup_status()),
+                                            (t.po_payout_destination(), readiness.payout_destination_status.clone(), t.po_destination_status_from_provider()),
+                                            (
+                                                t.po_setup_last_updated(),
+                                                readiness.updated_at.as_deref().map_or_else(|| t.po_not_checked().to_owned(), |at| when(t, at)),
+                                                t.po_provider_readiness_snapshot(),
+                                            ),
+                                        ] {
+                                            <tr>
+                                                <th scope="row">
+                                                    <CellLabel>{t.po_signal()}</CellLabel>
+                                                    {label}
+                                                </th>
+                                                <td>
+                                                    <CellLabel>{t.po_status()}</CellLabel>
+                                                    <Tone
+                                                        words={&value}
+                                                        tone={if setup_blocked || setup_stale { "warning" } else { "success" }}
+                                                    />
+                                                </td>
+                                                <td class={Prose}>
+                                                    <CellLabel>{t.po_meaning()}</CellLabel>
+                                                    {meaning}
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </KitTable>
+                        </div>
                     }
-                    <nav class={Filters} aria-label={t.po_needs_attention()}>
+                    <nav class={Chips {}} aria-label={t.po_needs_attention()}>
                         for (value, label) in FILTERS.into_iter().zip(filters) {
                             <a
-                                class={KitButton { variant: if screen.filter == value { ButtonVariant::Primary } else { ButtonVariant::Outline }, size: ButtonSize::Sm }}
+                                class={Chip {}}
                                 href={url::Operations { view: url::View { filter: (value != "all").then(|| value.to_owned()), job: None } }}
                                 aria-current={(screen.filter == value).then_some("page")}
                             >
@@ -611,73 +619,75 @@ pub fn PayoutOperationsPage<'a>(
                             description={t.po_provider_payout_reconciliation_is_clear()}
                         />
                     } else {
-                        <KitTable layout={TableLayout::Stack}>
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">{t.po_status()}</th>
-                                        <th scope="col">{t.payout_requested_amount()}</th>
-                                        <th scope="col">{t.payout_fee()}</th>
-                                        <th scope="col">{t.payout_net()}</th>
-                                        <th scope="col">{t.po_payout_confirmation()}</th>
-                                        <th scope="col">{t.po_external_status()}</th>
-                                        <th scope="col">{t.po_last_checked_2()}</th>
-                                        <th scope="col">{t.po_retry_policy()}</th>
-                                        <th scope="col">{t.po_updated()}</th>
-                                        <th scope="col">{t.po_actions()}</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    for row in &screen.payouts {
+                        <div class={crate::views::TableSheet::PLAIN.tight()}>
+                            <KitTable layout={TableLayout::Stack}>
+                                <table>
+                                    <thead>
                                         <tr>
-                                            <td>
-                                                <CellLabel>{t.po_status()}</CellLabel>
-                                                <PayoutStatus t={t} row={row} />
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.payout_requested_amount()}</CellLabel>
-                                                {money_display(t, &row.requested_amount, &row.currency_code)}
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.payout_fee()}</CellLabel>
-                                                {money_display(t, &row.fee_amount, &row.currency_code)}
-                                            </td>
-                                            <td class={Number}>
-                                                <CellLabel>{t.payout_net()}</CellLabel>
-                                                {money_display(t, &row.net_amount, &row.currency_code)}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.po_payout_confirmation()}</CellLabel>
-                                                {if row.provider_payout_reference.is_some() { t.po_confirmed() } else { t.po_pending_confirmation() }}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.po_external_status()}</CellLabel>
-                                                {row.provider_status.as_deref().unwrap_or(t.po_unknown())}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.po_last_checked_2()}</CellLabel>
-                                                {row.last_reconciled_at.as_deref().map_or_else(|| t.po_not_checked().to_owned(), |at| when(t, at))}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.po_retry_policy()}</CellLabel>
-                                                {retries(t, row)}
-                                            </td>
-                                            <td>
-                                                <CellLabel>{t.po_updated()}</CellLabel>
-                                                {when(t, &row.updated_at)}
-                                            </td>
-                                            <td>
-                                                <OpenPayout
-                                                    column={t.po_actions()}
-                                                    label={t.po_open()}
-                                                    href={payout_href(marketplace, &row.payout_id)}
-                                                />
-                                            </td>
+                                            <th scope="col">{t.po_status()}</th>
+                                            <th scope="col">{t.payout_requested_amount()}</th>
+                                            <th scope="col">{t.payout_fee()}</th>
+                                            <th scope="col">{t.payout_net()}</th>
+                                            <th scope="col">{t.po_payout_confirmation()}</th>
+                                            <th scope="col">{t.po_external_status()}</th>
+                                            <th scope="col">{t.po_last_checked_2()}</th>
+                                            <th scope="col">{t.po_retry_policy()}</th>
+                                            <th scope="col">{t.po_updated()}</th>
+                                            <th scope="col">{t.po_actions()}</th>
                                         </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </KitTable>
+                                    </thead>
+                                    <tbody>
+                                        for row in &screen.payouts {
+                                            <tr>
+                                                <td>
+                                                    <CellLabel>{t.po_status()}</CellLabel>
+                                                    <PayoutStatus t={t} row={row} />
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.payout_requested_amount()}</CellLabel>
+                                                    {money_display(t, &row.requested_amount, &row.currency_code)}
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.payout_fee()}</CellLabel>
+                                                    {money_display(t, &row.fee_amount, &row.currency_code)}
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{t.payout_net()}</CellLabel>
+                                                    {money_display(t, &row.net_amount, &row.currency_code)}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.po_payout_confirmation()}</CellLabel>
+                                                    {if row.provider_payout_reference.is_some() { t.po_confirmed() } else { t.po_pending_confirmation() }}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.po_external_status()}</CellLabel>
+                                                    {row.provider_status.as_deref().unwrap_or(t.po_unknown())}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.po_last_checked_2()}</CellLabel>
+                                                    {row.last_reconciled_at.as_deref().map_or_else(|| t.po_not_checked().to_owned(), |at| when(t, at))}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.po_retry_policy()}</CellLabel>
+                                                    {retries(t, row)}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{t.po_updated()}</CellLabel>
+                                                    {when(t, &row.updated_at)}
+                                                </td>
+                                                <td>
+                                                    <OpenPayout
+                                                        column={t.po_actions()}
+                                                        label={t.po_open()}
+                                                        href={payout_href(marketplace, &row.payout_id)}
+                                                    />
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </KitTable>
+                        </div>
                     }
                 </div>
             </section>
@@ -691,45 +701,47 @@ pub fn PayoutOperationsPage<'a>(
                                 description={t.po_provider_transfer_and_payout_submissions_appear()}
                             />
                         } else {
-                            <KitTable layout={TableLayout::Stack}>
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th scope="col">{t.po_operation()}</th>
-                                            <th scope="col">{t.po_payout()}</th>
-                                            <th scope="col">{t.po_provider_reference()}</th>
-                                            <th scope="col">{t.po_idempotency_key()}</th>
-                                            <th scope="col">{t.po_created()}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        for row in &screen.attempts {
+                            <div class={crate::views::TableSheet::PLAIN}>
+                                <KitTable layout={TableLayout::Stack}>
+                                    <table>
+                                        <thead>
                                             <tr>
-                                                <td>
-                                                    <CellLabel>{t.po_operation()}</CellLabel>
-                                                    {&row.operation_kind}
-                                                </td>
-                                                <td class={Words}>
-                                                    <CellLabel>{t.po_payout()}</CellLabel>
-                                                    {row.payout_id.as_deref().unwrap_or(t.po_none())}
-                                                </td>
-                                                <td class={Words}>
-                                                    <CellLabel>{t.po_provider_reference()}</CellLabel>
-                                                    {row.provider_object_reference.as_deref().unwrap_or(t.po_pending())}
-                                                </td>
-                                                <td>
-                                                    <CellLabel>{t.po_idempotency_key()}</CellLabel>
-                                                    {t.po_protected_retry_key()}
-                                                </td>
-                                                <td>
-                                                    <CellLabel>{t.po_created()}</CellLabel>
-                                                    {when(t, &row.created_at)}
-                                                </td>
+                                                <th scope="col">{t.po_operation()}</th>
+                                                <th scope="col">{t.po_payout()}</th>
+                                                <th scope="col">{t.po_provider_reference()}</th>
+                                                <th scope="col">{t.po_idempotency_key()}</th>
+                                                <th scope="col">{t.po_created()}</th>
                                             </tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            </KitTable>
+                                        </thead>
+                                        <tbody>
+                                            for row in &screen.attempts {
+                                                <tr>
+                                                    <td>
+                                                        <CellLabel>{t.po_operation()}</CellLabel>
+                                                        {&row.operation_kind}
+                                                    </td>
+                                                    <td class={Words}>
+                                                        <CellLabel>{t.po_payout()}</CellLabel>
+                                                        {row.payout_id.as_deref().unwrap_or(t.po_none())}
+                                                    </td>
+                                                    <td class={Words}>
+                                                        <CellLabel>{t.po_provider_reference()}</CellLabel>
+                                                        {row.provider_object_reference.as_deref().unwrap_or(t.po_pending())}
+                                                    </td>
+                                                    <td>
+                                                        <CellLabel>{t.po_idempotency_key()}</CellLabel>
+                                                        {t.po_protected_retry_key()}
+                                                    </td>
+                                                    <td>
+                                                        <CellLabel>{t.po_created()}</CellLabel>
+                                                        {when(t, &row.created_at)}
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </KitTable>
+                            </div>
                         }
                     </div>
                 </section>

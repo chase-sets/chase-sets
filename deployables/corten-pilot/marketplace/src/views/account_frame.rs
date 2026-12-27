@@ -1,14 +1,10 @@
 //! What an account's own pages share (its profile, security, sign-ins, team, agreements and addresses):
 //! the header with the way back, what the last change did, a record's facts and its actions, the
 //! question asked before something is taken away, and the words for a role, a way to sign in and a moment.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-    view::AttrValue,
-};
+use corten::{prelude::*, view::AttrValue};
 use platform::{
     buttons::{destructive, ghost, outline},
-    section::PageHeader,
+    section::{BackHeader, PageHeader},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
@@ -23,16 +19,15 @@ use crate::{
     text::{AccountHomeMsg, AddressesMsg, ConsentsMsg, Pilot, SecurityMsg, TeamMsg},
 };
 
-/// The page's title and what it is for, with the way `back` beside it.
+/// The page's title and what it is for, under the way `back` or, without one, the account's name for
+/// its pages.
 #[component(css)]
 pub fn AccountHeader<'a>(p: Pilot, title: &'a str, description: &'a str, back: Option<(String, &'a str)>) -> impl Render {
     html! {
-        <div class={Header}>
-            <PageHeader eyebrow={p.account_pages_eyebrow()} title={title} description={description} />
-            if let Some((href, label)) = &back {
-                <a class={outline()} href={href}>{*label}</a>
-            }
-        </div>
+        match &back {
+            Some((href, label)) => <BackHeader href={href} back={label} title={title} description={description} />,
+            None => <PageHeader eyebrow={p.account_pages_eyebrow()} title={title} description={description} />,
+        }
     }
 }
 
@@ -114,9 +109,21 @@ pub fn FactList<C: Render>(children: C) -> impl Render {
 }
 
 #[component(css = AccountHeader)]
-pub fn Fact<'a>(name: &'a str, value: &'a str) -> impl Render {
+pub fn Fact<'a, V: Render>(name: &'a str, value: V) -> impl Render {
     html! {
         <div class={FactRow}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+        </div>
+    }
+}
+
+/// A fact whose value is long (an email address, a list of names): it takes the list's whole row, so it
+/// is not broken in the middle to fit a column.
+#[component(css = AccountHeader)]
+pub fn WideFact<'a>(name: &'a str, value: &'a str) -> impl Render {
+    html! {
+        <div class={(FactRow, FactWide)}>
             <dt>{name}</dt>
             <dd>{value}</dd>
         </div>
@@ -129,11 +136,15 @@ pub fn RecordActions<C: Render>(children: C) -> impl Render {
     html! { <div class={Actions}>{children}</div> }
 }
 
-/// The button that asks first: it opens the `ConfirmDialog` with the same `id`.
+/// The button that asks first: it opens the `ConfirmDialog` with the same `id`. It is outlined, since
+/// opening a question undoes nothing: the dialog's own button is the red one. One that removes access
+/// or a record is the last of its record's actions.
 #[component(css = AccountHeader)]
 pub fn AskFirst<'a>(id: &'a str, label: &'a str) -> impl Render {
     html! {
-        <button class={outline()} type="button" command="show-modal" commandfor={id}>{label}</button>
+        <button class={outline()} type="button" command="show-modal" commandfor={id}>
+            {label}
+        </button>
     }
 }
 
@@ -208,17 +219,4 @@ pub fn sign_in_method(p: Pilot, method: &str) -> String {
         _ => return humanized(method).unwrap_or_else(|| p.account_pages_method_unknown().to_owned()),
     };
     known.to_owned()
-}
-
-/// A day, or that it is not known.
-pub fn day(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| p.account_pages_date_unknown().to_owned(), |at| p.date(at, DateStyle::Medium).to_string())
-}
-
-/// A moment, or that it is not known.
-pub fn moment(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(
-        || p.account_pages_date_unknown().to_owned(),
-        |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string(),
-    )
 }

@@ -6,14 +6,13 @@
 //! modal once it joins the page (corten-ui's `dialog::modalClosedBy`), and Escape goes to its Close
 //! link's address, so a reload does not open it again. One column on a phone; from 64rem the
 //! balance's activity sits beside the payouts.
-use corten::{
-    form::Within,
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{form::Within, i18n::Currency, prelude::*};
 
 use platform::{
-    numeric_value::MoneyDisplay,
+    buttons::outline,
+    callout::Callout,
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -32,7 +31,8 @@ use super::on_marketplace;
 use crate::{
     api::{BlockedPayout, Payout, WalletAdjustment, WalletEntry},
     app::url,
-    money::{Confirmation, MoneyInput, MoneyScreen, PayoutScreen, Place},
+    clock::Clock,
+    money::{Confirmation, May, MoneyInput, MoneyScreen, PayoutScreen, Place},
     text::{MoneyMsg, Pilot},
 };
 
@@ -57,28 +57,20 @@ pub(super) fn money(t: MoneyMsg, amount: &str, currency: &str) -> String {
     money_display(t, amount, currency).into_text()
 }
 
-pub(super) fn date(t: MoneyMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
-}
-
-fn date_time(t: MoneyMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
 /// A money status code's words (`moneyStatusLabel`), if the catalog has them.
 fn status_words(t: MoneyMsg, code: &str) -> Option<String> {
     t.by_key(&format!("status.{}", code.replace('-', "_")), &NONE).map(|m| m.to_string())
 }
 
-/// Why a payout failed, when Settlement knows more than that it did: the provider's sentence as it
-/// is, or its code read as words (`account_closed` is "account closed").
+/// Why a payout failed, when Settlement knows more than that it did: its sentence as it is, or a
+/// code read as words (`account_closed` is "account closed").
 fn failure(reason: Option<&str>) -> Option<String> {
     let reason = reason.map(str::trim).filter(|r| !r.is_empty() && *r != "recent-payout-failure")?;
     let coded = !reason.contains(' ');
     Some(if coded { reason.replace(['-', '_'], " ") } else { reason.to_owned() })
 }
 
-/// An adjustment's status (`walletAdjustmentAccountStatusLabel` and its tone).
+/// An adjustment's status, in the seller's words, and its tone.
 fn adjustment_status(t: MoneyMsg, status: &str) -> (&'static str, BadgeTone) {
     match status {
         "requested" | "approved" => (t.adjustment_status_under_review(), BadgeTone::Warning),
@@ -98,7 +90,7 @@ fn correction_says(p: Pilot, status: &str) -> &'static str {
     }
 }
 
-/// An adjustment's reason, in the account-facing words (`walletAdjustmentCustomerReasonCategoryLabel`).
+/// An adjustment's reason, in the seller's words: Settlement's code names its string.
 fn reason(t: MoneyMsg, code: &str) -> String {
     let key = match code {
         "other-with-required-detail" => "reason.other".to_owned(),
@@ -131,20 +123,20 @@ fn payout_account() -> url::PayoutSetup {
 }
 
 /// A payout's badge and when that happened; one on its way says the date is when it was sent.
-fn payout_state(t: MoneyMsg, p: Pilot, payout: &Payout) -> (&'static str, BadgeTone, String) {
-    let at = |moment: &Option<String>| date(t, moment.as_deref().unwrap_or(&payout.updated_at));
+fn payout_state(clock: Clock, p: Pilot, payout: &Payout) -> (&'static str, BadgeTone, String) {
+    let at = |moment: &Option<String>| clock.day(moment.as_deref().unwrap_or(&payout.updated_at));
     match payout.status.as_str() {
         "completed" => (p.money_status_paid(), BadgeTone::Success, at(&payout.completed_at)),
         "failed" => (p.money_status_failed(), BadgeTone::Destructive, at(&payout.failed_at)),
         "in-transit" => (p.money_status_sent(), BadgeTone::Primary, p.money_on_sent(&at(&payout.sent_at)).to_string()),
-        _ => (p.money_status_requested(), BadgeTone::Neutral, date(t, &payout.requested_at)),
+        _ => (p.money_status_requested(), BadgeTone::Neutral, clock.day(&payout.requested_at)),
     }
 }
 
 /// A payout's page: where it stands with what to do about it, its amounts, and its progress as the
 /// kit's `Steps` drawn as a timeline.
 #[component(css = MoneyPage)]
-pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl Render {
+pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScreen) -> impl Render {
     let payout = &screen.payout;
     let currency = payout.currency_code.as_str();
     let net = money(t, &payout.net_amount, currency);
@@ -165,10 +157,10 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
         || payout.status == "in-transit"
         || present(&payout.sent_at)
         || present(&payout.provider_payout_reference);
-    let moment = |at: &Option<String>| at.as_deref().map(|at| date_time(t, at)).unwrap_or_default();
+    let moment = |at: &Option<String>| at.as_deref().map(|at| clock.moment(at)).unwrap_or_default();
     let done = || StepState::Done(p.steps_done());
     let todo = || StepState::Todo(p.steps_not_started());
-    let mut steps = vec![(p.money_payout_step_requested(), date_time(t, &payout.requested_at), done())];
+    let mut steps = vec![(p.money_payout_step_requested(), clock.moment(&payout.requested_at), done())];
     if sent {
         steps.push((p.money_payout_step_sent(), moment(&payout.sent_at), done()));
     } else if !failed {
@@ -181,14 +173,14 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
         _ => (p.money_payout_step_paid(), p.money_payout_arrives().to_owned(), todo()),
     });
     html! {
-        <header class={Header}>
-            <h1 class={Title}>{t.detail_payout_title(&payout.display_reference)}</h1>
-            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
-                {p.money_payout_back()}
-            </a>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Money::default().href()} label={p.money_payout_back()} />
+                <h1 class={PageTitle {}}>{t.detail_payout_title(&payout.display_reference)}</h1>
+            </div>
         </header>
         <div class={Narrow}>
-            <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+            <div class={Callout { variant }} role={Callout::role(variant)}>
                 <strong>{title}</strong>
                 <p>{said}</p>
                 if let Some(why) = &why {
@@ -210,9 +202,9 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
                         </a>
                     </p>
                 }
-            </Alert>
+            </div>
             <section class={Part} aria-labelledby="payout-amounts-title">
-                <h2 id="payout-amounts-title" class={PartTitle}>{p.money_payout_amounts()}</h2>
+                <h2 id="payout-amounts-title" class={PartTitle {}}>{p.money_payout_amounts()}</h2>
                 <dl class={(Panel, Breakdown, Surface { elevation: Elevation::Outlined })}>
                     <div>
                         <dt>{p.money_amounts_payout()}</dt>
@@ -235,7 +227,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
                 </dl>
             </section>
             <section class={Part} aria-labelledby="payout-progress-title">
-                <h2 id="payout-progress-title" class={PartTitle}>{p.money_payout_progress()}</h2>
+                <h2 id="payout-progress-title" class={PartTitle {}}>{p.money_payout_progress()}</h2>
                 let timeline: Vec<Step> = steps
                     .iter()
                     .map(|(label, says, state)| Step {
@@ -247,7 +239,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
                     .collect();
                 <Steps label={p.money_payout_progress()} layout={StepsLayout::Timeline} steps={&timeline} />
                 if let Some(at) = &payout.last_reconciled_at {
-                    <p class={Muted}>{p.money_payout_checked(&date_time(t, at))}</p>
+                    <p class={Muted}>{p.money_payout_checked(&clock.moment(at))}</p>
                 }
             </section>
         </div>
@@ -258,11 +250,11 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
 #[component(css = MoneyPage)]
 pub fn PayoutPreparing(p: Pilot) -> impl Render {
     html! {
-        <header class={Header}>
-            <h1 class={Title}>{p.money_payout_preparing()}</h1>
-            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
-                {p.money_payout_back()}
-            </a>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Money::default().href()} label={p.money_payout_back()} />
+                <h1 class={PageTitle {}}>{p.money_payout_preparing()}</h1>
+            </div>
         </header>
         <p class={Muted} role="status">{p.money_payout_preparing_note()}</p>
     }
@@ -270,7 +262,7 @@ pub fn PayoutPreparing(p: Pilot) -> impl Render {
 
 /// The page.
 #[component(css)]
-pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
+pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScreen) -> impl Render {
     let wallet = &screen.wallet;
     let currency = wallet.currency_code.as_str();
     let said = &screen.said;
@@ -278,39 +270,73 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
     let complete = summary.complete();
     let blocked = &summary.blocked_payouts;
     let next = summary.next_payout.as_ref().filter(|_| complete).map_or_else(
-        || (t.page_none_scheduled().to_owned(), String::new()),
+        || (MoneyDisplay::Fallback(t.page_none_scheduled().to_owned()), String::new()),
         |next| {
-            let arrives = t.page_estimated_by(&date(t, &next.estimated_arrival_at)).to_string();
-            (money(t, &next.amount, &next.currency_code), arrives)
+            let arrives = t.page_estimated_by(&clock.calendar_day(&next.estimated_arrival_at)).to_string();
+            (MoneyDisplay::Formatted(money(t, &next.amount, &next.currency_code)), arrives)
         },
     );
     html! {
-        <header class={Header}>
-            <div class={Tight}>
-                <h1 class={Title}>{t.page_title()}</h1>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{t.page_title()}</h1>
                 <p class={Muted}>{p.money_description()}</p>
             </div>
-            if screen.may.setup {
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::PayoutSetup::default()}>
-                    {t.page_manage_payout_account()}
-                </a>
+            let withdraw = screen.may.withdraw && wallet.added_funds().is_some();
+            if screen.may.setup || screen.may.add_funds || withdraw {
+                <div class={Row}>
+                    if screen.may.add_funds {
+                        <a class={outline()} href={url::AddFunds::default()}>{p.add_funds_link()}</a>
+                    }
+                    if withdraw {
+                        <a class={outline()} href={url::Withdraw}>{p.withdraw_link()}</a>
+                    }
+                    if screen.may.setup {
+                        <a class={outline()} href={url::PayoutSetup::default()}>{t.page_manage_payout_account()}</a>
+                    }
+                </div>
             }
         </header>
         <section aria-label={p.money_figures()}>
             <dl class={Stats { surface: StatsSurface::Cards }}>
+                // The balance is what can be paid out. Pending is a figure of its own, with what it is
+                // waiting for one link away: a sale's money is pending until delivery and a clearance window.
                 <Stat
-                    label={p.money_available()}
+                    label={p.money_balance()}
                     value={money(t, &wallet.available_balance_amount, currency)}
-                    note={t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}
+                    note=""
                     tone={StatTone::Neutral}
                 />
+                <Stat
+                    label={p.money_pending()}
+                    value={money(t, &wallet.pending_balance_amount, currency)}
+                    note={p.money_pending_note()}
+                    tone={StatTone::Neutral}
+                />
+                // Shown only to an account that added money by card; it is never part of a payout.
+                if let Some(added) = wallet.added_funds() {
+                    <Stat
+                        label={p.money_prepaid()}
+                        value={money(t, added, currency)}
+                        note={p.money_prepaid_note()}
+                        tone={StatTone::Neutral}
+                    />
+                }
                 if complete {
-                    <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
+                    <Stat
+                        label={t.page_next_payout()}
+                        value={html! { <StatValue value={&next.0} /> }}
+                        note={next.1}
+                        tone={StatTone::Neutral}
+                    />
                 }
             </dl>
+            <p class={(Muted, Under)}>
+                <a class={More} href={&on_marketplace("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
+            </p>
         </section>
         if let Some(adjustment) = &screen.adjustment {
-            <AdjustmentDialog t={t} p={p} adjustment={adjustment} />
+            <AdjustmentDialog t={t} p={p} clock={clock} adjustment={adjustment} />
         }
         <div class={Notices}>
             if let Some(error) = &said.error {
@@ -340,7 +366,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
             <div class={Column}>
                 if !blocked.is_empty() {
                     <section class={Part} aria-labelledby="money-attention-title">
-                        <h2 id="money-attention-title" class={PartTitle}>{p.money_attention_title()}</h2>
+                        <h2 id="money-attention-title" class={PartTitle {}}>{p.money_attention_title()}</h2>
                         <ul class={List}>
                             for row in blocked {
                                 <BlockedRow t={t} p={p} screen={screen} row={row} />
@@ -350,29 +376,29 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
                 }
                 match &said.confirmation {
                     Some(confirmation) => { <Confirm t={t} p={p} currency={currency} confirmation={confirmation} /> }
-                    None => { <Request t={t} p={p} screen={screen} /> }
+                    None => { <Request t={t} p={p} clock={clock} screen={screen} /> }
                 }
                 <section class={Part} aria-labelledby="money-payouts-title">
-                    <h2 id="money-payouts-title" class={PartTitle}>{p.money_payouts_title()}</h2>
+                    <h2 id="money-payouts-title" class={PartTitle {}}>{p.money_payouts_title()}</h2>
                     if summary.items.is_empty() {
                         <EmptyState title={p.money_payouts_empty()}><p>{p.money_payouts_empty_note()}</p></EmptyState>
                     } else {
                         <ol class={List}>
                             for payout in &summary.items {
-                                <PayoutRow t={t} p={p} payout={payout} />
+                                <PayoutRow t={t} p={p} clock={clock} payout={payout} />
                             }
                         </ol>
                     }
                 </section>
             </div>
             <section class={Part} aria-labelledby="money-activity-title">
-                <h2 id="money-activity-title" class={PartTitle}>{p.money_activity_title()}</h2>
+                <h2 id="money-activity-title" class={PartTitle {}}>{p.money_activity_title()}</h2>
                 if screen.entries.is_empty() {
                     <EmptyState title={p.money_activity_empty()}><p>{p.money_activity_empty_note()}</p></EmptyState>
                 } else {
                     <ol class={List}>
                         for entry in &screen.entries {
-                            <EntryRow t={t} p={p} entry={entry} sales={screen.may.sales} />
+                            <EntryRow t={t} p={p} clock={clock} entry={entry} may={screen.may} />
                         }
                     </ol>
                 }
@@ -381,9 +407,13 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
     }
 }
 
-/// Request a payout: the form, or why there is none to fill in and where to fix it.
+/// Settlement's reason a payout cannot be requested for a week after one fails.
+const PAUSED: &str = "recent-payout-failure";
+
+/// Request a payout: the form, or why there is none to fill in and where to fix it. After a failed
+/// payout there is none until the time Settlement gives.
 #[component(css = MoneyPage)]
-fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
+fn Request<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScreen) -> impl Render {
     let f = MoneyInput::FIELDS;
     let e = Within::none(PayoutFormId);
     let currency = screen.wallet.currency_code.as_str();
@@ -393,9 +423,13 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
     let draft = screen.said.draft.as_ref();
     let amount = draft.map_or("", |d| d.amount.as_str());
     let note = draft.and_then(|d| d.note.as_deref()).unwrap_or_default();
+    // The pause after a failed payout is said in the page's own sentence, with when it ends.
+    let paused = availability.unavailable_reasons.iter().any(|code| code == PAUSED);
+    let until = availability.paused_until.as_deref().map(str::trim).filter(|at| !at.is_empty());
     let reasons: Vec<String> = availability
         .unavailable_reasons
         .iter()
+        .filter(|code| *code != PAUSED)
         .map(|code| status_words(t, code).unwrap_or_else(|| code.replace('-', " ")))
         .collect();
     html! {
@@ -404,7 +438,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
             aria-labelledby="money-request-title"
             data-payout-request
         >
-            <h2 id="money-request-title" class={PartTitle}>{p.money_request_title()}</h2>
+            <h2 id="money-request-title" class={PartTitle {}}>{p.money_request_title()}</h2>
             if availability.can_request {
                 <form id={PayoutFormId} class={Form} method="post" action={url::Money::default()}>
                     <input type="hidden" name={f.intent} value="preview-payout">
@@ -458,10 +492,18 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                     </div>
                 </form>
             } else {
-                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::INFO}>
                     <strong>{p.money_request_unavailable()}</strong>
                     for reason in reasons.iter() {
                         <p>{reason}</p>
+                    }
+                    if paused {
+                        <p data-payout-pause>
+                            {p.money_look_wait()}
+                            if let Some(until) = until {
+                                " "{p.money_request_paused_until(&clock.moment(until))}
+                            }
+                        </p>
                     }
                     if screen.setup_incomplete() && screen.may.setup {
                         <p class={Row}>
@@ -473,7 +515,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                             </a>
                         </p>
                     }
-                </Alert>
+                </div>
             }
             <FeeTerms p={p} />
         </section>
@@ -492,7 +534,7 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
             aria-labelledby="money-confirm-title"
             data-payout-request
         >
-            <h2 id="money-confirm-title" class={PartTitle} tabindex="-1" autofocus>{p.money_confirm_title()}</h2>
+            <h2 id="money-confirm-title" class={PartTitle {}} tabindex="-1" autofocus>{p.money_confirm_title()}</h2>
             <dl class={Breakdown}>
                 <div>
                     <dt>{p.money_amounts_payout()}</dt>
@@ -567,8 +609,8 @@ fn FeeTerms(p: Pilot) -> impl Render {
 }
 
 /// A payout to look at: what happened to its money and the seller's next step. A failed one never
-/// offers another payout, which Settlement refuses for a week, and says its money is back only once
-/// the balance's activity shows it.
+/// offers another payout (Request a payout says how long Settlement refuses one), and says its money
+/// is back only once the balance's activity shows it.
 #[component(css = MoneyPage)]
 fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a BlockedPayout) -> impl Render {
     let f = MoneyInput::FIELDS;
@@ -600,9 +642,6 @@ fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a Block
                 </p>
                 if let Some(why) = &why {
                     <p class={Muted}>{p.money_look_reason(why)}</p>
-                }
-                if failed {
-                    <p class={Muted}>{p.money_look_wait()}</p>
                 }
                 <p class={Muted}>{&row.reference}</p>
             </div>
@@ -637,8 +676,8 @@ fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a Block
 
 /// A payout: what reaches the seller, where it stands, when that happened, and its page.
 #[component(css = MoneyPage)]
-fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, payout: &'a Payout) -> impl Render {
-    let (status, tone, when) = payout_state(t, p, payout);
+fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, payout: &'a Payout) -> impl Render {
+    let (status, tone, when) = payout_state(clock, p, payout);
     let open = url::DeskPayout { id: &payout.payout_id, place: Default::default() };
     html! {
         <li class={(Item, Line)} data-payout={&payout.payout_id}>
@@ -693,6 +732,10 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
         ("adjustment", false) if disputed(entry) => p.money_activity_dispute(),
         ("adjustment", true) if disputed(entry) => p.money_activity_dispute_back(),
         ("adjustment", _) => p.money_activity_adjustment(),
+        ("wallet-funding", true) => p.money_activity_added(),
+        ("wallet-funding-refund", false) => p.money_activity_added_back(),
+        ("wallet-funding-refund-failure", true) => p.money_activity_added_back_failed(),
+        ("wallet-funding-clawback", false) => p.money_activity_added_dispute(),
         _ => p.money_activity_other(),
     }
 }
@@ -700,10 +743,11 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
 /// One movement of the balance: what it was, when, how much and which way, and the page it came
 /// from (a payout, a sale the viewer may open, or a correction's breakdown).
 #[component(css = MoneyPage)]
-fn EntryRow<'a>(t: MoneyMsg, p: Pilot, entry: &'a WalletEntry, sales: bool) -> impl Render {
+fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, may: May) -> impl Render {
     let correction = entry.adjustment_display_reference.as_deref().filter(|r| entry.kind == "adjustment" && !r.is_empty());
     let sold = matches!(entry.kind.as_str(), "sale" | "rebate" | "refund") || disputed(entry);
-    let order = entry.order_id.as_deref().filter(|id| sales && sold && !id.is_empty());
+    let order = entry.order_id.as_deref().filter(|id| may.sales && sold && !id.is_empty());
+    let refund = may.withdraw && matches!(entry.kind.as_str(), "wallet-funding-refund" | "wallet-funding-refund-failure");
     let payout = entry.payout_id.as_deref().filter(|id| !id.is_empty());
     html! {
         <li class={(Item, Movement)} data-wallet-entry={&entry.ledger_entry_id}>
@@ -716,7 +760,7 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, entry: &'a WalletEntry, sales: bool) -> i
                         </span>
                     }
                 </p>
-                <p class={Muted}>{date(t, &entry.posted_at)}</p>
+                <p class={Muted}>{clock.day(&entry.posted_at)}</p>
             </div>
             <p class={Amount}>{signed(t, &entry.direction, &entry.amount, &entry.currency_code)}</p>
             if let Some(reference) = correction {
@@ -725,6 +769,8 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, entry: &'a WalletEntry, sales: bool) -> i
                 <a class={More} href={url::DeskPayout { id, place: Default::default() }}>{p.money_activity_see_payout()}</a>
             } else if let Some(id) = order {
                 <a class={More} href={url::Sale { id, after: Default::default() }}>{p.money_activity_see_sale()}</a>
+            } else if refund {
+                <a class={More} href={url::Withdraw}>{p.withdraw_refunds()}</a>
             }
         </li>
     }
@@ -732,9 +778,14 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, entry: &'a WalletEntry, sales: bool) -> i
 
 /// A wallet adjustment's breakdown, drawn open; Close goes back to the page.
 #[component(css = MoneyPage)]
-fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment) -> impl Render {
+fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, clock: Clock, adjustment: &'a WalletAdjustment) -> impl Render {
     let (status, tone) = adjustment_status(t, &adjustment.status);
     let currency = adjustment.currency_code.as_str();
+    let given = |reference: &'a Option<String>| reference.as_deref().filter(|r| !r.is_empty());
+    let other = [
+        (p.money_correction_takes_back(), given(&adjustment.reversal_of_display_reference)),
+        (p.money_correction_taken_back_by(), given(&adjustment.reversed_by_display_reference)),
+    ];
     let close = refs();
     html! {
         <dialog
@@ -761,8 +812,18 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment)
                 </div>
                 <div>
                     <dt>{p.money_correction_requested()}</dt>
-                    <dd>{date(t, &adjustment.requested_at)}</dd>
+                    <dd>{clock.day(&adjustment.requested_at)}</dd>
                 </div>
+                for (label, reference) in other {
+                    if let Some(reference) = reference {
+                        <div>
+                            <dt>{label}</dt>
+                            <dd class={Words}>
+                                <a href={url::Money { place: Place::adjustment(reference) }}>{reference}</a>
+                            </dd>
+                        </div>
+                    }
+                }
                 if let Some(after) = &adjustment.available_balance_after {
                     <div class={Total}>
                         <dt>{p.money_correction_after()}</dt>
@@ -788,7 +849,28 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment)
 
 #[cfg(test)]
 mod tests {
-    use super::failure;
+    use super::*;
+
+    /// Every reason Settlement records an adjustment under (`WALLET_ADJUSTMENT_REASON_CODES`).
+    #[test]
+    fn every_adjustment_reason_has_its_own_words() {
+        let t = MoneyMsg::for_locale("en");
+        let codes = [
+            "transaction-correction",
+            "refund-correction",
+            "fee-correction",
+            "dispute-resolution",
+            "fraud-recovery",
+            "support-resolution",
+            "legal-obligation",
+            "goodwill-cash-credit",
+            "operational-error",
+        ];
+        for code in codes {
+            assert_ne!(reason(t, code), t.reason_other(), "{code}");
+        }
+        assert_eq!(reason(t, "other-with-required-detail"), t.reason_other());
+    }
 
     #[test]
     fn a_failure_reads_as_words_and_one_without_a_reason_says_nothing() {

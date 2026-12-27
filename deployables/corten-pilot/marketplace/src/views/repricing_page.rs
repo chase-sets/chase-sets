@@ -11,15 +11,17 @@
 //! is running with a link to read the page again for a reader without a script. One column on a
 //! phone, where the tables are a card per row; the editor's controls beside its preview from
 //! 64rem.
-use corten::{
-    SubmitKey,
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
+    callout::Callout,
+    fold::Fold,
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
+    numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, Chips},
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
     },
@@ -33,6 +35,7 @@ use crate::{
         RepricingTerminal, RepricingTolerance, RepricingTrace,
     },
     app::url,
+    clock::Clock,
     repricing::{
         DryRunView, EditorPart, EditorScreen, Floor, Place, Policies, Preset, RepricingScreen, RunEditor, Traces, WriteForm,
         configuration_message,
@@ -68,11 +71,6 @@ const NONE: [(&str, &str); 0] = [];
 /// A message found by its key, or the key's last part when the catalog has none.
 pub(super) fn keyed(t: RepricingMsg, key: &str) -> String {
     t.by_key(key, &NONE).map_or_else(|| key.rsplit('.').next().unwrap_or(key).to_owned(), |m| m.to_string())
-}
-
-/// A time the API sent (ISO 8601 or Postgres's text), written as marketplace's `formatDateTime` does.
-fn when(t: RepricingMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 fn count(t: RepricingMsg, n: u64) -> String {
@@ -114,7 +112,7 @@ fn shipping_benefit(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&s
 /// since (observed, not attributed). Amounts are in the currency the price was applied in, never the
 /// policy's current rule's, which may since have changed currency or gone. A change recorded without
 /// its currency names the decision without amounts and no sales, rather than guess a currency.
-fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow, gain_currency: Option<&str>) -> Option<String> {
+fn shipping_outcome(clock: Clock, t: RepricingMsg, row: &RepricingActivityRow, gain_currency: Option<&str>) -> Option<String> {
     let sales = row.shipping_threshold_sales.as_ref()?;
     let currency = sales.currency_code.as_deref().map(str::trim).filter(|c| Currency::parse(c).is_some());
     let gain_names_it = row.trace.shipping_benefit.as_ref().is_some_and(|benefit| {
@@ -135,8 +133,7 @@ fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow, gain_currency: 
     };
     let sold = currency.zip(sales.units).map(|(currency, units)| {
         let price = money(t, &sales.price_amount, Some(currency));
-        let date = parse_timestamp(&sales.applied_at)
-            .map_or_else(|| sales.applied_at.clone(), |at| t.date(at, DateStyle::Medium).to_string());
+        let date = clock.day(&sales.applied_at);
         if units > 0 {
             t.activity_shipping_sold(crate::text::repricing_msg::ActivityShippingSold {
                 count: &count(t, units),
@@ -270,16 +267,18 @@ fn rule_currency(run: &RepricingDryRun, rule: usize) -> Option<&str> {
 
 /// The page.
 #[component(css)]
-pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a RepricingScreen) -> impl Render {
+pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a RepricingScreen) -> impl Render {
     let editing = screen.editor.is_some();
     let create = url::Repricing { place: Place::create() };
     let health = url::PricingHealth::default();
     let recommendations = url::Recommendations::default().href();
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.list_eyebrow()}</p>
-            <h1 class={Title}>{t.list_caption()}</h1>
-            <p class={Muted}>{t.list_description()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.list_eyebrow()}</p>
+                <h1 class={PageTitle {}}>{t.list_caption()}</h1>
+                <p class={Muted}>{t.list_description()}</p>
+            </div>
             <nav class={Row} aria-label={p.repricing_pages()}>
                 <a class={outline()} href={url::Desk}>{p.repricing_desk()}</a>
                 <a class={outline()} href={&health}>{t.pricing_health()}</a>
@@ -290,7 +289,7 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a RepricingScreen)
             </nav>
         </header>
         if let Some((message, details)) = &screen.refusal {
-            <div class={Banner} data-tone="danger" role="alert">
+            <div class={Callout::DANGER} role="alert">
                 <p class={Strong}>{message}</p>
                 if !details.is_empty() {
                     <ul class={Plain}>
@@ -304,6 +303,7 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a RepricingScreen)
         <ConfigurationNotes t={t} requested={screen.requested.as_ref()} requests={&screen.requests} />
         <HaltPart
             t={t}
+            clock={clock}
             halt={&screen.halt}
             failed={screen.halt_failed}
             manage={screen.manage}
@@ -312,10 +312,10 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a RepricingScreen)
             attempt={WriteForm::FIELDS.attempt}
         />
         if let Some(editor) = &screen.editor {
-            <RepricingEditorSection t={t} p={p} part={editor} />
+            <RepricingEditorSection t={t} p={p} clock={clock} part={editor} />
         }
         <PoliciesPart t={t} screen={screen} />
-        <DryRunsPart t={t} runs={&screen.dry_runs} />
+        <DryRunsPart t={t} clock={clock} runs={&screen.dry_runs} />
     }
 }
 
@@ -329,7 +329,7 @@ pub fn ConfigurationNotes<'a>(
 ) -> impl Render {
     html! {
         for request in requested.into_iter().chain(requests) {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={request.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={request.request_key()}>
                 <p class={Strong}>{configuration_message(t, request)}</p>
             </div>
         }
@@ -342,6 +342,7 @@ pub fn ConfigurationNotes<'a>(
 #[component(css = RepricingPage)]
 fn HaltPart<'a>(
     t: RepricingMsg,
+    clock: Clock,
     halt: &'a RepricingHalt,
     failed: bool,
     manage: bool,
@@ -350,7 +351,7 @@ fn HaltPart<'a>(
     attempt: FieldName<SubmitKey>,
 ) -> impl Render {
     let engaged = halt.engaged;
-    let since = halt.engaged_at.as_deref().map(|at| when(t, at)).unwrap_or_default();
+    let since = halt.engaged_at.as_deref().map(|at| clock.moment(at)).unwrap_or_default();
     let (title, description) = if engaged {
         (t.shared_halt_engaged_title().to_owned(), t.shared_halt_engaged_description(&since).to_string())
     } else {
@@ -363,13 +364,12 @@ fn HaltPart<'a>(
     };
     html! {
         <section
-            class={(Banner, Halt)}
-            data-tone={if engaged { "warning" } else { "info" }}
+            class={(if engaged { Callout::WARNING } else { Callout::INFO }, Halt)}
             aria-labelledby="repricing-halt-title"
             data-repricing-halt={if engaged { "engaged" } else { "released" }}
         >
             <div class={Tight}>
-                <h2 id="repricing-halt-title" class={PartTitle}>{&title}</h2>
+                <h2 id="repricing-halt-title" class={PartTitle {}}>{&title}</h2>
                 <p>{&description}</p>
             </div>
             if manage {
@@ -384,24 +384,27 @@ fn HaltPart<'a>(
                 >
                     {t.shared_halt_switch()}
                 </button>
-                <dialog
-                    id={HaltDialogId}
-                    class={Dialog}
-                    aria-labelledby="repricing-halt-ask"
-                    aria-describedby="repricing-halt-asked"
-                >
-                    <h2 id="repricing-halt-ask" class={PartTitle}>{ask}</h2>
-                    <p id="repricing-halt-asked" class={Muted}>{asked}</p>
-                    <form class={Actions} method="post" action={&action}>
-                        {SubmitKey::field(attempt)}
-                        <button type="button" class={outline()} command="close" commandfor={HaltDialogId}>
-                            {t.shared_cancel()}
-                        </button>
-                        <button type="submit" class={destructive()} name={intent} value={value}>{confirm}</button>
-                    </form>
-                </dialog>
             }
         </section>
+        // Outside the notice, whose tone and type its text would take.
+        if manage {
+            <dialog
+                id={HaltDialogId}
+                class={Dialog}
+                aria-labelledby="repricing-halt-ask"
+                aria-describedby="repricing-halt-asked"
+            >
+                <h2 id="repricing-halt-ask" class={PartTitle {}}>{ask}</h2>
+                <p id="repricing-halt-asked" class={Muted}>{asked}</p>
+                <form class={Actions} method="post" action={&action}>
+                    {SubmitKey::field(attempt)}
+                    <button type="button" class={outline()} command="close" commandfor={HaltDialogId}>
+                        {t.shared_cancel()}
+                    </button>
+                    <button type="submit" class={destructive()} name={intent} value={value}>{confirm}</button>
+                </form>
+            </dialog>
+        }
     }
 }
 
@@ -417,21 +420,22 @@ fn PoliciesPart<'a>(t: RepricingMsg, screen: &'a RepricingScreen) -> impl Render
     };
     html! {
         <section class={Section} aria-labelledby="repricing-policies-title">
-            <h2 id="repricing-policies-title" class={PartTitle}>{t.list_caption()}</h2>
+            <h2 id="repricing-policies-title" class={PartTitle {}}>{t.list_caption()}</h2>
             if failed {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.list_error_title()}</p>
                     <p>{t.list_error_description()}</p>
                 </div>
             } else if catching_up {
-                <div class={Banner} data-tone="info" role="status" data-repricing-catching-up="true">
+                <div class={Callout::INFO} role="status" data-repricing-catching-up="true">
                     <p class={Strong}>{t.shared_catching_up_title()}</p>
                     <p>{t.shared_catching_up_description()}</p>
                 </div>
             } else if rows.is_empty() {
-                <div class={(Card, Empty)} data-repricing-policies-empty="true">
-                    <p class={Strong}>{t.list_empty_title()}</p>
-                    <p class={Muted}>{t.list_empty_description()}</p>
+                <div data-repricing-policies-empty="true">
+                    <EmptyState title={t.list_empty_title()}>
+                        <p>{t.list_empty_description()}</p>
+                    </EmptyState>
                 </div>
             } else {
                 <table class={Table} data-repricing-policies="true">
@@ -517,15 +521,14 @@ fn PolicyRow<'a>(
 
 /// The recent dry runs (requested, status, listings evaluated).
 #[component(css = RepricingPage)]
-fn DryRunsPart<'a>(t: RepricingMsg, runs: &'a [RepricingDryRun]) -> impl Render {
+fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -> impl Render {
     html! {
         <section class={Section} aria-labelledby="repricing-runs-title">
-            <h2 id="repricing-runs-title" class={PartTitle}>{t.list_dry_runs_title()}</h2>
+            <h2 id="repricing-runs-title" class={PartTitle {}}>{t.list_dry_runs_title()}</h2>
             if runs.is_empty() {
-                <div class={(Card, Empty)}>
-                    <p class={Strong}>{t.list_dry_runs_empty_title()}</p>
-                    <p class={Muted}>{t.list_dry_runs_empty_description()}</p>
-                </div>
+                <EmptyState title={t.list_dry_runs_empty_title()}>
+                    <p>{t.list_dry_runs_empty_description()}</p>
+                </EmptyState>
             } else {
                 <table class={Table} data-repricing-dry-runs="true">
                     <caption class={VisuallyHidden {}}>{t.list_dry_runs_caption()}</caption>
@@ -539,7 +542,9 @@ fn DryRunsPart<'a>(t: RepricingMsg, runs: &'a [RepricingDryRun]) -> impl Render 
                     <tbody>
                         for run in runs {
                             <tr>
-                                <th scope="row" data-label={t.list_dry_runs_column_requested()}>{when(t, &run.requested_at)}</th>
+                                <th scope="row" data-label={t.list_dry_runs_column_requested()}>
+                                    {clock.moment(&run.requested_at)}
+                                </th>
                                 <td data-label={t.list_dry_runs_column_status()}>
                                     <span class={Badge { tone: dry_run_status(t, &run.status).1, emphasis: BadgeEmphasis::Soft }}>
                                         {dry_run_status(t, &run.status).0}
@@ -560,7 +565,7 @@ fn DryRunsPart<'a>(t: RepricingMsg, runs: &'a [RepricingDryRun]) -> impl Render 
 /// The editor (`PolicyEditorDrawer` without a policy): its preset tier at its address, or opened up
 /// as a policy's editor over the body it posts; or that it could not read what it starts from.
 #[component(css = RepricingPage)]
-pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, part: &'a EditorPart) -> impl Patch {
+pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, part: &'a EditorPart) -> impl Patch {
     html! {
         <section
             id={super::repricing_editor::ReviseEditorId}
@@ -569,15 +574,15 @@ pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, part: &'a EditorPar
             data-repricing-editor="true"
         >
             <div class={EditorHead}>
-                <h2 id="repricing-editor-title" class={PartTitle}>{t.editor_create()}</h2>
+                <h2 id="repricing-editor-title" class={PartTitle {}}>{t.editor_create()}</h2>
                 <a class={outline()} href={url::Repricing::default()}>{p.repricing_close()}</a>
             </div>
             if let EditorPart::Ready(screen) = part {
-                <EditorBody t={t} p={p} screen={screen} />
+                <EditorBody t={t} p={p} clock={clock} screen={screen} />
             } else if let EditorPart::Opened(screen) = part {
-                <super::repricing_editor::ReviseBody t={t} p={p} id={None} screen={screen} />
+                <super::repricing_editor::ReviseBody t={t} p={p} clock={clock} id={None} screen={screen} />
             } else {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
                     <p><a href={url::Repricing { place: Place::create() }}>{t.editor_retry()}</a></p>
                 </div>
@@ -587,14 +592,14 @@ pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, part: &'a EditorPar
 }
 
 #[component(css = RepricingPage)]
-fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl Render {
+fn EditorBody<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a EditorScreen) -> impl Render {
     let e = &screen.editor;
     let f = Place::FIELDS;
     let w = WriteForm::FIELDS;
     let run_id = screen.run.as_ref().map(|run| run.run.dry_run_id.as_str());
     html! {
         if !screen.errors.is_empty() {
-            <div class={Banner} data-tone="danger" role="alert" data-repricing-errors="true">
+            <div class={Callout::DANGER} role="alert" data-repricing-errors="true">
                 <p class={Strong}>{t.editor_validation_title()}</p>
                 <ul class={Plain}>
                     for error in &screen.errors {
@@ -604,7 +609,7 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl R
             </div>
         }
         if let Some(requested) = &screen.requested {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={requested.receipt.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={requested.receipt.request_key()}>
                 <p class={Strong}>{configuration_message(t, &requested.receipt)}</p>
             </div>
         }
@@ -624,6 +629,7 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl R
                 }
                 <PresetFields
                     t={t}
+                    p={p}
                     editor={e}
                     facts={&screen.facts}
                     categories={&screen.categories}
@@ -653,7 +659,7 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl R
             <div class={Tight}>
                 <ScopePreview t={t} preview={screen.preview.as_ref()} />
                 if let Some(run) = &screen.run {
-                    <DryRunSlot t={t} p={p} run={run} />
+                    <DryRunSlot t={t} p={p} clock={clock} run={run} />
                 }
             </div>
         </div>
@@ -662,17 +668,17 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl R
 
 /// The dry run's part, relayed live until the run finishes.
 #[component(css = RepricingPage)]
-pub fn DryRunSlot<'a>(t: RepricingMsg, p: Pilot, run: &'a DryRunView) -> impl Render {
+pub fn DryRunSlot<'a>(t: RepricingMsg, p: Pilot, clock: Clock, run: &'a DryRunView) -> impl Render {
     html! {
         if run.run.finished() {
-            {repricing_dry_run_part(t, p, run)}
+            {repricing_dry_run_part(clock, t, p, run)}
         } else {
             // Drawn again on each status the run's stream sends (`repricing::live`).
             <corten-live
                 class={Live}
-                src={&url::RepricingDryRunLive { id: &run.run.dry_run_id, place: run.place.clone() }.href()}
+                src={&clock.keep(url::RepricingDryRunLive { id: &run.run.dry_run_id, place: run.place.clone() }.href())}
             >
-                {repricing_dry_run_part(t, p, run)}
+                {repricing_dry_run_part(clock, t, p, run)}
             </corten-live>
         }
     }
@@ -739,11 +745,23 @@ impl PresetNames {
     }
 }
 
+/// What stands for a chosen category the list does not offer, the `number`th of `total` when a
+/// control shows several.
+pub(super) fn unlisted_category(p: Pilot, number: usize, total: usize) -> String {
+    if total < 2 {
+        return p.repricing_category_unlisted().to_owned();
+    }
+    let (number, total) = (number.to_string(), total.to_string());
+    p.repricing_category_unlisted_of(crate::text::pilot::RepricingCategoryUnlistedOf { number: &number, total: &total })
+        .to_string()
+}
+
 /// A preset's controls (the drawer's preset tier): the name, the strategy and its knob, slow
 /// stock's age, the currency, the floor and the scope.
 #[component(css = RepricingPage)]
 pub fn PresetFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     editor: &'a crate::repricing::Editor,
     facts: &'a RepricingPrerequisites,
     categories: &'a [RepricingCategory],
@@ -789,12 +807,11 @@ pub fn PresetFields<'a>(
     let codes = &facts.listing_currency_codes;
     html! {
         <fieldset class={Fieldset}>
-            <legend class={PartTitle}>{t.editor_presets()}</legend>
+            <legend class={PartTitle {}}>{t.editor_presets()}</legend>
             <input type="hidden" name={names.from} value={e.preset.key()}>
             <label class={Field}>
                 <span class={Label}>{t.editor_name()}</span>
                 <input
-                    class={Input}
                     type="text"
                     name={names.name}
                     value={&e.name}
@@ -804,7 +821,7 @@ pub fn PresetFields<'a>(
             </label>
             <label class={Field}>
                 <span class={Label}>{t.editor_strategy()}</span>
-                <select class={Input} name={names.preset}>
+                <select name={names.preset}>
                     for preset in Preset::offered(facts) {
                         <option value={preset.key()} selected={preset == e.preset}>{preset.title(t)}</option>
                     }
@@ -814,7 +831,6 @@ pub fn PresetFields<'a>(
             <label class={Field}>
                 <span class={Label}>{knob_label}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="numeric"
                     name={names.knob}
@@ -828,7 +844,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_age()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="numeric"
                         name={names.age}
@@ -843,7 +858,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_currency()}</span>
                     <input
-                        class={Input}
                         type="text"
                         name={names.currency}
                         value={&e.currency}
@@ -856,7 +870,7 @@ pub fn PresetFields<'a>(
             } else {
                 <label class={Field}>
                     <span class={Label}>{t.editor_currency()}</span>
-                    <select class={Input} name={names.currency}>
+                    <select name={names.currency}>
                         <option value="" selected={e.currency.is_empty()}>{t.editor_choose()}</option>
                         // A currency no listing prices in stays chosen, so the next post keeps it.
                         if !e.currency.is_empty() && !codes.contains(&e.currency) {
@@ -870,7 +884,7 @@ pub fn PresetFields<'a>(
             }
             <label class={Field}>
                 <span class={Label}>{t.editor_floor()}</span>
-                <select class={Input} name={names.floor}>
+                <select name={names.floor}>
                     <option value="absolute" selected={!cost}>{t.editor_floor_absolute()}</option>
                     <option value="cost-basis-plus-margin" selected={cost}>{t.editor_floor_cost()}</option>
                 </select>
@@ -878,12 +892,11 @@ pub fn PresetFields<'a>(
             if cost {
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_margin()}</span>
-                    <input class={Input} type="number" inputmode="decimal" name={names.margin} value={&margin} step="any">
+                    <input type="number" inputmode="decimal" name={names.margin} value={&margin} step="any">
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_fallback()}</span>
                     <input
-                        class={Input}
                         type="text"
                         inputmode="decimal"
                         name={names.fallback}
@@ -896,7 +909,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_amount()}</span>
                     <input
-                        class={Input}
                         type="text"
                         inputmode="decimal"
                         name={names.amount}
@@ -907,7 +919,7 @@ pub fn PresetFields<'a>(
             }
             <label class={Field}>
                 <span class={Label}>{t.editor_scope()}</span>
-                <select class={Input} name={names.scope}>
+                <select name={names.scope}>
                     <option value="all-listings" selected={scope_kind == "all-listings"}>{t.editor_scope_all()}</option>
                     <option value="catalog-filter" selected={scope_kind == "catalog-filter"}>
                         {t.editor_scope_categories()}
@@ -920,6 +932,9 @@ pub fn PresetFields<'a>(
             if scope_kind == "catalog-filter" {
                 <fieldset class={Checks}>
                     <legend class={Label}>{t.editor_scope_categories()}</legend>
+                    if RepricingCategory::indistinct(categories) {
+                        <p class={Hint} data-repricing-categories-unread="true">{p.repricing_category_games_unread()}</p>
+                    }
                     for category in categories {
                         <label class={Check}>
                             <input
@@ -928,13 +943,13 @@ pub fn PresetFields<'a>(
                                 value={&category.id}
                                 checked={chosen(&category.id)}
                             >
-                            <span>{&category.name}</span>
+                            <span>{category.label()}</span>
                         </label>
                     }
-                    for id in &unlisted {
+                    for (n, id) in unlisted.iter().enumerate() {
                         <label class={Check}>
                             <input type="checkbox" name={names.categories} value={*id} checked>
-                            <span>{*id}</span>
+                            <span>{unlisted_category(p, n + 1, unlisted.len())}</span>
                         </label>
                     }
                 </fieldset>
@@ -942,7 +957,7 @@ pub fn PresetFields<'a>(
             if scope_kind == "listing-set" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_scope_listing_ids()}</span>
-                    <input class={Input} type="text" name={names.listings} value={&listings} autocomplete="off">
+                    <input type="text" name={names.listings} value={&listings} autocomplete="off">
                 </label>
             }
         </fieldset>
@@ -978,7 +993,7 @@ pub fn ScopePreview<'a>(t: RepricingMsg, preview: Option<&'a RepricingScopePrevi
                 }
             </section>
         } else {
-            <div class={Banner} data-tone="danger" role="status">
+            <div class={Callout::DANGER} role="status">
                 <p>{t.editor_scope_error()}</p>
             </div>
         }
@@ -988,12 +1003,12 @@ pub fn ScopePreview<'a>(t: RepricingMsg, preview: Option<&'a RepricingScopePrevi
 /// The dry run's part, drawn on the page and again by its live relay (`DryRunResult`): the run's
 /// state, then, once it completed, its counts, the price change distribution, the samples (100 at
 /// a time) and Activate.
-pub fn repricing_dry_run_part<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Render + 'a {
-    html! { <DryRunPart t={t} p={p} view={view} /> }
+pub fn repricing_dry_run_part<'a>(clock: Clock, t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Render + 'a {
+    html! { <DryRunPart t={t} p={p} clock={clock} view={view} /> }
 }
 
 #[component(css = RepricingPage)]
-fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Render {
+fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView) -> impl Render {
     let run = &view.run;
     let summary = run.summary.as_ref().filter(|_| run.status == "completed");
     let w = WriteForm::FIELDS;
@@ -1017,20 +1032,20 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
     let again = url::Repricing { place: view.place.clone() };
     html! {
         <section id={DryRunPartId} class={(Card, Run)} aria-labelledby="repricing-run-title" data-repricing-run={&run.status}>
-            <h3 id="repricing-run-title" class={PartTitle}>{t.editor_preview_samples()}</h3>
+            <h3 id="repricing-run-title" class={PartTitle {}}>{t.editor_preview_samples()}</h3>
             if run.status == "failed" {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p>{t.editor_preview_failed()}</p>
                 </div>
             } else if let Some(summary) = summary {
                 <p class={Muted}>
-                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &when(t, run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: &count(t, summary.listings_evaluated) })}
+                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: &count(t, summary.listings_evaluated) })}
                 </p>
                 if summary.listings_evaluated == 0 {
-                    <div class={Banner} data-tone="info"><p>{t.editor_preview_empty()}</p></div>
+                    <div class={Callout::INFO}><p>{t.editor_preview_empty()}</p></div>
                 }
                 if !view.current {
-                    <div class={Banner} data-tone="warning" role="status" data-repricing-stale="true">
+                    <div class={Callout::WARNING} role="status" data-repricing-stale="true">
                         <p>{p.repricing_changed()}</p>
                     </div>
                 }
@@ -1100,7 +1115,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                     </tbody>
                 </table>
                 if let Traces::Failed = &view.traces {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p>{t.editor_preview_samples_failed()}</p>
                         <p>
                             if posted {
@@ -1136,9 +1151,18 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                                 <tr>
                                     <th scope="row" class={Code} data-label={t.editor_preview_listing()}>{&trace.listing_id}</th>
                                     <td data-label={t.editor_preview_result()}>{result(t, trace)}</td>
-                                    <td data-label={t.editor_anchor()}>{anchor(t, trace)}</td>
+                                    <td data-label={t.editor_anchor()}>
+                                        <StartingPrice
+                                            t={t}
+                                            clock={clock}
+                                            trace={trace}
+                                            currency={rule_currency(run, trace.rule_index)}
+                                        />
+                                    </td>
                                     <td class={Number} data-label={t.editor_preview_price()}>
-                                        {money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
+                                        <NumericValue
+                                            value={&money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
+                                        />
                                         if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
                                             <span class={Hint}>{reason}</span>
                                         }
@@ -1198,7 +1222,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                     </div>
                 }
             } else {
-                <div class={Banner} data-tone="info" role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={Strong}>{t.editor_preview_running()}</p>
                     <p class={Reconnecting}>{t.editor_preview_reconnecting()}</p>
                     <noscript>
@@ -1229,10 +1253,17 @@ pub(super) fn num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { n.to_string() }
 }
 
-/// A rule's condition in words (`conditionLabel`).
-fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition) -> String {
+/// A rule's condition in words (`conditionLabel`). `categories` names its category; `None` when
+/// they could not be read.
+fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition, categories: Option<&[RepricingCategory]>) -> String {
     match condition {
-        RepricingCondition::Category { category_id } => t.body_condition_category(category_id).to_string(),
+        RepricingCondition::Category { category_id } => match categories {
+            None => p.repricing_category_unread().to_owned(),
+            Some(categories) => match categories.iter().find(|category| category.id == *category_id) {
+                Some(category) => t.body_condition_category(category.label()).to_string(),
+                None => unlisted_category(p, 1, 1),
+            },
+        },
         RepricingCondition::ItemGrading { grading } if grading == "graded" => t.body_condition_graded().to_owned(),
         RepricingCondition::ItemGrading { .. } => t.body_condition_raw().to_owned(),
         RepricingCondition::QuantityAtLeast { quantity } => t.body_condition_quantity_at_least(&num(*quantity)).to_string(),
@@ -1253,7 +1284,7 @@ fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition) -> Strin
     }
 }
 
-/// A pricing goal in words (`repricingGoalLabel`); one the pilot does not know is its id.
+/// A pricing goal in words; one the pilot does not know gets a general name, never its id.
 pub(super) fn goal(t: RepricingMsg, id: &str, parameters: &std::collections::BTreeMap<String, f64>) -> String {
     let at = |key: &str| parameters.get(key).map(|n| num(*n)).unwrap_or_default();
     match id {
@@ -1264,7 +1295,8 @@ pub(super) fn goal(t: RepricingMsg, id: &str, parameters: &std::collections::BTr
         "cash-target" => t
             .goal_cash_target(crate::text::repricing_msg::GoalCashTarget { amount: &at("amount"), days: &at("days") })
             .to_string(),
-        other => other.to_owned(),
+        // A goal Pricing added since: a seller never reads its id.
+        _ => t.health_goals_label_generic().to_owned(),
     }
 }
 
@@ -1298,14 +1330,19 @@ fn anchor_chain(t: RepricingMsg, p: Pilot, chain: &[RepricingAnchor]) -> String 
 }
 
 /// A rule's summary (`summarizeRepricingRule`): each setting's name and words.
-fn rule_summary(t: RepricingMsg, p: Pilot, rule: &RepricingRule) -> Vec<(&'static str, String)> {
+fn rule_summary(
+    t: RepricingMsg,
+    p: Pilot,
+    rule: &RepricingRule,
+    categories: Option<&[RepricingCategory]>,
+) -> Vec<(&'static str, MoneyDisplay)> {
     let d = &rule.directive;
     let cur = d.currency_code.as_deref();
     let unknown = || p.repricing_unknown_setting().to_owned();
     let when = if rule.conditions.is_empty() {
         t.body_condition_none().to_owned()
     } else {
-        rule.conditions.iter().map(|c| condition(t, p, c)).collect::<Vec<_>>().join(" \u{b7} ")
+        rule.conditions.iter().map(|c| condition(t, p, c, categories)).collect::<Vec<_>>().join(" \u{b7} ")
     };
     let offset = match &d.offset {
         RepricingOffset::Percent { percent } => {
@@ -1316,20 +1353,21 @@ fn rule_summary(t: RepricingMsg, p: Pilot, rule: &RepricingRule) -> Vec<(&'stati
         RepricingOffset::Other => unknown(),
     };
     let floor = match &d.floor {
-        RepricingFloor::Absolute { amount } => money(t, amount, cur),
-        RepricingFloor::CostBasisPlusMargin { margin_percent, absolute_fallback_amount } => t
-            .body_floor_cost_basis_plus_margin(crate::text::repricing_msg::BodyFloorCostBasisPlusMargin {
+        RepricingFloor::Absolute { amount } => MoneyDisplay::Formatted(money(t, amount, cur)),
+        RepricingFloor::CostBasisPlusMargin { margin_percent, absolute_fallback_amount } => MoneyDisplay::Fallback(
+            t.body_floor_cost_basis_plus_margin(crate::text::repricing_msg::BodyFloorCostBasisPlusMargin {
                 percent: &num(*margin_percent),
                 amount: &money(t, absolute_fallback_amount, cur),
             })
             .to_string(),
-        RepricingFloor::Other => unknown(),
+        ),
+        RepricingFloor::Other => MoneyDisplay::Fallback(unknown()),
     };
     let ceiling = match &d.ceiling {
-        None => t.body_ceiling_none().to_owned(),
-        Some(RepricingCeiling::Absolute { amount }) => money(t, amount, cur),
-        Some(RepricingCeiling::Percent { percent }) => t.body_ceiling_percent(&num(*percent)).to_string(),
-        Some(RepricingCeiling::Other) => unknown(),
+        None => MoneyDisplay::Fallback(t.body_ceiling_none().to_owned()),
+        Some(RepricingCeiling::Absolute { amount }) => MoneyDisplay::Formatted(money(t, amount, cur)),
+        Some(RepricingCeiling::Percent { percent }) => MoneyDisplay::Fallback(t.body_ceiling_percent(&num(*percent)).to_string()),
+        Some(RepricingCeiling::Other) => MoneyDisplay::Fallback(unknown()),
     };
     let tolerance = match &d.tolerance {
         RepricingTolerance::Percent { percent } => t.body_tolerance_percent(&num(*percent)).to_string(),
@@ -1356,16 +1394,17 @@ fn rule_summary(t: RepricingMsg, p: Pilot, rule: &RepricingRule) -> Vec<(&'stati
         RepricingTerminal::NotifyOnly => t.body_terminal_notify_only().to_owned(),
         RepricingTerminal::Other => unknown(),
     };
+    let words = MoneyDisplay::Fallback;
     vec![
-        (t.body_rule_when(), when),
-        (t.body_rule_anchor(), anchor_chain(t, p, &d.anchor_chain)),
-        (t.body_rule_offset(), offset),
+        (t.body_rule_when(), words(when)),
+        (t.body_rule_anchor(), words(anchor_chain(t, p, &d.anchor_chain))),
+        (t.body_rule_offset(), words(offset)),
         (t.body_rule_floor(), floor),
         (t.body_rule_ceiling(), ceiling),
-        (t.body_rule_tolerance(), tolerance),
-        (t.body_rule_rounding(), rounding),
-        (t.body_rule_max_move(), max_move),
-        (t.body_rule_terminal(), terminal),
+        (t.body_rule_tolerance(), words(tolerance)),
+        (t.body_rule_rounding(), words(rounding)),
+        (t.body_rule_max_move(), words(max_move)),
+        (t.body_rule_terminal(), words(terminal)),
     ]
 }
 
@@ -1405,14 +1444,11 @@ fn price(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&str>) -> Str
 #[component(css = RepricingPage)]
 pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Render {
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.detail_eyebrow()}</p>
-            <h1 class={Title}>{t.shared_catching_up_title()}</h1>
-            <nav class={Row}>
-                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
-            </nav>
+        <header class={(HeadStack {}, Header)}>
+            <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
+            <h1 class={PageTitle {}}>{t.shared_catching_up_title()}</h1>
         </header>
-        <div class={Banner} data-tone="info" role="status" data-repricing-catching-up="true">
+        <div class={Callout::INFO} role="status" data-repricing-catching-up="true">
             <p class={Strong}>{t.shared_catching_up_title()}</p>
             <p>{t.detail_catching_up_description()}</p>
             <p><a href={&refresh}>{t.shared_catching_up_refresh()}</a></p>
@@ -1425,7 +1461,7 @@ pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Rende
 /// Delete and the halt ask first in a dialog. Edit opens the editor on the page
 /// (`repricing_editor`), drawn after the halt when the address or a post opens it.
 #[component(css = RepricingPage)]
-pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScreen) -> impl Render {
+pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a PolicyScreen) -> impl Render {
     let policy = &screen.policy;
     let (label, tone) = status(t, &policy.status, screen.halt.engaged);
     let name = policy.name.as_deref().unwrap_or(t.list_unnamed());
@@ -1439,7 +1475,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
     };
     let f = PolicyForm::FIELDS;
     let cap = policy.max_changes_per_day.map_or_else(|| t.detail_field_cap_none().to_owned(), |cap| count(t, cap));
-    let updated = policy.updated_at.as_deref().map(|at| when(t, at)).unwrap_or_default();
+    let updated = policy.updated_at.as_deref().map(|at| clock.moment(at)).unwrap_or_default();
     let shipping = |index| {
         let active = policy.shipping_terms.iter().find(|terms| terms.rule_index == index)?;
         let status = if active.enabled { t.detail_shipping_on() } else { t.detail_shipping_off() };
@@ -1473,17 +1509,18 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
         (t.detail_field_updated(), updated),
     ];
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.detail_eyebrow()}</p>
-            <h1 class={Title}>{name}</h1>
-            <p class={Row}>
-                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
-                    {label}
-                </span>
-            </p>
-            <nav class={Row} aria-label={p.repricing_policy_actions()}>
-                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
-                if screen.manage && deletable {
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
+                <h1 class={PageTitle {}}>{name}</h1>
+                <p class={Row}>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
+                        {label}
+                    </span>
+                </p>
+            </div>
+            if screen.manage && deletable {
+                <nav class={Row} aria-label={p.repricing_policy_actions()}>
                     <a class={outline()} href={&edit}>{t.editor_revise()}</a>
                     if let Some((value, words)) = change {
                         <form class={Inline} method="post" action={&here}>
@@ -1494,16 +1531,14 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                     <button type="button" class={outline()} command="show-modal" commandfor={DeleteDialogId}>
                         {t.detail_delete()}
                     </button>
-                }
-            </nav>
-            if screen.manage && deletable {
+                </nav>
                 <dialog
                     id={DeleteDialogId}
                     class={Dialog}
                     aria-labelledby="repricing-delete-ask"
                     aria-describedby="repricing-delete-asked"
                 >
-                    <h2 id="repricing-delete-ask" class={PartTitle}>{t.detail_delete_title()}</h2>
+                    <h2 id="repricing-delete-ask" class={PartTitle {}}>{t.detail_delete_title()}</h2>
                     <p id="repricing-delete-asked" class={Muted}>{t.detail_delete_description()}</p>
                     <form class={Actions} method="post" action={&here}>
                         {SubmitKey::field(f.attempt)}
@@ -1518,7 +1553,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
             }
         </header>
         if let Some(details) = &screen.refusal {
-            <div class={Banner} data-tone="danger" role="alert">
+            <div class={Callout::DANGER} role="alert">
                 <p class={Strong}>{t.shared_action_error_title()}</p>
                 <ul class={Plain}>
                     for detail in details {
@@ -1530,6 +1565,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
         <ConfigurationNotes t={t} requested={screen.requested.as_ref()} requests={&screen.requests} />
         <HaltPart
             t={t}
+            clock={clock}
             halt={&screen.halt}
             failed={screen.halt_failed}
             manage={screen.manage}
@@ -1538,11 +1574,11 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
             attempt={f.attempt}
         />
         if let Some(editor) = &screen.editor {
-            <super::repricing_editor::ReviseSection t={t} p={p} id={&screen.id} editor={editor} />
+            <super::repricing_editor::ReviseSection t={t} p={p} clock={clock} id={&screen.id} editor={editor} />
         }
         <section class={Section} aria-labelledby="repricing-settings-title">
             <div class={Tight}>
-                <h2 id="repricing-settings-title" class={PartTitle}>{t.detail_settings_title()}</h2>
+                <h2 id="repricing-settings-title" class={PartTitle {}}>{t.detail_settings_title()}</h2>
                 <p class={Muted}>{t.detail_settings_description()}</p>
             </div>
             <dl class={Pairs} data-repricing-policy-settings="true">
@@ -1556,15 +1592,15 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
         </section>
         <section class={Section} aria-labelledby="repricing-rules-title">
             <div class={Tight}>
-                <h2 id="repricing-rules-title" class={PartTitle}>{t.detail_rules_title()}</h2>
+                <h2 id="repricing-rules-title" class={PartTitle {}}>{t.detail_rules_title()}</h2>
                 <p class={Muted}>{t.detail_rules_description()}</p>
             </div>
             <ol class={Rules} data-repricing-policy-rules="true">
                 for (index, rule) in policy.rules.iter().enumerate() {
                     <li class={Card}>
-                        <h3 class={Strong}>{t.body_rule(&(index + 1).to_string())}</h3>
+                        <h3 class={SubTitle {}}>{t.body_rule(&(index + 1).to_string())}</h3>
                         <dl class={Pairs}>
-                            for (key, value) in rule_summary(t, p, rule) {
+                            for (key, value) in rule_summary(t, p, rule, screen.categories.as_deref()) {
                                 <div>
                                     <dt>{key}</dt>
                                     <dd>{&value}</dd>
@@ -1572,8 +1608,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                             }
                         </dl>
                         if let Some((summary, terms, error)) = shipping(index) {
-                            <details class={Shipping} open={error.is_some()}>
-                                <summary>{t.detail_shipping_title(&summary)}</summary>
+                            <Fold title={&t.detail_shipping_title(&summary).to_string()} note={None} open={error.is_some()}>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
                                     if let (Some(threshold), Some(below), Some(above)) = (&terms.suggested_threshold, &terms.suggested_below, &terms.suggested_above) {
@@ -1628,7 +1663,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                         <input type="hidden" name={f.shipping_revision} value={terms.revision.to_string()}>
                                         <input type="hidden" name={f.shipping_rule} value={index.to_string()}>
                                         if let Some(reason) = error {
-                                            <p class={Banner} data-tone="danger" role="alert">{reason}</p>
+                                            <p class={Callout::DANGER} role="alert">{reason}</p>
                                         }
                                         <label class={Check}>
                                             <input type="checkbox" name={f.shipping_enabled} value="yes" checked={terms.enabled}>
@@ -1641,7 +1676,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_threshold(&terms.currency_code)}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.threshold}
                                                         type="number"
                                                         min="0.02"
@@ -1654,7 +1688,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_below()}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.cost_below}
                                                         type="number"
                                                         step="0.01"
@@ -1666,7 +1699,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_above()}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.cost_above}
                                                         type="number"
                                                         step="0.01"
@@ -1683,21 +1715,21 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                         </div>
                                     </form>
                                 }
-                            </details>
+                            </Fold>
                         }
                     </li>
                 }
             </ol>
         </section>
-        <ActivityPart t={t} screen={screen} />
+        <ActivityPart t={t} clock={clock} screen={screen} />
     }
 }
 
-/// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link
-/// per filter with its count, the rows by the name of what they sell, and Show more activity. Each
-/// is an address, so it works without a script.
+/// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link per
+/// filter that has something (and the one chosen), the rows by the name of what they sell, and Show
+/// more activity. Each is an address, so it works without a script.
 #[component(css = RepricingPage)]
-fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
+fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> impl Render {
     let at = |filter: Option<&str>, after: Option<&str>| {
         url::RepricingPolicy {
             id: &screen.id,
@@ -1709,10 +1741,12 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
     let rows: &[RepricingActivityRow] = screen.activity.as_ref().map_or(&[], |page| &page.rows);
     let next = screen.activity.as_ref().and_then(|page| page.next.as_deref());
     let currency = |rule: usize| screen.policy.rules.get(rule).and_then(|r| r.directive.currency_code.as_deref());
-    let counted = |filter: &str| count(t, counts.and_then(|counts| counts.get(filter)).copied().unwrap_or_default());
+    let found = |filter: &str| counts.and_then(|counts| counts.get(filter)).copied().unwrap_or_default();
+    let counted = |filter: &str| count(t, found(filter));
     let stats: Vec<(String, String)> = ALWAYS_COUNTED.iter().map(|f| (filter_name(t, f), counted(f))).collect();
     let chips: Vec<(String, String, bool)> = FILTERS
         .iter()
+        .filter(|f| found(f) > 0 || screen.filter == Some(**f))
         .map(|f| {
             (
                 at(Some(f), None),
@@ -1733,7 +1767,7 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
             data-repricing-activity-filter={screen.filter.unwrap_or("all")}
         >
             <div class={Tight}>
-                <h2 id="repricing-activity-title" class={PartTitle}>{t.activity_title()}</h2>
+                <h2 id="repricing-activity-title" class={PartTitle {}}>{t.activity_title()}</h2>
                 <p class={Muted}>{t.activity_description()}</p>
             </div>
             if shown {
@@ -1742,30 +1776,31 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                         <Stat label={name.as_str()} value={value.as_str()} note="" tone={StatTone::Neutral} />
                     }
                 </dl>
-                <nav class={Chips} aria-label={t.activity_filters_label()}>
+                <nav class={Chips {}} aria-label={t.activity_filters_label()}>
                     <a
-                        class={(outline(), Chip)}
+                        class={Chip {}}
                         href={&at(None, None)}
                         aria-current={screen.filter.is_none().then_some("true")}
                     >
                         {t.activity_filter_all()}
                     </a>
                     for (href, label, current) in &chips {
-                        <a class={(outline(), Chip)} href={href} aria-current={current.then_some("true")}>
+                        <a class={Chip {}} href={href} aria-current={current.then_some("true")}>
                             {label}
                         </a>
                     }
                 </nav>
             }
             if screen.activity.is_none() {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.activity_error_title()}</p>
                     <p>{t.activity_error_description()}</p>
                 </div>
             } else if rows.is_empty() {
-                <div class={(Card, Empty)} data-repricing-activity-empty="true">
-                    <p class={Strong}>{t.activity_empty_title()}</p>
-                    <p class={Muted}>{t.activity_empty_description()}</p>
+                <div data-repricing-activity-empty="true">
+                    <EmptyState title={t.activity_empty_title()}>
+                        <p>{t.activity_empty_description()}</p>
+                    </EmptyState>
                 </div>
             } else {
                 <table class={Table} data-repricing-activity="true">
@@ -1796,22 +1831,29 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                                             {t.activity_frozen(&count(t, row.affected_listing_count))}
                                         </span>
                                         if let Some(until) = &row.frozen_until {
-                                            <span class={Hint}>{t.activity_frozen_until(&when(t, until))}</span>
+                                            <span class={Hint}>{t.activity_frozen_until(&clock.moment(until))}</span>
                                         }
                                     }
                                 </td>
-                                <td data-label={t.activity_column_anchor()}>{anchor(t, &row.trace)}</td>
+                                <td data-label={t.activity_column_anchor()}>
+                                    <StartingPrice
+                                        t={t}
+                                        clock={clock}
+                                        trace={&row.trace}
+                                        currency={currency(row.trace.rule_index)}
+                                    />
+                                </td>
                                 <td class={Number} data-label={t.activity_column_price()}>
-                                    {price(t, &row.trace, currency(row.trace.rule_index))}
+                                    <NumericValue value={&price(t, &row.trace, currency(row.trace.rule_index))} />
                                     if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
                                         <span class={Hint}>{reason}</span>
                                     }
-                                    if let Some(outcome) = shipping_outcome(t, row, currency(row.trace.rule_index)) {
+                                    if let Some(outcome) = shipping_outcome(clock, t, row, currency(row.trace.rule_index)) {
                                         <span class={Hint} data-shipping-outcome="true">{outcome}</span>
                                     }
                                 </td>
                                 <td data-label={t.activity_column_clamps()}>{clamps(t, &row.trace)}</td>
-                                <td data-label={t.activity_column_evaluated()}>{when(t, &row.evaluated_at)}</td>
+                                <td data-label={t.activity_column_evaluated()}>{clock.moment(&row.evaluated_at)}</td>
                             </tr>
                         }
                     </tbody>
@@ -1823,6 +1865,29 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                 </p>
             }
         </section>
+    }
+}
+
+/// What a result's price started from, and beneath a last sold price the sales it is the middle of.
+#[component(css = RepricingPage)]
+fn StartingPrice<'a>(t: RepricingMsg, clock: Clock, trace: &'a RepricingTrace, currency: Option<&'a str>) -> impl Render {
+    let sales: Vec<String> = trace
+        .anchor
+        .iter()
+        .flat_map(|anchor| &anchor.sales)
+        .map(|sale| {
+            t.activity_anchor_sale(crate::text::repricing_msg::ActivityAnchorSale {
+                amount: &money(t, &sale.amount, currency),
+                date: &clock.day(&sale.sold_at),
+            })
+            .to_string()
+        })
+        .collect();
+    html! {
+        {anchor(t, trace)}
+        for sale in &sales {
+            <span class={Hint} data-repricing-sale="true">{sale}</span>
+        }
     }
 }
 

@@ -34,8 +34,8 @@ export const contextManifest = {
   streamPrefix: "payments.",
   apiBasePath: "/api/marketplace",
   slices: ["payments", "refunds", "wallet-funding"],
-  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support", "ucp-support", "ui-support"],
-  publicExports: [".", "./context", "./seed-support/*", "./server", "./web"],
+  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support", "ucp-support"],
+  publicExports: [".", "./context", "./seed-support/*", "./server"],
   allowedContextDependencies: ["@chase-sets/marketplace", "@chase-sets/ordering"],
   seedRequirements: ["identity", "marketplace", "ordering"],
   eventSubscriptions: [
@@ -226,6 +226,12 @@ export const contextManifest = {
       purpose: "Resolve account standing and active Payments Terms acceptance before wallet funding.",
     },
     {
+      portName: "prepaidBalanceSwitch",
+      providedBy: "settlement",
+      purpose:
+        "Say whether Settlement holds added funds now; absent or off refuses every wallet funding quote and charge.",
+    },
+    {
       portName: "prepaidRefundAuthority",
       providedBy: "settlement",
       purpose: "Reserve, commit and release exact prepaid refunds; absent authority refuses all reservations.",
@@ -359,6 +365,7 @@ export const contextManifest = {
       strategy: "snapshot-return",
       surfaces: [
         "api-route:bounded-contexts/payments/features/wallet-funding/api/route.ts:POST /wallet-fundings",
+        "api-route:bounded-contexts/payments/features/wallet-funding/api/route.ts:POST /wallet-fundings/:fundingId/check",
         "api-route:bounded-contexts/payments/features/wallet-funding/api/route.ts:POST /wallet-fundings/:fundingId/refunds",
       ],
       visibleDestination: {
@@ -390,29 +397,6 @@ export const contextManifest = {
       },
     },
     {
-      id: "payments.detail-retry-fresh-read",
-      owner: "payments",
-      risk: "critical",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/payments/features/payments/ui/account-payment/account-payment-page.tsx:Hb08a81ecfd73#1",
-      ],
-      visibleDestination: {
-        routeId: "account-payment",
-        apiContextName: "payments",
-        apiRoutePath: "/account/payments/:id",
-        readModelTables: ["payments_payment_pages"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Guest payment retry redirects carry the recovered Payments command receipt as afterWrite; payment detail waits on payments_payment_pages and keeps fresh 404 or projection timeout as temporary recovery.",
-        },
-      },
-      proof: {
-        tests: [],
-      },
-    },
-    {
       id: "payments.method-api-snapshots",
       owner: "payments",
       risk: "important",
@@ -432,6 +416,25 @@ export const contextManifest = {
         authoritativeResponse:
           "The API serializes only user-visible setup and saved-method fields from Payments-owned rows after the provider/setup command completes; reconcile also returns the authoritative saved-method list snapshot.",
         tests: ["bounded-contexts/payments/features/payments/api/route.test.ts"],
+      },
+    },
+    {
+      id: "payments.refund-resume-command-snapshot",
+      owner: "payments",
+      risk: "critical",
+      strategy: "snapshot-return",
+      surfaces: ["api-route:bounded-contexts/payments/features/refunds/api/route.ts:POST /refunds/:refundId/resume"],
+      visibleDestination: {
+        description:
+          "Resuming a parked refund returns what was decided for it: back in line with its recorded amount and processor idempotency key, already held by the processor, or left unchanged with the reason.",
+      },
+      proof: {
+        authoritativeResponse:
+          "The outcome is decided under the Payment lock from the locked provider operation and the refund stream, and is returned as decided, not reread from a projection.",
+        tests: [
+          "bounded-contexts/payments/features/refunds/api/route.test.ts",
+          "bounded-contexts/payments/features/refunds/api/runtime.test.ts",
+        ],
       },
     },
     {
@@ -513,11 +516,6 @@ export const contextManifest = {
       purpose:
         "Provide Payments-owned UCP payment-handler declarations and stored-payment-method completion decisions coordinated by Checkout sessions.",
       expectedConsumers: ["Checkout UCP completion adapter", "Platform UCP route composition"],
-    },
-    "ui-support": {
-      classification: "support",
-      purpose: "Expose the Payments-owned provider confirmation card through the deployable-facing web surface.",
-      expectedConsumers: ["web.ts", "checkout routes"],
     },
     routes: {
       classification: "routes",

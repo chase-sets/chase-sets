@@ -5,8 +5,8 @@ import { englishTranslations } from "./locales/en";
 import { discoveryEnglishTranslations } from "./locales/en/discovery";
 
 const englishDiscoveryKeySet = {
-  count: 1084,
-  sha256: "5571e04e25454457f8e3259914e80672c9ca81e1eb6ac13a3f0d3b00d8e0bdc2",
+  count: 1082,
+  sha256: "8670d9b7681a06dc39541dcb1f1c8524d9345acd956ca84368b2a256666d8b66",
 } as const;
 
 describe("discovery locale key set", () => {

@@ -240,22 +240,8 @@ describe("Deploy Production wiring for the Corten admin", () => {
       "${{ steps.staging_kubernetes_deploy.outputs.corten_admin_image }}",
     );
     expect(deploy.env.CORTEN_ADMIN_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_admin_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "$CORTEN_ADMIN_IMAGE" ]; then\n  corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")\nfi',
-    );
-    expect(deploy.run).toContain('  "${corten_image_args[@]}" \\\n  --github-summary "$GITHUB_STEP_SUMMARY" \\\n');
-  });
-
-  it("discovers PROXIES with staging's exact query and leaves a failure to the deploy script's refusal", () => {
-    const query = (run) => run.slice(run.indexOf("'.items as $items"), run.indexOf('join(",")\'') + 10);
-    const staging = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
-    expect(query(deploy.run)).toBe(query(staging.run));
-    expect(query(deploy.run).length).toBeGreaterThan(200);
-    expect(deploy.run).toContain('ingress_pod_cidrs=""\nif ingress_nodes="$(kubectl');
-    expect(deploy.run).toContain(
-      'else\n  ingress_pod_cidrs=""\n  echo "::warning title=Corten admin PROXIES::The ingress pod CIDRs could not be read; PROXIES is not set."\nfi\nadd_optional_runtime_env "PROXIES" "$ingress_pod_cidrs"',
-    );
-    expect(deploy.run).not.toContain('--runtime-env "PROXIES=');
+    // deploy-runtime-env.test.mjs runs this step: the script it calls sets PROXIES or stops the release.
+    expect(deploy.run).toContain('${CORTEN_ADMIN_IMAGE:+--corten-admin-image "$CORTEN_ADMIN_IMAGE"} \\\n');
   });
 
   it("smokes admin.chasesets.com with the authenticated admin smoke", () => {
@@ -265,16 +251,20 @@ describe("Deploy Production wiring for the Corten admin", () => {
       PLATFORM_ADMIN_EMAIL: "${{ secrets.PLATFORM_ADMIN_EMAIL }}",
       PLATFORM_ADMIN_PASSWORD: "${{ secrets.PLATFORM_ADMIN_PASSWORD }}",
     });
-    expect(smoke.run).toContain('smoke_urls=("https://${public_domain}" "https://${admin_domain}")');
+    // live-hosts.test.mjs covers that the script smokes the admin host.
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs production smoke "$GITHUB_WORKSPACE"');
     const canary = job.steps.find(({ name }) => name === "Stage 1 production canary");
     expect(canary.run).toContain('canary_urls=("https://${public_domain}" "https://${admin_domain}")');
   });
 
-  it("writes the refusals, their recoveries and rollback by earlier release into the runbook", () => {
+  it("writes the refusals, their recoveries and rollback by revert into the runbook", () => {
     const runbook = read("docs/runbooks/production-admin-app.md");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     for (const line of [
       "admin-corten serves admin.chasesets.com on every production deploy.",
-      "To roll back, deploy an earlier release_ref.",
+      "To roll back, revert the change on `main` and let the revert release.",
+      "(./doks-platform-operations.md#4-doks-emergency-helm-rollback)",
       '"corten-admin-image is required on production"',
       '"PROXIES is required on production"',
     ]) {

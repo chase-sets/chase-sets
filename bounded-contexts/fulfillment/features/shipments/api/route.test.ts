@@ -923,6 +923,36 @@ describe("fulfillment shipment routes", () => {
     );
   });
 
+  it("leaves the USPS service to the package when the request names none", async () => {
+    const services = createServices();
+    const app = buildSellerApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_seller",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["fulfillment.view", "fulfillment.manage"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(
+      new Request("http://fulfillment.test/account/sales/shipments/shp_1/label/purchase", {
+        method: "POST",
+        headers: MUTATION_HEADERS,
+        body: "{}",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(services.purchaseUspsLabel).toHaveBeenCalledWith(
+      expect.objectContaining({ shipmentId: "shp_1", serviceLevel: null }),
+      expect.any(Object),
+    );
+  });
+
   it("accepts provider postage webhooks without account authentication", async () => {
     const services = createServices();
     const app = new Hono();

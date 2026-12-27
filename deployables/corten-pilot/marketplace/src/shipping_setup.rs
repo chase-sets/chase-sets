@@ -1,13 +1,11 @@
-//! Seller shipping setup (Fulfillment's seller checkout readiness route `seller-shipping-setup.tsx`
-//! with `ShippingSetupPage`, at `/sell/shipping-setup`): where the seller ships from and how they
+//! Seller shipping setup, at `/sell/shipping-setup`: where the seller ships from and how they
 //! want labels, saved for their account, or, before they have one, for the guest sell list the
 //! browser carries. Seller checkout links to it.
 //!
-//! Whose setup it is follows marketplace's `createSellerShippingSetupRequestClient`: an account's
-//! when someone is signed in through a session of their own (not a guest checkout's, whose role is
-//! `guest-buyer` and whose session is `guest:`), else the guest sell list's, named by its cookie
-//! when it is an `anon_` id of at most 160 letters, digits, `_` and `-`. With neither, the page asks
-//! the seller to open their Sell List first.
+//! Whose setup it is: an account's when someone is signed in through a session of their own (not a
+//! guest checkout's, whose role is `guest-buyer` and whose session is `guest:`), else the guest
+//! sell list's, named by its cookie when it is an `anon_` id of at most 160 letters, digits, `_`
+//! and `-`. With neither, the page asks the seller to open their Sell List first.
 //!
 //! The rules are Fulfillment's (`parseShippingSetup`): every origin field but line 2 is required, none
 //! longer than 200, and the label preference is one of two. The pilot checks them before it sends, as
@@ -73,7 +71,7 @@ fn guest_sell_list(id: &str) -> bool {
             .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
 }
 
-/// Whose setup it is (`createSellerShippingSetupRequestClient`), or `None` when no one's.
+/// Whose setup it is, or `None` when no one's.
 pub fn owner(viewer: Option<&Viewer>, headers: &HeaderMap) -> Option<Owner> {
     if let Some(viewer) = viewer
         && viewer.actor.role_key != "guest-buyer"

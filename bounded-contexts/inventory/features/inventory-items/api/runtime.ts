@@ -2,6 +2,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { EventStreamInvalidHistoryError } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -24,7 +25,12 @@ import {
   type InventoryGradedClassification,
 } from "../integrations/catalog/graded-selection";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
-import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import {
+  assert,
+  InventoryDomainError,
+  normalizeOptionalText,
+  StockHistoryUnreadableError,
+} from "../../../support/runtime-support/common";
 import { parseReceiptCost, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 import { correctReceiptCost, readReceiptHistory } from "./receipt-history";
 import {
@@ -134,6 +140,7 @@ function createListingStockInventoryItemId(
 export type InventoryItemServices = Readonly<{
   /** What each card can be counted in as, and counting many cards into one storage location at once. */
   readIntakeCards: StockIntakeServices["readIntakeCards"];
+  previewIntakeCost: StockIntakeServices["previewIntakeCost"];
   intakeStock: StockIntakeServices["intakeStock"];
   commandHandler: CommandHandler<InventoryItemCommand, InventoryItemState, InventoryItemEvent>;
   createItem: (
@@ -170,6 +177,8 @@ export type InventoryItemServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
+  /** One item's total from its own events, for a caller that can't wait for the stock list to show it. */
+  readCurrentTotal: (params: Readonly<{ accountId: AccountId; itemId: string }>) => Promise<number>;
   getItem: (
     itemId: string,
     accountId: string,
@@ -420,6 +429,7 @@ export function createInventoryItemRuntime(
             itemId: params.itemId,
             accountId: params.accountId as AccountId,
             context,
+            itemAggregate: await loadItemStock(repository, params.itemId),
           });
           const result = await commandHandler({
             streamId: `inventory.item-${params.itemId}`,
@@ -470,6 +480,11 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
+    readCurrentTotal: async ({ accountId, itemId }) => {
+      const { state } = await loadItemStock(repository, itemId);
+      if (state.id !== itemId || state.accountId !== accountId) throw new StockHistoryUnreadableError();
+      return state.totalQuantity;
+    },
     getItem: async (itemId, accountId) => {
       const item = await getInventoryItem(deps.db, itemId, accountId);
       if (!item) return null;
@@ -705,8 +720,19 @@ export function createInventoryItemRuntime(
       createItem: items.createItem,
       adjustItem: items.adjustItem,
       itemExists: async (itemId) => (await repository.load(`inventory.item-${itemId}`)).state.id !== null,
+      readStockMarketPrices: deps.readStockMarketPrices,
     }),
   };
+}
+
+/** The item as its own events say it is. Events that can't be read are told apart from a read that failed. */
+async function loadItemStock(repository: InventoryItemRepository, itemId: string) {
+  try {
+    return await repository.load(`inventory.item-${itemId}`);
+  } catch (error) {
+    const unreadable = error instanceof EventStreamInvalidHistoryError || error instanceof InventoryDomainError;
+    throw unreadable ? new StockHistoryUnreadableError() : error;
+  }
 }
 
 async function appendAuthoritativeNegativeAdjustment(
@@ -728,7 +754,7 @@ async function appendAuthoritativeNegativeAdjustment(
   }>,
 ): Promise<number> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const aggregate = await input.repository.load(`inventory.item-${input.params.itemId}`);
+    const aggregate = await loadItemStock(input.repository, input.params.itemId);
     const stock = await loadAuthoritativeInventoryStockSnapshot({
       db: input.deps.db,
       eventStore: input.deps.eventStore,

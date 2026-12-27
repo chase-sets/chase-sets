@@ -212,6 +212,43 @@ components:
           - 50
           - 100
         pauseAfterWeight: 10
+    command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
+    nativeHost:
+      enabled: true
+      command: "/usr/local/bin/chase-sets-platform-api"
+      upstreamPort: 8081
+      drainDelaySeconds: 5
+      upstreamDrainDelaySeconds: 10
+      resources:
+        requests:
+          cpu: "25m"
+          memory: "32Mi"
+        limits:
+          cpu: "1"
+          memory: "128Mi"
+      env:
+        PLATFORM_API_NATIVE_CONTEXTS: "collections,discovery,notifications,settlement"
+      componentEnv:
+        - "DEPLOYMENT_ENVIRONMENT"
+        - "NODE_ENV"
+        - "OBSERVABILITY_ENABLED"
+        - "OTEL_EXPORTER_OTLP_ENDPOINT"
+        - "OTEL_EXPORTER_OTLP_HEADERS"
+        - "OTEL_RESOURCE_ATTRIBUTES"
+        - "DATABASE_POOL_CONNECTION_TIMEOUT_MS"
+        - "DATABASE_POOL_IDLE_TIMEOUT_MS"
+        - "DATABASE_POOL_MAX"
+        - "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED"
+        - "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS"
+        - "DATABASE_URL_AUTH"
+        - "DATABASE_URL_CATALOG"
+        - "DATABASE_URL_COLLECTIONS"
+        - "DATABASE_URL_DISCOVERY"
+        - "DATABASE_URL_IDENTITY"
+        - "DATABASE_URL_NOTIFICATIONS"
+        - "DATABASE_URL_PLATFORM_OPERATIONS"
+        - "DATABASE_URL_SETTLEMENT"
+    terminationGracePeriodSeconds: 60
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""

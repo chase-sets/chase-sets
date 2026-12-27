@@ -72,10 +72,9 @@ async fn look_up(parts: &Parts, config: &Shared) -> Found {
     let headers = &parts.headers;
     let cookies = [session::SESSION_COOKIE, crate::sign_in::GUEST_CHECKOUT_COOKIE];
     let Some(forward) = session::forwarded_for(headers, &cookies) else { return Found::SignedOut };
-    // A session the write just started is read after that write, as marketplace's
-    // `resolveActorFromAuthContext` reads it with the address's receipt: an invitation's
-    // acceptance or a registration signs in and lands on a page carrying its receipt. When that
-    // read fails, it is read again as it stands (`shouldRetryWithoutFreshWrite`).
+    // A session the write just started is read after that write: an invitation's acceptance or a
+    // registration signs in and lands on a page whose address carries its receipt. When that read
+    // fails, it is read again as it stands.
     let as_it_stands = config.platform.caller(&forward, config.proto, None);
     let found = match after_write(&parts.uri) {
         Some(receipt) => match config.platform.caller(&forward, config.proto, Some(&receipt)).identify().await {
@@ -454,6 +453,24 @@ impl Identify<Shared> for PayoutViewer {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
         match find(parts, config).await {
             Found::Account(viewer) if viewer.actor.can(PAYOUTS_VIEW) => Ok(PayoutViewer(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
+/// A member adding money to the account's prepaid balance by card (`/account/desk/money/add`): reading
+/// the balance needs `payouts.view`, following the payment `orders.view` and starting one
+/// `orders.manage` (the API checks each again). The page is of no use without all three, so every
+/// request needs them. Anyone not signed in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct Funder(pub Viewer);
+
+impl Identify<Shared> for Funder {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if crate::add_funds::may(&viewer.actor) => Ok(Funder(viewer)),
             Found::Account(_) => Err(Refused::forbidden()),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),

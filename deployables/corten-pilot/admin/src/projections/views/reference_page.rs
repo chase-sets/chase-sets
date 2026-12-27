@@ -1,13 +1,14 @@
 //! admin-web's `ProjectionOperationsReferencePage` (Projection settings and reference): the
 //! projection groups, the subscription matrix, the workers, the wake pipeline's signals and the
 //! console read's diagnostics, each filtered as the console is, and the selected record's sheet.
-//! Read-only but for the sheet's repairs, which come back here. On a phone each table row is a card.
+//! Read-only but for the sheet's repairs, which come back here. On a phone each table row is a block.
 use corten::prelude::*;
+use platform::{heading::SubTitle, section::BackHeader, ui::table::CellLabel};
 use serde_json::{Map, Value};
 
 use super::{
     Pill,
-    console_page::{FiltersForm, Hue, LinkButton, Named, Nothing, Part, Rows, count, severity, state_hue, when},
+    console_page::{FiltersForm, Hue, LinkButton, Named, Nothing, Part, count, severity, state_hue, when},
     detail_sheet::{detail_sheet, operator_state, worker_id},
 };
 use crate::{
@@ -18,7 +19,7 @@ use crate::{
         url,
     },
     text::Ops,
-    views::PageHeader,
+    views::{SheetRows, TableSheet},
 };
 
 /// The wake pipeline's dashboard and runbook, as admin-web links them.
@@ -32,13 +33,13 @@ pub fn ReferencePage<'a>(t: Ops, screen: &'a Screen, filters: &'a url::Filters, 
     let console = &screen.console;
     let back = filters.select(None).on(url::Via::Console);
     html! {
-        <PageHeader
-            eyebrow={t.projections_eyebrow()}
+        <BackHeader
+            href={&back}
+            back={t.projections_back_to_operations()}
             title={t.projections_reference_title()}
             description={t.projections_reference_description()}
         />
         <div class={Actions}>
-            <LinkButton href={&back} label={t.projections_back_to_operations()} compact={false} />
             <LinkButton href={GRAFANA} label={t.projections_wake_open_grafana()} compact={false} />
             <LinkButton href={RUNBOOK} label={t.projections_wake_open_runbook()} compact={false} />
         </div>
@@ -102,23 +103,34 @@ fn groups<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -> impl 
                 description={t.projections_no_projection_groups_description()}
             />
         } else {
-            <Rows label={t.projections_projection_groups()} head={&head}>
+            <SheetRows sheet={TableSheet::FRAMED} label={t.projections_projection_groups()} head={&head}>
                 for group in &rows {
                     let details = filters.select(Some(&group.id())).on(VIA);
                     let issues = t.projections_issue_summary(crate::text::ops::ProjectionsIssueSummary { blocked: group.blocked_stream_count, poison: group.poison_event_count }).to_string();
                     <tr>
-                        <td data-label={head[0]}><Named name={&group.projection_name} detail={&group.target_context_name} /></td>
-                        <td data-label={head[1]}><Pill hue={state_hue(&group.state)} label={&group.state} /></td>
-                        <td data-label={head[2]}>
+                        <td>
+                            <CellLabel>{head[0]}</CellLabel>
+                            <Named name={&group.projection_name} detail={&group.target_context_name} />
+                        </td>
+                        <td>
+                            <CellLabel>{head[1]}</CellLabel>
+                            <Pill hue={state_hue(&group.state)} label={&group.state} />
+                        </td>
+                        <td>
+                            <CellLabel>{head[2]}</CellLabel>
                             {count(t, lag(group.source_lag_event_count.as_ref(), &group.outstanding_event_count))}
                         </td>
-                        <td data-label={head[3]}>{&issues}</td>
-                        <td data-label={head[4]}>
+                        <td>
+                            <CellLabel>{head[3]}</CellLabel>
+                            {&issues}
+                        </td>
+                        <td>
+                            <CellLabel>{head[4]}</CellLabel>
                             <LinkButton href={&details} label={t.projections_details()} compact={true} />
                         </td>
                     </tr>
                 }
-            </Rows>
+            </SheetRows>
         }
     }
 }
@@ -175,7 +187,7 @@ fn subscriptions<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -
         if rows.is_empty() {
             <Nothing title={t.projections_no_subscriptions()} description={t.projections_no_subscriptions_description()} />
         } else {
-            <Rows label={t.projections_subscription_matrix()} head={&head}>
+            <SheetRows sheet={TableSheet::FRAMED} label={t.projections_subscription_matrix()} head={&head}>
                 for w in &rows {
                     let s = w.subscription;
                     let details = filters.select(Some(&s.checkpoint_key)).on(VIA);
@@ -183,19 +195,33 @@ fn subscriptions<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -
                         .projections_position_range(crate::text::ops::ProjectionsPositionRange { current: count(t, &s.last_global_position), next: count(t, &s.source_head_global_position) })
                         .to_string();
                     <tr>
-                        <td data-label={head[0]}><Named name={&w.group.projection_name} detail={&s.checkpoint_key} /></td>
-                        <td data-label={head[1]}>{&s.source_context_name}</td>
-                        <td data-label={head[2]}><Pill hue={state_hue(w.state)} label={w.state} /></td>
-                        <td data-label={head[3]}>
+                        <td>
+                            <CellLabel>{head[0]}</CellLabel>
+                            <Named name={&w.group.projection_name} detail={&s.checkpoint_key} />
+                        </td>
+                        <td>
+                            <CellLabel>{head[1]}</CellLabel>
+                            {&s.source_context_name}
+                        </td>
+                        <td>
+                            <CellLabel>{head[2]}</CellLabel>
+                            <Pill hue={state_hue(w.state)} label={w.state} />
+                        </td>
+                        <td>
+                            <CellLabel>{head[3]}</CellLabel>
                             {count(t, lag(s.source_lag_event_count.as_ref(), &s.outstanding_event_count))}
                         </td>
-                        <td data-label={head[4]}>{&positions}</td>
-                        <td data-label={head[5]}>
+                        <td>
+                            <CellLabel>{head[4]}</CellLabel>
+                            {&positions}
+                        </td>
+                        <td>
+                            <CellLabel>{head[5]}</CellLabel>
                             <LinkButton href={&details} label={t.projections_details()} compact={true} />
                         </td>
                     </tr>
                 }
-            </Rows>
+            </SheetRows>
         }
     }
 }
@@ -240,7 +266,7 @@ fn workers<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -> impl
         if rows.is_empty() {
             <Nothing title={t.projections_no_workers()} description={t.projections_no_workers_description()} />
         } else {
-            <Rows label={t.projections_workers()} head={&head}>
+            <SheetRows sheet={TableSheet::FRAMED} label={t.projections_workers()} head={&head}>
                 for entry in &rows {
                     let id = worker_id(entry);
                     let details = filters.select(Some(&id)).on(VIA);
@@ -250,16 +276,29 @@ fn workers<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -> impl
                     let label = state(entry).unwrap_or_else(|| "active".to_owned());
                     let updated = field(entry, &["updated_at", "heartbeat_at"]);
                     <tr>
-                        <td data-label={head[0]}>{&id}</td>
-                        <td data-label={head[1]}>{&kind}</td>
-                        <td data-label={head[2]}><Pill hue={hue} label={&label} /></td>
-                        <td data-label={head[3]}>{when(t, updated.as_deref())}</td>
-                        <td data-label={head[4]}>
+                        <td>
+                            <CellLabel>{head[0]}</CellLabel>
+                            {&id}
+                        </td>
+                        <td>
+                            <CellLabel>{head[1]}</CellLabel>
+                            {&kind}
+                        </td>
+                        <td>
+                            <CellLabel>{head[2]}</CellLabel>
+                            <Pill hue={hue} label={&label} />
+                        </td>
+                        <td>
+                            <CellLabel>{head[3]}</CellLabel>
+                            {when(t, updated.as_deref())}
+                        </td>
+                        <td>
+                            <CellLabel>{head[4]}</CellLabel>
                             <LinkButton href={&details} label={t.projections_details()} compact={true} />
                         </td>
                     </tr>
                 }
-            </Rows>
+            </SheetRows>
         }
     }
 }
@@ -284,14 +323,20 @@ fn WakeReference<'a>(t: Ops, wake: Option<&'a [AttentionItem]>) -> impl Render {
                 <p class={Quiet}>{t.projections_no_wake_attention()}</p>
             }
             Some(items) => {
-                <Rows label={t.projections_wake_reference()} head={&head}>
+                <SheetRows sheet={TableSheet::FRAMED} label={t.projections_wake_reference()} head={&head}>
                     for item in items {
                         <tr>
-                            <td data-label={head[0]}><Pill hue={Hue::from(item.tone)} label={&item.label} /></td>
-                            <td data-label={head[1]}>{&item.detail}</td>
+                            <td>
+                                <CellLabel>{head[0]}</CellLabel>
+                                <Pill hue={Hue::from(item.tone)} label={&item.label} />
+                            </td>
+                            <td>
+                                <CellLabel>{head[1]}</CellLabel>
+                                {&item.detail}
+                            </td>
                         </tr>
                     }
-                </Rows>
+                </SheetRows>
             }
         }
     }
@@ -321,7 +366,7 @@ fn Diagnostics<'a>(t: Ops, console: &'a Snapshot) -> impl Render {
         <div class={Panels}>
             for (title, rows) in [(t.projections_snapshot_diagnostics(), &snapshot), (t.projections_operation_diagnostics(), &operations)] {
                 <section class={Panel} aria-label={title}>
-                    <h3>{title}</h3>
+                    <h3 class={SubTitle {}}>{title}</h3>
                     <dl>
                         for (key, value) in rows {
                             <div>

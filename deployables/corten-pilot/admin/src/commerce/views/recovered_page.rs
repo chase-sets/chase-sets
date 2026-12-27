@@ -6,7 +6,16 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::callout::Callout;
+use platform::{
+    buttons::primary,
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    ui::{
+        badge::BadgeTone,
+        empty_state::EmptyState,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
+};
 
 use crate::{
     commerce::{
@@ -14,18 +23,19 @@ use crate::{
         usd,
     },
     text::{Com, Pilot},
+    views::toned,
 };
 
 /// A status's pill, toned as admin-web's `statusTone` tones it.
-#[component(css = RecoveredPage)]
+#[component]
 fn Status<'a>(status: &'a str) -> impl Render {
     let tone = match status {
-        "sellable" | "transferred" => Good,
-        "disposed" | "merged" => Neutral,
-        "authenticity-review" | "awaiting-identification" => Warning,
-        _ => Accent,
+        "sellable" | "transferred" => BadgeTone::Success,
+        "disposed" | "merged" => BadgeTone::Neutral,
+        "authenticity-review" | "awaiting-identification" => BadgeTone::Warning,
+        _ => BadgeTone::Info,
     };
-    html! { <span class={(Pill, tone)}>{status}</span> }
+    html! { <span class={toned(tone)}>{status}</span> }
 }
 
 fn when(t: Com, at: &str) -> String {
@@ -52,7 +62,7 @@ fn Figure<'a>(t: Com, label: &'a str, value: String, attention: bool) -> impl Re
             </th>
             <td>
                 <CellLabel>{t.rr_value()}</CellLabel>
-                <span class={(Pill, if attention { Warning } else { Good })}>{value}</span>
+                <span class={toned(if attention { BadgeTone::Warning } else { BadgeTone::Success })}>{value}</span>
             </td>
         </tr>
     }
@@ -85,17 +95,17 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
     ];
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.rr_inventory()}</p>
-                <h1>{t.rr_title()}</h1>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.rr_inventory()}</p>
+                <h1 class={PageTitle {}}>{t.rr_title()}</h1>
                 <p class={Muted}>{t.rr_description()}</p>
             </header>
             if screen.catching_up {
-                <p class={Note} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
             }
             <section class={Card} aria-labelledby="rr-metrics">
-                <h2 class={Heading} id="rr-metrics">{t.rr_metrics()}</h2>
-                <div class={Scroll}>
+                <h2 class={PartTitle {}} id="rr-metrics">{t.rr_metrics()}</h2>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <thead>
@@ -117,14 +127,13 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 </p>
             </section>
             <section class={Card} aria-labelledby="rr-queue">
-                <h2 class={Heading} id="rr-queue">{t.rr_queue()}</h2>
+                <h2 class={PartTitle {}} id="rr-queue">{t.rr_queue()}</h2>
                 if screen.items.is_empty() {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.rr_empty_title()}</p>
-                        <p class={Muted}>{t.rr_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.rr_empty_title()}>
+                        <p>{t.rr_empty_description()}</p>
+                    </EmptyState>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -178,13 +187,13 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 }
             </section>
             <section class={Card} aria-labelledby="rr-action">
-                <h2 class={Heading} id="rr-action">{t.rr_action_title()}</h2>
+                <h2 class={PartTitle {}} id="rr-action">{t.rr_action_title()}</h2>
                 <p class={Muted}>{t.rr_action_description()}</p>
                 if let Some(error) = &screen.error {
-                    <p class={Alert} role="alert">{error}</p>
+                    <p class={Callout::DANGER} role="alert">{error}</p>
                 }
                 if let Some((item, status)) = &screen.done {
-                    <p class={Success} role="status">
+                    <p class={Callout::SUCCESS} role="status">
                         {t.rr_action_completed(crate::text::com::RrActionCompleted { id: item, status: status.as_deref().unwrap_or(t.rr_action_updated()) })}
                     </p>
                 }
@@ -245,7 +254,7 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                             value={&form.canonical_recovered_item_id}
                         />
                     </div>
-                    <button type="submit" class={Button}>{t.rr_submit()}</button>
+                    <button type="submit" class={primary()}>{t.rr_submit()}</button>
                 </form>
             </section>
         </div>

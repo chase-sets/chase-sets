@@ -156,6 +156,35 @@
       "order": 10
     },
     {
+      "subscriptionName": "marketplace.catalog-picture-projection",
+      "handlerKind": "projection",
+      "projectionName": "marketplace-catalog-picture-projection",
+      "sourceContextName": "catalog",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-catalog-picture-projection:catalog:v1",
+      "handlers": {
+        "catalog.catalog-item.image-fallback-cleared": "<function>",
+        "catalog.catalog-item.image-fallback-set": "<function>",
+        "catalog.catalog-item.image-urls-set": "<function>",
+        "catalog.catalog-item.product-asset-sets-set": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "catalog.catalog-item.image-fallback-cleared",
+        "catalog.catalog-item.image-fallback-set",
+        "catalog.catalog-item.image-urls-set",
+        "catalog.catalog-item.product-asset-sets-set"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 12
+    },
+    {
       "subscriptionName": "marketplace.identity-account-projection",
       "handlerKind": "projection",
       "projectionName": "marketplace-identity-account-projection",
@@ -249,7 +278,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -267,7 +297,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 30
@@ -1112,6 +1143,34 @@
       "order": 10
     },
     {
+      "subscriptionName": "marketplace.catalog-picture-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "catalog",
+      "projectionName": "marketplace-catalog-picture-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "catalog.catalog-item.image-fallback-cleared": "<function>",
+        "catalog.catalog-item.image-fallback-set": "<function>",
+        "catalog.catalog-item.image-urls-set": "<function>",
+        "catalog.catalog-item.product-asset-sets-set": "<function>"
+      },
+      "eventTypes": [
+        "catalog.catalog-item.image-fallback-cleared",
+        "catalog.catalog-item.image-fallback-set",
+        "catalog.catalog-item.image-urls-set",
+        "catalog.catalog-item.product-asset-sets-set"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 12
+    },
+    {
       "subscriptionName": "marketplace.identity-account-projection",
       "handlerKind": "projection",
       "sourceContextName": "identity",
@@ -1201,7 +1260,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "eventTypes": [
         "inventory.storage-location.created",
@@ -1213,7 +1273,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",

@@ -31,10 +31,14 @@ pub struct PickInput {
     /// The search as typed. It filters the rows only once the picker asks for it (`apply`).
     pub query: String,
     pub view: String,
-    /// The search and view the rows were last drawn with. A save or a page turn keeps them, so a
-    /// search typed but not yet asked for does not change the rows while the picker counts.
+    /// How the rows are sorted within each location: `set` (and number) or `name`. Fulfillment
+    /// remembers the last one this person asked for.
+    pub sort: String,
+    /// The search, view and sort the rows were last drawn with. A save or a page turn keeps them, so
+    /// a search typed but not yet asked for does not change the rows while the picker counts.
     pub applied_query: String,
     pub applied_view: String,
+    pub applied_sort: String,
     /// Set by a page that posts the search and view its rows were drawn with.
     pub applied: Option<String>,
     /// Sent by Update list: draw the rows with the typed search and the chosen view.
@@ -57,6 +61,23 @@ impl PickInput {
     /// The view the rows are drawn in.
     pub fn shown_view(&self) -> &str {
         if self.keeps_applied() { &self.applied_view } else { &self.view }
+    }
+
+    /// The sort Update list or Print asks for. It is sent even when the rows already had it, as this
+    /// person may have chosen another in a different tab since.
+    pub fn asked_sort(&self) -> Option<&str> {
+        let asked = self.apply.is_some() || self.detail == "all";
+        Some(self.sort.as_str()).filter(|sort| asked && matches!(*sort, "set" | "name"))
+    }
+
+    /// Whether it asks for another sort than the rows had.
+    pub fn changes_sort(&self) -> bool {
+        self.asked_sort().is_some_and(|sort| sort != self.applied_sort)
+    }
+
+    /// The sort the page's control shows: one chosen but not asked for yet, or else the list's own.
+    pub fn chosen_sort<'a>(&'a self, list: &'a List) -> &'a str {
+        if self.asked_sort().is_none() && self.sort != self.applied_sort { &self.sort } else { &list.sort }
     }
 
     fn keeps_applied(&self) -> bool {
@@ -130,6 +151,9 @@ pub struct List {
     pub picked_quantity: u64,
     pub shortage_quantity: u64,
     pub next_action: String,
+    /// How the rows are sorted within each location. Blank when the API cannot sort them.
+    #[serde(default)]
+    pub sort: String,
     pub rows: Vec<Row>,
 }
 
@@ -142,6 +166,10 @@ pub struct Row {
     pub location_code: String,
     pub bin: String,
     pub item_title: String,
+    #[serde(default)]
+    pub set_name: Option<String>,
+    #[serde(default)]
+    pub number: Option<String>,
     /// The card is not linked to any stock here, so its words come from its channel listing.
     #[serde(default)]
     pub unlinked: bool,
@@ -306,7 +334,7 @@ pub(crate) async fn preview(
         return refused(t.picks_check());
     };
     let can_update = viewer.actor.can(FULFILLMENT_MANAGE);
-    let mut body = json!({"recordIds":input.order});
+    let mut body = selection(&input);
     if let Some(revision) = &input.revision {
         if !can_update {
             return refused(t.picks_read_only());
@@ -371,9 +399,18 @@ pub(crate) async fn preview(
     read_failed(&req, Some(&viewer), ApiError::Status { status, code: None, message: String::new() }, None)
 }
 
-/// The saved counts for the selected orders, read without writing.
+/// The selected orders, and the sort asked for them.
+fn selection(input: &PickInput) -> serde_json::Value {
+    let mut body = json!({"recordIds":input.order});
+    if let Some(sort) = input.asked_sort() {
+        body["sort"] = json!(sort);
+    }
+    body
+}
+
+/// The saved counts for the selected orders, read without changing them.
 async fn latest(caller: &crate::api::Caller<'_>, input: &PickInput) -> Option<List> {
-    let body = json!({"recordIds":input.order});
+    let body = selection(input);
     let response = caller.request(Method::POST, &format!("{ROOT}/session"), "fulfillment").json(&body).send().await.ok()?;
     if !response.status().is_success() {
         return None;

@@ -156,7 +156,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "The section command did not pass validation. Review the section diagnostics and field values.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.section.title": "Profile section saved",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.unsupported":
-    "This command has no available backend path yet, so the workbench fails closed.",
+    "This command isn't available yet. Nothing was changed.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.preview.fresh": "Preview freshness",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.stale.guard": "Stale preview guard",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.stale.value":
@@ -218,7 +218,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "Review merged candidates first, then inspect Source Observation evidence only when provenance needs a closer look.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.detail.conflicts": "Conflicts",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.detail.commandPayload":
-    "{action}: {kind} from {sourceCount} source(s), {productReferenceCount} Product reference(s)",
+    "{action}: {kind}. Sources: {sourceCount}. Product references: {productReferenceCount}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.detail.commandPayloads":
     "Generated command payloads",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.detail.commandPayloads.empty":
@@ -277,7 +277,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.key.intent": "Promotion intent",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.key.products": "Products",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.ready.count": "{count} ready",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.sources.count": "{count} source(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.sources.count": "Sources: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.table.identity": "Identity",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.table.readiness": "Promote readiness",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.table.sources": "Sources",
@@ -329,7 +329,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.evidence.sheet.description":
     "Redacted context, blockers, and command evidence stay attached to the primary workflow.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.evidence.sheet.title": "{label} evidence",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.eyebrow": "Catalog control plane",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.eyebrow": "Catalog",
   "catalog.features.sourceObservations.ui.primaryWorkbench.fail.closed": "Fail closed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.failure.mode": "Failure mode",
   "catalog.features.sourceObservations.ui.primaryWorkbench.failure.mode.value":
@@ -438,7 +438,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.planKeys": "Plan keys",
   "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.selectedFields": "Selected fields",
   "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.strategy": "{value} strategy",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.targets": "{count} target(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.targets": "Targets: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.title": "Import preflight",
   "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.transportSteps": "Transport steps",
   "catalog.features.sourceObservations.ui.primaryWorkbench.import.preview.usageCheck": "{value} usage check",
@@ -453,10 +453,10 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.active.jobs": "Active jobs",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.blockers": "Blockers",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.changed": "{count} changed",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.metric.fail.closed": "fail closed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.job.view": "{freshness} job view",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.observed": "Observed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.promotion.candidates": "promotion candidates",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.metric.promotion.preview": "in the promotion preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.ready.for.preview": "Ready for preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.module.description":
     "Provider context, durable import, review status, promotion preview, and command safety are shown as one cohesive workflow.",
@@ -557,7 +557,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "Review provider observations with provenance, redacted facts, duplicate evidence, conflicts, and command readiness before promotion.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.duplicate.catalog.reference":
     "Catalog reference {provider}:{external}",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.review.duplicate.count": "{count} duplicate clue(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.review.duplicate.count": "Duplicate clues: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.duplicate.product.reference":
     "Product reference {provider}:{external}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.empty.description":
@@ -608,26 +608,26 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.pager.summary":
     "{rangeStart}–{rangeEnd} of {total} (page {currentPage} of {pageCount})",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.payload.summary":
-    "{kind}; {imageCount} image URL(s); {externalReferenceCount} external reference(s) summarized.",
+    "{kind}. Image URLs: {imageCount}. External references: {externalReferenceCount}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.preview.required": "Preview required",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.line":
     "Line {lineNumber}: {state}; type {contentType}; policy {policy}; quantity {quantity}; target {target}; options {options}; provenance {provenance}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.lines.unresolved":
-    "{count} Product Contents line(s); {unresolved} unresolved before promotion.",
+    "Product Contents lines: {count}, with {unresolved} unresolved before promotion.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.none":
     "No Product Contents evidence on this observation.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.policy.none": "none",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.promoted":
-    "{count} Product Contents line(s) were promoted through Catalog commands.",
+    "Product Contents lines promoted through Catalog commands: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.provenance.key":
     "Provenance key: {key}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.provenance.none":
     "No provenance keys",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.quantity.variable": "variable",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.rejected":
-    "{count} Product Contents line(s) were rejected with this Source Observation.",
+    "Product Contents lines rejected with this Source Observation: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.reviewable":
-    "{count} Product Contents line(s) are resolved and reviewable for promotion.",
+    "Product Contents lines resolved and ready to review for promotion: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.selectedOption":
     "{dimensionId}:{optionId}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.productContents.selectedOptions.none":
@@ -653,7 +653,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.new": "New observations",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.ready": "Eligible for promotion",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.rejected": "Rejected audit trail",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.review.selected": "{count} observation(s) selected",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.review.selected": "Observations selected: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.status": "{count} in review scope",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.table.changed": "Changed: {value}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.table.evidence": "Evidence",
@@ -665,11 +665,11 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.review.view": "View",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.blockers.resolveIn": "Resolve in {workspace}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.blockers.summary":
-    "{count} blocker(s) across this provider context and the promotion command plan.",
+    "Blockers across this provider context and the promotion command plan: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.blockers.title": "Resolve before continuing",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.commit": "Create or update Catalog Items",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.confirm":
-    "I confirm this will promote {count} eligible observation(s) from {scope}.",
+    "I confirm this will promote the eligible observations from {scope} ({count}).",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.description":
     "Confirm the previewed Catalog impact inline, then commit the create or update in one step.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.handoff.cta":
@@ -679,7 +679,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "Promotion creates and updates draft Catalog Items. Finish them in the Catalog Items area, then publish.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.handoff.title": "Where these items go next",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.impact":
-    "{eligible} eligible, {blocked} blocked, {destructive} destructive write(s).",
+    "Eligible: {eligible}. Blocked: {blocked}. Destructive writes: {destructive}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.label": "Create / update items",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.outcome.description":
     "Durable terminal fact {resultId}; refreshes replay this same outcome.",
@@ -700,24 +700,24 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.promoteScope.explicit":
     "Selected scope: {scope}. Matching observations: {count}. No other provider scope is promoted by this action.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.promoteScope.scoped":
-    "Scoped to {scope}: only the {count} eligible observation(s) here are promoted.",
+    "Scoped to {scope}: only the eligible observations here ({count}) are promoted.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.promoteScope.title":
     "Promote all eligible in this scope",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.receipt.emptyString": "Empty string",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.receipt.notReturned": "Not returned",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.scoped.badge": "Scoped",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.summary":
-    "{count} Catalog Item(s) created or updated.",
+    "Catalog Items created or updated: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.summary.pending":
     "No Catalog writes run until you confirm the previewed impact.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.coverage.complete":
     "Validated every eligible observation ({count}) before any Catalog write.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.coverage.partial":
-    "Validated the first {count} eligible observation(s) in id order; every remaining observation is validated again before its own write.",
+    "Validated the first eligible observations in id order ({count}); every remaining observation is validated again before its own write.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.identity.blocked":
-    "{count} observation(s) blocked: display identity unresolvable.",
+    "Observations blocked because their display identity can't be resolved: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.identity.draftOnly":
-    "{count} observation(s) will be written as draft with an unresolved display identity.",
+    "Observations that will be written as drafts with an unresolved display identity: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.identity.observation":
     "{observationId}: {reason} Missing tokens: {tokens}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.identity.observation.noTokens":
@@ -729,7 +729,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.identity.reason.unresolvedTitleTokens":
     "Unresolved title tokens",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.other.blocked":
-    "{count} observation(s) blocked by other planning diagnostics.",
+    "Observations blocked by other planning diagnostics: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.create.validation.title": "Pre-write validation",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.flow.description":
     "Run sync, review what changed, then create or update Catalog Items. Only the active stage is expanded.",
@@ -763,14 +763,14 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "Choose the provider context and pull provider data through a durable import.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.runSync.label": "Run sync",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.runSync.summary":
-    "{active} active job(s); {observed} observed, {changed} changed.",
+    "Active jobs: {active}. Observed: {observed}. Changed: {changed}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.supporting.command.plan":
     "Promotion command plan detail",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.supporting.jobs": "Durable import job detail",
   "catalog.features.sourceObservations.ui.primaryWorkbench.stage.supporting.sourceObservations":
     "Source Observation evidence",
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.import.evidence":
-    "{count} active or recent job(s) for the selected context.",
+    "Active or recent jobs for the selected context: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.import.label":
     "Pull provider data through a durable import",
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.preview.evidence":
@@ -783,7 +783,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.promote.label":
     "Promote into Catalog Items or Catalog-owned references",
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.provider.evidence":
-    "{count} provider option(s) available.",
+    "Provider options available: {count}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.provider.label":
     "Choose provider, unit, scope, and profile",
   "catalog.features.sourceObservations.ui.primaryWorkbench.step.review.evidence":
@@ -793,8 +793,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.table.blockers": "Blockers",
   "catalog.features.sourceObservations.ui.primaryWorkbench.table.primary.step": "Primary step",
   "catalog.features.sourceObservations.ui.primaryWorkbench.table.state": "State",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.title":
-    "Pull provider data, review Source Observations, promote Catalog facts",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.title": "Provider imports",
   "catalog.features.sourceObservations.ui.primaryWorkbench.use.evidence": "Use evidence",
   "catalog.features.sourceObservations.ui.primaryWorkbench.view.supporting.evidence": "View supporting evidence",
 } as const;

@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/inventory/features/import-batches/domain/native-draft-listing-message",
+  "holds": "Reads and writes the message that asks Marketplace for an imported row's draft listing. It opens no session and has no statement; it uses the shared runner's JavaScript rules.",
+  "manifest": "786c5c7961d4f7b8cf82cfa44115e4a9f208e462c18d23d2150a73bb1d77bbd7",
+  "through": ["chase-sets-projection-runner"],
+  "consumers": {
+    "src/lib.rs": "7ae9e968587c01796c9c92f88a07b8090b6c4a9c0b0215c561b7cbaeeae2fcb1",
+    "src/tests.rs": "f64f98b38080dea0a69d6c16d78b34c8f5fae27fc101b73c9db2ff71e4ce63cc"
+  }
+}

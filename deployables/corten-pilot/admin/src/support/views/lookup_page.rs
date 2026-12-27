@@ -3,18 +3,24 @@
 //! a phone and beside it from 40rem) with a link to its admin page, "no record" when there is
 //! none, or the error banner when the lookup failed.
 use corten::prelude::*;
+use platform::callout::{Callout, CalloutApart};
+use platform::{
+    buttons::{outline, primary},
+    heading::{HeadStack, PageTitle, PartTitle},
+    ui::{badge::BadgeTone, empty_state::EmptyState},
+};
 
-use crate::{support::LookupScreen, text::Sup};
+use crate::{support::LookupScreen, text::Sup, views::toned};
 
 #[component(css)]
 pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
     html! {
-        <header class={Header}>
-            <h1>{t.lookup_title()}</h1>
+        <header class={(HeadStack {}, Header)}>
+            <h1 class={PageTitle {}}>{t.lookup_title()}</h1>
             <p class={Muted}>{t.lookup_description()}</p>
         </header>
         <section class={Part}>
-            <h2 class={Heading}>{t.lookup_search_title()}</h2>
+            <h2 class={PartTitle {}}>{t.lookup_search_title()}</h2>
             <p class={Muted}>{t.lookup_search_description()}</p>
             <form class={Search} method="get" action={crate::support::url::Lookup::default()}>
                 <label class={Field}>
@@ -30,14 +36,16 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                         autofocus
                     />
                 </label>
-                <button type="submit" class={Button}>{t.lookup_search_submit()}</button>
+                <button type="submit" class={primary()}>{t.lookup_search_submit()}</button>
             </form>
         </section>
         if screen.failed {
-            <p class={Alert} role="alert"><strong>{t.lookup_error()}</strong> {t.lookup_route_request_failed()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">
+                <strong>{t.lookup_error()}</strong> {t.lookup_route_request_failed()}
+            </p>
         } else if screen.searched {
             <section class={Part}>
-                <h2 class={Heading}>{t.lookup_result_title()}</h2>
+                <h2 class={PartTitle {}}>{t.lookup_result_title()}</h2>
                 if let Some(found) = &screen.found {
                     <div class={Card}>
                         <dl class={Rows}>
@@ -60,19 +68,18 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                             if let Some(status) = &found.status {
                                 <div>
                                     <dt>{t.lookup_result_status()}</dt>
-                                    <dd><span class={Pill}>{status}</span></dd>
+                                    <dd><span class={toned(BadgeTone::Neutral)}>{status}</span></dd>
                                 </div>
                             }
                         </dl>
                         if let Some(href) = &screen.href {
-                            <a class={Button} href={href}>{t.lookup_result_open()}</a>
+                            <a class={outline()} href={href}>{t.lookup_result_open()}</a>
                         }
                     </div>
                 } else {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.lookup_not_found_title()}</p>
-                        <p class={Muted}>{t.lookup_not_found_description(&screen.query)}</p>
-                    </div>
+                    <EmptyState title={t.lookup_not_found_title()}>
+                        <p>{t.lookup_not_found_description(&screen.query)}</p>
+                    </EmptyState>
                 }
             </section>
         }

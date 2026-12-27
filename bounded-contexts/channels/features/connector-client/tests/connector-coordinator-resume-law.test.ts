@@ -1,6 +1,7 @@
 import { IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
+import { OperationProtocolError } from "../domain/operation-protocol";
 
 afterEach(() => vi.restoreAllMocks());
 describe("connector-coordinator-resume-law", () => {
@@ -46,7 +47,8 @@ describe("connector-coordinator-resume-law", () => {
     const f = await coordinatorFixture();
     const second = { ...f.claim.operations[0], operationId: "operation-2" };
     f.claims[0] = { ...f.claim, operations: [f.claim.operations[0], second] };
-    f.prepare.mockRejectedValueOnce(new Error("synthetic-prepare-crash"));
+    // Interrupted, not failed: a preparation that fails hands its work back.
+    f.prepare.mockRejectedValueOnce(new OperationProtocolError("stale-fence"));
     await f.coordinator().coordinate(f.input);
     f.setNow(Date.parse(f.claim.leaseExpiresAt) + 1);
     const redeliver = (id: string, operations: typeof f.claim.operations) => ({
@@ -120,7 +122,7 @@ describe("connector-coordinator-resume-law", () => {
     "merges two predecessors atomically, including interruption at write %s",
     async (abortAt) => {
       const f = await coordinatorFixture();
-      f.prepare.mockRejectedValueOnce(new Error("synthetic-stop"));
+      f.prepare.mockRejectedValueOnce(new OperationProtocolError("stale-fence"));
       await f.coordinator().coordinate(f.input);
       const first = await f.journal.read(f.input.connectionId);
       const secondMember = { ...first.members[0], operationId: "operation-2", reservationId: "reservation-old-2" };

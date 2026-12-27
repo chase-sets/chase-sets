@@ -758,7 +758,7 @@ it.skipIf(!config)(
           deadline("ord_f2", "f", null, "terminal-failure-grace", "declined"),
           deadline("ord_p1", "p", "bank-account", "bank-account", null),
           deadline("ord_p2", "p", "bank-account", "bank-account", null),
-          deadline("ord_x", "c", "platform-credit", "platform-credit", null),
+          deadline("ord_x", "c", "platform-credit", "started-payment", null),
         ]);
         note(
           "a-outputs",
@@ -806,12 +806,31 @@ it.skipIf(!config)(
 
         // A host given Ordering as a wake context notifies as the incumbent
         // does: once for each append, so once for each order of a payment, even
-        // one it names twice. A card payment starts over a page time with
-        // microseconds, and a released request's confirmation is told again.
+        // one it names twice. A released request's confirmation is told again.
+        // One card payment starts over two page times with microseconds: ten
+        // minutes from its start is ord_u's own deadline and a millisecond after
+        // ord_u1's. Another starts a minute after ord_u2's own deadline, and a
+        // third after ord_u3's bank payment failed. ord_u4 began to wait almost
+        // six days before its payment started, ord_u5 five days and ord_u6 more
+        // than six. One that has no start names an order that awaits none, so
+        // nothing reads it.
         await placed("ord_w", [held("r1")]);
         for (const id of ["ord_w1", "ord_w2"]) await awaiting(id);
         await page("ord_u", "pending-payment", "2026-12-02T10:00:00.123456Z");
-        await paid("u", "created", ["ord_u"], { createdAt: "2026-12-03T10:00:00-05:00" });
+        await page("ord_u1", "pending-payment", "2026-12-02T10:00:00.122999Z");
+        for (const id of ["ord_u2", "ord_u3", "ord_u4", "ord_u6"]) await page(id);
+        await page("ord_u5", "pending-payment", day(2));
+        await paid("u", "created", ["ord_u", "ord_u1"], { createdAt: "2026-12-02T05:50:00.123-05:00" });
+        await paid("u2", "created", ["ord_u2"], {
+          paymentMethodCategory: "card",
+          createdAt: "2026-12-01T11:01:00.000Z",
+        });
+        await paid("u3", "created", ["ord_u3"], { paymentMethodCategory: "bank-account", createdAt: day(1) });
+        await paid("u3", "failed", ["ord_u3"], { failedAt: day(3) });
+        await paid("u4", "created", ["ord_u3"], { paymentMethodCategory: "card", createdAt: day(4) });
+        await paid("u5", "created", ["ord_none"], { createdAt: undefined });
+        await paid("u6", "created", ["ord_u4", "ord_u5"], { createdAt: "2026-12-07T09:55:00.000Z" });
+        await paid("u7", "created", ["ord_u6"], { paymentMethodCategory: "bank-account", createdAt: day(20) });
         await told("c1", "confirmed", "ord_c", "r1");
         await told("w1", "confirmed", "ord_w", "r2");
         await told("w1", "confirmed", "ord_w", "r2");
@@ -845,9 +864,27 @@ it.skipIf(!config)(
         ]);
         await parity();
         const { rows: started } = await native.query(
-          "SELECT payment_method_category AS category,payment_deadline_policy AS policy,payment_deadline_at AS at FROM ordering_payment_deadline_inputs WHERE order_id='ord_u'",
+          `SELECT order_id AS id,payment_id AS payment,payment_method_category AS category,payment_deadline_policy AS policy,payment_deadline_at AS at,
+            terminal_failure_at AS failed,failure_code AS code FROM ordering_payment_deadline_inputs WHERE order_id LIKE 'ord_u%' ORDER BY order_id`,
         );
-        expect(started).toEqual([{ category: null, policy: policy("card"), at: new Date("2026-12-02T11:00:00.123Z") }]);
+        const start = (id: string, payment: string, category: string | null, name: string, at: string) => ({
+          id,
+          payment,
+          category,
+          policy: policy(name),
+          at: new Date(at),
+          failed: null,
+          code: null,
+        });
+        expect(started).toEqual([
+          start("ord_u", "pay_u", null, "card", "2026-12-02T11:00:00.123Z"),
+          start("ord_u1", "pay_u", null, "started-payment", "2026-12-02T11:00:00.123Z"),
+          start("ord_u2", "pay_u2", "card", "started-payment", "2026-12-01T11:11:00.000Z"),
+          start("ord_u3", "pay_u4", "card", "started-payment", "2026-12-04T10:10:00.000Z"),
+          start("ord_u4", "pay_u6", null, "started-payment", "2026-12-07T10:00:00.000Z"),
+          start("ord_u5", "pay_u6", null, "started-payment", "2026-12-07T10:05:00.000Z"),
+          start("ord_u6", "pay_u7", "bank-account", "started-payment", "2026-12-07T10:00:00.000Z"),
+        ]);
         console.info("w: commit wakes");
 
         // Lost recovery markers replay every fact. The orders recorded each
@@ -1101,24 +1138,24 @@ it.skipIf(!config)(
         "a-outputs=[1,0,2,0,1,2,0,1,1,0,1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,1]",
         "b-incumbent=1,1",
         "b-native=applied 36 3; applied 36 2",
-        "w=applied 41 3; applied 41 2",
+        "w=applied 48 3; applied 48 9",
         "f-steps=reset,completed; reset,completed",
         "f-incumbent=completed; completed",
         'f-generation=[{"state":"active","rebuilding":false,"projection_revision":1},{"state":"active","rebuilding":false,"projection_revision":1}]',
         "f-current=current; current",
-        "f-after=applied 41 0; applied 41 0",
+        "f-after=applied 48 0; applied 48 0",
         "g-steps=reset,completed; reset,completed",
-        "g-after=applied 41 0; applied 41 0",
-        "i-raced=applied 42 1",
-        "i-again=applied 42 0; applied 42 0",
+        "g-after=applied 48 0; applied 48 0",
+        "i-raced=applied 49 1",
+        "i-again=applied 49 0; applied 49 0",
         "j-refused=page refused",
-        "j-again=applied 43 0; applied 43 1",
+        "j-again=applied 50 0; applied 50 1",
         "t-stalled=page refused; page refused",
-        "t-corrected=applied 45 1; applied 45 1",
-        "s=applied 46 0; source refused",
+        "t-corrected=applied 52 1; applied 52 1",
+        "s=applied 53 0; source refused",
         "s-incumbent=stalled",
-        "s-mended=applied 46 0; applied 46 1",
-        "d=applied 63 10; applied 63 7",
+        "s-mended=applied 53 0; applied 53 1",
+        "d=applied 70 10; applied 70 7",
         'd-blocked-reservation=[["inventory.reservation-q1",1],["inventory.reservation-q2",0],["inventory.reservation-q3",0],["inventory.reservation-q4",0],["inventory.reservation-q5",0],["inventory.reservation-q6",0],["inventory.reservation-q7",0],["inventory.reservation-q8",0]]',
         'd-blocked-payment=[["payments.payment-pay_p1",1],["payments.payment-pay_p2",0],["payments.payment-pay_p3",0],["payments.payment-pay_p4",0],["payments.payment-pay_p5",0]]',
         "d-retry-reservation=still blocked",

@@ -16,8 +16,7 @@
 //   (platformOperations.policyConsole.* as policy.*) and Listing Evidence Policy's
 //   (marketplace.features.listingEvidencePolicy.ui.* as lep.*).
 // - admin/locales/sign_in.en.json: admin-web's sign-in, magic-link landing and account selection
-//   (the same Auth catalog marketplace/locales/sign_in.en.json takes, without registration and
-//   invitations), its account menu (adminWeb.app.adminSectionLayout.* as menu.*), and its titles
+//   (Auth's sign-in catalog), its account menu (adminWeb.app.adminSectionLayout.* as menu.*), and its titles
 //   from adminAuthHostConfig as route.sign_in and route.account_selection.
 // - admin/locales/access.en.json: the access section's English catalog: Access's home, the
 //   accounts, users, memberships, invitations and API keys lists, an account's workspace (its
@@ -62,15 +61,6 @@
 // - marketplace/locales/cart.en.json: the cart page's English catalog (checkout.features.cart.ui.cartPage.*
 //   and checkout.routes.accountCart.*, the route's title, description and messages, and the
 //   language labels a line's badge uses).
-// - marketplace/locales/sign_in.en.json: marketplace's sign-in, registration, magic-link landing and
-//   account selection (auth.features.signIn.ui.signInPage.* as page.*,
-//   auth.features.registration.ui.registerPage.* as register.*, the invitation's page
-//   (auth.features.invitationAcceptance.ui.invitationAcceptancePage.* as invite.*,
-//   auth.invitationAttempt.* as invite_attempt.*, and its title as invite_title), the auth host's and API's refusals as
-//   host.*, password.*, phone.*, magic_api.* and gate.*, the magic-link landing as magic.*, the
-//   account gate's context as context.*, account selection's refusals as selection_api.*, social
-//   sign-in's refusals as social.*, and auth.features.accountSelection.ui.accountSelectionPage.*
-//   as select.*).
 // - marketplace/locales/sell_list.en.json: the Sell List page's English catalog
 //   (checkout.features.sellList.ui.sellListPage.* as page.*, checkout.routes.accountSellList.* as route.*,
 //   checkout.sellList.attempt.* as attempt.*, marketplace.features.listings.evidenceCoverage.* as coverage.*).
@@ -181,7 +171,7 @@
 //   the support operations page's deadline words as deadline.* and not_applicable, and
 //   support.participantAttempt.* as attempt.*; the evidence and response types' dashes as underscores),
 //   and the list page's: supportRequestListPage.* as list.*, customerRemedyStatus.* as remedy.*,
-//   returnShipping.* as shipping.*, attachments.* as attachments.*, the support operations page's
+//   returnShipping.* as shipping.*, returnEnding.* as ending.*, attachments.* as attachments.*, the support operations page's
 //   resolution words as resolution.*, and support.routes.marketplace.accountSupport.* as list_route.*.
 // - marketplace/locales/repricing.en.json: the Seller Desk repricing page's English catalog
 //   (pricing.features.repricingPolicies.ui.{shared,policyList,editor,activity}.* as shared.*, list.*,
@@ -665,8 +655,8 @@ function tokens() {
     $extensions: {
       "run.corten": {
         // Tailwind's names and widths, the design system's. The kit's phone layouts (NavBar, Stats,
-        // Steps, Table) switch at `wide`, which is `md`: the design system's DataTable stacks, the
-        // nav's bar and the sheets change at 48rem, and so do the pilot's own `(--md)` rules.
+        // Steps, Table) switch at `wide`, which is `md`: tables stack, the nav's bar and the sheets
+        // change at 48rem, and so do the pilot's own `(--md)` rules.
         breakpoints: {
           sm: dtcgDimension("40rem"),
           md: dtcgDimension("48rem"),
@@ -687,25 +677,23 @@ function tokens() {
     "card-heading-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-base")) },
     // The toaster's gap from the bottom, the kit's 1rem; marketplace lifts it above its phone bar on <body>.
     "toasts-inset-bottom": { $type: "dimension", $value: dtcgDimension("1rem") },
-    // The design system's Stat (stat.tsx): the label text-xs, semibold and tracking-wide, the value
-    // font-heading text-3xl semibold with no tracking (text-2xl on a phone, where two sit in a row).
+    // The design system's Stat: the label text-xs, semibold and tracking-wide, the value text-3xl
+    // semibold with no tracking (text-2xl on a phone, where two sit in a row), in the numeric face.
     "stat-label-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-xs")) },
     "stat-label-font-weight": { $type: "fontWeight", $value: 600 },
     "stat-label-tracking": { $type: "number", $value: ems(value("letter-spacing-wide")) },
-    "stat-value-font-family": { $type: "fontFamily", $value: "{font.display}" },
+    "stat-value-font-family": { $type: "fontFamily", $value: "{font.mono}" },
     "stat-value-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-3xl")) },
     "stat-value-font-size-narrow": { $type: "dimension", $value: dtcgDimension(value("font-size-2xl")) },
     "stat-value-font-weight": { $type: "fontWeight", $value: 600 },
     "stat-value-tracking": { $type: "number", $value: ems(value("letter-spacing-none")) },
-    // The design system's CheckboxGroup and RadioGroup (checkbox.tsx, radio-group.tsx): the legend
-    // mb-2 over the choices, which are space-y-2 apart.
+    // A group of checkboxes or radio buttons: the legend mb-2 over the choices, which are space-y-2 apart.
     "choice-list-gap": { $type: "dimension", $value: "{space.2}" },
     "choice-list-legend-gap": { $type: "dimension", $value: "{space.2}" },
-    // The design system's Tabs and SegmentedControl (tabs.tsx, segmented-control.tsx): every choice
-    // font-semibold, the chosen one text-accent, the kit's --primary.
+    // Tabs and segmented choices: every choice font-semibold, the chosen one text-accent, the kit's --primary.
     "tab-font-weight": { $type: "fontWeight", $value: 600 },
     "tab-selected-color": { $type: "color", $value: "{primary}" },
-    // The design system's status dot, h-1.5 w-1.5 (ConnectionStatusIndicator).
+    // The status dot, h-1.5 w-1.5.
     "status-dot-size": { $type: "dimension", $value: dtcgDimension("0.375rem") },
   };
   return {
@@ -1405,33 +1393,6 @@ const outputs = [
     }),
   ],
   [
-    "marketplace/locales/sign_in.en.json",
-    json({
-      ...(await catalog("auth.ts", "authEnglishTranslations", [
-        ["auth.features.signIn.ui.signInPage.", "page"],
-        ["auth.features.registration.ui.registerPage.", "register"],
-        ["auth.features.invitationAcceptance.ui.invitationAcceptancePage.", "invite"],
-        ["auth.invitationAttempt.", "invite_attempt"],
-        ["auth.routes.marketplace.invite.meta.title", "invite_title"],
-        ["auth.support.routeSupport.authHost.", "host"],
-        ["auth.support.routeSupport.magicLinkLanding.", "magic"],
-        ["auth.support.apiSupport.passwordRoutes.", "password"],
-        ["auth.support.apiSupport.phoneCodeRoutes.", "phone"],
-        ["auth.support.apiSupport.magicLinkRoutes.", "magic_api"],
-        ["auth.support.apiSupport.registrationGates.", "gate"],
-        ["auth.support.apiSupport.accountSelectionRoutes.", "selection_api"],
-        ["auth.support.apiSupport.socialLoginRoutes.", "social"],
-        ["auth.support.apiSupport.support.authentication.required", "social.authentication.required"],
-        ["auth.routes.marketplace.accountGate.", "context"],
-        ["auth.features.accountSelection.ui.accountSelectionPage.", "select"],
-      ])),
-      // A social sign-in that found the display name taken (`socialLoginErrorMessage`'s identity_conflict).
-      ...(await catalog("identity.ts", "identityEnglishTranslations", [
-        ["identity.api.display.name.already.taken", "social.identity.conflict"],
-      ])),
-    }),
-  ],
-  [
     "marketplace/locales/checkout.en.json",
     json(
       await catalog("checkout.ts", "checkoutEnglishTranslations", [
@@ -1501,7 +1462,7 @@ const outputs = [
         ["discovery.routes.search.", "route"],
         // The home page's featured categories and new arrivals (`HomeMerchandising`).
         ["discovery.features.home.ui.homeMerchandising.", "home"],
-        // A set's page (`routes/set.tsx`), whose cards are search's.
+        // A set's page, whose cards are search's.
         ["discovery.routes.set.", "set"],
         // The shell's header search (`HeaderSearch`), on every page with the shell.
         ["discovery.features.search.ui.headerSearch.", "header"],
@@ -1933,6 +1894,7 @@ const outputs = [
             ["support.features.supportRequests.ui.supportRequestListPage.", "list"],
             ["support.features.supportRequests.ui.customerRemedyStatus.", "remedy"],
             ["support.features.supportRequests.ui.returnShipping.", "shipping"],
+            ["support.features.supportRequests.ui.returnEnding.", "ending"],
             // `_many` ends a plural form's name in a Corten catalog, so this one message is renamed.
             ["support.features.supportRequests.ui.attachments.tooMany", "attachments.over_count"],
             ["support.features.supportRequests.ui.attachments.", "attachments"],

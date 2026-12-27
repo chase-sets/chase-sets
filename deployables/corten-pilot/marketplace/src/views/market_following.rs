@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use corten::{form::HintId, prelude::*};
 use platform::{
     buttons::{outline, primary},
+    heading::{PartTitle, SubTitle},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -22,8 +23,8 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{AskFirst, ConfirmDialog, Fact, FactList, RecordActions},
-    fold::Fold,
     form_fields::{FormBody, FormFields},
     record_card::{RecordCard, RecordCards},
     submitted_offers_page::money,
@@ -218,7 +219,7 @@ pub fn MarketFollowing<'a>(
         if drawn {
             <section id={AutomaticPricesId} class={Following} aria-labelledby="automatic-prices-title">
                 <div class={Heading}>
-                    <h2 id="automatic-prices-title" class={Title}>{p.automatic_prices_title()}</h2>
+                    <h2 id="automatic-prices-title" class={PartTitle {}}>{p.automatic_prices_title()}</h2>
                     <p class={About}>{p.automatic_prices_about()}</p>
                 </div>
                 if let Some(problem) = following.problem {
@@ -294,7 +295,7 @@ fn Review<'a>(
     };
     html! {
         <section class={Review} aria-labelledby="automatic-price-review">
-            <h3 id="automatic-price-review" class={ReviewTitle}>
+            <h3 id="automatic-price-review" class={SubTitle {}}>
                 {if changes { p.automatic_prices_review_change_title() } else { p.automatic_prices_review_title() }}
             </h3>
             <p class={Rule}>{rule(p, terms.adjustment_bps)}</p>

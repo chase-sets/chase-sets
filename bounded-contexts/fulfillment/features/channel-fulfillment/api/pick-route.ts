@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { createChannelPickReader } from "../read-model/pick-orders";
-import type { PickSelection } from "./pick-contract";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { PickAccess } from "../read-model/pick-queue";
+import { pickSorts, type PickSelection, type PickSort } from "./pick-contract";
 import type { createPickSession } from "./pick-session";
 import { t } from "../ui/localization/translator";
 
@@ -9,7 +11,8 @@ function isSelection(input: unknown): input is PickSelection {
   if (
     !input ||
     typeof input !== "object" ||
-    Object.keys(input).some((key) => key !== "recordIds" && key !== "counts") ||
+    Object.keys(input).some((key) => key !== "recordIds" && key !== "counts" && key !== "sort") ||
+    ("sort" in input && !pickSorts.some((sort) => sort === input.sort)) ||
     !("recordIds" in input) ||
     !Array.isArray(input.recordIds) ||
     !input.recordIds.length ||
@@ -39,7 +42,11 @@ function isSelection(input: unknown): input is PickSelection {
 }
 
 export function createChannelPickRoutes(
-  reader: ReturnType<typeof createChannelPickReader> & { session?: ReturnType<typeof createPickSession> },
+  reader: ReturnType<typeof createChannelPickReader> & {
+    session?: ReturnType<typeof createPickSession>;
+    /** How this person last chose to sort their lists. */
+    sort?: (access: PickAccess, context: EventStoreContext) => Promise<PickSort | undefined>;
+  },
 ) {
   const app = new Hono<FulfillmentApiEnv>();
   app.use("*", async (c, next) => {
@@ -131,7 +138,10 @@ export function createChannelPickRoutes(
   app.post("/preview", async (c) => {
     const input: unknown = await c.req.json().catch(() => null);
     if (!isSelection(input)) return c.json({ error: { code: "validation_failed" } }, 400);
-    const result = await reader.select(c.get("actor")!, input);
+    const actor = c.get("actor")!;
+    const context = c.get("context");
+    const sort = input.sort ?? (context ? await reader.sort?.(actor, context) : undefined);
+    const result = await reader.select(actor, { ...input, sort });
     if (!result) return c.json({ error: { code: "pick_sources_unavailable" } }, 503);
     if ("error" in result) {
       const invalid = result.error === "invalid_counts";

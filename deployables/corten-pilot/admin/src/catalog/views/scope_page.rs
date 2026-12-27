@@ -4,11 +4,16 @@
 //! jobs and the language editions. Every write is a plain form; a reject or revoke's reason is folded under its
 //! button (`<details>`), and Propose mapping is a dialog, so the page works without JavaScript.
 use corten::prelude::*;
+use platform::callout::{Callout, CalloutApart};
 use platform::{
+    buttons::outline,
+    fold::{Fold, FoldLine},
+    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         stack::{Gap, Stack as KitStack},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::CellLabel,
     },
 };
 
@@ -34,6 +39,7 @@ use crate::{
         },
     },
     text::{Cat, Pilot},
+    views::{SheetRows, TableSheet, small},
 };
 
 /// Propose mapping's dialog.
@@ -85,7 +91,7 @@ pub fn scope_page<'a>(
                     manage={manage}
                 />
                 <WorkspacePart t={t} p={p} req={req} screen={screen} href={&workspace} />
-                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={cursor} />
+                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={cursor} manage={manage} />
                 if let Some(editions) = &screen.editions {
                     <EditionsPart t={t} action={&aliases} editions={editions} manage={manage} />
                 }
@@ -121,36 +127,16 @@ fn ScopeHeader<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen, refused: Option<&'
         .to_string();
     html! {
         <div class={Header}>
-            <p class={Eyebrow}>{&eyebrow}</p>
+            <p class={Eyebrow {}}>{&eyebrow}</p>
             <TonePill text={&s.lifecycle_status} tone={lifecycle_tone(&s.lifecycle_status)} />
         </div>
         <p class={Lead}>{t.scope_detail_description()}</p>
         if let Some(message) = refused {
-            <div class={(Banner, Danger)} role="alert">
+            <div class={(Callout::DANGER, CalloutApart {})} role="alert">
                 <p class={BannerTitle}>{p.scope_refused()}</p>
                 <p>{message}</p>
             </div>
         }
-    }
-}
-
-/// A table whose rows are cards on a phone, each cell under its heading (`data-label`), so a row's
-/// commands are never scrolled out of sight.
-#[component(css = ScopePage)]
-pub fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> impl Render {
-    html! {
-        <div class={Scroll}>
-            <table class={Table} aria-label={label}>
-                <thead>
-                    <tr>
-                        for heading in head {
-                            <th scope="col">{*heading}</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>{children}</tbody>
-            </table>
-        </div>
     }
 }
 
@@ -162,7 +148,7 @@ pub fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> 
 fn WorkspacePart<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a ScopeScreen, href: &'a str) -> impl Render {
     html! {
         <section class={Part} aria-labelledby="scope-workspace" data-scope-workspace>
-            <h2 class={PartTitle} id="scope-workspace">{p.scope_workspace_title()}</h2>
+            <h2 class={PartTitle {}} id="scope-workspace">{p.scope_workspace_title()}</h2>
             match &screen.workspace {
                 Some(workspace) => {
                     <div id={super::DailyRefusalId}></div>
@@ -177,7 +163,7 @@ fn WorkspacePart<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a ScopeScreen, hr
                     />
                 }
                 None => {
-                    <div class={(Banner, Warning)} role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p>{p.scope_workspace_unread()}</p>
                     </div>
                     <a class={Link} href={href}>{p.scope_workspace_open()}</a>
@@ -301,7 +287,7 @@ fn HealthPart<'a>(t: Cat, p: Pilot, id: &'a str, model: Option<&'a Daily>, conte
     html! {
         <section class={Part} aria-labelledby="scope-health" data-catalog-scope-health="true">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-health">{t.health_facts_scope_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-health">{t.health_facts_scope_title()}</h2>
                 <TonePill text={&status} tone={Tone::Neutral} />
             </div>
             for (key, facts, href, label) in &unit_rows {
@@ -342,42 +328,42 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
             Tone::Neutral,
-            Info,
+            Callout::INFO,
             t.scope_detail_journey_banner_empty_title(),
             t.scope_detail_journey_banner_empty_description(),
         ),
         Condition::PartialFailure => (
             t.scope_detail_journey_status_partial_failure(),
             Tone::Warning,
-            Warning,
+            Callout::WARNING,
             t.scope_detail_journey_banner_partial_failure_title(),
             t.scope_detail_journey_banner_partial_failure_description(),
         ),
         Condition::Blocked => (
             t.scope_detail_journey_status_blocked(),
             Tone::Danger,
-            Danger,
+            Callout::DANGER,
             t.scope_detail_journey_banner_blocked_title(),
             t.scope_detail_journey_banner_blocked_description(),
         ),
         Condition::Conflict => (
             t.scope_detail_journey_status_conflict(),
             Tone::Warning,
-            Warning,
+            Callout::WARNING,
             t.scope_detail_journey_banner_conflict_title(),
             t.scope_detail_journey_banner_conflict_description(),
         ),
         Condition::ProjectionLag => (
             t.scope_detail_journey_status_projection_lag(),
             Tone::Warning,
-            Warning,
+            Callout::WARNING,
             t.scope_detail_journey_banner_projection_lag_title(),
             t.scope_detail_journey_banner_projection_lag_description(),
         ),
         Condition::Ready => (
             t.scope_detail_journey_status_ready(),
             Tone::Success,
-            Success,
+            Callout::SUCCESS,
             t.scope_detail_journey_banner_ready_title(),
             t.scope_detail_journey_banner_ready_description(),
         ),
@@ -390,11 +376,11 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
     html! {
         <section class={Part} aria-labelledby="scope-journey">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-journey">{t.scope_detail_journey_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-journey">{t.scope_detail_journey_title()}</h2>
                 <TonePill text={status} tone={tone} />
             </div>
             <p class={Muted}>{t.scope_detail_journey_description()}</p>
-            <div class={(Banner, banner)} role="status">
+            <div class={banner} role="status">
                 <p class={BannerTitle}>{title}</p>
                 <p>{description}</p>
             </div>
@@ -521,7 +507,7 @@ pub fn CoveragePart<'a>(
     html! {
         <section class={Part} aria-labelledby="scope-coverage">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-coverage">{t.coverage_coverage_matrix()}</h2>
+                <h2 class={PartTitle {}} id="scope-coverage">{t.coverage_coverage_matrix()}</h2>
                 <span class={Pills}>
                     <TonePill text={&mapped_text} tone={if mapped > 0 { Tone::Info } else { Tone::Neutral }} />
                     <TonePill text={&synced_text} tone={if synced > 0 { Tone::Info } else { Tone::Neutral }} />
@@ -532,7 +518,7 @@ pub fn CoveragePart<'a>(
                 <div class={Actions}>
                     if draft {
                         <form method="post" action={&url::ScopePublish { id, via }.href()}>
-                            <button type="submit" class={Small}>{t.coverage_confirm_canonical_record()}</button>
+                            <button type="submit" class={small::primary()}>{t.coverage_confirm_canonical_record()}</button>
                         </form>
                     }
                     if !available.is_empty() {
@@ -540,7 +526,10 @@ pub fn CoveragePart<'a>(
                             <input type="hidden" name={f.intent} value="accept">
                             <input type="hidden" name={f.mapping_ids} value={&available.join(",")}>
                             <input type="hidden" name={f.all} value="1">
-                            <button type="submit" class={Small}>{&accept_all}</button>
+                            // A draft's one filled action is the publish that has to come first.
+                            <button type="submit" class={if draft { small::outline() } else { small::primary() }}>
+                                {&accept_all}
+                            </button>
                         </form>
                     }
                     <Trigger dialog={ScopeProposeDialogId} label={t.coverage_propose_mapping()} secondary={true} />
@@ -548,14 +537,14 @@ pub fn CoveragePart<'a>(
             }
             match coverage {
                 None => {
-                    <div class={(Banner, Warning)} role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p class={BannerTitle}>{t.scope_detail_coverage_partial_title()}</p>
                         <p>{t.scope_detail_coverage_partial_description()}</p>
                     </div>
                 }
                 Some(_) => {
                     if draft {
-                        <div class={(Banner, Warning)} role="status">
+                        <div class={Callout::WARNING} role="status">
                             <p class={BannerTitle}>{t.coverage_draft_banner_title()}</p>
                             <p>{t.coverage_draft_banner_description()}</p>
                         </div>
@@ -563,7 +552,7 @@ pub fn CoveragePart<'a>(
                     if rows.is_empty() {
                         <Empty title={t.coverage_no_coverage_yet()} description="" />
                     } else {
-                        <Rows label={t.coverage_coverage_matrix()} head={&head}>
+                        <SheetRows sheet={TableSheet::PLAIN} label={t.coverage_coverage_matrix()} head={&head}>
                             for row in rows {
                                 <CoverageRowView
                                     t={t}
@@ -573,7 +562,7 @@ pub fn CoveragePart<'a>(
                                     manage={manage}
                                 />
                             }
-                        </Rows>
+                        </SheetRows>
                     }
                 }
             }
@@ -594,17 +583,30 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
     let no_equivalent = manage && row.unit_key.is_some() && !reviewable;
     html! {
         <tr>
-            <td data-label={t.coverage_provider()}>{&row.provider_key}</td>
-            <td data-label={t.coverage_coverage()}><TonePill text={&row.state} tone={coverage_tone(&row.state)} /></td>
-            <td data-label={t.coverage_confidence()}>
+            <td>
+                <CellLabel>{t.coverage_provider()}</CellLabel>
+                {&row.provider_key}
+            </td>
+            <td>
+                <CellLabel>{t.coverage_coverage()}</CellLabel>
+                <TonePill text={&row.state} tone={coverage_tone(&row.state)} />
+            </td>
+            <td>
+                <CellLabel>{t.coverage_confidence()}</CellLabel>
                 {mapping.map_or("\u{2014}", |m| match m.disposition.as_deref() {
                     Some("no-equivalent") => t.coverage_disposition_no_equivalent(),
                     Some(disposition) => disposition,
                     None => m.confidence.as_str(),
                 })}
             </td>
-            <td data-label={t.coverage_synced_observations()}>{row.synced_observations.to_string()}</td>
-            <td data-label={t.coverage_settled_observations()}>{row.promoted_observations.to_string()}</td>
+            <td>
+                <CellLabel>{t.coverage_synced_observations()}</CellLabel>
+                {row.synced_observations.to_string()}
+            </td>
+            <td>
+                <CellLabel>{t.coverage_settled_observations()}</CellLabel>
+                {row.promoted_observations.to_string()}
+            </td>
             <td class={(!commands && !no_equivalent).then_some(Blank)}>
                 if let Some(m) = mapping.filter(|_| manage) {
                     <div class={RowActions}>
@@ -612,7 +614,7 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
                             <form method="post" action={action}>
                                 <input type="hidden" name={f.intent} value="accept">
                                 <input type="hidden" name={f.mapping_ids} value={&m.mapping_id}>
-                                <button type="submit" class={Small}>{t.coverage_accept()}</button>
+                                <button type="submit" class={small::outline()}>{t.coverage_accept()}</button>
                             </form>
                             <ReasonForm
                                 t={t}
@@ -653,8 +655,8 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
 fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a str) -> impl Render {
     let f = ProposeInput::FIELDS;
     html! {
-        <details class={Fold}>
-            <summary class={Small}>{t.coverage_disposition_no_equivalent()}</summary>
+        <details class={Ask}>
+            <summary class={small::outline()}>{t.coverage_disposition_no_equivalent()}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={t.coverage_disposition_no_equivalent()}>
                 <input type="hidden" name={f.provider_key} value={provider}>
                 <input type="hidden" name={f.unit_key} value={unit}>
@@ -665,7 +667,7 @@ fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a st
                     <input type="text" name={f.disposition_reason} required>
                 </label>
                 <p class={Hint}>{t.coverage_reason_required()}</p>
-                <button type="submit" class={Small}>{t.coverage_confirm()}</button>
+                <button type="submit" class={small::primary()}>{t.coverage_confirm()}</button>
             </form>
         </details>
     }
@@ -676,8 +678,8 @@ fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a st
 fn ReasonForm<'a>(t: Cat, action: &'a str, intent: &'a str, mapping: &'a str, label: &'a str, title: &'a str) -> impl Render {
     let f = MappingInput::FIELDS;
     html! {
-        <details class={Fold}>
-            <summary class={(Small, DangerButton)}>{label}</summary>
+        <details class={Ask}>
+            <summary class={small::outline()}>{label}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={title}>
                 <input type="hidden" name={f.intent} value={intent}>
                 <input type="hidden" name={f.mapping_ids} value={mapping}>
@@ -686,7 +688,7 @@ fn ReasonForm<'a>(t: Cat, action: &'a str, intent: &'a str, mapping: &'a str, la
                     <input type="text" name={f.reason} required>
                 </label>
                 <p class={Hint}>{t.coverage_reason_required()}</p>
-                <button type="submit" class={(Small, DangerButton)}>{t.coverage_confirm()}</button>
+                <button type="submit" class={small::destructive()}>{t.coverage_confirm()}</button>
             </form>
         </details>
     }
@@ -727,7 +729,7 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
         >
             <form method="post" action={action} class={Propose}>
                 if let Some(message) = message.filter(|m| !m.is_empty()) {
-                    <p class={FormError} role="alert">{message}</p>
+                    <p class={Callout::DANGER} role="alert">{message}</p>
                 }
                 <label class={Field}>
                     <span class={Label}>{t.coverage_provider_key()}</span>
@@ -754,8 +756,10 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
                     </select>
                 </label>
                 <div class={Buttons}>
-                    <button type="submit" class={(Small, Secondary)}>{t.coverage_propose()}</button>
-                    <button type="submit" class={Small} name={f.accept} value="1">{t.coverage_propose_and_accept()}</button>
+                    <button type="submit" class={small::outline()}>{t.coverage_propose()}</button>
+                    <button type="submit" class={small::primary()} name={f.accept} value="1">
+                        {t.coverage_propose_and_accept()}
+                    </button>
                 </div>
             </form>
         </CatalogDialog>
@@ -771,10 +775,10 @@ fn job_tone(status: &str) -> Tone {
     }
 }
 
-/// The candidate review jobs (`CatalogScopeCandidateReviewJobsPanel`): active, failed and a page
-/// of completed jobs, with the pages around it. Jobs that could not be read are the banner alone.
+/// The candidate review jobs (`CatalogScopeCandidateReviewJobsPanel`): active, failed or cancelled
+/// and a page of completed jobs, with the pages around it. Jobs that could not be read are the banner alone.
 #[component(css = ScopePage)]
-fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: Option<&'a str>) -> impl Render {
+fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: Option<&'a str>, manage: bool) -> impl Render {
     let head = [
         t.scope_detail_candidate_review_jobs_column_job(),
         t.scope_detail_candidate_review_jobs_column_status(),
@@ -787,11 +791,11 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
         .map(|c| url::ScopePage { id, at: ScopeAt { jobs: Some(c.to_owned()), ..ScopeAt::default() } }.href());
     html! {
         <section class={Part} aria-labelledby="scope-jobs" data-catalog-candidate-review-jobs>
-            <h2 class={PartTitle} id="scope-jobs">{t.scope_detail_candidate_review_jobs_title()}</h2>
+            <h2 class={PartTitle {}} id="scope-jobs">{t.scope_detail_candidate_review_jobs_title()}</h2>
             <p class={Muted}>{t.scope_detail_candidate_review_jobs_description()}</p>
             match jobs {
                 None => {
-                    <div class={(Banner, Warning)} role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p class={BannerTitle}>{t.scope_detail_candidate_review_jobs_unavailable_title()}</p>
                         <p>{t.scope_detail_candidate_review_jobs_unavailable_description()}</p>
                     </div>
@@ -803,11 +807,11 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
                             description={t.scope_detail_candidate_review_jobs_empty_description()}
                         />
                     } else {
-                        <Rows label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
+                        <SheetRows sheet={TableSheet::PLAIN} label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
                             for job in jobs.active.iter().chain(&jobs.failed).chain(&jobs.completed) {
-                                <JobRow t={t} job={job} />
+                                <JobRow t={t} id={id} job={job} manage={manage} />
                             }
-                        </Rows>
+                        </SheetRows>
                     }
                 }
             }
@@ -825,10 +829,11 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
     }
 }
 
-/// A job's row: its kind and id (and why it failed), its status and progress, its counts, and the
-/// Catalog Items its promoted candidates target.
+/// A job's row: its kind and id (and why it failed, or what a cancelled one left), its status and
+/// progress with Cancel while it runs, its counts, and the Catalog Items its promoted candidates
+/// target.
 #[component(css = ScopePage)]
-fn JobRow<'a>(t: Cat, job: &'a ReviewJob) -> impl Render {
+fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Render {
     let kind = if job.kind == "merge-candidate-promote" {
         t.scope_detail_candidate_review_jobs_kind_promote()
     } else {
@@ -858,36 +863,57 @@ fn JobRow<'a>(t: Cat, job: &'a ReviewJob) -> impl Render {
         }
     }
     let failed = job.status == "failed";
+    let cancelled = job.cancellation.as_ref().map(|c| {
+        t.scope_detail_candidate_review_jobs_cancelled(crate::text::cat::ScopeDetailCandidateReviewJobsCancelled {
+            done: c.done,
+            left: c.left,
+        })
+        .to_string()
+    });
+    let cancel = (manage && matches!(job.status.as_str(), "queued" | "running"))
+        .then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
         <tr data-candidate-review-job-id={&job.job_id}>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_job()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_job()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <span>{kind}</span>
                     <span class={Muted}>{&job.job_id}</span>
                     if failed {
-                        <span class={(Banner, Danger)} role="note">
+                        <span class={Callout::DANGER} role="note">
                             <span class={BannerTitle}>{t.scope_detail_candidate_review_jobs_failure_title()}</span>
                             <span>
                                 {job.error_message.as_deref().unwrap_or(t.scope_detail_candidate_review_jobs_failure_unknown())}
                             </span>
                         </span>
                     }
+                    if let Some(text) = &cancelled {
+                        <span class={Muted}>{text}</span>
+                    }
                 </span>
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_status()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_status()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <TonePill text={&job.status} tone={job_tone(&job.status)} />
                     <span class={Muted}>{&progress}</span>
+                    if let Some(action) = &cancel {
+                        <form method="post" action={action}>
+                            <button type="submit" class={outline()}>{t.scope_detail_candidate_review_jobs_cancel()}</button>
+                        </form>
+                    }
                 </span>
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_counts()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_counts()}</CellLabel>
                 match &counts {
                     Some(text) => { {text} }
-                    None if failed => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
+                    None if failed || cancelled.is_some() => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
                     None => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_pending()}</span>,
                 }
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_catalog_items()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_catalog_items()}</CellLabel>
                 if items.is_empty() {
                     <span class={Muted}>{t.scope_detail_candidate_review_jobs_catalog_items_none()}</span>
                 } else {
@@ -931,7 +957,7 @@ fn EditionsPart<'a>(t: Cat, action: &'a str, editions: &'a [Edition], manage: bo
     html! {
         <section class={Part} aria-labelledby="scope-editions">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-editions">{t.scope_detail_language_editions_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-editions">{t.scope_detail_language_editions_title()}</h2>
                 <TonePill text={&status} tone={if pending > 0 { Tone::Warning } else { Tone::Success }} />
             </div>
             <p class={Muted}>{t.scope_detail_language_editions_description()}</p>
@@ -945,27 +971,18 @@ fn EditionsPart<'a>(t: Cat, action: &'a str, editions: &'a [Edition], manage: bo
 
 #[component(css = ScopePage)]
 fn EditionView<'a>(t: Cat, action: &'a str, edition: &'a Edition, manage: bool) -> impl Render {
-    let title = t.scope_detail_language_editions_edition_title(edition.language_code.to_uppercase()).to_string();
-    let summary = if edition.canonical {
-        t.scope_detail_language_editions_edition_canonical().to_owned()
-    } else {
-        match edition.link {
-            Link::Linked => t.scope_detail_language_editions_edition_linked().to_owned(),
-            Link::PendingReview => t.scope_detail_language_editions_edition_pending_review(edition.pending.len()).to_string(),
-            Link::NotYetObserved => t.scope_detail_language_editions_edition_not_yet_observed().to_owned(),
-        }
-    };
-    let link = match edition.link {
-        Link::Linked => "linked",
-        Link::PendingReview => "pending-review",
-        Link::NotYetObserved => "not-yet-observed",
-    };
     html! {
-        <details class={Edition} open={edition.link == Link::PendingReview} data-link={link}>
-            <summary>
-                <strong>{&title}</strong>
-                <span class={Muted}>{&summary}</span>
-            </summary>
+        let title = t.scope_detail_language_editions_edition_title(edition.language_code.to_uppercase()).to_string();
+        let summary = if edition.canonical {
+            t.scope_detail_language_editions_edition_canonical().to_owned()
+        } else {
+            match edition.link {
+                Link::Linked => t.scope_detail_language_editions_edition_linked().to_owned(),
+                Link::PendingReview => t.scope_detail_language_editions_edition_pending_review(edition.pending.len()).to_string(),
+                Link::NotYetObserved => t.scope_detail_language_editions_edition_not_yet_observed().to_owned(),
+            }
+        };
+        <Fold title={&title} note={Some(&summary)} open={edition.link == Link::PendingReview}>
             if edition.canonical {
                 <p class={Muted}>{t.scope_detail_language_editions_canonical_description()}</p>
             } else if edition.pending.is_empty() && edition.accepted.is_empty() {
@@ -975,7 +992,7 @@ fn EditionView<'a>(t: Cat, action: &'a str, edition: &'a Edition, manage: bool) 
                     <CandidateView t={t} action={action} candidate={candidate} manage={manage} full={false} evidence={None} />
                 }
             }
-        </details>
+        </Fold>
     }
 }
 
@@ -1005,7 +1022,7 @@ pub fn AliasReviewPart<'a>(
         match review {
             None => {
                 if failed {
-                    <div class={(Banner, Warning, AllScopes)} role="status" data-alias-review="all-scopes">
+                    <div class={(Callout::WARNING, AllScopes)} role="status" data-alias-review="all-scopes">
                         <p class={BannerTitle}>{t.alias_review_title()}</p>
                         <p>{t.alias_review_unavailable()}</p>
                     </div>
@@ -1029,24 +1046,17 @@ pub fn AliasReviewPart<'a>(
                     (t.alias_coverage_references_needing_review(), coverage.expansions_and_series_needing_review as usize),
                 ];
                 // The coverage is built from the candidates' targets, so no candidates means none.
-                let pending = if counts.needs_review > 0 { Tone::Warning } else { Tone::Neutral };
                 let status = if counts.needs_review > 0 { Tone::Warning } else { Tone::Success };
-                <details class={(Edition, AllScopes)} data-alias-review="all-scopes">
-                    <summary>
-                        <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
-                            <strong>{t.alias_all_title()}</strong>
-                            <span class={Muted}>{t.alias_all_description()}</span>
-                        </span>
-                        <TonePill text={&summary} tone={pending} />
-                    </summary>
-                    <div class={Inner}>
+                <div class={AllScopes} data-alias-review="all-scopes">
+                    <Fold title={t.alias_all_title()} note={Some(&summary)} open={false}>
+                        <p class={Muted}>{t.alias_all_description()}</p>
                         <div class={Head}>
-                            <h2 class={PartTitle}>{t.alias_review_title()}</h2>
+                            <h2 class={PartTitle {}}>{t.alias_review_title()}</h2>
                             <TonePill text={&count} tone={status} />
                         </div>
                         <p class={Muted}>{t.alias_review_description()}</p>
                         <Counts items={&metrics} />
-                        <h3 class={SubTitle}>{t.alias_coverage_title()}</h3>
+                        <h3 class={SubTitle {}}>{t.alias_coverage_title()}</h3>
                         <p class={Muted}>{t.alias_coverage_description()}</p>
                         if counts.total > 0 {
                             <Counts items={&covered} />
@@ -1069,7 +1079,7 @@ pub fn AliasReviewPart<'a>(
                                     </label>
                                     <button
                                         type="submit"
-                                        class={(Small, Secondary)}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.reject"
                                         disabled={!manage}
@@ -1080,7 +1090,7 @@ pub fn AliasReviewPart<'a>(
                                 <div class={Actions}>
                                     <button
                                         type="submit"
-                                        class={Small}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.accept"
                                         formnovalidate
@@ -1091,7 +1101,7 @@ pub fn AliasReviewPart<'a>(
                                     if review.candidates.iter().any(|c| c.reviewable && c.auto_accept.eligible) {
                                         <button
                                             type="submit"
-                                            class={(Small, Secondary)}
+                                            class={small::outline()}
                                             name={f.intent}
                                             value={ACCEPT_ELIGIBLE}
                                             formnovalidate
@@ -1102,7 +1112,7 @@ pub fn AliasReviewPart<'a>(
                                     }
                                     <button
                                         type="submit"
-                                        class={(Small, Secondary)}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.defer"
                                         formnovalidate
@@ -1110,7 +1120,7 @@ pub fn AliasReviewPart<'a>(
                                     >
                                         {t.alias_action_defer()}
                                     </button>
-                                    <button type="reset" class={(Small, Secondary)}>{t.alias_selection_clear()}</button>
+                                    <button type="reset" class={small::outline()}>{t.alias_selection_clear()}</button>
                                 </div>
                             </form>
                         }
@@ -1150,8 +1160,8 @@ pub fn AliasReviewPart<'a>(
                                 }
                             }
                         }
-                    </div>
-                </details>
+                    </Fold>
+                </div>
             }
         }
     }
@@ -1207,10 +1217,9 @@ pub fn CandidateView<'a>(
                 </span>
             </div>
             if full && !candidate.evidence.is_empty() {
-                <details class={Evidence}>
-                    <summary>{t.alias_evidence_trigger()}</summary>
+                <FoldLine title={t.alias_evidence_trigger()} open={false}>
                     <p class={Muted}>{&evidence}</p>
-                    <dl>
+                    <dl class={Evidence}>
                         for line in &candidate.evidence {
                             <div>
                                 <dt>{&line.label}</dt>
@@ -1218,7 +1227,7 @@ pub fn CandidateView<'a>(
                             </div>
                         }
                     </dl>
-                </details>
+                </FoldLine>
             }
             if candidate.review_status == "pending" {
                 <div class={Reasons}>
@@ -1253,7 +1262,7 @@ pub fn CandidateView<'a>(
                                     <span class={Label}>{t.scope_detail_language_editions_candidate_reason()}</span>
                                     <input type="text" name={f.reason} required disabled={!manage}>
                                 </label>
-                                <button type="submit" class={(Small, Secondary)} disabled={!manage}>
+                                <button type="submit" class={small::outline()} disabled={!manage}>
                                     {alias_label(t, intent)}
                                 </button>
                             </form>
@@ -1262,13 +1271,9 @@ pub fn CandidateView<'a>(
                             <form method="post" action={action} data-language-edition-command={intent.as_str()}>
                                 <input type="hidden" name={f.intent} value={intent.as_str()}>
                                 <input type="hidden" name={f.alias_hashes} value={&candidate.alias_hash}>
-                                if intent == "alias.accept" {
-                                    <button type="submit" class={Small} disabled={!manage}>{alias_label(t, intent)}</button>
-                                } else {
-                                    <button type="submit" class={(Small, Secondary)} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                }
+                                <button type="submit" class={small::outline()} disabled={!manage}>
+                                    {alias_label(t, intent)}
+                                </button>
                             </form>
                         }
                         _ => {}
@@ -1313,11 +1318,11 @@ pub enum InboxTone {
 /// The title, what the inbox is for, and how much waits.
 #[component(css = ScopePage)]
 pub fn InboxHeader<'a>(t: Cat, summary: &'a str, tone: InboxTone) -> impl Render {
-    let tone = if tone == InboxTone::Warning { Warning } else { Success };
+    let tone = if tone == InboxTone::Warning { Callout::WARNING } else { Callout::SUCCESS };
     html! {
-        <h1 class={PageTitle}>{t.inbox_unmapped_scope_inbox()}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{t.inbox_unmapped_scope_inbox()}</h1>
         <p class={Lead}>{t.inbox_description()}</p>
-        <div class={(Banner, tone)} role="status">
+        <div class={(tone, CalloutApart {})} role="status">
             <p class={BannerTitle}>{t.inbox_summary_title()}</p>
             <p>{summary}</p>
         </div>
@@ -1341,12 +1346,30 @@ pub fn InboxRow<'a>(t: Cat, group: &'a crate::catalog::coverage::Group) -> impl 
     };
     html! {
         <tr>
-            <td data-label={t.inbox_scope()}><strong>{&group.scope_name}</strong></td>
-            <td data-label={t.inbox_product_domain()}>{&group.product_domain}</td>
-            <td data-label={t.inbox_scope_kind()}>{&group.scope_kind}</td>
-            <td data-label={t.inbox_official_code()}>{group.official_set_code.as_deref().unwrap_or("\u{2014}")}</td>
-            <td data-label={t.inbox_status()}><TonePill text={status} tone={tone} /></td>
-            <td data-label={t.inbox_pending_proposals()}>{&pending}</td>
+            <td>
+                <CellLabel>{t.inbox_scope()}</CellLabel>
+                <strong>{&group.scope_name}</strong>
+            </td>
+            <td>
+                <CellLabel>{t.inbox_product_domain()}</CellLabel>
+                {&group.product_domain}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_scope_kind()}</CellLabel>
+                {&group.scope_kind}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_official_code()}</CellLabel>
+                {group.official_set_code.as_deref().unwrap_or("\u{2014}")}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_status()}</CellLabel>
+                <TonePill text={status} tone={tone} />
+            </td>
+            <td>
+                <CellLabel>{t.inbox_pending_proposals()}</CellLabel>
+                {&pending}
+            </td>
             <td><a class={Link} href={&review}>{t.inbox_review()}</a></td>
         </tr>
     }
@@ -1356,7 +1379,7 @@ pub fn InboxRow<'a>(t: Cat, group: &'a crate::catalog::coverage::Group) -> impl 
 #[component(css = ScopePage)]
 pub fn Refused<'a>(p: Pilot, message: &'a str) -> impl Render {
     html! {
-        <div class={(Banner, Danger)} role="alert">
+        <div class={(Callout::DANGER, CalloutApart {})} role="alert">
             <p class={BannerTitle}>{p.scope_refused()}</p>
             <p>{message}</p>
         </div>

@@ -72,7 +72,6 @@
   border: 0;
 }
 .scope legend {
-  padding: 0;
   font-weight: 600;
 }
 .muted {
@@ -103,10 +102,6 @@
   padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-}
-.options h3 {
-  margin: 0;
-  font-size: 1rem;
 }
 .options-head,
 .kind-head {

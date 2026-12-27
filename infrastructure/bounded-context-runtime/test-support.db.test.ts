@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   closeMultiContextTestPools,
   createMultiContextTestSnapshots,
+  createMultiContextTestPools,
+  createTestDatabaseSetSnapshot,
   createTestDatabaseSnapshot,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
@@ -355,7 +357,94 @@ describeDb("test database snapshot", () => {
       await closeMultiContextTestPools({ admin });
     }
   });
+
+  it.each([
+    { copy: true, preparations: 1 },
+    { copy: false, preparations: 2 },
+  ])("restores databases that were prepared together (copy: $copy)", async ({ copy, preparations }) => {
+    let prepared = 0;
+    const withPools = async <T>(
+      databaseUrls: Readonly<Record<"channels" | "discovery", string>>,
+      use: (pools: Readonly<Record<"channels" | "discovery", PgTransactionalPool>>) => Promise<T>,
+    ) => {
+      const pools = createMultiContextTestPools(databaseUrls);
+      try {
+        return await use(pools);
+      } finally {
+        await closeMultiContextTestPools(pools);
+      }
+    };
+    const snapshot = await createTestDatabaseSetSnapshot(
+      adminDatabaseUrl!,
+      ["channels", "discovery"],
+      "snapshot_set",
+      (databaseUrls) =>
+        withPools(databaseUrls, async (pools) => {
+          prepared += 1;
+          await pools.channels.query("CREATE TABLE sent (id serial PRIMARY KEY, name text)");
+          const { rows } = await pools.channels.query("INSERT INTO sent (name) VALUES ('seeded') RETURNING name");
+          await pools.discovery.query("CREATE UNLOGGED TABLE received (name text, embedding vector(2))");
+          await pools.discovery.query("INSERT INTO received VALUES ($1, '[1,2]')", [rows[0]?.name]);
+        }),
+      { copy },
+    );
+    const read = (pools: Readonly<Record<"channels" | "discovery", PgTransactionalPool>>) =>
+      Promise.all([
+        pools.channels.query("SELECT current_database() AS database, id, name FROM sent"),
+        pools.discovery.query("SELECT current_database() AS database, name, embedding::text FROM received"),
+      ]).then((results) => results.map((result) => result.rows));
+    const expected = [
+      [{ database: databaseName(snapshot.databaseUrls.channels), id: 1, name: "seeded" }],
+      [{ database: databaseName(snapshot.databaseUrls.discovery), name: "seeded", embedding: "[1,2]" }],
+    ];
+
+    try {
+      for (let test = 0; test < 2; test += 1) {
+        await snapshot.restore();
+        await withPools(snapshot.databaseUrls, async (pools) => {
+          expect(await read(pools)).toEqual(expected);
+          await pools.channels.query("DROP TABLE sent; CREATE TABLE left_behind (id int)");
+          await pools.discovery.query("DELETE FROM received");
+        });
+      }
+      expect(prepared).toBe(preparations);
+    } finally {
+      await snapshot.close();
+    }
+    expect(await databasesNamedLike(databaseName(snapshot.databaseUrls.channels).replace(/_copy$/, ""))).toEqual([]);
+  });
+
+  it("drops databases prepared together when preparing them fails", async () => {
+    let preparedName: string | undefined;
+    await expect(
+      createTestDatabaseSetSnapshot(
+        adminDatabaseUrl!,
+        ["channels", "inventory"],
+        "snapshot_set_failed",
+        async (databaseUrls) => {
+          preparedName = databaseName(databaseUrls.inventory);
+          expect(await databasesNamedLike(preparedName)).toEqual([preparedName]);
+          throw new Error("boot failed");
+        },
+        { copy: true },
+      ),
+    ).rejects.toThrow("boot failed");
+    expect(await databasesNamedLike(preparedName!)).toEqual([]);
+  });
 });
+
+async function databasesNamedLike(prefix: string): Promise<readonly string[]> {
+  const admin = createPgPool(adminDatabaseUrl!);
+  try {
+    const { rows } = await admin.query<{ name: string }>(
+      "SELECT datname::text AS name FROM pg_database WHERE starts_with(datname::text, $1) ORDER BY 1",
+      [prefix],
+    );
+    return rows.map((row) => row.name);
+  } finally {
+    await closeMultiContextTestPools({ admin });
+  }
+}
 
 function databaseName(databaseUrl: string): string {
   return new URL(databaseUrl).pathname.slice(1);

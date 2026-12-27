@@ -11,6 +11,7 @@ import { repoRoot } from "./lib/repo.mjs";
 import {
   ADMIN_DEPLOYED_API_SMOKE_PROBES,
   ADMIN_DEPLOYED_PAGE_SMOKE_ROWS,
+  ADMIN_DEPLOYED_SIGNED_IN_READS,
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
 } from "./admin-shell-smoke-matrix.mjs";
@@ -20,9 +21,9 @@ const expectedCallerInventory = {
   ".github/workflows/platform-ephemeral-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-merge-gate-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-pr.yml": { healthy: 1, no5xx: 0 },
-  ".github/workflows/platform-production.yml": { healthy: 2, no5xx: 0 },
   ".github/workflows/platform-staging-admin-smoke.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-staging-rollback-drill.yml": { healthy: 2, no5xx: 0 },
+  "scripts/live-hosts.mjs": { healthy: 1, no5xx: 0 },
   "scripts/staging-bootstrap-hook-drill.mjs": { healthy: 1, no5xx: 0 },
 };
 
@@ -211,9 +212,13 @@ async function startAdminRetryServer(overrides = {}) {
     if (override?.transport === "timeout") return;
     let body;
     let contentType;
+    const signedInRead = ADMIN_DEPLOYED_SIGNED_IN_READS.find((read) => read.path === requestPath);
     if (requestPath === "/api/auth/password-sign-in") {
       contentType = "application/json";
       body = JSON.stringify({ type: "session-started", sessionToken: syntheticSessionToken });
+    } else if (signedInRead) {
+      contentType = "application/json";
+      body = JSON.stringify({ [signedInRead.answerKey]: [] });
     } else if (requestPath.startsWith("/api/")) {
       contentType = "application/json";
       body = "{}";
@@ -689,6 +694,43 @@ describe("admin API retry", () => {
     expect(result.stderr).toContain(reason);
     expect(fixture.requests.some((request) => request.path === authProbePath)).toBe(false);
     expect(result.events.some((event) => event.kind === "cancel-start" && event.path === pagePath)).toBe(false);
+  });
+
+  it("asks for every signed-in read as the signed-in admin, after the probes", async () => {
+    const fixture = await startAdminRetryServer();
+    const result = await runAdminRetrySmoke(fixture);
+    expect(result.code, result.stderr).toBe(0);
+    expect(fixture.requests.slice(-ADMIN_DEPLOYED_SIGNED_IN_READS.length)).toEqual(
+      ADMIN_DEPLOYED_SIGNED_IN_READS.map((read) => ({
+        path: read.path,
+        method: "GET",
+        accept: "application/json",
+        authorization: `Bearer ${syntheticSessionToken}`,
+      })),
+    );
+  });
+
+  it("asks for no signed-in read where production has no marketplace platform", async () => {
+    const fixture = await startAdminRetryServer();
+    const result = await runAdminRetrySmoke(fixture, { topologyMode: "production-platform-disabled" });
+    expect(result.code, result.stderr).toBe(0);
+    const paths = new Set(fixture.requests.map((request) => request.path));
+    expect(ADMIN_DEPLOYED_SIGNED_IN_READS.filter((read) => paths.has(read.path))).toEqual([]);
+  });
+
+  it.each(ADMIN_DEPLOYED_SIGNED_IN_READS)("fails when $path does not recognize the session", async ({ id, path }) => {
+    const fixture = await startAdminRetryServer({ [path]: () => ({ status: 401, contentType: "application/json" }) });
+    const result = await runAdminRetrySmoke(fixture);
+    expectRetryCount(result, fixture, path, 3, false);
+    expect(result.stderr).toContain(`${id} ${path}`);
+  });
+
+  it("fails when a signed-in read succeeds without its answer", async () => {
+    const [{ id, path, answerKey }] = ADMIN_DEPLOYED_SIGNED_IN_READS;
+    const fixture = await startAdminRetryServer({ [path]: () => ({ body: "null" }) });
+    const result = await runAdminRetrySmoke(fixture);
+    expectRetryCount(result, fixture, path, 1, false);
+    expect(result.stderr).toContain(`${id} ${path} did not answer with '${answerKey}'.`);
   });
 
   it("admin API retry: body disposal — cancellation rejection cannot yield success", async () => {

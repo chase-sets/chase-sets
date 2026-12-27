@@ -1,0 +1,32 @@
+{
+  "dir": "deployables/platform-api/native",
+  "holds": "The native platform API host opens a pool for each database its contexts use and hands it to them.",
+  "manifest": "12b2dfa1bea4f727ab8434ca3cad6e6a11db944e271981b87663f06b2c3b30e2",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-auth-request-actor",
+    "chase-sets-collections-api",
+    "chase-sets-discovery-api",
+    "chase-sets-event-store",
+    "chase-sets-notifications-api",
+    "chase-sets-ordering-api",
+    "chase-sets-projection-runner",
+    "chase-sets-settlement-api"
+  ],
+  "consumers": {
+    "src/caller.rs": "11efc1a2db0fc43fb37057c9e78077da2ed6170ed5582429b47f82cd393ff302",
+    "src/config.rs": "4d04d962b6b26d604d5a7da58c1970f451fb2f6788101eed657e94b525bb4089",
+    "src/errors.rs": "32d2688096e3ede1e564c0594c41e8d1c4cc848a3c4d31e4761d795b50034b03",
+    "src/incumbent_tests.rs": "28536efe6973d41f8e651f675014f2b8d9e0f1a40a26d4a0346838a2efb98f69",
+    "src/lib.rs": "dc7e255eb114bacfac6488e69a6cb60d6e00c8f5e8f72beedb3dff68381d70b1",
+    "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
+    "src/native.rs": "808bb3c14a119418ea1ecf0216bcb8fbad10412f7ee3acdac431fa6308e1beab",
+    "src/observe.rs": "a45c03a4800dd9e57ebcba306ff2c0ec61f83bff8aff24170bdac083777d8cef",
+    "src/ownership.rs": "9e7542e931a75938282ced7931f02ebf5fab84fcd3261abc743f8cadc50fb740",
+    "src/relay.rs": "f4a6a23ad25a86a2979786efbcd7a0b1e8f1ed4575a07fb3bf713ba341b5a80f",
+    "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
+    "tests/native.rs": "eefb9edaee45708eabbfd26d8f114e400210c7eefbbb5b63676c7f2ca86d7e4a",
+    "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
+    "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
+  }
+}

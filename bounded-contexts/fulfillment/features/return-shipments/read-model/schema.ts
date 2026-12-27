@@ -13,6 +13,15 @@ const supportReturnLabelWorkTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_s
   PRIMARY KEY (support_request_id, operation)
 )`;
 
+const labelOperationKindConstraintSql = `SET LOCAL lock_timeout = '5s';
+ALTER TABLE fulfillment_return_shipment_label_operations
+  DROP CONSTRAINT IF EXISTS fulfillment_return_shipment_label_operatio_operation_kind_check;
+ALTER TABLE fulfillment_return_shipment_label_operations
+  ADD CONSTRAINT fulfillment_return_shipment_label_operatio_operation_kind_check
+  CHECK (operation_kind IN ('purchase-label', 'void-label', 'orphan-label-void')) NOT VALID;
+ALTER TABLE fulfillment_return_shipment_label_operations
+  VALIDATE CONSTRAINT fulfillment_return_shipment_label_operatio_operation_kind_check`;
+
 /**
  * Two separately projected read models for the ReturnShipment aggregate.
  *
@@ -122,7 +131,7 @@ CREATE INDEX IF NOT EXISTS fulfillment_return_shipment_operator_pages_status_idx
 
 CREATE TABLE IF NOT EXISTS fulfillment_return_shipment_label_operations (
   operation_key text PRIMARY KEY,
-  operation_kind text NOT NULL CHECK (operation_kind IN ('purchase-label', 'void-label')),
+  operation_kind text NOT NULL CHECK (operation_kind IN ('purchase-label', 'void-label', 'orphan-label-void')),
   return_shipment_id text NOT NULL,
   remedy_id text NOT NULL,
   provider_name text NOT NULL,
@@ -208,6 +217,11 @@ CREATE INDEX IF NOT EXISTS fulfillment_support_return_label_work_due_idx
 `;
 
 export const fulfillmentReturnShipmentSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261225_fulfillment_unused_return_label_void",
+    description: "Let the return label ledger hold the void of a label its return never used.",
+    statements: [labelOperationKindConstraintSql],
+  },
   {
     migrationId: "20261223_fulfillment_support_return_label_work",
     description: "Queue the return labels and voids that support cases ask the carrier for.",

@@ -7,34 +7,14 @@
   gap: var(--space-6);
   min-width: 0;
 }
-.disclosure {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.disclosure > summary {
-  min-height: var(--control-height);
-  align-content: center;
-  cursor: pointer;
-}
-.disclosure[open] > summary {
-  margin-block-end: var(--space-3);
+/* The page's own gap is under its head. */
+.page > header {
+  margin-block-end: 0;
 }
 .part {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-}
-.section-title {
-  margin: 0;
-  font: 600 1.5rem/1.25 var(--font-display);
-}
-.card-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -50,15 +30,6 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.inline {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 .list {
   display: grid;
   gap: var(--space-3);
@@ -67,9 +38,11 @@
   list-style: none;
 }
 
+/* Cards in a row are as tall as the tallest one, so a shorter card keeps its rows at the top. */
 .card {
   display: grid;
   gap: var(--space-3);
+  align-content: start;
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--color-border);
@@ -94,37 +67,19 @@
   font-size: 1.25rem;
 }
 
-/* The counts: the number above its label. */
-.metrics {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-}
-.metric {
-  display: flex;
-  flex-direction: column-reverse;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.metric-value {
-  margin: 0;
-  font: 700 1.5rem/1.3 var(--font-body);
-  font-variant-numeric: tabular-nums;
-}
-.metric-label {
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-/* The list's three counts stay side by side on a phone, so the orders are not pushed down. */
-.counts {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-.counts .metric {
-  padding: var(--space-2) var(--space-3);
+/* The list's three counts stay side by side on a phone, so the orders are not pushed down. A tile is
+   never narrower than its longest word. A label on two lines makes its tile taller; the numbers still
+   end on one line. */
+@media not (--md) {
+  .page > .counts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(min-content, 1fr));
+    gap: var(--space-2);
+  }
+  .page > .counts > div {
+    align-content: space-between;
+    padding: var(--space-2);
+  }
 }
 .list-head {
   display: flex;
@@ -170,46 +125,11 @@
 .wide {
   width: 100%;
 }
-.pages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-}
-.pages a {
-  min-width: 2.75rem;
-}
-
-.empty {
-  display: grid;
-  gap: var(--space-3);
-  justify-items: center;
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  margin: 0;
-  font: 700 1.25rem/1.3 var(--font-display);
-}
 
 /* An order's page. */
 .page p {
   margin: 0;
   overflow-wrap: anywhere;
-}
-.back {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  color: var(--color-primary);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 .heading,
 .panel,
@@ -222,19 +142,6 @@
 }
 .heading {
   gap: var(--space-2);
-}
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.status-title {
-  margin: 0;
-  font: 600 1.5rem/1.25 var(--font-display);
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .panel {
   gap: var(--space-4);
@@ -363,11 +270,6 @@
   list-style: none;
 }
 
-@media (min-width: 40rem) {
-  .metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 @media (--md) {
   .panel {
     padding: var(--space-5);

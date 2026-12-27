@@ -50,7 +50,9 @@ export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: 
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.dimensions.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, dimensionListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, dimensionListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 

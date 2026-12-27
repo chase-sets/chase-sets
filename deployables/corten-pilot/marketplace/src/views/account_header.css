@@ -1,11 +1,3 @@
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-4);
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-block-end: var(--space-5);
-}
 .status {
   margin-block-end: var(--space-4);
 }
@@ -19,6 +11,9 @@
   display: grid;
   gap: 0.125rem;
   min-width: 0;
+}
+.fact-wide {
+  grid-column: 1 / -1;
 }
 .fact-row dt {
   color: var(--color-text-secondary);

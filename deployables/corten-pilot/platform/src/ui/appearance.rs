@@ -1,6 +1,10 @@
 //! Account preferences belong to Identity. Only its current answer can change the document.
 use super::motion::{Effect, Motion};
-use crate::session::{ColorMode, Presentation, ReducedMotion};
+use crate::{
+    buttons::{outline, primary},
+    heading::LeadTitle,
+    session::{ColorMode, Presentation, ReducedMotion},
+};
 use corten::{
     Local,
     http::{HeaderMap, StatusCode, Uri, header},
@@ -61,8 +65,8 @@ pub fn AppearanceSheet<'a, A: AttrValue, H: Route>(
             on:close={handlers::reset(target)}
         >
             <div class={Heading}>
-                <h2 id={AppearanceTitleId}>{t.title()}</h2>
-                <button type="button" command="close" commandfor={AppearanceSheetId}>{t.close()}</button>
+                <h2 class={LeadTitle {}} id={AppearanceTitleId}>{t.title()}</h2>
+                <button type="button" class={outline()} command="close" commandfor={AppearanceSheetId}>{t.close()}</button>
             </div>
             <form
                 method="post"
@@ -117,7 +121,7 @@ pub fn AppearanceSheet<'a, A: AttrValue, H: Route>(
                     motion={movement(current.reduced_motion)}
                     state={StateOfSave::Initial}
                 />
-                <button class={Save} type="submit">{t.save()}</button>
+                <button class={(primary(), Save)} type="submit">{t.save()}</button>
             </form>
         </dialog>
     }

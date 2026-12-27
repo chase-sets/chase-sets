@@ -25,6 +25,7 @@ import {
 } from "../../domain/extension/protocol";
 
 const t = (key: keyof typeof copy) => copy[key];
+const failureTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 export function OperatorExtensionPopup({
   request,
   setNameRequest,
@@ -137,6 +138,15 @@ export function OperatorExtensionPopup({
                 ? t(`catalog.operatorExtension.${status.state}`)
                 : t("catalog.operatorExtension.loading")}
         </Text>
+        {!busy && !failed
+          ? status?.failures.map(({ code, at }) => (
+              <Text key={code} role="alert" size="sm">
+                {t("catalog.operatorExtension.failureAt")
+                  .replace("{time}", failureTime.format(new Date(at)))
+                  .replace("{message}", t(`catalog.operatorExtension.failure.${code}`))}
+              </Text>
+            ))
+          : null}
         <TextInput
           ref={input}
           type="password"

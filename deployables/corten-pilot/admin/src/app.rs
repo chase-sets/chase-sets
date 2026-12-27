@@ -190,7 +190,7 @@ pub fn app(config: Config) -> App<platform::session::Appearance> {
         .area(|area| crate::sign_in::account_select::area(area, shared.clone()).components(views::SIGN_IN))
         .area(|area| crate::sign_in::sign_out::area(area, shared.clone()))
         .area(|area| crate::sign_in::appearance::area(area, shared.clone()))
-        .area(|area| crate::site::offline_page::area(area, shared.clone()).components(views::OFFLINE))
+        .area(|area| crate::site::offline_page::area(area, shared.clone()))
         .error_page(views::error_page, shared)
 }
 

@@ -1,0 +1,53 @@
+[package]
+name = "chase-sets-channels-ebay-listing-check-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-desired-state-runner/native-postgres",
+  "chase-sets-channels-ebay/native-postgres",
+  "dep:chase-sets-channels-ebay-setup-check-runner",
+  "dep:chase-sets-channels-observation-retry-runner",
+  "chase-sets-channels-outbound-operations-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chrono",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:zeroize",
+]
+
+[dependencies]
+chase-sets-channels-ebay = { path = "../ebay-client" }
+# What a listing's wanted state asks of eBay, and how much of its stock.
+chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
+# The setup a seller has now, read under its lock.
+chase-sets-channels-ebay-setup-check-runner = { path = "../setup-check-runner", features = ["native-postgres"], optional = true }
+# What a seller chose for their listings on eBay.
+chase-sets-channels-ebay-setup-runner = { path = "../../read-model/setup-reconciliation-runner" }
+# How a seller is asked about an order.
+chase-sets-channels-observation-retry-runner = { path = "../../../order-fulfillment-observations/integrations/observation-retry-runner", features = ["native-postgres"], optional = true }
+# How eBay's offers are asked for, what a refusal means, and what holds a connection.
+chase-sets-channels-outbound-operations-runner = { path = "../../../outbound-sync/api/outbound-operations-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chrono = { version = "0.4", default-features = false, features = ["now", "std"], optional = true }
+form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4", "with-serde_json-1"], optional = true }
+# The same version everywhere a certificate is compared.
+unicode-normalization = "=0.1.25"
+zeroize = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_checks_parity"
+required-features = ["native-postgres"]

@@ -150,6 +150,18 @@ CREATE TABLE IF NOT EXISTS marketplace_seller_order_capacity_pages (
 
 export const marketplaceListingSchemaMigrations: readonly BcSchemaMigration[] = [
   {
+    migrationId: "20261225_marketplace_listing_created_item_index",
+    description: "Find the Listings created for a stock item without reading every Listing creation.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      // A concurrent build that stops part way leaves an invalid index and no ledger row.
+      "DROP INDEX CONCURRENTLY IF EXISTS marketplace_listing_created_item_idx",
+      `CREATE INDEX CONCURRENTLY marketplace_listing_created_item_idx
+  ON event_store_events ((payload->'inventoryItemId'))
+  WHERE event_type = 'marketplace.listing.created'`,
+    ],
+  },
+  {
     migrationId: "20261224_marketplace_listing_follows_stock",
     description: "Record which Listings offer everything in stock. Existing Listings keep their own quantity.",
     statements: [

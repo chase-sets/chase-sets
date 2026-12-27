@@ -9,7 +9,7 @@ import type {
 import type { FulfillmentApiEnv } from "../../../api";
 import type { ChannelPickList, ChannelPickPorts } from "../api/pick-contract";
 import { createChannelPickRoutes } from "../api/pick-route";
-import { createPickSession, countEvents } from "../api/pick-session";
+import { createPickSession, countEvents, readPickSort } from "../api/pick-session";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { buildChannelObservationHandlers } from "../integrations/observations";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
@@ -67,6 +67,13 @@ function setup(unrepairable?: string) {
             .filter(({ exceptions }) => exceptions?.join() === "missing-product-measures")
             .map(({ packagePlan }) => ({ id, missing: packagePlan.missingProductIds })),
         ),
+      };
+    }
+    if (_sql.includes("channel-pick-sort.chosen")) {
+      const [streamId, account, tenantId] = values;
+      const last = (await store.readAll()).filter((event) => event.streamId === streamId).at(-1);
+      return {
+        rows: last && last.forAccountId === account && last.tenantId === tenantId ? [{ sort: last.payload.sort }] : [],
       };
     }
     if (_sql.includes("FROM unnest($1::text[]) AS selected")) {
@@ -192,6 +199,7 @@ function setup(unrepairable?: string) {
         createChannelPickRoutes({
           ...reader,
           session: createPickSession({ query: query as PgQueryable["query"] }, store, reader),
+          sort: (access, context) => readPickSort({ query: query as PgQueryable["query"] }, access, context),
         }),
       );
   const preview = (body: unknown, current: Actor = actor) =>
@@ -279,7 +287,9 @@ describe("seller channel picks", () => {
       sku: "101",
       catalogItemId: null,
       productId: null,
-      itemTitle: "Umbreon · Neo Discovery · 13/75",
+      itemTitle: "Umbreon",
+      setName: "Neo Discovery",
+      number: "13/75",
       condition: "Near Mint",
       printing: "",
       language: "",
@@ -535,6 +545,104 @@ describe("seller channel picks", () => {
     expect(events.every((e) => Buffer.byteLength(JSON.stringify(e.payload)) <= 65536)).toBe(true);
     expect(events.at(-1)?.payload.parts).toBe(events.length - 1);
   });
+  describe("sorts within each location", () => {
+    /** Each card's own set and number, by product. */
+    const cards: Record<string, { itemTitle: string; setName: string | null; number: string | null }> = {
+      prod_a: { itemTitle: "Zapdos", setName: "Fossil", number: "2/62" },
+      prod_b: { itemTitle: "Articuno", setName: "Fossil", number: "10/62" },
+      prod_c: { itemTitle: "Fossil Booster Pack", setName: "Fossil", number: null },
+      prod_d: { itemTitle: "Pikachu", setName: "Jungle", number: "60/64" },
+      prod_e: { itemTitle: "Binder", setName: null, number: null },
+    };
+    const byNumber = ["Zapdos", "Articuno", "Fossil Booster Pack", "Pikachu", "Binder"];
+    const byName = ["Articuno", "Binder", "Fossil Booster Pack", "Pikachu", "Zapdos"];
+    type Saved = ChannelPickList & { revision: string };
+    async function shelf() {
+      const test = setup();
+      const line = accepted.lines[0]!;
+      test.sales.mockImplementation(async (_, lines) => lines.map(() => ({ sku: "101", refusedQuantity: 0 })));
+      test.products.mockImplementation(async (_, inputs) =>
+        inputs.map((product) => {
+          const { setName, number } = cards[product.productId]!;
+          return { ...product, condition: "Near Mint", printing: "Normal", language: "English", setName, number };
+        }),
+      );
+      const location = await test.resolvers.storageLocationShipFromResolver("loc_1", actor.accountId);
+      test.resolvers.storageLocationShipFromResolver.mockImplementation(async (id) => ({
+        ...location!,
+        name: id === "loc_2" ? "Shelf 1" : "Shelf 2",
+      }));
+      const lineOf = (productId: string, storageLocationId = "loc_1") => ({
+        ...line,
+        productId,
+        storageLocationId,
+        itemTitle: cards[productId]!.itemTitle,
+        saleKey: { ...line.saleKey, orderLineIdentity: productId + storageLocationId },
+      });
+      const recordIds = [
+        await test.accept({
+          ...accepted,
+          lines: [
+            ...["prod_e", "prod_d", "prod_c", "prod_b", "prod_a"].map((id) => lineOf(id)),
+            lineOf("prod_e", "loc_2"),
+          ],
+        }),
+      ];
+      const read = async (body: object = {}, current?: Parameters<typeof test.session>[1]) =>
+        (await (await test.session({ recordIds, ...body }, current)).json()) as Saved;
+      return { ...test, recordIds, read };
+    }
+    const titles = (list: ChannelPickList, bin = "Shelf 2") =>
+      list.rows.filter((row) => row.bin === bin).map((row) => row.itemTitle);
+
+    it("by set and natural number unless the picker prefers names, always one location at a time", async () => {
+      const { read, preview, recordIds, store } = await shelf();
+      const list = await read();
+      expect(list.sort).toBe("set");
+      expect(list.rows[0]).toMatchObject({ bin: "Shelf 1", itemTitle: "Binder", setName: null, number: null });
+      expect(titles(list)).toEqual(byNumber);
+      expect(list.rows[1]).toMatchObject({ setName: "Fossil", number: "2/62", condition: "Near Mint" });
+      const before = (await store.readAll()).length;
+      const named = (await (await preview({ recordIds, sort: "name" })).json()) as ChannelPickList;
+      expect(named).toMatchObject({ sort: "name", rows: [{ bin: "Shelf 1" }, {}, {}, {}, {}, {}] });
+      expect(titles(named)).toEqual(byName);
+      // Previewing a sort, and asking for the one already in use, keep nothing.
+      await read({ sort: "set" });
+      expect((await store.readAll()).length).toBe(before);
+      expect((await preview({ recordIds, sort: "price" })).status).toBe(400);
+    });
+
+    it("the way each person last chose, on every read, whoever else picks for the seller", async () => {
+      const { read, preview, recordIds, store } = await shelf();
+      expect(titles(await read({ sort: "name" }))).toEqual(byName);
+      expect(titles(await read())).toEqual(byName);
+      expect(titles((await (await preview({ recordIds })).json()) as ChannelPickList)).toEqual(byName);
+      expect(titles(await read({}, { ...actor, userId: "usr_2" }))).toEqual(byNumber);
+      expect(titles(await read({ sort: "set" }))).toEqual(byNumber);
+      expect(await read()).toMatchObject({ sort: "set" });
+      const chosen = (await store.readAll()).filter(
+        (event) => event.eventType === "fulfillment.channel-pick-sort.chosen",
+      );
+      expect(chosen.map((event) => event.payload)).toEqual([{ sort: "name" }, { sort: "set" }]);
+    });
+
+    it("keeps saved counts when the sort changes, and still takes a repeated save", async () => {
+      const { read, recordIds, session } = await shelf();
+      const list = await read();
+      const zapdos = list.rows.find((row) => row.itemTitle === "Zapdos")!;
+      const counts = [{ rowId: zapdos.rowId, pickedQuantity: 1, shortageQuantity: 1 }];
+      const save = { recordIds, counts, revision: list.revision };
+      expect((await session(save)).status).toBe(200);
+      const named = await read({ sort: "name" });
+      expect(titles(named)).toEqual(byName);
+      expect(named).toMatchObject({ pickedQuantity: 1, shortageQuantity: 1 });
+      expect(named.rows.at(-1)).toMatchObject({ rowId: zapdos.rowId, pickedQuantity: 1, shortageQuantity: 1 });
+      const repeated = await session(save);
+      expect(repeated.status).toBe(200);
+      expect(await repeated.json()).toMatchObject({ revision: named.revision, pickedQuantity: 1 });
+    });
+  });
+
   it("groups exact variants by shelf in natural order, with every order and package allocation and no buyer data", async () => {
     const { accept, preview, resolvers, products } = setup();
     const line = accepted.lines[0]!;

@@ -110,6 +110,32 @@ describe("issue-7169-ac2-single-target-replay: normalized intent", () => {
     );
   });
 
+  it("keeps the fingerprint of stock added before one cost could cover many cards, and tells costs apart", () => {
+    const fingerprint = (more: Record<string, unknown>, line: Record<string, unknown> = {}) =>
+      inventoryMutationFingerprint(
+        normalizeInventoryMutationIntent("stock-intake", {
+          accountId: "acc_synthetic",
+          storageLocationId: "loc_synthetic",
+          lines: [{ catalogItemId: "cat_synthetic", selectedOptions: [], quantity: 2, ...line }],
+          ...more,
+        }),
+      );
+    // Pinned from the shape the intent had before `cost` and `marketUnitAmount` joined it.
+    expect(fingerprint({ acquisitionCostAmount: "1.5", acquisitionCostCurrencyCode: "USD" })).toBe(
+      "a336ef1a718b405824c5545793112aa8baac3099bdd210aaa529c57292891d19",
+    );
+    const cost = { kind: "market-rate-v2", rateBps: 7000, deductionCents: 0 };
+    const seen = fingerprint({ cost }, { marketUnitAmount: "2.00" });
+    expect(fingerprint({ cost }, { marketUnitAmount: "2" })).toBe(seen);
+    const others = [
+      fingerprint({}),
+      fingerprint({ cost }, { marketUnitAmount: null }),
+      fingerprint({ cost }, { marketUnitAmount: "2.01" }),
+      fingerprint({ cost: { ...cost, rateBps: 7100 } }, { marketUnitAmount: "2.00" }),
+      fingerprint({ cost: { kind: "actual", currencyCode: "USD", totalAmount: "2.00" } }, { marketUnitAmount: "2.00" }),
+    ];
+    expect(new Set([seen, ...others]).size).toBe(6);
+  });
   it("normalizes semantic option order while preserving changed choices", () => {
     const options = [
       { dimensionId: "form", optionId: "raw" },

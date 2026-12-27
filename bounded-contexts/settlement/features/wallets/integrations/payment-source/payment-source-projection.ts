@@ -67,6 +67,8 @@ async function debitAppliedBalanceCredit(
         // The payment is already captured, so its debit is always recorded. If the hold lapsed and
         // the balance went elsewhere first, the shortfall is the buyer's negative balance.
         allowNegativeBalance: true,
+        // The debit uses exactly what this payment's hold reserved: added funds first, then available balance.
+        spendHoldId: balanceCreditHoldId(data.paymentId),
       },
       {
         tenantId: event.tenantId,

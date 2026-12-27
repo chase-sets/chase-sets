@@ -76,7 +76,11 @@ export type GroupBinding = Readonly<{
   projectionRevision: number;
   /** `reaction` when every member's handlers append to the target, which the host attests; absent means a projection. */
   handlerKind?: "projection" | "reaction";
-  /** The contexts the members' handlers read beside their sources and the target, attested after them in this order. */
+  /**
+   * The contexts the members' handlers read over sessions of their own, never the
+   * target. One that is a member's source is attested as that source, and the
+   * others after the target in this order.
+   */
   furtherContextNames?: readonly string[];
   members: readonly ProjectionBinding[];
 }>;

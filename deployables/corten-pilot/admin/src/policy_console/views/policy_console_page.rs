@@ -3,18 +3,23 @@
 //! (each with Confirm current for an operator who may), and a section per owning context with its
 //! policies. Each table stacks on a phone, a row a block of labelled lines.
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::callout::Callout;
+use platform::{
+    buttons::outline,
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{status, when};
 use crate::{
     policy_console::{ConfirmForm, ConsoleScreen, context_label, url},
     text::Ops,
-    views::{Here, link_to},
+    views::{Here, link_to, small, toned_by_name},
 };
 
-#[component(css = PolicyConsolePage)]
+#[component]
 fn Pill(words: &'static str, tone: &'static str) -> impl Render {
-    html! { <span class={Tag} data-tone={tone}>{words}</span> }
+    html! { <span class={toned_by_name(tone)} data-tone={tone}>{words}</span> }
 }
 
 #[component(css)]
@@ -24,26 +29,26 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
     let not_set = || o.policy_not_set().to_owned();
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.policy_eyebrow()}</p>
-                <h1>{o.policy_title()}</h1>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.policy_eyebrow()}</p>
+                <h1 class={PageTitle {}}>{o.policy_title()}</h1>
                 <p class={Muted}>{o.policy_description()}</p>
             </header>
             if let Some(refusal) = &screen.refusal {
-                <p class={Alert} role="alert">{refusal}</p>
+                <p class={Callout::DANGER} role="alert">{refusal}</p>
             }
             <section class={Card} aria-labelledby="policy-terms">
-                <h2 class={Heading} id="policy-terms">{o.policy_commercial_terms_link_title()}</h2>
+                <h2 class={PartTitle {}} id="policy-terms">{o.policy_commercial_terms_link_title()}</h2>
                 <p class={Muted}>{o.policy_commercial_terms_link_description()}</p>
-                <a class={(Button, Secondary)} href={&terms}>{o.policy_commercial_terms_link_action()}</a>
+                <a class={outline()} href={&terms}>{o.policy_commercial_terms_link_action()}</a>
             </section>
             <section class={Card} aria-labelledby="policy-attention">
-                <h2 class={Heading} id="policy-attention">{o.policy_commercial_terms_attention_title()}</h2>
+                <h2 class={PartTitle {}} id="policy-attention">{o.policy_commercial_terms_attention_title()}</h2>
                 <p class={Muted}>{o.policy_commercial_terms_attention_description()}</p>
                 if screen.attention.is_empty() {
                     <p class={Muted}>{o.policy_commercial_terms_attention_empty()}</p>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -67,7 +72,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                                             <td>
                                                 <CellLabel>{o.policy_commercial_terms_attention_action()}</CellLabel>
                                                 <a
-                                                    class={(Button, Secondary)}
+                                                    class={small::outline()}
                                                     href={link_to(req, &item.href).unwrap_or_default()}
                                                 >
                                                     {o.policy_commercial_terms_attention_review()}
@@ -82,12 +87,12 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                 }
             </section>
             <section class={Card} aria-labelledby="policy-reviews">
-                <h2 class={Heading} id="policy-reviews">{o.policy_review_queue_title()}</h2>
+                <h2 class={PartTitle {}} id="policy-reviews">{o.policy_review_queue_title()}</h2>
                 <p class={Muted}>{o.policy_review_queue_description()}</p>
                 if screen.reviews.is_empty() {
                     <p class={Muted}>{o.policy_review_queue_empty()}</p>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -124,7 +129,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                                                         <input type="hidden" name={f.locale} value={&review.locale}>
                                                         <input type="hidden" name={f.article_slug} value={&review.article_slug}>
                                                         <input type="hidden" name={f.policy_key} value={&review.policy_key}>
-                                                        <button class={(Button, Secondary)} type="submit">
+                                                        <button class={small::outline()} type="submit">
                                                             {o.policy_review_queue_confirm()}
                                                         </button>
                                                     </form>
@@ -141,8 +146,8 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
             for (context, entries) in screen.groups() {
                 let id = format!("policy-context-{context}");
                 <section class={Card} aria-labelledby={&id}>
-                    <h2 class={Heading} id={&id}>{context_label(context)}</h2>
-                    <div class={Scroll}>
+                    <h2 class={PartTitle {}} id={&id}>{context_label(context)}</h2>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

@@ -2,7 +2,13 @@
 //! the element defaults and the fonts.
 use corten::{Component, prelude::*};
 use corten_ui::{Toast, Toaster};
-use platform::{chart::TimeSeries, surface::Surface, theme, ui::toasts::Toasts};
+use platform::{
+    buttons::{outline, primary},
+    chart::TimeSeries,
+    surface::Surface,
+    theme,
+    ui::{empty_state::EmptyState, recovery_state::RecoveryState, toasts::Toasts},
+};
 
 use crate::{app::url, text::MarketMsg};
 
@@ -37,22 +43,29 @@ pub use welcome_page::{WaveStatus, WelcomePage};
 /// stylesheet is small (README decision 79). The welcome page is where Join lands, so most of
 /// the home page's visitors who act open it next. The kit's `VisuallyHidden` is the market chart's
 /// summary, its `Segmented` the hero's role choice, and its `Progress` the welcome page's referral bar.
+/// Its `Button` is on every page but the policies', the error page's too, so it is here and before the pages' own sheets.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::numeric_value::NumericValue,
+    platform::heading::PageTitle,
     platform::ink_foil::FoilPanel,
     Surface,
     theme::PageCanvas,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::icon::Icon,
+    platform::ui::button::Button,
+    platform::ui::badge::Badge,
+    platform::ui::chip::Chip,
+    platform::ui::alert::Alert,
+    platform::callout::Callout,
     platform::ui::orientation::OrientationRail,
     platform::ui::motion::Motion,
     platform::ui::motion::page::COMPONENT,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::progress::Progress,
     platform::ui::segmented::Segmented,
-    NotFound,
+    RecoveryState,
     HomeLayout,
     HomePage,
     home_page::handlers::COMPONENT,
@@ -71,8 +84,9 @@ pub const HELP: &[Component] = &[HelpHub];
 /// those pages share.
 pub const COMPARE: &[Component] = &[ComparePage];
 
-/// The market pages' components (`/market`): the page, its chart and the kit's Stats.
-pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::Stats, platform::ui::button::Button];
+/// The market pages' components (`/market`): the page, its chart, what a chart with too little to
+/// draw says, and the kit's Stats.
+pub const MARKET: &[Component] = &[EmptyState, MarketPage, TimeSeries, platform::ui::stats::Stats];
 
 /// Browser chrome accepts concrete colors, not CSS variables. Media queries keep System live.
 #[component]
@@ -215,14 +229,18 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
 }
 
 /// The page for a failed request (`App::error_page`, public-web's `ErrorBoundary` and its
-/// not-found route): what happened, that nothing was changed, and Home. Corten sends it with
-/// `X-Robots-Tag: noindex` and never to a shared cache.
+/// not-found route): what happened, Try again when loading the address again repeats nothing, and
+/// Home. Corten sends it with `X-Robots-Tag: noindex` and never to a shared cache.
 pub async fn error_page(failure: Failure, req: Req) -> HtmlResult {
     let t: MarketMsg = req.t();
     let p: crate::text::Pilot = req.t();
+    let read = platform::session::Asked::repeatable(&req);
+    let server_error = failure.status().is_server_error();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
         Failure::NotFound => (t.root_page_not_found(), t.root_page_not_found_description()),
+        // A write that got no answer may have gone through: say so, and do not invite another.
+        _ if server_error && !read => (p.error_failed_title(), p.error_unconfirmed()),
         Failure::WrongMethod
         | Failure::UnknownMethod
         | Failure::Refused { .. }
@@ -232,33 +250,21 @@ pub async fn error_page(failure: Failure, req: Req) -> HtmlResult {
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
         | Failure::TimedOut
-        | Failure::Offline => (t.root_public_error(), p.error_failed()),
+        | Failure::Offline => (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() }),
     };
     let head_title = format!("{title} | {}", p.shell_site());
     let detail = failure.detail().map(str::to_owned);
+    let retry = (read && server_error).then(|| p.error_retry());
+    // Home is the second choice beside Try again, and the only one without it.
+    let home = if retry.is_some() { outline() } else { primary() };
     req.page(html! {
         <Layout req={&req} title={head_title} head="">
-            <NotFound t={t} title={title} text={text} detail={detail.as_deref()} />
+            <RecoveryState title={title} text={text} brand={None} retry={retry}>
+                <a class={home} href={url::files::Home}>{t.root_go_home()}</a>
+            </RecoveryState>
+            if let Some(detail) = &detail {
+                <pre>{detail}</pre>
+            }
         </Layout>
     })
-}
-
-/// public-web's `MarketplaceEmptyState` on an error: the title, what to do, the trust cue and
-/// Go home.
-#[component(css)]
-fn NotFound<'a>(t: MarketMsg, title: &'a str, text: &'a str, detail: Option<&'a str>) -> impl Render {
-    let home = "/";
-    html! {
-        <div class={Narrow}>
-            <div class={Empty}>
-                <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{text}</p>
-                if let Some(detail) = detail {
-                    <pre class={Detail}>{detail}</pre>
-                }
-                <p class={Cue}>{t.root_error_trust_cue()}</p>
-                <a class={Button} href={home}>{t.root_go_home()}</a>
-            </div>
-        </div>
-    }
 }
