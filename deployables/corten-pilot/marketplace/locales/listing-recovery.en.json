@@ -7,6 +7,7 @@
   "outcome.succeeded": "changed",
   "outcome.conflict": "not changed, it conflicts with an earlier change",
   "outcome.error": "not changed",
+  "outcome.pause_refused": "not changed, because only a listing that's on sale can be paused",
   "outcome.unknown": "not confirmed, you can try it again",
   "outcome.ambiguous": "not confirmed",
   "reenter": "Nothing is saved yet. Enter the same details again to finish this change; different details won't be sent.",
@@ -16,7 +17,8 @@
   "succeeded": "Your change is saved.",
   "failed_safe": "Your change wasn't saved. Check what you entered, then try again.",
   "ambiguous": "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
-  "partial": "{succeeded} of {total} listings changed. Trying again sends only the ones we couldn't confirm.",
+  "partial": "{succeeded} of {total} listings changed.",
+  "retry_note": "Trying again sends only the ones we couldn't confirm.",
   "retry_unknown": "Try the unconfirmed ones again",
   "attempt_invalid": "Something was missing from this form. Reload the page and try again.",
   "attempt_conflict": "You already sent this change with different details. Reload the page to see what was saved."
