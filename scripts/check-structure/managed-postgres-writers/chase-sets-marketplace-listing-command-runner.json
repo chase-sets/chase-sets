@@ -11,7 +11,7 @@
     "src/postgres.rs": "74f3ada7fad65a14e0fdc7c4d633d9704a544427ef6d847f32d8f9e08fd8503e",
     "src/postgres/engine.rs": "028627f55c1328402dd8eeae3e0a6dff7c5bbd3e149abb9c1bc9f8a0631f5a0e",
     "src/price.rs": "2f9ae92dc7b9ba3052f823393747d3a67b486515614ff06319efcbb27ed57c42",
-    "src/tests.rs": "6f696ecbdd6b848c700f34fdd8415e66f4969967bb1daac4a26f0e8baf63d747",
+    "src/tests.rs": "4a3c6df81f7c1849327e93ce6acb59dabc7a04ffac5ac27e96a44a7e3c748ea4",
     "src/tests/engine.rs": "b924b690466383fc1fe0a5f17b4f5948c2c0aa6ec5b14183dea4db525ccfb95c"
   }
 }
