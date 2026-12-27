@@ -184,7 +184,7 @@ const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
   [".github/workflows/platform-staging-advisory-evidence.yml", "Create, update, or resolve advisory evidence incident"],
 ];
-// This one only closes incidents, so it is the only step that does not end by filing one.
+// Only this step closes incidents without filing one.
 const closingStep = [".github/workflows/platform-production.yml", "Close resolved deploy incidents"];
 const bash =
   process.platform === "win32"
@@ -371,9 +371,14 @@ function assertCreatorCallers(workflow, path, readSource = read) {
       // No caller may normalize the command's error.
       expect(run, boundary).not.toMatch(/\|\|\s*(?:true|:|exit\s+0)|set\s+\+e/);
       // An incident step's close-only branch may return 0 before it files, so filing must be its last command.
-      if (run.includes(incidentScript) && step.name !== closingStep[1])
-        expect(run.trimEnd().split("\n").at(-1), boundary).toBe(`bash ./${incidentScript} file "$title" "$body"`);
-      else expect(run, boundary).not.toMatch(/exit\s+0/);
+      if (run.includes(incidentScript)) {
+        const closes = path === closingStep[0] && step.name === closingStep[1];
+        expect(run.trimEnd().split("\n").at(-1), boundary).toBe(
+          closes
+            ? `bash ./${incidentScript} resolve-all "Incident: Platform Deploy" "$close_comment"`
+            : `bash ./${incidentScript} file "$title" "$body"`,
+        );
+      } else expect(run, boundary).not.toMatch(/exit\s+0/);
     }
     return count;
   }
@@ -679,26 +684,28 @@ describe("issue creation type contract", () => {
     expect(absent.trace).not.toMatch(/issue\n(?:close|comment)\n|type=Bug/);
   });
 
-  it.each([[], ["file"], ["file", "title"], ["file", "", "body"], ["close", "title", "body"]])(
-    "refuses incident script arguments %j before reading GitHub",
-    (...args) => {
-      const result = spawnSync(
-        bash,
-        ["-c", `gh() { echo called; }; export -f gh; bash ./${incidentScript} "$@"`, "probe", ...args],
-        { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "synthetic/synthetic" } },
-      );
-      expect(result.status).toBe(2);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("Usage: file-incident.sh");
-    },
-  );
+  it.each([
+    [],
+    ["file"],
+    ["file", "title"],
+    ["file", "", "body"],
+    ["resolve-all", "", "body"],
+    ["resolve-all", "title"],
+    ["close", "title", "body"],
+  ])("refuses incident script arguments %j before reading GitHub", (...args) => {
+    const result = spawnSync(
+      bash,
+      ["-c", `gh() { echo called; }; export -f gh; bash ./${incidentScript} "$@"`, "probe", ...args],
+      { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "synthetic/synthetic" } },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Usage: file-incident.sh");
+  });
 
   it("closes every open deploy incident after a release, and no other issue", () => {
     const step = parse(read(closingStep[0])).jobs["close-resolved-deploy-incidents"].steps.find(
       ({ name }) => name === closingStep[1],
-    );
-    expect(step.run.trimEnd().split("\n").at(-1)).toBe(
-      `bash ./${incidentScript} resolve-all "Incident: Platform Deploy" "$close_comment"`,
     );
     // The stand-in applies the script's own filter to the issues a title search could return.
     const stubs = `
