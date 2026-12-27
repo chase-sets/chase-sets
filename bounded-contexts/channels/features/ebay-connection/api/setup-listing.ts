@@ -6,6 +6,7 @@ import {
   type PolicyType,
   type SetupItem,
 } from "../domain/setup-material";
+import { EbayConnectionError } from "../domain/oauth";
 import { readEbayProviderJson } from "./provider";
 
 export type SetupList =
@@ -66,6 +67,24 @@ function rows(page: Record<string, unknown>, key: string): unknown[] {
   if (!Array.isArray(value)) throw new Error("incomplete");
   return value;
 }
+// For a seller without locations eBay sends only {"locations":[]}, with no count.
+function statesNone(page: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(page.locations) &&
+    page.locations.length === 0 &&
+    page.total === undefined &&
+    page.next === undefined &&
+    (page.offset === undefined || page.offset === 0)
+  );
+}
+// Names the fields of eBay's answer but never their values, which describe the seller.
+function warnUnread(list: PolicyType | "locations", error: unknown, page: Record<string, unknown> | undefined) {
+  console.warn("[channels] an eBay setup list could not be read", {
+    list,
+    reason: page ? "unexpected-answer" : error instanceof EbayConnectionError ? error.code : "request-failed",
+    ...(page ? { fields: Object.keys(page).sort().slice(0, 20) } : {}),
+  });
+}
 
 export async function readSetupLists(
   { environment, accessToken }: EbayGrant,
@@ -76,8 +95,9 @@ export async function readSetupLists(
   const incomplete = { status: "incomplete", items: [] } as const;
   const { api } = ebayHosts(environment);
   async function policy(type: PolicyType): Promise<SetupList> {
+    let page: Record<string, unknown> | undefined;
     try {
-      const page = record(
+      page = record(
         await read(`${api}/sell/account/v1/${type}_policy?marketplace_id=EBAY_US`, accessToken, signal),
       );
       const values = rows(page, `${type}Policies`);
@@ -85,21 +105,25 @@ export async function readSetupLists(
       const items = values.map((item) => parsePolicyItem(type, item));
       if (new Set(items.map((item) => item[`${type}PolicyId`])).size !== items.length) throw new Error();
       return { status: "complete", items };
-    } catch {
+    } catch (error) {
+      warnUnread(type, error, page);
       return incomplete;
     }
   }
   async function locations(): Promise<SetupList> {
+    let page: Record<string, unknown> | undefined;
     try {
       const items: SetupItem[] = [];
       let total: number | undefined;
       const keys = new Set();
       for (let pages = 0; pages < locationPageLimit; pages++) {
         const offset = items.length;
+        page = undefined;
         // Only addresses built here are requested, never a link eBay supplies.
-        const page = record(
+        page = record(
           await read(`${api}${locationPath}?offset=${offset}&limit=${locationPageSize}`, accessToken, signal),
         );
+        if (offset === 0 && statesNone(page)) return { status: "complete", items: [] };
         const values = rows(page, "locations");
         if (
           (page.offset === undefined ? 0 : count(page.offset)) !== offset ||
@@ -122,7 +146,8 @@ export async function readSetupLists(
         if (values.length !== locationPageSize) throw new Error();
       }
       return incomplete;
-    } catch {
+    } catch (error) {
+      warnUnread("locations", error, page);
       return incomplete;
     }
   }
