@@ -107,7 +107,8 @@ pub struct Locator {
     pub eligible_at: Option<String>,
 }
 
-fn recorded(fact: &Fact) -> Result<i64, Stop> {
+/// When the event store recorded a fact, in milliseconds.
+pub fn recorded(fact: &Fact) -> Result<i64, Stop> {
     match time::parse(&fact.recorded_at) {
         time::Parsed::Ms(ms) => Ok(ms),
         time::Parsed::NaN | time::Parsed::Unknown => Err(Stop::Time),

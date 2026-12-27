@@ -180,7 +180,9 @@ export function createS3PrivateObjectStore(options: S3PrivateObjectStoreOptions)
       }
       if (raced.kind === "error") {
         const status = providerStatus(raced.error);
-        if (status === 404 && errorName(raced.error) !== "NoSuchBucket") {
+        // Only the provider naming the missing key proves absence. A 404 with another code, no
+        // body or a body that is not the provider's error document is an unavailable read.
+        if (status === 404 && errorName(raced.error) === "NoSuchKey") {
           return { status: "absent" };
         }
         return unavailable(status === undefined ? "transport-failed" : providerFailureCode(status, raced.error));

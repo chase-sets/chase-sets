@@ -9,14 +9,6 @@
 .page p {
   margin: 0;
 }
-.title {
-  margin: 0;
-  font: 600 1.75rem/1.2 var(--font-display);
-}
-.subtitle {
-  margin: 0;
-  font: 600 1.15rem/1.4 var(--font-display);
-}
 .muted {
   color: var(--color-text-secondary);
 }

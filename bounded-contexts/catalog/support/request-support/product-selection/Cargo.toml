@@ -1,0 +1,16 @@
+[package]
+name = "chase-sets-catalog-product-selection"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

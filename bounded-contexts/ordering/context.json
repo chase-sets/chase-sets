@@ -94,7 +94,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "order": 40,
       "projectionHandlerSetNames": ["ordering-inventory-supply-input-projection"]
@@ -749,41 +750,11 @@
       }
     },
     {
-      "id": "ordering.purchase-cancel-fresh-read",
-      "owner": "ordering",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/ordering/features/orders/ui/order-detail-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-purchase",
-        "apiContextName": "ordering",
-        "apiRoutePath": "/account/purchases/:id",
-        "readModelTables": ["ordering_order_pages", "ordering_order_line_pages", "ordering_order_hold_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Purchase cancellation redirects back to purchase detail with afterWrite; the loader forwards the receipt to Ordering and retries fresh-write not-found until the order projection catches up or the token expires."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "ordering.postage-policy-command-snapshots",
       "owner": "ordering",
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST H1cf225056a37#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST Hcad52d907f0b#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST H963d9ea2d823#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST H5a026d95eeb3#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST Hcddfb67f1747#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:PUT Hb45b45ccd165#1",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /:id/activate",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /:id/clone",
@@ -1059,7 +1030,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by ordering-owned features and composition seams.",
-      "expectedConsumers": ["orders", "postage-policies"],
+      "expectedConsumers": ["orders"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {

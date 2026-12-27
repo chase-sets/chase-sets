@@ -234,7 +234,7 @@
         "freshnessDependencyReason": "Publication readiness reads catalog_item_display_identities, which the admin Catalog Item projector persists but does not own as a truncated table, so the route names that projection group directly.",
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The Catalog Item detail loader forwards a valid afterWrite receipt only through createCatalogRequestApiClient. Any loader failure, including a valid fresh-write projection_freshness_timeout, renders the page without initial data, and the page re-reads the item through the browser client with its loading state and refresh control. Browser reads carry no receipt, so the command snapshot stays the authoritative post-write view."
+          "behavior": "After a write the admin redirects to the item's page with the write's receipt in the address, and the page's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same read while the receipt is valid."
         }
       },
       "proof": {
@@ -271,7 +271,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The Catalog Items list loader forwards a valid afterWrite receipt only through createCatalogRequestApiClient. A valid fresh-write projection_freshness_timeout reaches the route error boundary, and reloading the page repeats the same bounded read while the receipt is valid. Filter branches wait on the detail page and Blueprint tables they read; browser list refreshes carry no receipt."
+          "behavior": "After Create the admin redirects to the list with the write's receipt in the address, and the list's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same bounded read while the receipt is valid. A bulk change redirects with its job instead, and the list is read without a receipt. Filter branches wait on the detail page and Blueprint tables they read."
         }
       },
       "proof": {

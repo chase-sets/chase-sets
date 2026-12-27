@@ -1,8 +1,9 @@
 # Google Merchant client
 
-Asks Google Merchant what `../index.ts` asks it: to insert, change or delete a product
-input, or what became of a product. It is for a native port of Discovery's Google Shopping
-lanes. No host uses it yet.
+Asks Google Merchant what `../index.ts` asks it, for the worker's native jobs: to insert,
+change or delete a product input, or what became of a product. Discovery's
+[Google Shopping lanes](../../../bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner/README.md)
+use it.
 
 ## Who may send
 
@@ -12,15 +13,17 @@ A host names the account once, with `keep`, before the first pass that needs it:
   with `google_merchant_sync_disabled`, unasked.
 - `Merchant::dry_run` while `GOOGLE_MERCHANT_DRY_RUN` is on. It is not given the
   credential, so there is nothing to send with. A live job gets no client and fails.
-- `Merchant::live` otherwise. A dry-run job still gets a client that cannot send.
+- `Merchant::live` otherwise. It takes an `Approval`, which only a
+  `GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE` that `../config.ts` accepts gives,
+  so no host can send without one. A dry-run job still gets a client that cannot send.
 
-This crate only checks that a request can carry the settings. **The host has to keep every
-check of `../config.ts`**, above all that a live account comes with a real
-`GOOGLE_MERCHANT_PRODUCTION_SYNC_APPROVAL_REFERENCE`.
+Both check the settings as `../config.ts` does: the account, data source, feed label and
+secret name are there, the country is a code such as `US` and the language one such as
+`en` or `en-US`. **One check is the host's own**: a reference that is no record is refused
+in dry-run mode too.
 
 An answer never holds the key, a token, the names of the account, data source and secret,
-or what the sign-in endpoint wrote beside its error code. This crate logs nothing. The
-incumbent logs the outcome of each question.
+or what the sign-in endpoint wrote beside its error code. This crate logs nothing.
 
 ## What it refuses
 
@@ -41,11 +44,13 @@ incumbent logs the outcome of each question.
 - Three messages differ: of a payload without a price, of a sign-in reply that is cut
   off, and of a refusal that says nothing under a status phrase of its own.
 - The fields of a body come in another order.
+- The incumbent logs the outcome of each question.
 
 ## Evidence
 
-The crate's tests ask a server on the same machine. They do not run the incumbent's client:
-the lanes' parity spec has to compare each request and sign-in with its.
+The crate's tests ask a server on the same machine. The parity spec of the lanes compares
+every request with the incumbent's: its address, authorization, content type and body, and
+each sign-in with its signature. It also checks that none of the names above is stored.
 
 Before a cutover, confirm that the worker's pods reach `merchantapi.googleapis.com` and
 `oauth2.googleapis.com` directly, since this client uses no proxy.

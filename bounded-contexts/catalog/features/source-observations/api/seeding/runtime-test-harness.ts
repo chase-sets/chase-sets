@@ -1696,6 +1696,7 @@ export function createBulkReviewJobHarness(
     carriedOutcomes?: ReadonlyArray<{ observationId: string; status: "rejected"; reason?: string | null }>;
     terminalWorkUnits?: boolean;
     action?: "reject" | "promote" | "defer";
+    createdAt?: string;
   } = {},
 ) {
   const action = options.action ?? "reject";
@@ -1762,7 +1763,7 @@ export function createBulkReviewJobHarness(
     error_message: null as string | null,
     claim_owner_id: null as string | null,
     claimed_until: null as string | null,
-    created_at: "2026-05-20T00:00:00.000Z",
+    created_at: options.createdAt ?? "2026-05-20T00:00:00.000Z",
     started_at: null as string | null,
     completed_at: null as string | null,
     updated_at: "2026-05-20T00:00:00.000Z",
@@ -1966,6 +1967,20 @@ export function createBulkReviewJobHarness(
           }
           job.claimed_until = "2026-05-20T00:02:00.000Z";
           return { rowCount: 1, rows: [] as T[] };
+        }
+
+        if (
+          sql.includes("UPDATE catalog_source_observation_bulk_review_jobs") &&
+          sql.includes("status = ANY($4::text[])")
+        ) {
+          if (!(values[3] as readonly string[]).includes(job.status)) {
+            return { rowCount: 0, rows: [] as T[] };
+          }
+          job.status = "failed";
+          job.progress = JSON.parse(String(values[1]));
+          job.error_message = String(values[2]);
+          job.completed_at = "2026-05-20T00:00:00.000Z";
+          return { rowCount: 1, rows: [job] as T[] };
         }
 
         if (sql.includes("UPDATE catalog_source_observation_bulk_review_jobs")) {

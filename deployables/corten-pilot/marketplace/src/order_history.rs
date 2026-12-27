@@ -3,6 +3,7 @@ use crate::{
     api::Method,
     app::{CHANNELS_MANAGE, ORDERS_MANAGE, Shared, read_failed, url},
     auth::{OrderSeller, Viewer},
+    clock::Clock,
     items::Raw,
     listing_new::first,
     recovery::valid_attempt,
@@ -13,12 +14,18 @@ use crate::{
 use corten::{
     SubmitKey,
     http::{HeaderMap, StatusCode},
-    i18n::{Currency, DateStyle, parse_timestamp},
+    i18n::Currency,
     prelude::*,
 };
-use platform::ui::{
-    badge::{Badge, BadgeEmphasis, BadgeTone},
-    button::{Button, ButtonSize, ButtonVariant},
+use platform::{
+    callout::Callout,
+    fold::{Fold, FoldLine},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+    },
 };
 use serde::Deserialize;
 
@@ -136,6 +143,7 @@ async fn render(
     offset: Option<u32>,
     notice: Option<Result<Receipt, ()>>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let page = match caller.read::<Summary>(&format!("{HISTORY}?offset={}", offset.unwrap_or(0)), "channels").await {
         Ok(page) => page,
@@ -143,35 +151,34 @@ async fn render(
     };
     let t: Pilot = req.t();
     let can_upload = viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE);
-    let status = if matches!(notice, Some(Err(()))) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
-    let message = notice.map(|answer| match answer {
-        Ok(receipt) => {
-            t.history_added(pilot::HistoryAdded { inserted: receipt.inserted, unchanged: receipt.unchanged }).to_string()
-        }
-        Err(()) => t.history_invalid().to_owned(),
+    let refused = matches!(notice, Some(Err(())));
+    let status = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+    let added = notice.and_then(Result::ok).map(|receipt| {
+        t.history_added(pilot::HistoryAdded { inserted: receipt.inserted, unchanged: receipt.unchanged }).to_string()
     });
     if let Some(action) = req.action() {
-        return action
-            .patch_with_status(status, html! { <HistoryPage t={t} page={&page} notice={&message} can_upload={can_upload} /> });
+        return action.patch_with_status(
+            status,
+            html! {
+                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={refused} can_upload={can_upload} />
+            },
+        );
     }
     req.page_with_status(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.history_title()} head="">
-                <HistoryPage t={t} page={&page} notice={&message} can_upload={can_upload} />
+                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={refused} can_upload={can_upload} />
             </Layout>
         },
     )
 }
 
-fn dollars(t: Pilot, value: Option<&str>) -> String {
+fn dollars(t: Pilot, value: Option<&str>) -> MoneyDisplay {
     match (value.and_then(platform::money::decimal), Currency::parse("USD")) {
-        (Some(value), Some(currency)) => t.money(value, currency).to_string(),
-        _ => t.history_unknown().to_owned(),
+        (Some(value), Some(currency)) => t.money(value, currency).to_string().into(),
+        _ => MoneyDisplay::Fallback(t.history_unknown().to_owned()),
     }
-}
-fn date(t: Pilot, value: &str) -> String {
-    parse_timestamp(value).map_or_else(|| value.to_owned(), |date| t.date(date, DateStyle::Medium).to_string())
 }
 fn status(t: Pilot, value: &str) -> &'static str {
     match value {
@@ -190,15 +197,28 @@ fn at(offset: u32) -> url::OrderHistory {
 
 #[derive(Id)]
 pub struct HistoryId;
+#[derive(Id)]
+struct HistoryRefusedId;
 
+/// The imported orders. `added` says what the last file brought in; a `refused` one is answered in
+/// its own fold, which stays open beside the form it is about.
 #[component(css, js)]
-pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, can_upload: bool) -> impl Patch {
+pub fn HistoryPage<'a>(
+    t: Pilot,
+    clock: Clock,
+    page: &'a Summary,
+    added: &'a Option<String>,
+    refused: bool,
+    can_upload: bool,
+) -> impl Patch {
     let progress = &page.history;
     let f = HistoryFile::FIELDS;
     html! {
         <section id={HistoryId} class={Page}>
-            <a href={url::Sales::default()}>{t.history_back()}</a>
-            <h1>{t.history_title()}</h1>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Sales::default().href()} label={t.history_back()} />
+                <h1 class={PageTitle {}}>{t.history_title()}</h1>
+            </header>
             <div class={Panel}>
                 <div role="status">
                     match progress.status.as_str() {
@@ -225,13 +245,12 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                     }
                 </div>
                 <p class={Muted}>{t.history_intro()}</p>
-                <details>
-                    <summary>{t.history_coverage()}</summary>
+                <FoldLine title={t.history_coverage()} open={false}>
                     <p>{t.history_coverage_note()}</p>
-                </details>
+                </FoldLine>
             </div>
-            if let Some(message)=notice { <p role="status">{message}</p> }
-            <h2>{t.history_count(page.count)}</h2>
+            if let Some(added)=added { <p class={Callout::SUCCESS} role="status">{added}</p> }
+            <h2 class={PartTitle {}}>{t.history_count(page.count)}</h2>
             if page.items.is_empty() { <p>{t.history_empty()}</p> }
             for row in &page.items {
                 <article class={Panel}>
@@ -247,7 +266,7 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                                 {t.history_file_source()}
                             </span>
                         }
-                        <span>{date(t,&row.sold_at)}</span>
+                        <span>{clock.day(&row.sold_at)}</span>
                         <strong>{status(t,&row.status)}</strong>
                     </div>
                     <dl class={Facts}>
@@ -280,8 +299,12 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                 if let Some(next)=page.next { <a href={at(next)}>{t.history_next()}</a> }
             </nav>
             if can_upload {
-                <details class={Panel}>
-                    <summary>{t.history_file()}</summary>
+                <Fold title={t.history_file()} note={None} open={refused}>
+                    if refused {
+                        <p id={HistoryRefusedId} class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
+                            {t.history_invalid()}
+                        </p>
+                    }
                     <form
                         method="post"
                         action={url::OrderHistory::default()}
@@ -294,12 +317,20 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                         <code>{t.history_columns()}</code>
                         <p>{t.history_example()}</p>
                         <p>{t.history_statuses()}</p>
-                        <input type="file" name={f.file} accept=".csv,text/csv" required aria-label={t.history_file()}>
-                        <button type="submit" class={Button{variant:ButtonVariant::Secondary,size:ButtonSize::Md}}>
+                        <input
+                            type="file"
+                            name={f.file}
+                            accept=".csv,text/csv"
+                            required
+                            aria-label={t.history_file()}
+                            aria-invalid={refused.then_some("true")}
+                            aria-describedby={refused.then_some(HistoryRefusedId)}
+                        >
+                        <button type="submit" class={Button{variant:ButtonVariant::Outline,size:ButtonSize::Md}}>
                             {t.history_upload()}
                         </button>
                     </form>
-                </details>
+                </Fold>
             }
         </section>
     }

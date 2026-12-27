@@ -1355,7 +1355,7 @@ describe("Catalog primary workbench admin contracts", () => {
             sourceUpdatedAt: "2026-06-09T00:30:00.000Z",
             changedAt: "2026-06-09T00:30:00.000Z",
             factSummaryPreview: ["pokemon-card", "Charizard", "Base Set"],
-            payloadSummary: "pokemon-card; 1 image URL(s); 1 external reference(s) summarized.",
+            payloadSummary: "pokemon-card. Image URLs: 1. External references: 1.",
             redactionSummary: "Provider payload withheld; normalized facts and provenance are redaction-safe.",
             duplicateCount: 1,
             promotionReadiness: {

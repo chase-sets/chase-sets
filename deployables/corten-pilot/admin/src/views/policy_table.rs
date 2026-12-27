@@ -1,12 +1,25 @@
-use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use corten::{
+    i18n::{DateStyle, TimeStyle, parse_timestamp},
+    prelude::*,
+};
+use platform::{
+    heading::PartTitle,
+    ui::{
+        empty_state::EmptyState,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
+};
 
-use super::{StatusBadge, keep};
+use super::{Pager, StatusBadge, TableSheet, keep, small};
 use crate::{
     api::{Payload, Policy},
     app::{Screen, url},
     text::{Msg, Pilot},
 };
+
+fn when(t: Msg, at: &str) -> String {
+    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
+}
 
 /// `Parcel: ..; Signature: ..; Insurance: ..`, as admin-web's list writes it: a value threshold is
 /// the amount as JavaScript writes the number (`500`, `1000.5`), with no grouping.
@@ -40,16 +53,15 @@ pub fn PolicyTable<'a>(
 ) -> impl Render {
     html! {
         <section class={Group}>
-            <h2 class={Title}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             if policies.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{empty_title}</p>
+                <EmptyState title={empty_title}>
                     <p>{empty_description}</p>
-                </div>
+                </EmptyState>
             } else {
-                <div class={Scroll}>
+                <div class={TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table}>
+                        <table>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.list_policy()}</th>
@@ -77,12 +89,12 @@ pub fn PolicyTable<'a>(
                                         </td>
                                         <td>
                                             <CellLabel>{t.list_updated()}</CellLabel>
-                                            {&policy.updated_at}
+                                            {when(t, &policy.updated_at)}
                                         </td>
                                         <td>
                                             <CellLabel>{t.list_actions()}</CellLabel>
                                             <a
-                                                class={Open}
+                                                class={small::outline()}
                                                 href={url::Policies {
                                                     limit: keep(screen.limit, 50),
                                                     offset: keep(screen.offset, 0),
@@ -110,7 +122,6 @@ pub fn Pagination<'a>(p: Pilot, screen: &'a Screen) -> impl Render {
     let limit = screen.limit.max(1);
     let page = screen.offset / limit + 1;
     let pages = screen.policies.total.div_ceil(limit).max(1);
-    let show = screen.policies.total > limit || screen.offset > 0;
     let at = move |page: u32| url::Policies {
         limit: keep(limit, 50),
         offset: keep((page - 1) * limit, 0),
@@ -118,12 +129,8 @@ pub fn Pagination<'a>(p: Pilot, screen: &'a Screen) -> impl Render {
         after_write: None,
     };
     html! {
-        if show {
-            <nav class={Pages} aria-label={p.pages_label()}>
-                if page > 1 { <a class={Open} href={at(page - 1)} rel="prev">{p.pages_previous()}</a> }
-                <span>{p.pages_current(crate::text::pilot::PagesCurrent { page, pages })}</span>
-                if page < pages { <a class={Open} href={at(page + 1)} rel="next">{p.pages_next()}</a> }
-            </nav>
-        }
+        let previous = (page > 1).then(|| at(page - 1).href());
+        let next = (page < pages).then(|| at(page + 1).href());
+        <Pager p={p} page={page} pages={pages} previous={previous.as_deref()} next={next.as_deref()} />
     }
 }

@@ -905,7 +905,7 @@ function validateOptions(options) {
     errors.push(
       ...(options.preMigrateStateErrors?.length
         ? options.preMigrateStateErrors
-        : ["PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is required."]),
+        : ["The production marker did not resolve and PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is not set."]),
     );
   }
   if (options.bypass && options.skip) {

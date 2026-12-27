@@ -117,7 +117,10 @@ describe("capacity headroom preflight", () => {
     const steady = Object.entries(values.components).filter(([name]) => name !== "platform-bootstrap");
     const previewPods = [...steady.map(([, value]) => value), values.previewPostgres].map((value) => ({
       metadata: { namespace: "chase-sets-pr-9963" },
-      spec: { nodeName: "preview-a", containers: [{ resources: value.resources }] },
+      spec: {
+        nodeName: "preview-a",
+        containers: [value, ...(value.nativeHost ? [value.nativeHost] : [])].map(({ resources }) => ({ resources })),
+      },
       status: { phase: "Running" },
     }));
     const input = {
@@ -127,7 +130,7 @@ describe("capacity headroom preflight", () => {
     };
     expect(evaluateMergeGateCapacity({ ...input, pods: { items: [] } }).passed).toBe(true);
     const result = evaluateMergeGateCapacity({ ...input, pods: { items: previewPods } });
-    expect(result.measurement.committed).toEqual({ cpuMillicores: 300, memoryMib: 2880, pods: 3 });
+    expect(result.measurement.committed).toEqual({ cpuMillicores: 325, memoryMib: 2912, pods: 3 });
     expect(result.passed).toBe(false);
     expect(result.errors).toEqual([expect.stringContaining("insufficient preview-pool headroom (memory:")]);
   });

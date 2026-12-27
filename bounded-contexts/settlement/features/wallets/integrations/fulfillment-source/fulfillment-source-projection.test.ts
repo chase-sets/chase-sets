@@ -201,6 +201,8 @@ describe("settlement fulfillment source projection", () => {
         orderId: "ord_1",
         description: "Marketplace label postage for shipment shp_1",
         allowNegativeBalance: true,
+        // Label postage uses added funds before available balance.
+        spendFromPrepaid: true,
       }),
       expect.objectContaining({ tenantId: "tnt_test" }),
     );
@@ -304,6 +306,8 @@ describe("settlement fulfillment source projection", () => {
         amount: "5.25",
         orderId: "ord_1",
         description: expect.stringContaining("reverses led_original"),
+        // The refund names the label's debit, so added funds go back to the lots they came from.
+        refundOfLedgerEntryId: "led_original",
       }),
       expect.anything(),
     );

@@ -32,20 +32,6 @@
       "file": ".github/workflows/platform-staging-evidence-window.yml",
       "jobId": "staging-evidence-window",
       "stepAnchor": "name:Configure staging Kubernetes context#7",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-evidence-window.yml",
-      "jobId": "staging-evidence-window",
-      "stepAnchor": "name:Configure staging Kubernetes context#7",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-evidence-window.yml",
-      "jobId": "staging-evidence-window",
-      "stepAnchor": "name:Configure staging Kubernetes context#7",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },

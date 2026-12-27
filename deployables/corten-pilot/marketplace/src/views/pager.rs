@@ -1,7 +1,7 @@
 //! A long list's pages, as links: Previous, the numbers, Next. Orders, sign-ins and an account's
 //! reviews all draw their pages with it.
 use corten::prelude::*;
-use platform::buttons::{outline, primary};
+use platform::buttons::outline;
 
 use crate::text::Pilot;
 
@@ -37,7 +37,7 @@ pub fn Pager<F: Fn(u64) -> String>(p: Pilot, page: u64, pages: u64, href: F) -> 
                         match number {
                             Some(n) => {
                                 <a
-                                    class={if *n == page { primary() } else { outline() }}
+                                    class={outline()}
                                     href={&href(*n)}
                                     aria-current={(*n == page).then_some("page")}
                                     aria-label={&p.account_page_number(*n).to_string()}

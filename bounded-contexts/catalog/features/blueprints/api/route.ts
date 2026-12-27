@@ -47,7 +47,9 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.blueprints.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, blueprintListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, blueprintListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 

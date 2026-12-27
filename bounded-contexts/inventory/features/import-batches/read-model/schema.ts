@@ -333,6 +333,15 @@ export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] 
     ],
   },
   {
+    migrationId: "20261229_inventory_import_committed_stock",
+    description: "Find the items import rows created for one stock before the stock list shows them.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_import_batch_rows_committed_stock_idx
+  ON inventory_import_batch_rows (storage_location_id, catalog_item_id, product_id)
+  WHERE committed_inventory_item_id IS NOT NULL`,
+    ],
+  },
+  {
     migrationId: "20260908_inventory_import_acquisition_occurrence",
     description: "Preserve import-supplied acquisition occurrence through staged Inventory rows.",
     statements: [

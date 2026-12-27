@@ -1,4 +1,4 @@
-use crate::{Bind, Context, STREAM_PREFIX, plan};
+use crate::{Bind, Context, STREAM_PREFIX, Statement, plan};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -114,22 +114,27 @@ impl<C: Context> Projection for Documents<C> {
         let Some(statements) = plan(row).map_err(|_| Error::State)? else {
             return Ok(());
         };
-        for planned in &statements {
-            let stmt = handler.prepare(planned.sql).await?;
-            if stmt.params().len() != planned.values.len() {
-                return Err(Error::State);
-            }
-            let params = planned
-                .values
-                .iter()
-                .zip(stmt.params())
-                .map(|(value, ty)| bind(value, ty))
-                .collect::<Result<Vec<_>, _>>()?;
-            let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.as_ref()).collect();
-            handler.execute(&stmt, &refs).await?;
-        }
-        Ok(())
+        write(handler, &statements).await
     }
+}
+
+/// Runs the statements planned for a fact in the transaction it is applied in.
+pub async fn write(handler: &Handler<'_>, statements: &[Statement<'_>]) -> Result<(), Error> {
+    for planned in statements {
+        let stmt = handler.prepare(planned.sql).await?;
+        if stmt.params().len() != planned.values.len() {
+            return Err(Error::State);
+        }
+        let params = planned
+            .values
+            .iter()
+            .zip(stmt.params())
+            .map(|(value, ty)| bind(value, ty))
+            .collect::<Result<Vec<_>, _>>()?;
+        let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.as_ref()).collect();
+        handler.execute(&stmt, &refs).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

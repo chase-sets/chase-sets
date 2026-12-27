@@ -245,6 +245,7 @@ function resetConfigEnv() {
   delete process.env.DISCOVERY_SUGGESTION_READER_ORIGIN;
   delete process.env.CHASE_SETS_CHECKOUT_CLOSED;
   delete process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN;
+  delete process.env.CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED;
 }
 
 beforeEach(resetConfigEnv);
@@ -403,6 +404,12 @@ describe("platform api config", () => {
     expect(loadConfig().offerLifecycleOpen).toBe(false);
     process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN = "true";
     expect(loadConfig().offerLifecycleOpen).toBe(true);
+  });
+  it("sells no real channel label unless that is turned on", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().liveChannelLabelsEnabled).toBe(false);
+    process.env.CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED = "true";
+    expect(loadConfig().liveChannelLabelsEnabled).toBe(true);
   });
   it("loads the shared database url", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";

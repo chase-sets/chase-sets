@@ -21,6 +21,7 @@ use crate::{
     app::{FULFILLMENT_MANAGE, Shared, read_failed, url},
     auth::{Shipper, Viewer},
     batch_documents::Address,
+    clock::Clock,
     postage::{attempt_id, call, record_id, unreadable},
     text::{ChannelsMsg, Pilot},
     views::{self, Layout, ShipToPage},
@@ -321,7 +322,7 @@ async fn show(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
                     outcome.status.unwrap_or(StatusCode::OK),
                     html! {
                         <Layout req={req} viewer={Some(viewer)} title={t.postage_address_title()} head="">
-                            <ShipToPage t={t} c={c} screen={&screen} />
+                            <ShipToPage t={t} c={c} clock={Clock::of(req)} screen={&screen} />
                         </Layout>
                     },
                 )

@@ -10,7 +10,6 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { fixedPercentileGoal } from "../../repricing-policies/domain/goals/fixed-percentile";
-import { repricingResultCopyKey, resolveRepricingAnchorWording } from "../../repricing-policies/ui/activity-copy";
 import { listRepricingActivity } from "../api/activity";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
 import { repricingPolicyEvaluatedEventType, type RepricingPolicyEvaluatedEvent } from "../domain/fact";
@@ -96,11 +95,13 @@ describeDb("shadow goals are trace-only live-round comparisons", () => {
     });
     const services = createRepricingEngineRuntime({ db, eventStore, economics: { resolve } });
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(
         async ({ updates }) => ({
           items: updates.map((item) => ({
             listingId: item.listingId,
             outcome: item.listingId === "lst_7910_00000001" ? "conflict" : "applied",
+            version: 3,
           })),
         }),
       ),
@@ -151,8 +152,6 @@ describeDb("shadow goals are trace-only live-round comparisons", () => {
           return {
             ...row,
             trace: incumbent,
-            wording: resolveRepricingAnchorWording(trace),
-            result: repricingResultCopyKey(trace),
           };
         }),
       },

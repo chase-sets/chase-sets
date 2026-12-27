@@ -1,0 +1,26 @@
+{
+  "dir": "bounded-contexts/settlement/features/payouts/api/settlement-api",
+  "holds": "The native Settlement routes read wallets, payouts, payout setup, review holds and wallet adjustments.",
+  "manifest": "063279fe41016849e4e8f02a5fff3ca63240ba579e3a3f6fe6e64ac394737cdf",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner",
+    "chase-sets-settlement-fulfillment-source-runner"
+  ],
+  "consumers": {
+    "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
+    "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
+    "src/incumbent_tests.rs": "80ce43e70d3c2d21b1ffd6c7fa704706ae5a5133aad9120f94f0dcd21e1e8c10",
+    "src/lib.rs": "abda37264546ff86ac5dd48b7393989feed1e6033b5fd79b87ff2c7c9592e2d8",
+    "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
+    "src/page.rs": "50999d29f672b76cd95ee89f1f4444929cd44f4742326e9caa6a2a957f4ced2b",
+    "src/payouts.rs": "9c036a90ac273c8058b96a866bb0c8fa4d74506a1f5e7810bcfdeb5da2c610a0",
+    "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
+    "src/reconciliation.rs": "1d1ed034df16e63942f068f298fa23495f2616a24600298aa2026260f729a23d",
+    "src/routes.rs": "6f5a4eeb1e0e3e861a1100e77d9c808572fbe9d3f043596368006a1858e609ad",
+    "src/seller.rs": "6302a67600aec2bdc3c5f0f93a8143f9bcbc6eff75059d82e0b43019217c722a",
+    "src/status.rs": "40940b22094dbc1c38b7f6d40a82822425eb56d8ea6d20ced50ea04ae3876f44",
+    "src/wallet.rs": "2b0a8abae3db9d9530a5eda6950a9d49adb7e3031f706f58046b5e39552664ce"
+  }
+}

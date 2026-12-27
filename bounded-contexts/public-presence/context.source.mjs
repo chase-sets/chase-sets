@@ -22,7 +22,7 @@ export const contextManifest = {
   streamPrefix: "public-presence.",
   apiBasePath: "/api/public-presence",
   slices: ["waitlist", "promo-bar", "help", "developer-portal", "policies"],
-  allowedSupportDirectories: ["request-support", "runtime-support"],
+  allowedSupportDirectories: ["runtime-support"],
   publicExports: [".", "./context", "./server"],
   allowedContextDependencies: [],
   seedRequirements: ["identity"],
@@ -188,10 +188,7 @@ export const contextManifest = {
       owner: "public-presence",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: [
-        "api-client:bounded-contexts/public-presence/client.ts:POST H405b3cbdf275#1",
-        "api-route:bounded-contexts/public-presence/api.ts:POST /waitlist",
-      ],
+      surfaces: ["api-route:bounded-contexts/public-presence/api.ts:POST /waitlist"],
       visibleDestination: {
         routeId: "welcome",
         description:
@@ -213,10 +210,7 @@ export const contextManifest = {
       owner: "public-presence",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: [
-        "api-client:bounded-contexts/public-presence/client.ts:POST H8fe80f9be127#1",
-        "api-route:bounded-contexts/public-presence/api.ts:POST /waitlist/referral-link/provision",
-      ],
+      surfaces: ["api-route:bounded-contexts/public-presence/api.ts:POST /waitlist/referral-link/provision"],
       visibleDestination: {
         description:
           "The authenticated operator receives the frozen code-and-creator-tuple URL receipt directly from the authoritative Waitlist Signup stream; no projection read is needed to confirm the write.",
@@ -275,11 +269,6 @@ export const contextManifest = {
       risk: "important",
       strategy: "snapshot-return",
       surfaces: [
-        "api-client:bounded-contexts/public-presence/client.ts:DELETE Hd6ce7ff1e4d3#1",
-        "api-client:bounded-contexts/public-presence/client.ts:POST H43e144f953d8#1",
-        "api-client:bounded-contexts/public-presence/client.ts:POST H4e43f80f9d5e#1",
-        "api-client:bounded-contexts/public-presence/client.ts:POST Ha3e298fafcdf#1",
-        "api-client:bounded-contexts/public-presence/client.ts:PUT H72e5a17da97f#1",
         "api-route:bounded-contexts/public-presence/api.ts:DELETE /promo-bar-messages/:messageId",
         "api-route:bounded-contexts/public-presence/api.ts:POST /promo-bar-messages",
         "api-route:bounded-contexts/public-presence/api.ts:POST /promo-bar-messages/:messageId/activate",
@@ -484,12 +473,6 @@ export const contextManifest = {
       classification: "slice",
       purpose: "Own prelaunch waitlist behavior, read models, and admin review surfaces.",
       expectedConsumers: ["Internal public-presence module composition", "Public web routes", "Admin review routes"],
-    },
-    "request-support": {
-      classification: "support",
-      purpose: "Provide Public Presence API clients shared by waitlist submission and review route modules.",
-      expectedConsumers: ["Public web routes", "Admin waitlist route"],
-      crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
       classification: "support",

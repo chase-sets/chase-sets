@@ -19,6 +19,7 @@ describe("marketplace label postage worker startup", () => {
       bootstrapContextDatabase: (module: unknown, pool: unknown) => Promise<void>;
       activateMarketplaceLabelPostage: (pool: unknown) => Promise<typeof syntheticActivation>;
       constructWorkerRuntime: (activation?: typeof syntheticActivation) => unknown;
+      composeJobs?: (runtime: unknown) => unknown;
       logger: Readonly<{
         info: ReturnType<typeof vi.fn>;
         error: ReturnType<typeof vi.fn>;
@@ -29,7 +30,7 @@ describe("marketplace label postage worker startup", () => {
     const mainSource = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
     // The composition runs inside the try that frees the startup admission when it fails.
     const compositionStart = mainSource.search(/try \{\s*if \(config\.runtimeProfile === "landing"\) \{/u);
-    const compositionEnd = mainSource.indexOf("\nconst discoveryCategory = ", compositionStart);
+    const compositionEnd = mainSource.indexOf("\n}\n", mainSource.indexOf("\n} catch (error) {", compositionStart)) + 2;
     expect(compositionStart).toBeGreaterThan(-1);
     expect(compositionEnd).toBeGreaterThan(compositionStart);
 
@@ -40,6 +41,7 @@ describe("marketplace label postage worker startup", () => {
     const execute = new AsyncFunction(
       "config",
       "constructWorkerRuntime",
+      "composeJobs",
       "runWorkerStartupDatabaseStep",
       "bootstrapContextDatabase",
       "settlementModule",
@@ -49,12 +51,13 @@ describe("marketplace label postage worker startup", () => {
       "activateMarketplaceLabelPostage",
       "logger",
       "discoveryCategoryStartup",
-      `"use strict"; let runtime; ${compositionSource}; return runtime;`,
+      `"use strict"; let runtime, jobComposition; ${compositionSource}; return runtime;`,
     );
 
     return execute(
       { runtimeProfile: input.runtimeProfile },
       input.constructWorkerRuntime,
+      input.composeJobs ?? (() => ({})),
       async (operationName: string, run: () => Promise<unknown>) => {
         input.calls.push(`step:${operationName}`);
         return run();
@@ -143,6 +146,25 @@ describe("marketplace label postage worker startup", () => {
       "end:startup-admission",
     ]);
     expect(activateMarketplaceLabelPostage).not.toHaveBeenCalled();
+  });
+
+  it("frees the startup admission when the worker's jobs cannot be composed", async () => {
+    const calls: string[] = [];
+    const failure = new Error("synthetic-composition-failure");
+    await expect(
+      executeMainStartupComposition({
+        runtimeProfile: "landing",
+        bootstrapContextDatabase: async () => undefined,
+        activateMarketplaceLabelPostage: async () => syntheticActivation,
+        constructWorkerRuntime: () => ({ kind: "synthetic-worker-runtime" }),
+        composeJobs: () => {
+          throw failure;
+        },
+        logger: { info: vi.fn(), error: vi.fn() },
+        calls,
+      }),
+    ).rejects.toBe(failure);
+    expect(calls).toEqual(["end:startup-admission"]);
   });
 
   it.each(["missing", "malformed version", "malformed timestamp"])(

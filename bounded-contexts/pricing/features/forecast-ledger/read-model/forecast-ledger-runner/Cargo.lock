@@ -135,6 +135,7 @@ name = "chase-sets-pricing-forecast-ledger-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-pricing-js-math",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2",
@@ -142,6 +143,10 @@ dependencies = [
  "tokio-postgres",
  "url",
 ]
+
+[[package]]
+name = "chase-sets-pricing-js-math"
+version = "0.1.0"
 
 [[package]]
 name = "chase-sets-projection-runner"

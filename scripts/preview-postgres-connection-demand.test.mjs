@@ -6,6 +6,7 @@ import {
   buildPlatformHelmPreviewValues,
   doksWorkerCategoryHostEnv,
   doksWorkerSearchHostEnv,
+  nativeApiHost,
 } from "./render-platform-helm-values.mjs";
 import { repoRoot } from "./lib/repo.mjs";
 
@@ -58,6 +59,7 @@ describe("preview Postgres connection demand (#10022)", () => {
     expect([...new Set(inventory.map((row) => row.process))].sort()).toEqual([
       "platform-api",
       "platform-api exec representative-commerce-state:production",
+      "platform-api-native",
       "platform-bootstrap",
       "platform-worker",
       "preview-postgres snapshot",
@@ -133,6 +135,21 @@ describe("preview Postgres connection demand (#10022)", () => {
     expect([...base.filter((entry) => !hostEnv.some((item) => item.name === entry.name)), ...hostEnv]).toEqual(
       buildPlatformHelmPreviewValues().components["platform-worker"].env,
     );
+  });
+
+  it("counts a pool of the API's size for each database its native host opens", () => {
+    const { inventory } = previewPostgresDemand();
+    const maximum = Number(
+      envEntry(JSON.parse(readSource(runtimeValuesPath)), "platform-api", "DATABASE_POOL_MAX").value,
+    );
+    const databases = nativeApiHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
+    const pools = inventory.filter((row) => row.process === "platform-api-native");
+    expect(pools.map(({ pool }) => pool)).toEqual(
+      databases
+        .map((name) => name.slice(13).toLowerCase())
+        .map((name) => `cs_preview_${name}@chase_sets_preview_${name}`),
+    );
+    expect(pools.every((row) => row.phase === "runtime" && row.max === maximum)).toBe(true);
   });
 
   it("refuses a native host that serves the picker until its Collections sessions are counted", () => {

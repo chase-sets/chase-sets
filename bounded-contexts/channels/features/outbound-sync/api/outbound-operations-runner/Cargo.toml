@@ -1,0 +1,54 @@
+[package]
+name = "chase-sets-channels-outbound-operations-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-channels-connection-health-runner",
+  "chase-sets-channels-connection-health-runner/native-postgres",
+  "dep:chase-sets-channels-desired-state-runner",
+  "chase-sets-channels-desired-state-runner/native-postgres",
+  "chase-sets-channels-ebay/native-postgres",
+  "dep:chase-sets-channels-sync-run-runner",
+  "chase-sets-channels-sync-run-runner/native-postgres",
+  "dep:bytes",
+  "dep:chrono",
+  "dep:futures-util",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:url",
+  "dep:zeroize",
+]
+
+[dependencies]
+chase-sets-channel-tracking-writeback-runner = { path = "../../read-model/tracking-writeback-runner" }
+chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner", optional = true }
+chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner", optional = true }
+# What is asked of eBay, and with whose credential.
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+# The identity a TCGplayer listing goes by.
+chase-sets-channels-live-export-snapshot-runner = { path = "../../../live-export-snapshot/api/live-export-snapshot-runner" }
+# Reads a stored sync run's members, and projects what ends the run.
+chase-sets-channels-sync-run-runner = { path = "../../../tcgplayer-csv/read-model/sync-run-runner", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+bytes = { version = "1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"], optional = true }
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
+url = { version = "2", optional = true }
+zeroize = { version = "1", optional = true }
+
+[[example]]
+name = "channels_outbound_operations_runner_parity"
+required-features = ["native-postgres"]
+
+[[example]]
+name = "channels_outbound_pass_parity"
+required-features = ["native-postgres"]

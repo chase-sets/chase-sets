@@ -19,6 +19,7 @@ COPY bounded-contexts/discovery/features/search/read-model/similar-items-backend
 COPY bounded-contexts/discovery/features/search/read-model/suggestion-backend/ bounded-contexts/discovery/features/search/read-model/suggestion-backend/
 COPY bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json bounded-contexts/discovery/features/search/domain/
 COPY infrastructure/event-core-postgres/native/ infrastructure/event-core-postgres/native/
+COPY infrastructure/observability/native/ infrastructure/observability/native/
 
 WORKDIR /app/deployables/corten-pilot
 # Keep musl-gcc for C objects; Debian's musl-gcc specs do not implement -static-pie.

@@ -4,9 +4,15 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { createMtgjsonProviderAdapter } from "../../source-observations/api/provider-adapters/mtgjson";
 import { ProviderAdapterRegistry } from "../../source-observations/api/provider-adapters/registry";
-import { catalogProviderIntegrationProfileVersions } from "../../source-observations/api/provider-integration-profiles";
+import {
+  catalogProviderIntegrationProfileVersions,
+  type CatalogProviderIntegrationProfileVersionRecord,
+} from "../../source-observations/api/provider-integration-profiles";
+import { staticCatalogProviderIntegrationProfileVersions } from "../../source-observations/api/source-observation-runtime-contracts";
 import type { CatalogProviderIntegrationOption } from "../../source-observations/api/providers/provider-option-query-resolver";
 import { queryProviderIntegrationOptions } from "../../source-observations/api/providers/provider-option-queries";
+import { createYgojsonProviderAdapter } from "../../source-observations/api/providers/ygojson/adapter";
+import { createYgoprodeckProviderAdapter } from "../../source-observations/api/providers/ygoprodeck/adapter";
 import { listProviderScopeDiscoveryTargets } from "./discovery-targets";
 import { createProviderScopeDiscoveryRuntime, type ProviderScopeDiscoveryPorts } from "./runtime";
 import { classifyProviderScopeDiscoveryTarget } from "./scope-observation-matcher";
@@ -64,6 +70,131 @@ describe("provider scope discovery refresh with a stalled MTGJSON transport", ()
     expect(page.cache.diagnostics[0]?.message).toBe(TIMEOUT_REASON);
   });
 });
+
+describe("a scheduled provider scope refresh with a profile it cannot read", () => {
+  it.each(["capabilities", "optionQueries"] as const)(
+    "fails only the provider whose active profile has no %s, and says so on its run",
+    async (missing) => {
+      const harness = scheduledHarness({
+        due: ["ygojson", "ygoprodeck"],
+        profileVersions: () => profilesWithout("ygojson", missing),
+      });
+
+      const summary = await harness.runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+
+      expect(summary).toMatchObject({ providersDue: 2, failures: 1 });
+      expect(summary.providers.map(({ providerKey, status }) => [providerKey, status])).toEqual([
+        ["ygojson", "failed"],
+        ["ygoprodeck", "succeeded"],
+      ]);
+      expect(harness.requests).toEqual(["https://db.ygoprodeck.com/api/v7/cardsets.php"]);
+      expect(harness.completionWrites).toEqual([
+        {
+          providerKey: "ygojson",
+          status: "failed",
+          error: expect.stringContaining("An active provider profile could not be read"),
+        },
+        { providerKey: "ygoprodeck", status: "succeeded", error: null },
+      ]);
+    },
+  );
+
+  it("records the failure of a manual run whose own profile cannot be read, and leaves other providers alone", async () => {
+    const harness = scheduledHarness({ due: [], profileVersions: () => profilesWithout("ygojson", "optionQueries") });
+
+    await expect(
+      harness.runtime.runProviderRefreshNow({ providerKey: "ygojson", context: TEST_CONTEXT }),
+    ).resolves.toMatchObject({ status: "failed" });
+    await expect(
+      harness.runtime.runProviderRefreshNow({ providerKey: "ygoprodeck", context: TEST_CONTEXT }),
+    ).resolves.toMatchObject({ status: "succeeded" });
+  });
+
+  it("takes no provider's turn when the profiles cannot be listed", async () => {
+    const harness = scheduledHarness({
+      due: ["ygojson", "ygoprodeck"],
+      profileVersions: () => {
+        throw new Error("profiles unavailable");
+      },
+    });
+
+    await expect(harness.runtime.processScheduledRefresh({ context: TEST_CONTEXT })).rejects.toThrow(
+      "profiles unavailable",
+    );
+
+    expect(harness.claims()).toBe(0);
+    expect(harness.requests).toEqual([]);
+  });
+});
+
+function profilesWithout(providerKey: string, member: "capabilities" | "optionQueries") {
+  return catalogProviderIntegrationProfileVersions
+    .filter((version) => ["ygojson", "ygoprodeck"].includes(version.providerKey))
+    .map((version): CatalogProviderIntegrationProfileVersionRecord => {
+      if (version.providerKey !== providerKey) return version;
+      const { [member]: _removed, ...profile } = version.profile;
+      return { ...version, profile } as unknown as CatalogProviderIntegrationProfileVersionRecord;
+    });
+}
+
+function scheduledHarness(input: {
+  due: readonly string[];
+  profileVersions: () => readonly CatalogProviderIntegrationProfileVersionRecord[];
+}) {
+  let claims = 0;
+  const requests: string[] = [];
+  const completionWrites: Array<{ providerKey: unknown; status: unknown; error: unknown }> = [];
+  const db = {
+    async query(sql: string, params: readonly unknown[] = []) {
+      if (sql.includes("SET next_run_at") && sql.includes("RETURNING")) {
+        claims += 1;
+        return { rows: input.due.map(claimedScheduleRow) };
+      }
+      if (sql.includes("SET last_run_completed_at")) {
+        completionWrites.push({ providerKey: params[0], status: params[2], error: params[4] });
+      }
+      return { rows: [] };
+    },
+  } as unknown as PgQueryable;
+  const fetch = (async (url: RequestInfo | URL) => {
+    requests.push(String(url));
+    return new Response("[]");
+  }) as typeof globalThis.fetch;
+  const registry = new ProviderAdapterRegistry([
+    createYgojsonProviderAdapter({ fetch }),
+    createYgoprodeckProviderAdapter({ fetch }),
+  ]);
+  const listProfileVersions = async () => input.profileVersions();
+  const runtime = createProviderScopeDiscoveryRuntime({ db } as unknown as CatalogRuntimeDeps, {
+    listProfileVersions,
+    queryIntegrationOptions: (query) =>
+      queryProviderIntegrationOptions(
+        query,
+        db,
+        null,
+        { ...staticCatalogProviderIntegrationProfileVersions, listProfileVersions },
+        registry,
+      ),
+    providerScopeMappingCommandHandler: async () => {
+      throw new Error("unexpected provider scope mapping proposal");
+    },
+    referenceRecordCommandHandler: async () => {
+      throw new Error("unexpected Reference Record command");
+    },
+  });
+  return { runtime, requests, completionWrites, claims: () => claims };
+}
+
+function claimedScheduleRow(providerKey: string) {
+  return {
+    provider_key: providerKey,
+    interval_ms: HOUR_MS,
+    paused_at: null,
+    next_run_at: null,
+    last_run_started_at: null,
+    last_run_completed_at: null,
+  };
+}
 
 function stalledMtgjsonHarness(input: { cachedOptions: readonly CatalogProviderIntegrationOption[] | null }) {
   let transportCalls = 0;

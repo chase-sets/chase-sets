@@ -439,4 +439,12 @@ ON CONFLICT (payment_id, order_id) DO NOTHING`,
          ADD COLUMN IF NOT EXISTS creation_failures integer CHECK (creation_failures BETWEEN 0 AND 3) NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    migrationId: "20261226_payments_creation_reservations_buyer",
+    description: "Find every payment creation of a buyer, ended ones included.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_buyer_idx
+  ON payments_payment_creation_reservations (buyer_account_id)`,
+    ],
+  },
 ] as const;

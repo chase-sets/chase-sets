@@ -39,6 +39,15 @@ const producer = (overrides = {}) => ({
   ...overrides,
 });
 
+const enabledPolicy = JSON.stringify({
+  schemaVersion: "merge-qualification-policy/v1",
+  enabled: true,
+  owner: "todd.skelton@chasesets.com",
+  ceiling: { dollarCeilingUsd: 25, maxQualificationsPerDay: 20 },
+  enabledAt: "2026-07-20T00:00:00Z",
+  expiresAt: "2026-08-10T00:00:00Z",
+});
+
 const candidate = buildMergeQualificationCandidate({
   repository: "chase-sets/chase-sets",
   workflowId: "11",
@@ -541,15 +550,7 @@ describe("producer dispatch-loss reconciliation", () => {
         if (args[0] === "show") return "policy";
         throw new Error(`unexpected git args: ${args.join(" ")}`);
       },
-      readPolicy: () =>
-        JSON.stringify({
-          schemaVersion: "merge-qualification-policy/v1",
-          enabled: true,
-          owner: "todd.skelton@chasesets.com",
-          ceiling: { dollarCeilingUsd: 25, maxQualificationsPerDay: 20 },
-          enabledAt: "2026-07-20T00:00:00Z",
-          expiresAt: "2026-08-10T00:00:00Z",
-        }),
+      readPolicy: () => enabledPolicy,
       readProducerImageEligibility: async () => true,
     });
     expect(result.errors).toEqual([]);
@@ -1047,6 +1048,50 @@ describe("producer dispatch-loss reconciliation", () => {
     expect(replay).toMatchObject({ state: "idempotent", event: null });
   });
 
+  it("reads a complete inventory while new merge groups start between its pages", async () => {
+    const minutesAgo = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString().replace(".000Z", "Z");
+    const started = (id, minutes) =>
+      producer({
+        id,
+        created_at: minutesAgo(minutes),
+        run_started_at: minutesAgo(minutes),
+        updated_at: minutesAgo(minutes),
+      });
+    const runs = [started(6500, 15), ...Array.from({ length: 149 }, (_, index) => started(6000 + index, 120))];
+    const windows = new Set();
+    const result = await inventoryMergeQualificationProducerAttempts({
+      repository: "chase-sets/chase-sets",
+      now: () => now,
+      advisoryRuns: [],
+      // GitHub lists the newest run first and filters on the creation time.
+      requestJson: async (endpoint) => {
+        const query = new URL(endpoint, "https://api.invalid").searchParams;
+        const page = Number(query.get("page"));
+        windows.add(query.get("created"));
+        const [from, to] = query
+          .get("created")
+          .split("..")
+          .map((value) => Date.parse(value.replace(">=", "")));
+        const matching = runs.filter((run) => {
+          const created = Date.parse(run.created_at);
+          return created >= from && !(created > to);
+        });
+        runs.unshift(started(7000 + page, 0));
+        return { total_count: matching.length, workflow_runs: matching.slice((page - 1) * 100, page * 100) };
+      },
+      readHistoricalPolicyContent: async () => ({
+        revision: policyRevision,
+        content: enabledPolicy,
+        decision: { enabled: true, reasonCode: "policy_enabled" },
+      }),
+      readProducerImageEligibility: async () => true,
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.attempts).toHaveLength(150);
+    expect(result.attempts[0].run_id).toBe("6500");
+    expect([...windows]).toEqual(["2026-07-19T12:00:00Z..2026-07-21T11:45:00Z"]);
+  });
+
   it("refuses producer page drift, the search ceiling, and matrix overflow", async () => {
     const drift = await inventoryMergeQualificationProducerAttempts({
       repository: "chase-sets/chase-sets",
@@ -1093,6 +1138,42 @@ describe("producer dispatch-loss reconciliation", () => {
     });
     expect(overflow.errors).toEqual(["producer_worker_capacity_exceeded"]);
     expect(validateMergeQualificationProducerTerminal({ cleanupLegs: 1 })).not.toEqual([]);
+  });
+
+  it("counts only pending producers against the matrix and reads one policy revision once", async () => {
+    const runs = Array.from({ length: 330 }, (_, index) => producer({ id: 9000 + index }));
+    const inventory = async (policy) => {
+      const reads = { git: 0, policy: 0, landing: 0 };
+      const result = await inventoryMergeQualificationProducerAttempts({
+        repository: "chase-sets/chase-sets",
+        now: () => now,
+        requestJson: async (endpoint) => {
+          if (endpoint.endsWith("/pulls")) {
+            reads.landing += 1;
+            return [{ base: { ref: "main" }, merged_at: "2026-07-01T00:00:00Z", merge_commit_sha: policyRevision }];
+          }
+          if (!endpoint.includes("platform-pr.yml")) return { total_count: 0, workflow_runs: [] };
+          const page = Number(new URL(endpoint, "https://api.invalid").searchParams.get("page"));
+          return { total_count: runs.length, workflow_runs: runs.slice((page - 1) * 100, page * 100) };
+        },
+        execFile: () => {
+          reads.git += 1;
+          return `${policyRevision}\t2026-07-01T00:00:00Z\n`;
+        },
+        readPolicy: () => {
+          reads.policy += 1;
+          return policy;
+        },
+        // 256 of the 330 published an image, which is exactly what one matrix can hold.
+        readProducerImageEligibility: async ({ run }) => run.id < 9256,
+      });
+      expect(reads).toEqual({ git: 1, policy: 1, landing: 1 });
+      return result;
+    };
+    expect(await inventory('{"enabled":false}')).toEqual({ attempts: [], settled: 0, errors: [] });
+    const enabled = await inventory(enabledPolicy);
+    expect(enabled.errors).toEqual([]);
+    expect(enabled.attempts).toHaveLength(256);
   });
 
   it("names awaiting, ineligible, advisory-present, and late-race conflict states", () => {

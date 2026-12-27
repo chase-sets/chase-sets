@@ -438,7 +438,8 @@ describe("payments atomic webhook inbox (real Postgres)", () => {
       "SELECT instrument_id FROM payments_saved_checkout_instruments WHERE is_default = true",
     );
     expect(defaults.rows).toHaveLength(1);
-    expect(await counts()).toEqual({ inbox: 2, events: 0, instruments: 2, audits: 2 });
+    // Each save publishes the account's list.
+    expect(await counts()).toEqual({ inbox: 2, events: 2, instruments: 2, audits: 2 });
   });
 
   it("detach present and next-day replay commit removal and audit only once", async () => {
@@ -458,11 +459,98 @@ describe("payments atomic webhook inbox (real Postgres)", () => {
     const runtime = services([detached, detached]);
     await runtime.deliver();
     expect(await runtime.deliver()).toMatchObject({ failure_class: "inbox-conflict" });
-    expect(await counts()).toEqual({ inbox: 2, events: 0, instruments: 1, audits: 2 });
+    expect(await counts()).toEqual({ inbox: 2, events: 2, instruments: 1, audits: 2 });
     const instruments = await pool.query<{ readiness: string }>(
       "SELECT readiness FROM payments_saved_checkout_instruments",
     );
     expect(instruments.rows[0].readiness).toBe("removed");
+  });
+
+  describe("publishing the account's saved methods", () => {
+    // The webhook route signs in as the platform, not as the account whose method changed.
+    const platform = {
+      ...context,
+      audit: { ...context.audit, forAccountId: "acc_identity_system" as never },
+    };
+    const published = async () =>
+      (
+        await createPostgresEventStore({ pool }).readStream({ streamId: "payments.checkout-affordances-acc_webhook" })
+      ).map((stored) => ({
+        account: stored.forAccountId,
+        methods: (
+          stored.payload as unknown as { savedCheckoutInstruments: readonly { readiness: string }[] }
+        ).savedCheckoutInstruments.map((entry) => entry.readiness),
+      }));
+    const ready = { account: "acc_webhook", methods: ["ready"] };
+    const removed = { account: "acc_webhook", methods: ["removed"] };
+    const deliver = (runtime: ReturnType<typeof services>) =>
+      runtime.payments.processWebhook({ rawBody: "{}", signatureHeader: "synthetic" }, platform);
+
+    it("publishes a method saved by a setup, and then its detach", async () => {
+      await setup("seti_webhook");
+      const runtime = services([
+        event({
+          kind: "saved-payment-setup-succeeded",
+          processorSetupReference: "seti_webhook",
+          savedPaymentMethod: method,
+        }),
+        event({ kind: "saved-payment-method-detached", eventId: "evt_detached", savedPaymentMethod: method }),
+      ]);
+      await deliver(runtime);
+      expect(await published()).toEqual([ready]);
+      await deliver(runtime);
+      expect(await published()).toEqual([ready, removed]);
+    });
+
+    it("publishes a method saved with a payment, in the transaction that records the capture", async () => {
+      await seed();
+      const item = event({ kind: "payment-captured", savedPaymentMethod: method });
+      const failing = intercept(async (sql, _values, execute) => {
+        if (sql === "COMMIT") throw new Error("Synthetic commit failure");
+        return execute();
+      });
+      await expect(deliver(services([item], failing))).rejects.toMatchObject({ retryable: true });
+      expect(await published()).toEqual([]);
+      await expect(deliver(services([item]))).resolves.toEqual({ received: true, ignored: false });
+      expect(await published()).toEqual([ready]);
+    });
+
+    it("publishes a method saved while a payment is reconciled", async () => {
+      await seed();
+      await pool.query("UPDATE payments_payment_pages SET updated_at = now() - interval '1 day'");
+      const runtime = services([]);
+      let provided = method;
+      Object.assign(runtime.gateway, {
+        retrievePaymentResult: async () => ({
+          processorName: "stripe",
+          processorPaymentKind: "payment-intent",
+          processorPaymentReference: "pi_webhook",
+          internalPaymentId: "pay_webhook",
+          processorStatus: "succeeded",
+          outcome: "captured",
+          amount: "10.00",
+          currencyCode: "usd",
+          failureCode: null,
+          failureMessage: null,
+          occurredAt: at,
+          savedPaymentMethod: provided,
+        }),
+      });
+      const scan = () =>
+        runtime.payments.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic-worker" }, platform);
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 1 });
+      expect(await published()).toEqual([ready]);
+
+      // The payment's page is still behind, so the next pass reads the payment again. Nothing changed.
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0 });
+      expect(await published()).toEqual([ready]);
+
+      // A later pass that finds the method removed at the provider publishes that once too.
+      provided = { ...method, removed: true };
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0 });
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0 });
+      expect(await published()).toEqual([ready, removed]);
+    });
   });
 
   it.each(["recorded-only", "mismatched", "missing-identity", "repeated-create", "out-of-order"])(

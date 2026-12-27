@@ -38,6 +38,7 @@ use crate::{
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{TeamOwner, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::{Pilot, TeamMsg},
     views::{self, Layout},
@@ -211,6 +212,7 @@ async fn render(
     posted: Option<Draft>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(read.after_write);
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let ((memberships, mut invitations), pending) = match caller.team().await {
@@ -234,7 +236,7 @@ async fn render(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::TeamPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::TeamPage t={t} p={req.t()} clock={clock} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>{view}</Layout>
     };

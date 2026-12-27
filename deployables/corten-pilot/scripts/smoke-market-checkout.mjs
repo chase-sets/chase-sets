@@ -83,7 +83,7 @@ for (const javaScriptEnabled of [true, false]) {
     `${label}: Payments quotes what the form sends (${query}: ${JSON.stringify(quote).slice(0, 200)})`,
   );
   check(
-    main.includes(`Checkout service fee ${money(fee.marketplace_checkout_fee_amount)}`),
+    main.includes(`Marketplace Checkout Fee ${money(fee.marketplace_checkout_fee_amount)}`),
     `${label}: the fee is Payments' quote (${fee.marketplace_checkout_fee_amount} by ${method})`,
   );
   check(

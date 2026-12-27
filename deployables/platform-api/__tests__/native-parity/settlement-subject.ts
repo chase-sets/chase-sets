@@ -1,0 +1,20 @@
+import type { Subject } from "./bench";
+import { seedSettlement } from "./settlement-fixtures";
+
+export const settlement: Subject = {
+  context: "settlement",
+  // A read may wait for the events of the first and not for those of the second.
+  others: ["payments", "fulfillment"],
+  grants: {
+    settlement: [
+      `SELECT ON settlement_wallet_pages, settlement_ledger_entry_pages, settlement_wallet_adjustment_pages,
+        settlement_wallet_spend_holds, settlement_support_holds`,
+      `SELECT ON settlement_payout_pages, settlement_payout_readiness_pages, settlement_provider_idempotency_keys,
+        settlement_provider_operations, settlement_reconciliation_runs, settlement_payout_reconciliation_jobs`,
+      "SELECT ON platform_policy_documents, event_store_events",
+      `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
+        event_projection_recovery_markers, event_subscription_checkpoints`,
+    ],
+  },
+  seed: seedSettlement,
+};

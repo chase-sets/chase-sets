@@ -42,6 +42,8 @@ const eventTypes = [
   "marketplace.listing.quantity-cap-updated",
   "marketplace.listing.published",
   "marketplace.listing.paused",
+  "marketplace.listing.auto-unlisted",
+  "marketplace.listing.operator-unlisted",
   "marketplace.listing.withdrawn",
   "marketplace.offer.submitted",
   "marketplace.offer.price-updated",
@@ -441,7 +443,9 @@ it.skipIf(!config)(
         // lst_b is graded and withdrawn. lst_c is repriced before it exists
         // (touching nothing), then created with an amount the column rounds.
         // A creation of lst_a on another stream carries an older version and
-        // changes nothing. Offers: off_1 is repriced, paused, resumed and
+        // changes nothing. lst_d is removed after reports, and lst_e, paused
+        // for a reason, is removed by an operator, whose reason is not a pause
+        // reason. Offers: off_1 is repriced, paused, resumed and
         // accepted; off_2 withdrawn; off_3 accepted without a submission; a
         // status for a missing offer touches nothing, and a status reads the
         // payload's offer, not the stream's. Other types pass by.
@@ -457,6 +461,13 @@ it.skipIf(!config)(
         await listing("price-updated", "lst_c", { priceAmount: "1.00" });
         await created("lst_c", { priceAmount: "12.345", gradedCard: "" });
         await created("lst_a", { priceAmount: "99.00" }, listingStream("lst_other"));
+        await created("lst_d");
+        await listing("published", "lst_d");
+        await listing("auto-unlisted", "lst_d");
+        await created("lst_e");
+        await listing("published", "lst_e");
+        await listing("paused", "lst_e", { reason: "policy" });
+        await listing("operator-unlisted", "lst_e", { reason: "counterfeit" });
         await offer("submitted", "off_1", offerFacts("off_1", { priceCurrencyCode: "USD" }));
         await offer("price-updated", "off_1", { priceAmount: "9.00" });
         await offer("paused", "off_1", { offerId: "off_1" });
@@ -491,6 +502,8 @@ it.skipIf(!config)(
           ["lst_a", "15.25", null, 5, "paused", "raw", "policy", 7],
           ["lst_b", "10.00", null, 3, "withdrawn", "graded", null, 2],
           ["lst_c", "12.35", "USD", 3, "draft", "raw", null, 2],
+          ["lst_d", "10.00", "USD", 3, "paused", "raw", null, 3],
+          ["lst_e", "10.00", "USD", 3, "paused", "raw", null, 4],
         ]);
         expect((await offers(native)).map((r) => [r.offer_id, r.price_amount, r.status, r.seller_account_id])).toEqual([
           ["off_1", "9.00", "accepted", "acc_seller"],
@@ -600,18 +613,18 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over two facts.
-        "a=applied 24 22",
+        "a=applied 31 29",
         "b-incumbent=1",
-        "b-native=applied 26 1",
+        "b-native=applied 33 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 26 0",
+        "f-after=applied 33 0",
         "g-steps=reset,completed",
-        "g-after=applied 26 0",
+        "g-after=applied 33 0",
         // Six rejections and three throws, the creation q1 defers and lst_a's cap.
-        "d=applied 37 11",
+        "d=applied 44 11",
         'd-blocked=[["marketplace.listing-q1",1],["marketplace.listing-q2",0],["marketplace.listing-q3",0],["marketplace.listing-q4",0],["marketplace.listing-q8",0],["marketplace.listings-q7",0],["marketplace.offer-q5",0],["marketplace.offer-q6",0],["other.listing-q9",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",

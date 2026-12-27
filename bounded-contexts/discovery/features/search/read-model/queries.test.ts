@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   discoverySearchCursorState,
@@ -166,7 +167,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(list.sql).toContain(
       "search_exact_tier DESC, search_base_match DESC, search_rank DESC, title ASC, catalog_item_id ASC",
     );
-    for (const bound of ['["pokemon"]', '["foil"]', "en", "card", "5", "20", "rare", "base"])
+    for (const bound of ['["pokemon"]', '["foil"]', "en", "card", "5", "20", "6:rarityrare", "3:setbase"])
       expect(list.values.flat()).toContain(bound);
     expect(calls.filter(({ sql }) => sql.startsWith("WITH startable_listing"))).toHaveLength(1);
     expect(calls.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(false);
@@ -649,16 +650,17 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(semanticCall?.sql).toContain("item.status = $1");
     expect(semanticCall?.sql).toContain("item.category_names");
     expect(semanticCall?.sql).toContain("item.tags @>");
-    expect(semanticCall?.sql).toContain("jsonb_array_elements(item.field_filter_values)");
-    expect(semanticCall?.sql).toContain("item.search_embedding <#> $6::halfvec(1024)");
-    expect(semanticCall?.sql).toContain("ORDER BY item.search_embedding <#> $6::halfvec(1024) ASC");
+    expect(semanticCall?.sql).toContain(
+      "discovery_search_facet_tokens(item.field_filter_values, 'fieldId', 'value') && $4::text[]",
+    );
+    expect(semanticCall?.sql).toContain("item.search_embedding <#> $5::halfvec(1024)");
+    expect(semanticCall?.sql).toContain("ORDER BY item.search_embedding <#> $5::halfvec(1024) ASC");
     expect(semanticCall?.sql).not.toContain("plainto_tsquery");
-    expect(semanticCall?.values.slice(0, 5)).toEqual([
+    expect(semanticCall?.values.slice(0, 4)).toEqual([
       "active",
       JSON.stringify(["pokemon"]),
       JSON.stringify(["vintage"]),
-      "rarity",
-      ["rare"],
+      ["6:rarityrare"],
     ]);
     expect(semanticCall?.values.at(-2)).toBe(0.52);
     expect(semanticCall?.values.at(-1)).toBe(24);
@@ -1040,17 +1042,129 @@ describe("searchDiscoveryItems cursor paging", () => {
     );
 
     const listCall = calls.find((call) => call.sql.includes("SELECT catalog_item_id"));
-    expect(listCall?.sql).toContain("jsonb_array_elements(reference_filter_values)");
-    expect(listCall?.sql).toContain("facet.value->>'typeKey' = $2");
-    expect(listCall?.sql).toContain("facet.value->>'typeKey' = $4");
+    expect(listCall?.sql).toContain(
+      "discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $2::text[] AND " +
+        "discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $3::text[]",
+    );
     expect(listCall?.values).toEqual([
       "active",
-      "series",
-      ["ref_mega_evolution", "ref_scarlet_violet"],
-      "product-line",
-      ["ref_pokemon_tcg"],
+      ["6:seriesref_mega_evolution", "6:seriesref_scarlet_violet"],
+      ["12:product-lineref_pokemon_tcg"],
       25,
     ]);
+  });
+
+  it("gives every statement of a search one index condition per field and reference group", async () => {
+    const { db, calls } = createCapturingDb();
+
+    await searchDiscoveryItems(
+      db,
+      {
+        fieldFilters: [
+          { fieldId: " rarity ", value: " Rare " },
+          { fieldId: "rarity", value: "COMMON" },
+          { fieldId: "n\u00famero \ud83d\ude00", value: "1:a" },
+        ],
+        referenceFilters: [{ typeKey: "set", referenceId: "Base" }],
+        dimensionFilters: [{ dimensionId: "dim_condition", optionId: "opt_Near_Mint" }],
+        includeTotal: true,
+        limit: 24,
+      },
+      { queryVocabulary },
+    );
+
+    // The id's length counts characters, not UTF-16 units.
+    const tokens = [["6:rarityrare", "6:raritycommon"], ["8:n\u00famero \ud83d\ude001:a"], ["3:setbase"]];
+    const filtered = calls.filter(({ sql }) => sql.includes("discovery_search_items") && sql.includes("status = $1"));
+    expect(filtered.length).toBeGreaterThanOrEqual(4);
+    for (const call of filtered) {
+      const column = call.sql.includes("discovery_search_items AS item") ? "item." : "";
+      expect(call.sql).toContain(
+        `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $2::text[] AND ` +
+          `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $3::text[] AND ` +
+          `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]`,
+      );
+      // A dimension group compares its stored elements, and its options keep their case.
+      expect(call.sql).not.toContain(`discovery_search_facet_tokens(${column}dimension_filter_values`);
+      expect(call.sql).toContain(`jsonb_array_elements(${column}dimension_filter_values) AS facet(value)`);
+      expect(call.sql).toContain("facet.value->>'dimensionId' = $5");
+      expect(call.sql).toContain("facet.value->>'optionId' = ANY($6::text[])");
+      expect(call.values.slice(0, 6)).toEqual(["active", ...tokens, "dim_condition", ["opt_Near_Mint"]]);
+    }
+    expect(filtered.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(true);
+    expect(filtered.some(({ sql }) => sql.includes("SELECT catalog_item_id"))).toBe(true);
+    expect(filtered.some(({ sql }) => sql.startsWith("SELECT category_slug AS slug"))).toBe(true);
+    expect(filtered.some(({ sql }) => sql.includes("'field'::text AS kind"))).toBe(true);
+  });
+
+  it("compares the stored elements of a group whose selected value is longer than the index keeps", async () => {
+    // "6:rarity" and the value: 512 characters is the longest text the index holds.
+    const longest = "\ud83d\ude00".repeat(504);
+    const tooLong = "\ud83d\ude00".repeat(505);
+    const read = async (value: string) => {
+      const { db, calls } = createCapturingDb();
+      await searchDiscoveryItems(
+        db,
+        {
+          fieldFilters: [
+            { fieldId: "rarity", value: "rare" },
+            { fieldId: "rarity", value },
+          ],
+          referenceFilters: [{ typeKey: "set", referenceId: "base" }],
+          includeTotal: true,
+          limit: 24,
+        },
+        { queryVocabulary },
+      );
+      return calls.filter(({ sql }) => sql.includes("discovery_search_items") && sql.includes("status = $1"));
+    };
+
+    const indexed = await read(longest);
+    expect(indexed.length).toBeGreaterThanOrEqual(4);
+    for (const call of indexed) {
+      expect(call.sql).not.toContain("facet.value->>'fieldId' = $2");
+      expect(call.values.slice(0, 3)).toEqual(["active", ["6:rarityrare", `6:rarity${longest}`], ["3:setbase"]]);
+    }
+
+    const compared = await read(tooLong);
+    expect(compared.length).toBeGreaterThanOrEqual(4);
+    for (const call of compared) {
+      const column = call.sql.includes("discovery_search_items AS item") ? "item." : "";
+      expect(call.sql).toContain(`jsonb_array_elements(${column}field_filter_values) AS facet(value)`);
+      expect(call.sql).toContain("facet.value->>'fieldId' = $2");
+      expect(call.sql).toContain("facet.value->>'value' = ANY($3::text[])");
+      expect(call.sql).not.toContain(`discovery_search_facet_tokens(${column}field_filter_values`);
+      expect(call.sql).toContain(
+        `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]`,
+      );
+      expect(call.values.slice(0, 4)).toEqual(["active", "rarity", ["rare", tooLong], ["3:setbase"]]);
+    }
+  });
+
+  it("keeps the texts the field and reference indexes were built from", () => {
+    const definition = discoverySearchSchemaSql
+      .replaceAll("\r\n", "\n")
+      .match(/CREATE OR REPLACE FUNCTION discovery_search_facet_tokens\(.*?\n\);/s)?.[0];
+    const builtBy = discoverySearchSchemaMigrations
+      .filter(({ statements }) =>
+        statements.some((statement) => /CREATE INDEX .*discovery_search_facet_tokens\(/s.test(statement)),
+      )
+      .map(({ migrationId }) => migrationId);
+
+    // The indexes hold the texts the function returned when they were built, and
+    // replacing its body rebuilds nothing: Search would then compare selected
+    // values with texts the indexes do not hold. A different body needs a new
+    // function name and a migration that builds new indexes on it; pin the two
+    // here together. The planner cost is not part of what the indexes hold.
+    expect({
+      texts: createHash("sha256")
+        .update((definition ?? "").replace(/ COST \d+\n/, "\n"))
+        .digest("hex"),
+      builtBy,
+    }).toEqual({
+      texts: "11113662886fbe9e60f225360010698537c023a2140de66e28592362b5a5b9ae",
+      builtBy: ["20261226_discovery_search_facet_token_indexes"],
+    });
   });
 
   it("filters listed items by selected product options when dimension filters are active", async () => {

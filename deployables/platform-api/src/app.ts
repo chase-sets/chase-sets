@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { createChaseSetsSalesReader } from "./chase-sets-sales";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import {
   createUcpOAuthMetadataRoutes,
@@ -64,6 +65,7 @@ import {
   connectorAuditMiddleware,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
   acceptedChannelSkus,
 } from "@chase-sets/channels/server";
@@ -125,6 +127,8 @@ import {
   createPaymentsUcpPublicHandoff,
   preflightPaymentStart,
   type PaymentsServices,
+  type PrepaidBalanceSwitch,
+  type PrepaidRefundAuthority,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
 import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
@@ -162,7 +166,10 @@ import {
   createSellerCheckoutRiskReader,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidRefundAuthority,
   createMountedSettlementPayoutReviewHoldPort,
+  createMountedWalletFundingRefundAttentionPort,
   createSettlementPublicPolicySources,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
@@ -514,6 +521,7 @@ export function createPlatformApiHost(
             },
             channelItemSetResolver: (catalogItemIds) => readChannelItemSets(catalogPool, catalogItemIds),
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
+            channelUnshippedOrderResolver: (seller) => listUnshippedChannelOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;
               if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
@@ -605,6 +613,25 @@ export function createPlatformApiHost(
             channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
         : {}),
+      // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
+      // a Settlement database Payments keeps its own defaults, which refuse every refund and funding.
+      ...(settlementPool
+        ? ({
+            prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(settlementPool),
+            prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+          } satisfies Readonly<{
+            prepaidRefundAuthority: PrepaidRefundAuthority;
+            prepaidBalanceSwitch: PrepaidBalanceSwitch;
+          }>)
+        : {}),
+      // Settlement's operator view of Prepaid Balance also shows the refunds that wait in Payments.
+      ...(settlementPool && paymentsPool
+        ? {
+            walletFundingRefundAttention: createMountedWalletFundingRefundAttentionPort(
+              () => runtime?.services.payments,
+            ),
+          }
+        : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
       ...(authenticityFeePolicyResolver ? { authenticityFeePolicyResolver } : {}),
@@ -654,6 +681,15 @@ export function createPlatformApiHost(
         ? {
             readOrderPostage: (input: Parameters<typeof readOrderPostage>[1]) =>
               readOrderPostage(fulfillmentPool, input),
+          }
+        : {}),
+      ...(orderingPool && settlementPool && inventoryPool
+        ? {
+            readChaseSetsSales: createChaseSetsSalesReader({
+              ordering: orderingPool,
+              settlement: settlementPool,
+              inventory: inventoryPool,
+            }),
           }
         : {}),
       ...(marketplacePool

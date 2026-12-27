@@ -1,4 +1,5 @@
-import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 /**
@@ -38,7 +39,7 @@ async function markCheckoutSupplyHoldTerminal(
   db: PgQueryable,
   params: Readonly<{
     holdId: string;
-    status: "released" | "expired";
+    status: "released" | "expired" | "consumed";
     releasedAt: string;
     recordedAt: string;
     streamVersion: number;
@@ -306,5 +307,21 @@ export function buildCheckoutInventorySupplyProjectionHandlers(db: PgQueryable):
         await recomputeCheckoutSellerOptionSupply(db, itemId);
       }
     },
+    ...defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "inventory.hold.consumed">>({
+      "inventory.hold.consumed": async (event) => {
+        const { data } = event;
+
+        const itemId = await markCheckoutSupplyHoldTerminal(db, {
+          holdId: data.holdId,
+          status: "consumed",
+          releasedAt: data.consumedAt,
+          recordedAt: event.timing.recordedAt,
+          streamVersion: event.streamVersion,
+        });
+        if (itemId) {
+          await recomputeCheckoutSellerOptionSupply(db, itemId);
+        }
+      },
+    }),
   };
 }

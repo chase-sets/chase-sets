@@ -1,8 +1,6 @@
-//! The site's own files, as public-web's routes serve them (`app/routes.ts`): the web app
-//! manifest (`createWebManifestLoader`), the favicon at both addresses (`createFaviconLoader`,
-//! the design system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which
-//! scripts/export.mjs writes), and Chrome's devtools probe (`createChromeDevtoolsLoader`).
-//! `/health/ready` and `/health/live` are Corten's own.
+//! The site's own files: the web app manifest, the favicon at both addresses (the design system's
+//! `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which scripts/export.mjs writes), and
+//! Chrome's devtools probe. `/health/ready` and `/health/live` are Corten's own.
 use std::time::Duration;
 
 use corten::{Media, http::StatusCode, prelude::*};

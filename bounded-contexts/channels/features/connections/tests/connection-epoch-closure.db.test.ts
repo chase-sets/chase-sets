@@ -221,7 +221,11 @@ describeDb("Connection acknowledged epoch closure", () => {
     async (writer) => {
       const f = await fixture(writer);
       const before = await f.effects();
-      await expect(f.write(createConnectionEpochs(pool))).rejects.toMatchObject({ code: "connection-change-pending" });
+      await expect(f.write(createConnectionEpochs(pool))).rejects.toMatchObject({
+        code: "connection-change-pending",
+        permanent: true,
+        message: expect.stringContaining(`unavailable store ${consumer.storeId}`),
+      });
       expect(await f.effects()).toEqual(before);
       expect((await f.source.status(key)).status).toBe("BLOCKED");
       expect((await f.authority.capture(input)).kind).toBe("denied");

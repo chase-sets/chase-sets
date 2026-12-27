@@ -17,6 +17,7 @@ pub mod button;
 pub mod card;
 pub mod checkbox;
 pub mod checkboxes;
+pub mod chip;
 pub mod combobox;
 pub mod dialog;
 pub mod dropdown_menu;
@@ -48,6 +49,7 @@ pub mod status_dot;
 pub mod stepper;
 pub mod steps;
 pub mod switch;
+pub mod tab_strip;
 pub mod table;
 pub mod tabs;
 pub mod textarea;
@@ -65,6 +67,7 @@ pub const COMPONENTS: &[Component] = &[
     card::Card,
     checkbox::Checkbox,
     checkboxes::Checkboxes,
+    chip::Chip,
     combobox::Combobox,
     dialog::Dialog,
     dropdown_menu::DropdownMenu,
@@ -100,6 +103,7 @@ pub const COMPONENTS: &[Component] = &[
     switch::Switch,
     table::Table,
     tabs::Tabs,
+    tab_strip::TabStrip,
     textarea::Textarea,
     toasts::Toasts,
     visually_hidden::VisuallyHidden,

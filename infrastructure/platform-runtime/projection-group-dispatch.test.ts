@@ -242,13 +242,16 @@ describe("multi-source group dispatch", () => {
     expect(read(["marketplace"])).toBe(
       f.fingerprint.replace(" control=", " marketplace=marketplace.public.r@db:5432 control="),
     );
-    // Not one it already binds, one named twice, or one the worker did not configure.
+    // One that is a member's source is attested once, as that source, whatever is read beside it.
+    expect(read(["ordering"])).toBe(f.fingerprint);
+    expect(read(["payments", "marketplace", "ordering"])).toBe(read(["marketplace"]));
+    // Not the target, one every host binds, one named twice, or one the worker did not configure.
     for (const names of [
-      ["ordering"],
       ["platform-operations"],
       ["discovery"],
       ["control"],
       ["marketplace", "marketplace"],
+      ["ordering", "ordering"],
       ["catalog"],
       ["Marketplace"],
     ])

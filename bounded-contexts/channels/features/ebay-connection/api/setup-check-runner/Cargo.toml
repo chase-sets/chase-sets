@@ -1,0 +1,33 @@
+[package]
+name = "chase-sets-channels-ebay-setup-check-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-connection-health-runner/native-postgres",
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio",
+]
+
+[dependencies]
+chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner" }
+chase-sets-channels-ebay = { path = "../ebay-client" }
+# What a seller chose, as its projection reads it.
+chase-sets-channels-ebay-setup-runner = { path = "../../read-model/setup-reconciliation-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["time"], optional = true }
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_setup_check_runner_parity"
+required-features = ["native-postgres"]

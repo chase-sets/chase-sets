@@ -1,19 +1,12 @@
-export { createOrderingApiClient, orderingApi, OrderingApiError } from "../../client";
-export type {
-  CheckoutFulfillmentPreview,
-  OrderingApiClientOptions,
-  OrderListSummary,
-  PurchaseDetail,
-  PurchaseListItem,
-  SaleDetail,
-  SaleListItem,
-} from "../../client";
+import { createForwardedAuthFetch, resolveRequestApiBaseUrl } from "@chase-sets/platform-runtime/http";
 import { createOrderingApiClient, type OrderingApiClientOptions } from "../../client";
-import { orderingRequestOptions } from "./request-options";
 
 export function createOrderingRequestApiClient(
   request: Request,
-  options: Pick<OrderingApiClientOptions, "fetch"> = {},
+  { fetch = globalThis.fetch }: Partial<Pick<OrderingApiClientOptions, "fetch">> = {},
 ) {
-  return createOrderingApiClient(orderingRequestOptions(request, options.fetch));
+  return createOrderingApiClient({
+    baseUrl: resolveRequestApiBaseUrl(request, "/api/marketplace"),
+    fetch: createForwardedAuthFetch(request, fetch, { readTargetContextName: "ordering" }),
+  });
 }

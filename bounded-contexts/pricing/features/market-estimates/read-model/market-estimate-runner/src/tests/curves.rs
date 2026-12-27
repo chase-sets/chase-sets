@@ -4,6 +4,7 @@ use crate::postgres::DemandCurves;
 use crate::postgres::curve::*;
 use crate::postgres::demand_curve_closer::*;
 use crate::postgres::estimate::{self, HOUR_MS};
+use chase_sets_projection_runner::js;
 use chase_sets_projection_runner::postgres::job::Job;
 use std::collections::HashMap;
 
@@ -271,9 +272,14 @@ impl Default for Case {
     }
 }
 
+/// A number as the recorded answers have it.
+fn eight_digits(value: f64) -> String {
+    format!("{value:.8e}")
+}
+
 impl Case {
     /// The curve in the text the recorded answers have.
-    fn answer(self, sales: &[Sale], target: usize) -> String {
+    fn answer(self, sales: &[Sale], target: usize, digits: fn(f64) -> String) -> String {
         let siblings: HashMap<_, _> = self
             .siblings
             .into_iter()
@@ -292,7 +298,7 @@ impl Case {
         let Some(curve) = calculate(&self.dials, sales, &siblings, target, &supply, NOW) else {
             return "-".into();
         };
-        let double = |value: Option<f64>| value.map_or("-".into(), |value| format!("{value:.8e}"));
+        let double = |value: Option<f64>| value.map_or("-".into(), digits);
         let mut text = format!(
             "{} {} {} {}",
             curve.method,
@@ -444,14 +450,17 @@ fn the_curve_is_the_incumbents() {
         ),
     ] {
         let sales: Vec<_> = rows.into_iter().map(sale).collect();
-        assert_eq!(case.answer(&sales, target), expected, "{name}");
+        assert_eq!(
+            case.answer(&sales, target, eight_digits),
+            expected,
+            "{name}"
+        );
     }
 }
 
 /// 600 generated curves, 487 of them above the gates and of every ladder,
-/// against the hash of the incumbent's answers to the same ones. The seed is one
-/// whose answers are the same under the C libraries of Linux and Windows: a last
-/// bit can decide whether a sale at a curve's own price counts.
+/// against the hash of the incumbent's answers to the same ones, each number to
+/// its last bit.
 #[test]
 fn generated_curves_are_the_incumbents() {
     let mut state = 74_u32;
@@ -492,7 +501,9 @@ fn generated_curves_are_the_incumbents() {
             let amount = cents(1 + next(5000));
             case.asks.push((rank, amount, next(4) as i32));
         }
-        answers.push(case.answer(&sales, target as usize));
+        answers.push(case.answer(&sales, target as usize, |value| {
+            js::stringify(&json!(value))
+        }));
     }
     let of = |method: &str| {
         let answers = answers.iter();
@@ -504,7 +515,7 @@ fn generated_curves_are_the_incumbents() {
     );
     assert_eq!(
         fnv(&answers.join("\n")),
-        0xa327_6ed6_aca4_c1ca,
+        0x6574_2b9c_e2e5_82a5,
         "{:?}",
         &answers[..2]
     );

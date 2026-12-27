@@ -122,10 +122,6 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         name: "retained-state phase two: proves ordinary boot two appends nothing on the retained phase-one database",
         identity: "b8a98c6398a79ad2",
       },
-      {
-        name: "does not re-author Settlement while its payout projection lags the stream",
-        identity: "7be95cff42705d0f",
-      },
     ],
   },
   "authoritative-seed-resume-reconciliation.db.test.ts": {
@@ -139,14 +135,6 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       {
         name: "enumerates stream-sourced seed-state coverage from the runtime mount list",
         identity: "944a32d056bf4f61",
-      },
-      {
-        name: "resumes every converted context after its UNLOGGED guard projections are truncated",
-        identity: "97c0a8c137819d55",
-      },
-      {
-        name: "accepts a seeded resolution after the real deadline sweep advances it to closed",
-        identity: "0efa7d5e61dc8603",
       },
     ],
   },
@@ -324,11 +312,11 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     cases: [
       {
         name: "reseeds inventory after its truncated UNLOGGED projections without duplicate creation",
-        identity: "0b053db039f00b7d",
+        identity: "6b4fbd21e9a4880f",
       },
       {
         name: "appends events only on the first of three same-boot inventory and checkout seed invocations",
-        identity: "9f9a50a07958feca",
+        identity: "f09e6699004ac449",
       },
       {
         name: "resumes inventory after only its first storage-location create commits",
@@ -336,23 +324,23 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "resumes an archived storage location committed before its archive step",
-        identity: "2f1e5800d580e926",
+        identity: "597eb7dc4a18c8b5",
       },
       {
         name: "resumes a checkout cart holding only one of its two seeded lines",
-        identity: "6dd2f79404be0d62",
+        identity: "f3155e3cb1781a2d",
       },
       {
         name: "fails closed on conflicting retained inventory identity metadata",
-        identity: "c54552620ac0570c",
+        identity: "895e421b90015a85",
       },
       {
         name: "fails closed on a terminal retained inventory aggregate",
-        identity: "5883b8dd80d4e395",
+        identity: "6d60dbe299c65cf1",
       },
       {
         name: "keeps ordinary duplicate-create rejection unchanged for non-seed commands",
-        identity: "35debe29ef133878",
+        identity: "8d77b03c11922fda",
       },
     ],
   },
@@ -404,11 +392,23 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     cases: [
       {
         name: "keeps a cancelled resolution-bearing seed request incomplete and does not silently repair it",
-        identity: "3bd5ce2166de99ce",
+        identity: "c662ef0bca043f4d",
       },
       {
         name: "recreates only a missing review-eligible payment after a sibling payment has completed",
-        identity: "397256a962666c96",
+        identity: "f8f1a32ce11cba13",
+      },
+      {
+        name: "does not re-author Settlement while its payout projection lags the stream",
+        identity: "f114e0d075fdd3d5",
+      },
+      {
+        name: "resumes every converted context after its UNLOGGED guard projections are truncated",
+        identity: "ad66ca093c2dd67c",
+      },
+      {
+        name: "accepts a seeded resolution after the real deadline sweep advances it to closed",
+        identity: "239017ea7d81b577",
       },
     ],
   },

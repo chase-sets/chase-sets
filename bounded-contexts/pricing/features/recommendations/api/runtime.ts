@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  MarketplaceApiClient,
+  MarketplaceBulkListingPriceUpdateInput,
   MarketplaceCreateListingInput,
   MarketplaceListingServices,
 } from "../../../support/request-support/marketplace-listings";
@@ -94,7 +94,7 @@ export type PricingMarketplaceListing = Pick<
 export type PricingMarketplaceListingGateway = Readonly<{
   /** No batch id: each update is its own attempt, so a rerun is judged again instead of answered from a batch. */
   applyBulkListingPriceUpdates: (
-    body: Omit<Parameters<MarketplaceApiClient["applyBulkListingPriceUpdates"]>[0], "batchId">,
+    body: Readonly<{ updates: readonly MarketplaceBulkListingPriceUpdateInput[] }>,
     options?: Readonly<{ signal?: AbortSignal }>,
   ) => Promise<Readonly<{ items: readonly PricingMarketplaceListingOutcome[] }>>;
   /** Rejects with `PricingListingRefusedError` when Marketplace refuses the draft. */
