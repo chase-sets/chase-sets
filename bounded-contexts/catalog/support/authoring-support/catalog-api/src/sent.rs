@@ -64,6 +64,14 @@ pub fn texts(sent: &Value, name: &str) -> Result<Vec<String>, Refused> {
     texts.ok_or_else(|| Refused(format!("{name} must be a list of texts.")))
 }
 
+/// `Number.isSafeInteger`, for a version, which is never below 0.
+pub fn version(sent: &Value) -> Option<i64> {
+    const MOST: f64 = 9_007_199_254_740_991.0;
+    let version = sent.as_f64()?;
+    let is_one = version.fract() == 0.0 && (0.0..=MOST).contains(&version);
+    is_one.then_some(version as i64)
+}
+
 /// A value as JavaScript writes it back: 5.0 is 5, and a number like a big id loses its last digits.
 pub fn as_written(value: &Value) -> Value {
     serde_json::from_str(&js::stringify(value)).unwrap_or_default()

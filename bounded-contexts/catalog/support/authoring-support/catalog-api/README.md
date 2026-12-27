@@ -1,6 +1,6 @@
 # Catalog API
 
-The 106 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 109 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, under `/api/catalog`, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
@@ -35,6 +35,7 @@ so requests may be split between them.
 | `GET` and `POST /items` | `items.rs` |
 | `GET /items/gtin-lookup/{gtin}` | `items.rs` |
 | `DELETE /items/{id}` | `items.rs` |
+| `GET /items/{id}` and `POST /items/{id}/publish` | `publishing.rs` |
 | `POST /items/{id}/blueprint` and `/archive` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/fields/{fieldId}` and `/image-fallback` | `items.rs` |
 | `PUT /items/{id}/metadata`, `/tags` and `/image-urls` | `items.rs` |
@@ -42,6 +43,7 @@ so requests may be split between them.
 | `PUT` and `DELETE /items/{id}/external-catalog-item-references/{providerKey}/{externalKey}` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/gtins/{gtin}` | `items.rs` |
 | `POST /items/bulk-edit/preview` and `/bulk-remove-drafts/preview` | `items.rs` |
+| `POST /items/bulk-publish/preview` | `publishing.rs` |
 | `GET /product-contents/content-types` and `/inclusion-policies` | `contents.rs` |
 | `GET`, `PUT` and `DELETE /product-contents/containers/{id}` | `contents.rs` |
 | `GET /product-contents/containers/{id}/authoring` | `contents.rs` |
@@ -56,8 +58,7 @@ so requests may be split between them.
 | `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
 
 The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, and of an item the read of one, its publication, its Categories and
-`/detach-promotion-target-references`.
+job for the workers, and of an item its Categories and `/detach-promotion-target-references`.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -67,8 +68,14 @@ event at the version it read (`command.rs`). It answers with the record as the c
 read model follows later, when the workers have applied the event. `authored.rs` has what
 Categories, display templates and reference data have in common, and `structure.rs` what Components
 and Blueprints do. `item.rs` has the commands on a Catalog item. A reference to an item that is there
-already appends nothing. What an edit or a removal of many items would do is decided by
-[the runner that does it](../bulk-authoring-jobs-runner/README.md).
+already appends nothing. What an edit, a removal or a publication of many items would do is decided
+by [the runner that does it](../bulk-authoring-jobs-runner/README.md).
+
+An item is published by the rules of that runner too (`publishing.rs`). What the item is shown as is
+resolved the way
+[the projection](../../../features/catalog-items/read-model/admin-catalog-item-runner/README.md) does
+it. When what is stored differs from that, publishing first stores it again, unless the item or what
+it is shown as changed in between.
 
 What a container holds is changed at the version its caller last saw. The change appends two events,
 what was asked for and the lines as they were resolved (`lines.rs`), and then writes the rows of
@@ -89,12 +96,14 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
-   `catalog_product_content_types`, `catalog_product_content_inclusion_policies`,
+   `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
+   `catalog_product_content_inclusion_policies`,
    `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
-2. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents`.
-3. `SELECT, INSERT, UPDATE` on `event_store_streams`.
-4. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+2. `SELECT, UPDATE` on `catalog_item_display_identities`.
+3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents`.
+4. `SELECT, INSERT, UPDATE` on `event_store_streams`.
+5. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -132,7 +141,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 11. A read that names the writes it must see waits for every projection in `routes.rs`. When it waited
     in vain, the 503 names those that are behind, in the order the workers run them. The reads of
     `/product-contents/containers/{id}` and `/contained/{id}` wait for the lines alone, and the list
-    of items for the projections of items and Blueprints.
+    of items for the projections of items and Blueprints. The read of one item waits for those of items,
+    Fields, display templates and aliases.
 12. A line of a container names a content type that is in use, and may name an item, one of its
     products by `containedSelectedOptions`, an inclusion policy that is in use, a `quantity` and a
     `provenance`. A quantity is read as JavaScript reads a number. It is a whole number from 1 that
@@ -161,6 +171,16 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     a colon, read like those of another one is 400.
 18. A barcode has 8, 12, 13 or 14 digits, of which the last follows from the others. What else is in it
     is left out, and it is kept as 14 digits. No other is linked, and a lookup of one finds nothing.
+19. A draft is published with a Blueprint in use, a value for each Field that one requires, and what it
+    is shown as resolved from what it is now. Otherwise it is 409, and `error.code` says why:
+    `publication-precondition` with `missingFieldIds`, or `display-identity-degraded`, `-outdated` or
+    `-unavailable` with `missingTokens`. An item that is no draft is 400.
+20. `expectedVersion` of a publication is a whole number from 0, `any` or `no_stream`, and may be left
+    out. Anything else is 400, and so is a body that is null. Another version is 409 `conflict`.
+21. The read of an item and the preview of a publication say what stands in the way of it. What it is
+    shown as is `unavailable` when it cannot be worked out, and the rest is answered all the same. The
+    preview reads the items and what is stored of how they are shown together, so without either it is
+    500.
 
 ## Proof
 

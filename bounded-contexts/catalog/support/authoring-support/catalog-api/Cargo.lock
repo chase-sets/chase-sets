@@ -142,6 +142,7 @@ dependencies = [
 name = "chase-sets-catalog-admin-item-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-catalog-admin-blueprint-runner",
  "chase-sets-catalog-admin-component-runner",
  "chase-sets-catalog-item-runner",
@@ -151,6 +152,9 @@ dependencies = [
  "icu_locale_core",
  "serde_json",
  "sha2",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -158,6 +162,7 @@ name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
@@ -180,6 +185,9 @@ dependencies = [
  "chase-sets-catalog-item-runner",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]

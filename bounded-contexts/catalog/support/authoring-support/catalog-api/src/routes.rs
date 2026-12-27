@@ -5,7 +5,7 @@ use crate::{
     NAME, Stop, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, fields, items,
+    components, contents, dimensions, fields, items, publishing,
     references::{self, ReferenceRecord, ReferenceType},
     sent,
     table::{Row, Table},
@@ -42,6 +42,20 @@ const fn read_items(path: &'static str) -> Rule {
             "catalog-admin-catalog-item-projection",
             "catalog-item-projection",
             "catalog-blueprint-projection",
+        ]),
+    )
+}
+
+/// One item, whose display identity is resolved from what the tables of five projections hold.
+const fn read_item(path: &'static str) -> Rule {
+    read_after(
+        path,
+        Waits::On(&[
+            "catalog-admin-catalog-item-projection",
+            "catalog-item-projection",
+            "catalog-field-projection",
+            "catalog-display-template-projection",
+            "catalog-alias-projection",
         ]),
     )
 }
@@ -156,7 +170,9 @@ pub static CONTEXT: Context = Context {
             post(items::PREVIEW),
             post(items::EDIT_PREVIEW),
             post(items::REMOVAL_PREVIEW),
+            post(items::PUBLISH_PREVIEW),
             read(items::BY_GTIN),
+            read_item(items::ONE),
             delete(items::ONE),
             post(items::BLUEPRINT),
             put(items::FIELD),
@@ -173,6 +189,7 @@ pub static CONTEXT: Context = Context {
             put(items::GTIN),
             delete(items::GTIN),
             post(items::ARCHIVE),
+            post(items::PUBLISH),
             read(contents::TYPES),
             read(contents::POLICIES),
             read_lines(contents::CONTAINER),
@@ -287,6 +304,7 @@ impl Routes {
                 let row = items::by_gtin(db, call.params.get("gtin")).await?;
                 found(row, items::GTIN_NOT_FOUND)
             }
+            ("GET", items::ONE) => found(publishing::detail(db, id).await?, publishing::NOT_FOUND),
             ("GET", templates::ALL) => Answer::ok(templates::TABLE.page(db, &call.query).await?),
             ("GET", templates::ONE) => {
                 found(templates::TABLE.row(db, id).await?, templates::NOT_FOUND)
@@ -312,6 +330,9 @@ impl Routes {
             ("POST", items::REMOVAL_PREVIEW) => {
                 Answer::ok(items::removal_preview(db, &said(call.body).await?).await?)
             }
+            ("POST", items::PUBLISH_PREVIEW) => {
+                Answer::ok(publishing::preview(db, &sent::json(call.body).await?).await?)
+            }
             _ => return self.command(rule, call).await,
         })
     }
@@ -329,6 +350,9 @@ impl Routes {
             commits: &call.commits,
         };
         let (params, body) = (&call.params, call.body);
+        if rule == ("POST", items::PUBLISH) {
+            return publishing::publish(&commands, params, body).await;
+        }
         let is_about = |all| rule.1.starts_with(all);
         let answer = if is_about(dimensions::ALL) {
             dimensions::command(&commands, rule, params, body).await?

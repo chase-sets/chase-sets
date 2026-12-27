@@ -3,7 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, blueprints, categories, components, dimensions, fields, items, references, templates,
+    CONTEXT, blueprints, categories, components, dimensions, fields, items, publishing, references,
+    templates,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -257,51 +258,33 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ITEM_RUNTIME,
+            "export type BulkPublishCandidateStatus =",
+            "\nexport type BulkPublishPreview =",
+            0x92bf_804d_0b19_962f,
+        ),
+        (
+            ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
-            "\n    if (input.command.type !== \"PublishCatalogItem\")",
-            0x6256_4c40_7797_66a8,
+            "\nasync function publishBulk(",
+            0x1cbb_b95f_4a87_d82d,
         ),
         (
             ITEM_RUNTIME,
-            "function normalizeRequestedItemIds(",
-            "\nasync function classifyBulkPublishCandidates(",
-            0x04f4_72c2_fb5b_2cca,
-        ),
-        (
-            ITEM_RUNTIME,
-            "function requiredFieldIdsFromBlueprint(",
+            "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0xf4e1_9950_acc3_cf51,
+            0xaf7b_1f77_a615_21e7,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkEditItemIds(",
-            "\nfunction publicationReadinessMessage(",
-            0xccf9_3197_4c09_77dd,
+            "",
+            0xa032_9078_0b0f_1a48,
         ),
         (
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
-            "\nexport async function listCatalogItemIdsForBulkPublishFilter(",
-            0x918b_2a2d_1eb5_3772,
-        ),
-        (
-            ITEM_QUERIES,
-            "export async function listCatalogItemIds(",
-            "\nexport async function listCatalogItemsForBulkPublish(",
-            0x6e3d_70a9_dbda_6f5c,
-        ),
-        (
-            ITEM_QUERIES,
-            "export async function getCatalogItemPublicationBlueprint(",
-            "\nexport async function loadCatalogItemPublicationIdentityRows(",
-            0x3cf0_5481_f782_2800,
-        ),
-        (
-            ITEM_QUERIES,
-            "export async function listCatalogItemsForBulkEdit(",
             "",
-            0x1e51_d4bb_5f28_5f48,
+            0x02a8_6d5b_7298_8131,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (
@@ -524,11 +507,9 @@ const FEATURES: [(&str, &str, &str, &[&str]); 9] = [
 ];
 
 /// What the TypeScript API still answers about items, besides the jobs of their lifecycle.
-const LEFT: [(&str, &str); 9] = [
-    ("GET", items::ONE),
+const LEFT: [(&str, &str); 6] = [
     ("POST", "/api/catalog/items/bulk-edit/confirm"),
     ("POST", "/api/catalog/items/bulk-publish/confirm"),
-    ("POST", "/api/catalog/items/bulk-publish/preview"),
     ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
     ("DELETE", "/api/catalog/items/{id}/categories/{categoryId}"),
     ("POST", "/api/catalog/items/{id}/categories/{categoryId}"),
@@ -536,7 +517,6 @@ const LEFT: [(&str, &str); 9] = [
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
     ),
-    ("POST", "/api/catalog/items/{id}/publish"),
 ];
 
 /// Whether a rule takes the requests of a route.
@@ -676,6 +656,9 @@ fn a_read_waits_for_the_tables_the_context_names() {
         };
         named += 1;
         let needed = list(&route["dependencies"]).into_iter().map(|needed| {
+            if let Some(name) = needed["projectionName"].as_str() {
+                return name.to_owned();
+            }
             let owns =
                 |group: &&Value| list(&group["ownedTables"]).contains(&needed["readModelTable"]);
             let group = groups.iter().find(owns).unwrap();
@@ -693,7 +676,7 @@ fn a_read_waits_for_the_tables_the_context_names() {
         }
         assert_eq!(names, waits, "{}", rule.path);
     }
-    assert_eq!(named, 3);
+    assert_eq!(named, 4);
 }
 
 #[test]
@@ -711,8 +694,12 @@ fn a_caller_reads_the_same_words() {
     said(BLUEPRINT_WORDS, &missing("blueprints", "blueprint", told));
     let told = categories::NOT_FOUND;
     said(CATEGORY_WORDS, &missing("categories", "category", told));
-    let told = items::GTIN_NOT_FOUND;
-    said(ITEM_WORDS, &missing("catalogItems", "gtin.was", told));
+    for (one, told) in [
+        ("gtin.was", items::GTIN_NOT_FOUND),
+        ("catalog.item", publishing::NOT_FOUND),
+    ] {
+        said(ITEM_WORDS, &missing("catalogItems", one, told));
+    }
     let told = templates::NOT_FOUND;
     said(
         TEMPLATE_WORDS,

@@ -41,6 +41,8 @@ pub const ITEM_REFERENCE: &str =
     "/api/catalog/items/{id}/external-catalog-item-references/{providerKey}/{externalKey}";
 pub const GTIN: &str = "/api/catalog/items/{id}/gtins/{gtin}";
 pub const ARCHIVE: &str = "/api/catalog/items/{id}/archive";
+pub const PUBLISH: &str = "/api/catalog/items/{id}/publish";
+pub const PUBLISH_PREVIEW: &str = "/api/catalog/items/bulk-publish/preview";
 
 pub const GTIN_NOT_FOUND: &str = "GTIN was not found.";
 
@@ -206,11 +208,12 @@ pub async fn removal_preview(db: &Pool, sent: &Value) -> Result<Value, Stop> {
     Ok(previewed(mode, &ids, candidates.collect()))
 }
 
-/// What a job would skip is told as blocked before there is a job.
-fn previewed(mode: &str, ids: &[String], candidates: Vec<Candidate>) -> Value {
-    let ready = candidates.iter().filter(|one| one.ready()).count();
+/// Whatever there is against a candidate blocks it, though a job may still try one.
+pub fn previewed(mode: &str, ids: &[String], candidates: Vec<Candidate>) -> Value {
+    let is_ready = |one: &Candidate| one.0.get("reason").is_none_or(Value::is_null);
+    let ready = candidates.iter().filter(|one| is_ready(one)).count();
     let candidates = candidates.into_iter().map(|mut one| {
-        if !one.ready() {
+        if !is_ready(&one) {
             one.0.insert("outcome".into(), "blocked".into());
         }
         Value::Object(one.0)

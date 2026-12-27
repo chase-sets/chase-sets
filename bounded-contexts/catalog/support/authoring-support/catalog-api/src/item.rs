@@ -9,6 +9,8 @@ use crate::{
     structure::nothing,
     text,
 };
+use chase_sets_catalog_admin_item_runner::history::FieldValue;
+use chase_sets_catalog_authoring_jobs_runner::item::State;
 use chase_sets_catalog_product_selection::Selected;
 use chase_sets_projection_runner::js;
 use serde::{Deserialize, Serialize};
@@ -225,6 +227,24 @@ impl Record for Item {
 impl Item {
     pub fn is_active(&self) -> bool {
         self.status == "active"
+    }
+
+    /// What publishing asks of the item.
+    pub fn to_publish(&self) -> Option<State> {
+        let said = |member: &Option<Value>| member.clone().filter(|value| !value.is_null());
+        let fields = self.field_values.iter().map(FieldValue::read);
+        Some(State {
+            id: Some(self.id.clone()),
+            language: said(&self.described.language_code),
+            title: said(&self.described.title),
+            subtitle: said(&self.described.subtitle),
+            status: self.status,
+            blueprint: self.blueprint_id.clone(),
+            fields: fields.collect::<Result<_, _>>().ok()?,
+            categories: self.category_ids.clone(),
+            // It asks nothing of them.
+            tags: Vec::new(),
+        })
     }
 
     fn references(&self, target: Target) -> &[Reference] {
