@@ -165,7 +165,7 @@ describeDb("Inventory order dispatch workflow", () => {
         sourceRef: { checkoutSessionId: "chk_1" as never, lineKey: "line_1" },
         expiresAt: "2099-01-01T00:00:00.000Z",
       },
-      buyer,
+      withInventoryMutationAttempt(seller, randomUUID()),
     );
   }
 
