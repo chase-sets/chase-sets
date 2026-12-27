@@ -8,12 +8,12 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
-import type { BlueprintId, CatalogItemId, DimensionId, OptionId } from "../../ids";
+import type { BlueprintId, CatalogItemId, OptionId } from "../../ids";
 import {
   decideBlueprint,
+  evolveBlueprint,
   initialBlueprintState,
-  type BlueprintDimensionRule,
-  type BlueprintState,
+  type BlueprintEvent,
 } from "../../features/blueprints/domain/domain";
 import { buildBlueprintProjectionHandlers } from "../../features/blueprints/read-model/projection";
 import { refreshCatalogAdminBlueprintDetailPage } from "../../features/blueprints/read-model/admin-projection";
@@ -144,22 +144,16 @@ describeDb("Catalog Product selection against domain Blueprints", () => {
     const before = await resolve(fullSelection);
     expect(await resolve(added)).toEqual({ availability: "active", product: null });
 
-    const { dimension_rules, canonical_dimension_order } = (
-      await pools!.catalog.query<{
-        dimension_rules: BlueprintDimensionRule[];
-        canonical_dimension_order: DimensionId[];
-      }>("SELECT dimension_rules, canonical_dimension_order FROM catalog_blueprints WHERE blueprint_id = 'blueprint'")
-    ).rows[0]!;
-    const inUse: BlueprintState = {
+    const inUse = [
+      { type: "catalog.blueprint.dimensions-set", data: { dimensionRules: rules } },
+      { type: "catalog.blueprint.published", data: {} },
+    ].reduce((state, event) => evolveBlueprint(state, event as BlueprintEvent), {
       ...initialBlueprintState,
       id: "blueprint" as BlueprintId,
-      status: "active",
-      dimensionRules: dimension_rules,
-      canonicalDimensionOrder: canonical_dimension_order,
-    };
+    });
     const [event] = decideBlueprint(inUse, {
       type: "SetBlueprintDimensions",
-      dimensionRules: dimension_rules.map((rule) =>
+      dimensionRules: inUse.dimensionRules.map((rule) =>
         rule.dimensionId === "d2" ? { ...rule, allowedOptionIds: [...rule.allowedOptionIds, "o3" as OptionId] } : rule,
       ),
     });

@@ -102,7 +102,10 @@ impl Blueprint {
     fn is_only_widened_by(&self, rules: &[DimensionRule]) -> bool {
         let was = &self.dimension_rules;
         rules.len() == was.len()
-            && rules.iter().zip(was).all(|(rule, was)| rule.allows_all_that(was))
+            && rules
+                .iter()
+                .zip(was)
+                .all(|(rule, was)| rule.allows_all_that(was))
             && rules != was.as_slice()
     }
 }
@@ -448,10 +451,7 @@ mod tests {
         let eased = [("fld_c", false), ("fld_b", false), ("fld_a", true)];
         let set = does(&mut now, fields(&eased)).unwrap();
         assert_eq!(set["fieldRules"][0]["fieldId"], "fld_a");
-        for other in [
-            ordered(&[]),
-            Command::Attach("cmp_1".into()),
-        ] {
+        for other in [ordered(&[]), Command::Attach("cmp_1".into())] {
             assert_eq!(does(&mut now, other).unwrap_err(), CLOSED);
         }
         does(&mut now, Command::Deprecate).unwrap();
