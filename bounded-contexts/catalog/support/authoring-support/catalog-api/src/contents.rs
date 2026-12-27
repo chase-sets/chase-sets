@@ -294,13 +294,9 @@ impl Wanted {
 
 /// `toExpectedVersion`
 fn expected(sent: Option<&Value>) -> Result<i64, Refused> {
-    const MOST: f64 = 9_007_199_254_740_991.0;
-    let version = sent.and_then(Value::as_f64).unwrap_or(f64::NAN);
-    must(
-        version.fract() == 0.0 && (0.0..=MOST).contains(&version),
-        "Product Contents expectedVersion must be a non-negative safe integer.",
-    )?;
-    Ok(version as i64)
+    let told = "Product Contents expectedVersion must be a non-negative safe integer.";
+    let version = sent.and_then(sent::version);
+    version.ok_or_else(|| Refused(told.into()))
 }
 
 /// Carries out the command behind a rule. None for a rule that is not about contents.

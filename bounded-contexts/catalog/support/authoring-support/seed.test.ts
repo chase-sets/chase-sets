@@ -93,7 +93,7 @@ describe("Catalog scenario seed caller", () => {
     });
     const pool: PgTransactionalPool = {
       query: vi.fn(async (sql: string) => {
-        if (sql.includes("SELECT catalog_item_id FROM catalog_items")) {
+        if (sql.includes("WHERE item.catalog_item_id > $1")) {
           steps.push("resolve");
         }
         return {

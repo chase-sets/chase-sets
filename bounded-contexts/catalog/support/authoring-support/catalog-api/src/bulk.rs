@@ -5,7 +5,7 @@ use crate::{
     Refused, Stop, must, sent,
     table::{Row, Table},
 };
-use chase_sets_api_mounts::{coerce, rows};
+use chase_sets_api_mounts::{Failed, coerce, rows};
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -52,14 +52,24 @@ impl<'a> Selection<'a> {
     }
 }
 
-/// How a caller chose the records, and the id of each, once. `none` is what they read when it is no
-/// record at all.
+/// The same of at least one record. `none` is what a caller reads who chose no record at all.
 pub async fn chosen(
     db: &Pool,
     table: &Table,
     sent: &Value,
     none: &str,
 ) -> Result<(&'static str, Vec<String>), Stop> {
+    let (mode, ids) = selected(db, table, sent).await?;
+    must(!ids.is_empty(), none)?;
+    Ok((mode, ids))
+}
+
+/// How a caller chose the records, and the id of each, once.
+pub async fn selected(
+    db: &Pool,
+    table: &Table,
+    sent: &Value,
+) -> Result<(&'static str, Vec<String>), Failed> {
     let selection = Selection::of(sent);
     let mode = selection.mode();
     let ids = match selection {
@@ -72,9 +82,8 @@ pub async fn chosen(
             table.ids(db, asked).await?
         }
     };
-    let ids = distinct(&ids);
-    must(!ids.is_empty(), none)?;
-    Ok((mode, ids.into_iter().map(str::to_owned).collect()))
+    let ids = distinct(&ids).into_iter().map(str::to_owned);
+    Ok((mode, ids.collect()))
 }
 
 pub async fn preview(

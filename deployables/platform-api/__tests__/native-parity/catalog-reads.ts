@@ -39,6 +39,7 @@ export async function callers(bench: Bench) {
     ["GET", `${ofContainer}/authoring`, 200],
     ["GET", `/product-contents/contained/${item.missing}`, 200],
     ["GET", "/items?limit=1", 200],
+    ["GET", ofItem, 404],
     ["GET", `/items/gtin-lookup/${barcodes.kept}`, 200],
     ["GET", `/items/gtin-lookup/${barcodes.free}`, 404],
     ["GET", "/components?limit=1", 200],
@@ -68,6 +69,8 @@ export async function callers(bench: Bench) {
     ["POST", "/items/bulk-lifecycle/preview", 400],
     ["POST", "/items/bulk-edit/preview", 400],
     ["POST", "/items/bulk-remove-drafts/preview", 400],
+    ["POST", "/items/bulk-publish/preview", 400],
+    ["POST", `${ofItem}/publish`, 400],
     ["DELETE", ofItem, 400],
     ["POST", `${ofItem}/blueprint`, 400, { body: { blueprintId: blueprint.active } }],
     ["PUT", `${ofItem}/fields/${field.active}`, 400, { body: { value: 1 } }],
@@ -300,6 +303,7 @@ export async function details({ compare, at }: Bench) {
     ["components", component],
     ["blueprints", blueprint],
     ["categories", category],
+    ["items", item],
     ["display-templates", template],
     ["reference-types", referenceType],
     ["reference-records", referenceRecord],
@@ -307,7 +311,7 @@ export async function details({ compare, at }: Bench) {
     for (const [which, id] of Object.entries(ids))
       await compare.same(
         `${name}: ${which}`,
-        which === "missing" ? 404 : 200,
+        which === "missing" || (name === "items" && which === "removed") ? 404 : 200,
         at(`/${name}/${id}?limit=0`, "platform admin"),
       );
   for (const [name, status, written] of [

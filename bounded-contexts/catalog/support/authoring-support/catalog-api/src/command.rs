@@ -45,7 +45,7 @@ pub struct Commands<'a> {
 /// A record as a command found it. None for one that nobody created.
 pub struct Seen<R> {
     pub now: Option<R>,
-    version: i64,
+    pub version: i64,
 }
 
 impl<R: Record> Seen<R> {

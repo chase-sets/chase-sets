@@ -352,11 +352,11 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "4b3bcdd366a8fd045ada01f28dacf0cd898e869cd00d79ceb77f0b36f87042de",
+  manifest: "d1b18428c867f87397fbbe5610f3258f95be49aab70101b617cbccb0e3e8b330",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",
-    "src/bin/discovery-projections.rs": "d2cbc44da7665af0fe8b4cc9e218ea4d7c5042db5e3c3231008047cad4ede12c",
+    "src/bin/discovery-projections.rs": "f683f83d833eb19dd8d79789f792fc642392c665da4ed6bc4a1a529986fe0a14",
     "src/projections/config.rs": "6c19d241590f10bb09cadd0eafe241653e784ddae3b637fb9877d4095f3ceb95",
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
@@ -381,7 +381,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "060bfb1874960ced79ed53606c95c79da26bee4e2b9c7626f46b67db74bbe221",
+    "src/projections/tests.rs": "f3686db3d2c6b486496c0fdceeea5d772833dbf567b23c98a375f5f2774615d1",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "8f212a5f36a30175a4731c0b043cd0cf5a66bb53b61a6e805c31d25f94a5dc1d",
   },
