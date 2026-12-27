@@ -1,12 +1,14 @@
 import { coerceLocalizedTextMap } from "@chase-sets/localization/core";
 import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
-import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { parseTypedIdArrayBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { BlueprintServices } from "./runtime";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { parseApplicabilityBoundary } from "../../../support/authoring-support/applicability-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 
 export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -133,7 +135,7 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
       streamId: `catalog.blueprint-${blueprintId}`,
       command: {
         type: "SetBlueprintDimensions",
-        dimensionRules: body.dimensionRules,
+        dimensionRules: parseDimensionRulesBoundary(body.dimensionRules),
       },
       context,
     });
@@ -236,4 +238,28 @@ function blueprintListQueryFromRecord(record: Record<string, unknown>) {
     hasFieldRules: toOptionalString(record.hasFieldRules),
     hasDimensionRules: toOptionalString(record.hasDimensionRules),
   };
+}
+
+function parseDimensionRulesBoundary(value: unknown) {
+  if (!Array.isArray(value)) {
+    throw new CatalogDomainError("dimensionRules must be a list of rules.");
+  }
+
+  return value.map((rule, index) => {
+    const at = `dimensionRules[${index}]`;
+    const candidate = (typeof rule === "object" && rule !== null ? rule : {}) as Readonly<Record<string, unknown>>;
+    const dimensionId = parseTypedIdBoundary(candidate.dimensionId, "dim", `${at}.dimensionId`);
+    const allowedOptionIds = parseTypedIdArrayBoundary(candidate.allowedOptionIds, "chc", `${at}.allowedOptionIds`);
+    const required = candidate.required;
+    if (typeof required !== "boolean") {
+      throw new CatalogDomainError(`${at}.required must be true or false.`);
+    }
+
+    return {
+      dimensionId,
+      required,
+      allowedOptionIds,
+      appliesWhen: parseApplicabilityBoundary(candidate.appliesWhen ?? undefined, `${at}.appliesWhen`),
+    };
+  });
 }

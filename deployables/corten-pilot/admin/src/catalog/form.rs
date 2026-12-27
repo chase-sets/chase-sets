@@ -604,16 +604,19 @@ fn split_ids(text: &str) -> Vec<&str> {
 }
 
 /// `dimensionId=optionId|optionId` clauses separated by commas, without a clause that names no
-/// dimension or no option (`parseApplicabilityClauses`).
-fn applies_clauses(text: &str) -> Vec<Value> {
+/// dimension or no option (`parseApplicabilityClauses`). `dimensionId=` is a clause that never holds.
+/// It stays where the form shows one that is there already, which is what `keeps_never` says.
+fn applies_clauses(text: &str, keeps_never: bool) -> Vec<Value> {
     text.split(',')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
         .filter_map(|entry| {
             let mut parts = entry.split('=');
             let dimension = parts.next().unwrap_or("").trim();
-            let options: Vec<&str> = parts.next().unwrap_or("").split('|').map(str::trim).filter(|s| !s.is_empty()).collect();
-            (!dimension.is_empty() && !options.is_empty()).then(|| json!({ "dimensionId": dimension, "optionIds": options }))
+            let named = parts.next();
+            let options: Vec<&str> = named.unwrap_or("").split('|').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let is_one = !options.is_empty() || (keeps_never && named.is_some());
+            (!dimension.is_empty() && is_one).then(|| json!({ "dimensionId": dimension, "optionIds": options }))
         })
         .collect()
 }
@@ -772,7 +775,7 @@ impl DimensionRulesInput {
                     "dimensionId": r.dimension_id.trim(),
                     "required": r.required,
                     "allowedOptionIds": split_ids(&r.allowed_option_ids),
-                    "appliesWhen": applies_clauses(&r.applies_when),
+                    "appliesWhen": applies_clauses(&r.applies_when, true),
                 })
             })
             .collect();
@@ -810,7 +813,7 @@ impl DimensionRuleInput {
     /// a dimension or an option is dropped (`parseApplicabilityClauses`).
     pub fn body(&self) -> Value {
         let allowed = split_ids(&self.allowed_option_ids);
-        let applies = applies_clauses(&self.applies_when);
+        let applies = applies_clauses(&self.applies_when, false);
         let mut body = json!({ "dimensionId": self.dimension_id.trim(), "required": self.required, "appliesWhen": applies });
         if !allowed.is_empty() {
             body["allowedOptionIds"] = json!(allowed);

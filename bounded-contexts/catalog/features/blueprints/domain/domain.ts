@@ -434,6 +434,7 @@ export function onlyMakesFieldsOptional(
 /**
  * Every product there is keeps its identity, so an active blueprint can take the change. Both lists
  * are normalized. A rule without options allows all of them, so naming some would take others away.
+ * An older event does not say that a dimension is optional.
  */
 function onlyAddsAllowedOptions(
   current: readonly BlueprintDimensionRule[],
@@ -449,7 +450,7 @@ function onlyAddsAllowedOptions(
       const was = current[index];
       return (
         rule.dimensionId === was.dimensionId &&
-        rule.required === was.required &&
+        rule.required === Boolean(was.required) &&
         JSON.stringify(rule.appliesWhen) === JSON.stringify(was.appliesWhen) &&
         addsNoneOrMore(was, rule)
       );

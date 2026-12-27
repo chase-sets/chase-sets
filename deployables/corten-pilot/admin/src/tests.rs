@@ -4004,7 +4004,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
         ("/catalog/blueprints/bpr_seed/field-rules", "field_id=fld_seed&required=0&field_id=+fld_x+&field_id="),
         (
             "/catalog/blueprints/bpr_seed/dimension-rules",
-            "dimension_id=dim_x&required=0&allowed_option_ids=chc_1%2C+chc_2&applies_when=dim_b%3Dchc_x%7Cchc_y%2C+bad",
+            "dimension_id=dim_x&required=0&allowed_option_ids=chc_1%2C+chc_2&applies_when=dim_b%3Dchc_x%7Cchc_y%2C+bad%2C+dim_c%3D",
         ),
         ("/catalog/blueprints/bpr_seed/product-resolution-rules", "canonical_dimension_order=dim_b%2C+dim_seed%2C"),
         ("/catalog/blueprints/bpr_seed/components", "component_id=+cmp_x+"),
@@ -4032,7 +4032,8 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     assert_eq!(
         body(3),
         json!({ "dimensionRules": [{ "dimensionId": "dim_x", "required": true, "allowedOptionIds": ["chc_1", "chc_2"],
-                                     "appliesWhen": [{ "dimensionId": "dim_b", "optionIds": ["chc_x", "chc_y"] }] }] })
+                                     "appliesWhen": [{ "dimensionId": "dim_b", "optionIds": ["chc_x", "chc_y"] },
+                                                     { "dimensionId": "dim_c", "optionIds": [] }] }] })
     );
     assert_eq!(sent[4].path, "/api/catalog/blueprints/bpr_seed/product-resolution-rules");
     assert_eq!(body(4), json!({ "canonicalDimensionOrder": ["dim_b", "dim_seed"] }));

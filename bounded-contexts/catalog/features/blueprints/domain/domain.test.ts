@@ -294,6 +294,26 @@ describe("Blueprint aggregate", () => {
         });
       });
 
+      it("takes one more option on a rule that never said whether it is required", () => {
+        const older = givenEvents(createdState(), evolveBlueprint, [
+          {
+            type: "catalog.blueprint.dimensions-set",
+            data: { dimensionRules: [{ dimensionId: dimA, allowedOptionIds: [raw], appliesWhen: null }] },
+          },
+          { type: "catalog.blueprint.published", data: {} },
+        ] as unknown as BlueprintEvent[]);
+        const set = (required?: boolean) => () =>
+          decide(decideBlueprint, older, {
+            type: "SetBlueprintDimensions" as const,
+            dimensionRules: [{ dimensionId: dimA, required: required!, allowedOptionIds: [raw, graded] }],
+          });
+
+        expect(set(false)()).toHaveLength(1);
+        for (const other of [true, undefined]) {
+          expectDomainError(set(other), "An active blueprint can only allow more options of its dimensions.");
+        }
+      });
+
       it.each([
         ["repeats the same rules", [form, condition, anyFinish]],
         ["swaps an option", [form, { ...condition, allowedOptionIds: [ten] }, anyFinish]],
