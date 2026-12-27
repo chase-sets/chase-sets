@@ -7,6 +7,7 @@ use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::outline,
+    fold::{Fold, FoldLine},
     heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
@@ -654,7 +655,7 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
 fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a str) -> impl Render {
     let f = ProposeInput::FIELDS;
     html! {
-        <details class={Fold}>
+        <details class={Ask}>
             <summary class={small::outline()}>{t.coverage_disposition_no_equivalent()}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={t.coverage_disposition_no_equivalent()}>
                 <input type="hidden" name={f.provider_key} value={provider}>
@@ -677,7 +678,7 @@ fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a st
 fn ReasonForm<'a>(t: Cat, action: &'a str, intent: &'a str, mapping: &'a str, label: &'a str, title: &'a str) -> impl Render {
     let f = MappingInput::FIELDS;
     html! {
-        <details class={Fold}>
+        <details class={Ask}>
             <summary class={small::outline()}>{label}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={title}>
                 <input type="hidden" name={f.intent} value={intent}>
@@ -980,17 +981,8 @@ fn EditionView<'a>(t: Cat, action: &'a str, edition: &'a Edition, manage: bool) 
             Link::NotYetObserved => t.scope_detail_language_editions_edition_not_yet_observed().to_owned(),
         }
     };
-    let link = match edition.link {
-        Link::Linked => "linked",
-        Link::PendingReview => "pending-review",
-        Link::NotYetObserved => "not-yet-observed",
-    };
     html! {
-        <details class={Edition} open={edition.link == Link::PendingReview} data-link={link}>
-            <summary>
-                <strong>{&title}</strong>
-                <span class={Muted}>{&summary}</span>
-            </summary>
+        <Fold title={&title} note={Some(&summary)} open={edition.link == Link::PendingReview}>
             if edition.canonical {
                 <p class={Muted}>{t.scope_detail_language_editions_canonical_description()}</p>
             } else if edition.pending.is_empty() && edition.accepted.is_empty() {
@@ -1000,7 +992,7 @@ fn EditionView<'a>(t: Cat, action: &'a str, edition: &'a Edition, manage: bool) 
                     <CandidateView t={t} action={action} candidate={candidate} manage={manage} full={false} evidence={None} />
                 }
             }
-        </details>
+        </Fold>
     }
 }
 
@@ -1054,17 +1046,10 @@ pub fn AliasReviewPart<'a>(
                     (t.alias_coverage_references_needing_review(), coverage.expansions_and_series_needing_review as usize),
                 ];
                 // The coverage is built from the candidates' targets, so no candidates means none.
-                let pending = if counts.needs_review > 0 { Tone::Warning } else { Tone::Neutral };
                 let status = if counts.needs_review > 0 { Tone::Warning } else { Tone::Success };
-                <details class={(Edition, AllScopes)} data-alias-review="all-scopes">
-                    <summary>
-                        <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
-                            <strong>{t.alias_all_title()}</strong>
-                            <span class={Muted}>{t.alias_all_description()}</span>
-                        </span>
-                        <TonePill text={&summary} tone={pending} />
-                    </summary>
-                    <div class={Inner}>
+                <div class={AllScopes} data-alias-review="all-scopes">
+                    <Fold title={t.alias_all_title()} note={Some(&summary)} open={false}>
+                        <p class={Muted}>{t.alias_all_description()}</p>
                         <div class={Head}>
                             <h2 class={PartTitle {}}>{t.alias_review_title()}</h2>
                             <TonePill text={&count} tone={status} />
@@ -1175,8 +1160,8 @@ pub fn AliasReviewPart<'a>(
                                 }
                             }
                         }
-                    </div>
-                </details>
+                    </Fold>
+                </div>
             }
         }
     }
@@ -1232,10 +1217,9 @@ pub fn CandidateView<'a>(
                 </span>
             </div>
             if full && !candidate.evidence.is_empty() {
-                <details class={Evidence}>
-                    <summary>{t.alias_evidence_trigger()}</summary>
+                <FoldLine title={t.alias_evidence_trigger()} open={false}>
                     <p class={Muted}>{&evidence}</p>
-                    <dl>
+                    <dl class={Evidence}>
                         for line in &candidate.evidence {
                             <div>
                                 <dt>{&line.label}</dt>
@@ -1243,7 +1227,7 @@ pub fn CandidateView<'a>(
                             </div>
                         }
                     </dl>
-                </details>
+                </FoldLine>
             }
             if candidate.review_status == "pending" {
                 <div class={Reasons}>

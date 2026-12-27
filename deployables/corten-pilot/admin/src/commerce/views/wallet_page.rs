@@ -471,9 +471,10 @@ pub fn WalletMissing<'a>(t: Com, title: &'a str, description: &'a str) -> impl R
     html! {
         <div class={Page}>
             <crate::views::PageHeader eyebrow={t.ww_settlement()} title={t.ww_wallet_workbench()} description="" />
-            <EmptyState title={title}>
+            <div class={Callout::WARNING} role="alert">
+                <strong>{title}</strong>
                 <p>{description}</p>
-            </EmptyState>
+            </div>
         </div>
     }
 }

@@ -55,7 +55,10 @@ way on. After a write with no answer, neither offers to repeat it. A dashed edge
 here" or "a picture is missing"; `check:corten-paint-drift` refuses it anywhere else.
 
 A list or a form that most visits do not need goes behind its title, in Corten with the shared
-`Fold`. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
+`Fold`: a box of its own, for a part of the page. A few more facts inside a part, which already has a
+box, go behind one line of text, `FoldLine`. A list of parts that open one at a time is the kit's
+`Accordion`, and a question a button asks may open under that button. `check:corten-paint-drift`
+refuses a page's own fold. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
 fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part
 that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
 the list's fold.

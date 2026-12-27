@@ -5790,7 +5790,9 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert!(page.contains("Know your total before you pay"), "{page}");
     assert!(!page.contains("Review your items"), "nothing to review yet: {page}");
     assert!(
-        html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
+        html.contains(
+            r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">Your buy cart is empty</p>"#
+        ),
         "the empty cart keeps the focused empty-state treatment: {html}"
     );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
@@ -10109,7 +10111,7 @@ async fn a_set_page_shows_the_set_and_its_cards_and_links_to_all_of_them() {
     assert!(search_reads(&pilot).is_empty(), "the set's read has its items");
 
     let (_, _, html) = pilot.send(get("/sets/empty-set", None)).await;
-    assert!(html.contains(">No cards yet</h2>") && html.contains(r#"href="/search">Browse marketplace</a>"#), "{html}");
+    assert!(html.contains(">No cards yet</p>") && html.contains(r#"href="/search">Browse marketplace</a>"#), "{html}");
 }
 
 #[tokio::test]
@@ -19514,8 +19516,12 @@ async fn an_empty_inventory_list_uses_the_shared_empty_state_surface() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(r#"class="empty-state__empty-state""#), "{html}");
-    assert!(html.contains(r#"aria-label="Nothing in stock yet" data-state="empty""#), "{html}");
+    assert!(
+        html.contains(
+            r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">Nothing in stock yet</p>"#
+        ),
+        "{html}"
+    );
     assert!(html.contains("Add what you have in stock, then list it for sale."), "{html}");
     // With nothing to show, the form is what the page is for.
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
@@ -21115,7 +21121,9 @@ async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
     let (status, _, html) = pilot.send(get(RECS_SCREEN, Some("pricer_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"class="empty-state__empty-state" aria-label="No recommendations" data-state="empty""#),
+        html.contains(
+            r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">No recommendations</p>"#
+        ),
         "the empty recommendations state uses the shared surface: {html}"
     );
     assert!(text(&html).contains("Suggestions show up here once similar items are listed, offered on or sold."), "{html}");
@@ -29813,7 +29821,7 @@ async fn an_empty_import_list_uses_the_shared_empty_state_surface() {
     let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("batches_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"class="empty-state__empty-state" aria-label="No imports yet" data-state="empty""#),
+        html.contains(r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">No imports yet</p>"#),
         "the empty imports state uses the shared surface: {html}"
     );
     assert!(text(&html).contains("Upload a CSV and check it before anything is added to your stock."), "{html}");
@@ -32179,7 +32187,9 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert!(
         text(&html).contains("No channel connections")
             && html.contains(r#"href="/account/channels?status=paused" aria-current="page""#)
-            && html.contains(r#"class="empty-state__empty-state" aria-label="No channel connections" data-state="empty""#),
+            && html.contains(
+                r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">No channel connections</p>"#
+            ),
         "{html}"
     );
     let (status, _, html) = pilot.send(get("/account/channels?status=disconnected", Some("channeler"))).await;

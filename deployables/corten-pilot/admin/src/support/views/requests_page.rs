@@ -4,10 +4,11 @@
 //! JavaScript the sheet is an open, non-modal `<dialog>` closed by a link back to the queue; corten-ui's
 //! `dialog::modalClosedBy` makes it modal and sends Escape to that link. Each case and remedy action
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
-//! context are `<details>`.
+//! context are folds.
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::{Callout, CalloutApart},
+    fold::Fold,
     heading::{HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
@@ -111,10 +112,10 @@ fn done(t: Sup, action: &str) -> Option<&'static str> {
     })
 }
 
-/// A time as admin-web's short `formatDateTime`, else "N/A".
+/// A time as every other admin page writes it, else "N/A".
 fn when(t: Sup, at: Option<&str>) -> String {
     at.and_then(parse_timestamp)
-        .map_or_else(|| t.ops_not_applicable().to_owned(), |at| t.date_time(at, DateStyle::Short, TimeStyle::Short).to_string())
+        .map_or_else(|| t.ops_not_applicable().to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// Why a return ended, what support can do about it, and what the buyer is told.
@@ -582,22 +583,21 @@ fn RequestSheet<'a>(
                 <h3 class={SubTitle {}}>{t.ops_audit_trail()}</h3>
                 <AuditTrail t={t} detail={detail} />
             </section>
-            if detail.has_remedy() {
-                <details class={More} open={remedy_open}>
-                    <summary>{t.ops_remedy_workflow_title()}</summary>
-                    <RemedyPanel t={t} screen={screen} detail={detail} href={&action} />
-                </details>
-            }
-            <details class={More}>
-                <summary>{t.ops_full_case()}</summary>
-                <p class={Muted}>{t.ops_full_case_description()}</p>
-                <CaseContext t={t} detail={detail} />
-            </details>
-            <details class={More} open={screen.refusal.is_some()}>
-                <summary>{t.ops_other_actions()}</summary>
-                <p class={Muted}>{t.ops_other_actions_description()}</p>
-                <OtherActions t={t} detail={detail} recommended={recommended} href={&action} />
-            </details>
+            <div class={Folds}>
+                if detail.has_remedy() {
+                    <Fold title={t.ops_remedy_workflow_title()} note={None} open={remedy_open}>
+                        <RemedyPanel t={t} screen={screen} detail={detail} href={&action} />
+                    </Fold>
+                }
+                <Fold title={t.ops_full_case()} note={None} open={false}>
+                    <p class={Muted}>{t.ops_full_case_description()}</p>
+                    <CaseContext t={t} detail={detail} />
+                </Fold>
+                <Fold title={t.ops_other_actions()} note={None} open={screen.refusal.is_some()}>
+                    <p class={Muted}>{t.ops_other_actions_description()}</p>
+                    <OtherActions t={t} detail={detail} recommended={recommended} href={&action} />
+                </Fold>
+            </div>
         </dialog>
     }
 }

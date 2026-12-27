@@ -18,6 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    fold::{Fold, FoldLine},
     heading::{BackLink, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
@@ -232,10 +233,9 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                     }
                 </div>
                 <p class={Muted}>{t.history_intro()}</p>
-                <details>
-                    <summary>{t.history_coverage()}</summary>
+                <FoldLine title={t.history_coverage()} open={false}>
                     <p>{t.history_coverage_note()}</p>
-                </details>
+                </FoldLine>
             </div>
             if let Some(message)=notice { <p role="status">{message}</p> }
             <h2 class={PartTitle {}}>{t.history_count(page.count)}</h2>
@@ -287,8 +287,7 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                 if let Some(next)=page.next { <a href={at(next)}>{t.history_next()}</a> }
             </nav>
             if can_upload {
-                <details class={Panel}>
-                    <summary>{t.history_file()}</summary>
+                <Fold title={t.history_file()} note={None} open={false}>
                     <form
                         method="post"
                         action={url::OrderHistory::default()}
@@ -306,7 +305,7 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                             {t.history_upload()}
                         </button>
                     </form>
-                </details>
+                </Fold>
             }
         </section>
     }

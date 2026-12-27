@@ -1412,7 +1412,7 @@ pub fn EbayMatchesPage<'a>(
     html! {
         <section id={EbayMatchesId} class={Page}>
             <header class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.ebay_matches_eyebrow()}</p>
+                <BackLink href={&url::EbayConnect { place: EbayPlace::connection(id) }.href()} label={t.ebay_matches_back()} />
                 <h1 class={PageTitle {}}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
@@ -1599,7 +1599,7 @@ pub fn EbayNewListingsPage<'a>(
     html! {
         <section id={EbayNewListingsId} class={Page}>
             <header class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.ebay_matches_eyebrow()}</p>
+                <BackLink href={&url::EbayConnect { place: EbayPlace::connection(id) }.href()} label={p.ebay_new_back()} />
                 <h1 class={PageTitle {}}>{p.ebay_new_title()}</h1>
                 <p class={Muted}>{p.ebay_new_intro()}</p>
             </header>
@@ -1725,7 +1725,6 @@ pub fn EbayNewListingsPage<'a>(
                 <div class={Callout::WARNING} role="alert"><p>{p.ebay_new_failed()}</p></div>
                 <p class={Row}><a class={primary()} href={&here}>{p.ebay_new_retry()}</a></p>
             }
-            <p class={Row}><a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_back()}</a></p>
         </section>
     }
 }
@@ -2198,7 +2197,7 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                         open={screen.shipped_sent.is_some()}
                     >
                         <div class={FoldBody}>
-                            <textarea class={Area} name={f.shipped_message_template} rows="3" maxlength="400">
+                            <textarea name={f.shipped_message_template} rows="3" maxlength="400">
                                 {&shown.template}
                             </textarea>
                             <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
@@ -2319,7 +2318,6 @@ fn PublicationSettingsForm<'a>(
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_category_allowlist()}</span>
                                 <textarea
-                                    class={Area}
                                     name={f.category_allowlist}
                                     rows="4"
                                     aria-describedby="publication-categories-hint"
@@ -2332,7 +2330,7 @@ fn PublicationSettingsForm<'a>(
                             </p>
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_excluded_listings()}</span>
-                                <textarea class={Area} name={f.excluded_listing_ids} rows="4">
+                                <textarea name={f.excluded_listing_ids} rows="4">
                                     {&shown.excluded_listing_ids}
                                 </textarea>
                             </label>
@@ -2357,7 +2355,7 @@ fn PublicationSettingsForm<'a>(
                                 </label>
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_description_footer()}</span>
-                                    <textarea class={Area} name={f.description_footer} rows="3" maxlength="5000">
+                                    <textarea name={f.description_footer} rows="3" maxlength="5000">
                                         {&shown.description_footer}
                                     </textarea>
                                 </label>

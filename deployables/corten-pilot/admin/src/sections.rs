@@ -12,7 +12,7 @@ use corten::{http::StatusCode, prelude::*};
 
 use crate::{
     auth::{self, Viewer},
-    text::{Pilot, SiteMsg},
+    text::{Pilot, SignInMsg, SiteMsg},
     views::{self, HomeSection, link_to},
 };
 
@@ -79,7 +79,7 @@ pub(crate) async fn index(req: Req, Caller(viewer): Caller<Viewer>) -> HtmlResul
     let t: SiteMsg = req.t();
     req.page(html! {
         <views::Layout req={&req} viewer={Some(&viewer)} title={p.shell_admin()} head="">
-            <views::IndexPage t={t} sections={&cards} />
+            <views::IndexPage t={t} sign_out={req.t::<SignInMsg>().menu_sign_out()} sections={&cards} />
         </views::Layout>
     })
 }

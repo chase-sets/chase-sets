@@ -190,16 +190,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-/* The kit's disclosure, a control's height and without its rule: what it folds is one more part. */
-.fold {
-  min-width: 0;
-  border-block-end: 0;
-}
-.fold > summary {
-  justify-content: start;
-  min-height: var(--control-height);
-  padding-block: 0;
-}
 .table {
   width: 100%;
   border-collapse: collapse;

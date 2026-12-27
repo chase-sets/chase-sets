@@ -5,10 +5,11 @@
 //! Desk's own words (`resolveAttentionSummary`), looked up by key with the API's parameters.
 //! The queue has no limit of its own, so the page shows the first [`SHOWN`] rows, which are the most
 //! urgent, and folds the rest. It says "Nothing needs you" only when every source answered.
-//! No script: every row is a link and the fold is a `<details>`. One column until 64rem, where the
+//! No script: every row is a link and the fold is a `FoldLine`. One column until 64rem, where the
 //! figures and the places move beside the queue.
 use corten::prelude::*;
 use platform::{
+    fold::FoldLine,
     heading::{HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
@@ -412,10 +413,9 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
                 if !first.is_empty() {
                     <Rows t={t} items={first} first={0} />
                     if !rest.is_empty() {
-                        <details class={More}>
-                            <summary>{t.queue_more(t.number(rows))}</summary>
+                        <FoldLine title={&t.queue_more(t.number(rows)).to_string()} open={false}>
                             <Rows t={t} items={rest} first={SHOWN} />
-                        </details>
+                        </FoldLine>
                     }
                 } else if !failed {
                     <EmptyState title={if missing.is_empty() { t.empty_title() } else { t.partial_title() }}>

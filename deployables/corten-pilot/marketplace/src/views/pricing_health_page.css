@@ -93,15 +93,6 @@
   display: none;
 }
 
-/* The disclosure's rule is the section's own edge, so it does not draw another. */
-.fold {
-  border-block-end: 0;
-}
-.fold > summary {
-  justify-content: flex-start;
-  min-height: 2.75rem;
-}
-
 /* A fact and its value: stacked on a phone, side by side from 40rem. */
 .pairs {
   display: grid;

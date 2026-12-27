@@ -157,15 +157,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The label's record, folded. */
-.records {
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.records > summary {
-  min-height: 2.75rem;
-}
+/* What the label's fold holds: each step and each update, a rule above it. */
 .record-list {
   gap: var(--space-4);
 }

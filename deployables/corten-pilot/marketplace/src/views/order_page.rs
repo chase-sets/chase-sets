@@ -15,6 +15,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
+    fold::FoldLine,
     glyphs,
     heading::{BackLink, HeadStack, LeadTitle, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
@@ -159,22 +160,17 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScree
                     <h2 id="inventory-sync" class={PartTitle {}}>{p.orders_inventory_sync()}</h2>
                     <InventoryHold hold={first} />
                     if !others.is_empty() {
-                        <details class={Disclosure} data-tone="info">
-                            <summary>
-                                <span class={Strong}>
-                                    if others.len() == 1 {
-                                        {p.orders_more_hold()}
-                                    } else {
-                                        {p.orders_more_holds(others.len())}
-                                    }
-                                </span>
-                            </summary>
+                        let more = match others.len() {
+                            1 => p.orders_more_hold().to_owned(),
+                            count => p.orders_more_holds(count).to_string(),
+                        };
+                        <FoldLine title={&more} open={false}>
                             <ul class={List}>
                                 for hold in others {
                                     <li><InventoryHold hold={hold} /></li>
                                 }
                             </ul>
-                        </details>
+                        </FoldLine>
                     }
                 </section>
             } else if screen.sync_unavailable {

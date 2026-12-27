@@ -16,6 +16,11 @@
 :where(.canvas main) [data-theme] {
   --background: var(--color-surface);
 }
+/* A failed page's detail under corten dev: an API's long message wraps, not past a phone's edge. */
+.canvas main > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* A closed fold keeps a box for what it hides, so one laid out as a grid would leave its gap below the
    summary with nothing in it. */
 .canvas details:not([open]) {

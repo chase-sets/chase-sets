@@ -11,6 +11,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     chart::{self, Chart, TimeSeries},
+    glyphs,
     heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
@@ -19,6 +20,7 @@ use platform::{
         button::{Button, ButtonSize, ButtonVariant},
         chip::Chip,
         empty_state::EmptyState,
+        icon::Icon,
         missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -726,9 +728,10 @@ fn Sales<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Addr
                     </EmptyState>
                 }
                 Some(History::Failed) => {
-                    <div class={Callout::WARNING}>
+                    <div class={Callout::WARNING} role="alert">
                         <p class={Strong}>{t.panel_error_title()}</p>
-                        <p class={Muted}>{t.panel_error_description()}</p>
+                        <p>{t.panel_error_description()}</p>
+                        <a class={outline()} href={&again} data-reload>{p.error_retry()}</a>
                     </div>
                 }
                 Some(History::Read { stats, series }) => {
@@ -1220,7 +1223,9 @@ fn DimensionChoice<'a>(
                                 </option>
                             }
                         </select>
-                        <button id={(ItemChoiceId, "-apply-", id)} type="submit">{t.page_select()}</button>
+                        <button id={(ItemChoiceId, "-apply-", id)} class={outline()} type="submit">
+                            {t.page_select()}
+                        </button>
                     </div>
                 </form>
             }
@@ -1504,6 +1509,7 @@ fn Rail<'a>(
                     <summary on:click={analytics::workflow(target, "buy", "selected_product", "", viewer)}>
                         <span class={Strong}>{p.item_any_seller()}</span>
                         <span class={Muted}>{t.route_add_to_cart_workflow_helper()}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -1548,6 +1554,7 @@ fn Rail<'a>(
                     <summary on:click={analytics::workflow(target, "buy", "make_offer", "", viewer)}>
                         <span class={Strong}>{t.route_make_an_offer()}</span>
                         <span class={Muted}>{t.route_make_offer_action_description()}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -1770,6 +1777,7 @@ fn SellForms<'a>(
                 <summary on:click={analytics::workflow(target, "sell", "selected_product", "", viewer)}>
                     <span class={Strong}>{t.route_add_product_to_sell_list()}</span>
                     <span class={Muted}>{t.route_add_product_to_sell_list_action_description()}</span>
+                    <Icon glyph={glyphs::CHEVRON_DOWN} />
                 </summary>
                 <form
                     class={Buy}
@@ -1865,6 +1873,7 @@ fn ListForms<'a>(
             <summary on:click={analytics::workflow(target, "sell", "create_listing", gate, viewer)}>
                 <span class={Strong}>{t.route_sell_on_chase_sets()}</span>
                 <span class={Muted}>{t.route_list_for_sale_action_description()}</span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
             </summary>
             if !may_list {
                 <dl class={Pairs}>
@@ -2097,6 +2106,7 @@ fn WatchForms<'a>(
                     <summary on:click={analytics::workflow(target, "watch", labels(side).0, "", viewer)}>
                         <span class={Strong}>{title}</span>
                         <span class={Muted}>{help}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}

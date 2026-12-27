@@ -18,7 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    fold::Fold,
+    fold::{Fold, FoldLine},
     heading::{BackLink, PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::{
@@ -424,11 +424,10 @@ pub fn EarningsPage<'a>(
                         </div>
                     }
                     if earnings.limited { <p>{t.earnings_limited(earnings.order_count)}</p> }
-                    <details>
-                        <summary>{t.earnings_how()}</summary>
+                    <FoldLine title={t.earnings_how()} open={false}>
                         <p>{t.earnings_how_note()}</p>
                         <p>{t.earnings_how_estimate()}</p>
-                    </details>
+                    </FoldLine>
                 </div>
                 if let Some(cost) = &earnings.stamp_cost {
                     <section class={Panel}>

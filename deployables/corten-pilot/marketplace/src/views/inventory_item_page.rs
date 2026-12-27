@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
     callout::{Callout, CalloutApart},
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -205,7 +205,7 @@ pub fn InventoryItemPage<'a>(
     html! {
         <header class={(HeadRow {}, Header, Motion {effect: Effect::Controls})}>
             <div class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.item_seller()}</p>
+                <BackLink href={&url::Inventory::default().href()} label={t.item_back_to_inventory()} />
                 <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>

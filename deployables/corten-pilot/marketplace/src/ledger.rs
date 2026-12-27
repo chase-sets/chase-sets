@@ -9,7 +9,7 @@ use crate::{
     recovery::valid_attempt,
     text::{Pilot, pilot},
     uploads,
-    views::{Fold, Layout},
+    views::Layout,
 };
 use corten::{
     Relay, SubmitKey,
@@ -18,6 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    fold::{Fold, FoldLine},
     heading::{BackLink, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::button::{Button, ButtonSize, ButtonVariant},
@@ -581,13 +582,12 @@ pub fn LedgerPage<'a>(
                     >
                         {SubmitKey::field(f.attempt)}
                         <p>{t.ledger_instructions()}</p>
-                        <details>
-                            <summary>{t.ledger_format()}</summary>
+                        <FoldLine title={t.ledger_format()} open={false}>
                             <a href={url::LedgerTemplate}>{t.ledger_template()}</a>
                             <p>{t.ledger_ledger_limit()}</p>
                             <p>{t.ledger_explain()}</p>
                             <p>{t.ledger_kinds()}</p>
-                        </details>
+                        </FoldLine>
                         <input type="file" name={f.file} accept=".csv,text/csv" required aria-label={t.ledger_file()}>
                         <button type="submit" class={Button{variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
                             {t.ledger_upload()}

@@ -1,7 +1,7 @@
 //! Catalog > a Source Observation (`SourceObservationDetailPage`): its image, its values as
 //! admin-web lists them, and the review form, which posts Promote or Reject to the page.
 use corten::prelude::*;
-use platform::buttons::destructive;
+use platform::buttons::{destructive, primary};
 
 use super::{DetailPage, Input, KeyValues, Toasts, ids};
 use crate::{
@@ -128,7 +128,7 @@ pub fn ReviewForm<'a>(t: Cat, action: &'a str, input: &'a ReviewInput, errors: &
             }
             <div class={Actions}>
                 if promotable(&input.status) {
-                    <button type="submit" name={f.action} value="promote">{t.obs_promote()}</button>
+                    <button type="submit" class={primary()} name={f.action} value="promote">{t.obs_promote()}</button>
                 }
                 if rejectable(&input.status) {
                     <button type="submit" class={destructive()} name={f.action} value="reject">{t.obs_reject()}</button>

@@ -1,5 +1,6 @@
 use corten::prelude::*;
 use platform::{
+    fold::FoldLine,
     heading::{HeadRow, PageTitle},
     ui::{
         empty_state::EmptyState,
@@ -96,10 +97,11 @@ pub fn TextFilter<'a>(label: &'a str, name: FieldName<String>, value: &'a str, p
 #[component(css = ListPage)]
 pub fn MoreFilters<C: Render>(t: Cat, open: bool, children: C) -> impl Render {
     html! {
-        <details class={More} open={open}>
-            <summary>{t.list_more_filters()}</summary>
-            <div class={MoreGrid}>{children}</div>
-        </details>
+        <div class={More}>
+            <FoldLine title={t.list_more_filters()} open={open}>
+                <div class={MoreGrid}>{children}</div>
+            </FoldLine>
+        </div>
     }
 }
 

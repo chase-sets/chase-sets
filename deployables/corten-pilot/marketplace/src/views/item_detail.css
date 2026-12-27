@@ -679,22 +679,16 @@
 .product-buy > summary > * {
   grid-column: 1;
 }
-/* The disclosure's own marker, since the summary is a grid: + folded, - open. */
-.product-buy > summary::after {
-  content: "+";
+/* The same mark as every other fold's (platform's fold.css), beside both lines. */
+.product-buy > summary > svg {
   grid-column: 2;
   grid-row: 1 / span 2;
   align-self: center;
-  display: inline-grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-weight: 600;
+  width: 1.125rem;
+  color: var(--color-text-secondary);
 }
-.product-buy[open] > summary::after {
-  content: "\2212";
+.product-buy[open] > summary > svg {
+  rotate: 180deg;
 }
 .product-buy[open] > summary {
   margin-bottom: var(--space-3);

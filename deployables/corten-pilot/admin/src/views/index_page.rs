@@ -20,9 +20,10 @@ pub struct HomeSection {
 
 /// The sections, one column on a phone, two from 48rem and three from 80rem (admin-web's
 /// `Grid columns={{ base: 1, md: 2, xl: 3 }}`). Each Open names its section to a screen reader
-/// (`aria-describedby` its heading), since every one says Open.
+/// (`aria-describedby` its heading), since every one says Open. With none, the one way on is another
+/// account (`sign_out`).
 #[component(css)]
-pub fn IndexPage<'a>(t: SiteMsg, sections: &'a [HomeSection]) -> impl Render {
+pub fn IndexPage<'a>(t: SiteMsg, sign_out: &'a str, sections: &'a [HomeSection]) -> impl Render {
     html! {
         if sections.is_empty() {
             <RecoveryState
@@ -31,7 +32,9 @@ pub fn IndexPage<'a>(t: SiteMsg, sections: &'a [HomeSection]) -> impl Render {
                 brand={None}
                 retry={None}
             >
-                {""}
+                <form method="post" action={crate::sign_in::sign_out::SignOut}>
+                    <button type="submit" class={outline()}>{sign_out}</button>
+                </form>
             </RecoveryState>
         } else {
             <PageHeader

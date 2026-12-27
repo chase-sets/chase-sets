@@ -21,6 +21,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    fold::Fold,
     heading::{BackLink, HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -729,8 +730,7 @@ fn History<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentDetail) -> impl 
     let any = !facts.is_empty() || !s.postage_label_operations.is_empty() || !s.postage_provider_events.is_empty();
     html! {
         if any {
-            <details class={(Accordion {}, Records)}>
-                <summary>{p.shipment_history_title()}</summary>
+            <Fold title={p.shipment_history_title()} note={None} open={false}>
                 <div class={RecordList}>
                     <p class={Muted}>{p.shipment_history_description()}</p>
                     if !facts.is_empty() {
@@ -746,7 +746,7 @@ fn History<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentDetail) -> impl 
                         }
                     }
                 </div>
-            </details>
+            </Fold>
         }
     }
 }

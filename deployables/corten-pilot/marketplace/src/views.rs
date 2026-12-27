@@ -421,7 +421,7 @@ pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, PhoneSummary];
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats];
+pub const DESK: &[Component] = &[DeskPage, Fold, platform::ui::stats::Stats];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
@@ -469,7 +469,7 @@ pub const PAYMENT_METHODS: &[Component] = &[
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and
 /// `RequiredWhen` on a partial refund's amount; the handlers check both without a script.
 pub const SUPPORT: &[Component] = &[
-    platform::ui::accordion::Accordion,
+    Fold,
     SupportListPage,
     SupportPage,
     corten_ui::CheckboxGroup,
@@ -486,7 +486,7 @@ pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::s
 /// goals compared in a table, the question before a switch and the disclosures under them.
 pub const PRICING_HEALTH: &[Component] = &[
     PricingHealthPage,
-    platform::ui::accordion::Accordion,
+    Fold,
     platform::ui::dialog::Dialog,
     platform::ui::select::Select,
     platform::ui::stats::Stats,
@@ -532,6 +532,7 @@ pub const ORDERS: &[Component] = &[
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[
     ShipmentPage,
+    Fold,
     platform::ui::accordion::Accordion,
     platform::ui::select::Select,
     platform::ui::steps::Steps,

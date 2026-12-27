@@ -3,6 +3,7 @@ import {
   checkChosenFill,
   checkDashedBorders,
   checkFigureFace,
+  checkFolds,
   checkBareTables,
   checkFilterSubmits,
   checkLocalBadges,
@@ -227,6 +228,10 @@ describe("Corten paint drift guard", () => {
       `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
     ]);
     expect(checkWayBack({}, { [`${views}agents_page.rs`]: head(passed) })).toHaveLength(1);
+    const last = "<p class={Row}><a href={url::Connection { id }}>{p.ebay_new_back()}</a></p>";
+    expect(checkWayBack({}, { [`${views}channels_page.rs`]: `${head("")}\n${last}` })).toEqual([
+      `${views}channels_page.rs:5: put the way back first in the head with platform::heading::BackLink.`,
+    ]);
   });
 
   it("keeps a page's actions beside its title", () => {
@@ -290,12 +295,19 @@ describe("Corten paint drift guard", () => {
         {
           [`${views}desk_page.css`]: "\n.field > :is(input, select) {\n  border: 1px solid;\n}",
           [`${views}cart_page.css`]: ".quantity-box {\n  background: white;\n}",
+          "deployables/corten-pilot/admin/static/style.css": "input {\n  border-bottom-width: 2px;\n}",
+          [`${views}orders_page.css`]: ".words {\n  outline-color: red;\n}",
         },
-        { [`${views}cart_page.rs`]: "<select class={(QuantityBox, Wide)} name={f.quantity}>" },
+        {
+          [`${views}cart_page.rs`]: "<select class={(QuantityBox, Wide)} name={f.quantity}>",
+          [`${views}orders_page.rs`]: "<input class={(Input {}, Words)}>",
+        },
       ),
     ).toEqual([
       `${views}desk_page.css:2: leave a field's border and fill to platform's page_canvas.css.`,
       `${views}cart_page.css:1: leave a field's border and fill to platform's page_canvas.css.`,
+      "deployables/corten-pilot/admin/static/style.css:1: leave a field's border and fill to platform's page_canvas.css.",
+      `${views}orders_page.css:1: leave a field's border and fill to platform's page_canvas.css.`,
     ]);
   });
 
@@ -446,17 +458,49 @@ describe("Corten paint drift guard", () => {
   });
 
   it("leaves a dashed edge to what takes a file, a missing picture and a test stamp", () => {
-    const page = "deployables/corten-pilot/marketplace/src/views/orders_page.css";
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    const page = `${views}orders_page.css`;
     expect(
       checkDashedBorders({
-        [page]:
-          '/* .empty { border: 1px dashed red; } */\n.field input[type="file"],\n.drop {\n  border: 1px dashed red;\n}\n.row {\n  border: 1px solid red;\n}',
+        [page]: "/* .empty { border: 1px dashed red; } */\n.row {\n  border: 1px solid red;\n}",
+        [`${views}imports_page.css`]: '.field input[type="file"] {\n  border: 1px dashed red;\n}',
+        [`${views}seller_listing_page.css`]: ".drop {\n  border: 1px dashed red;\n}",
         "deployables/corten-pilot/platform/src/ui/missing_picture.css": ".missing-picture { border: 1px dashed red; }",
       }),
     ).toEqual([]);
     expect(
       checkDashedBorders({ [page]: ".row {\n  gap: 0;\n}\n.drop,\n.empty {\n  border-block: 1px dashed red;\n}" }),
     ).toEqual([`${page}:4: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`]);
+    // An allowed name is allowed in its own file only, and beside nothing else.
+    const elsewhere = {
+      [page]: ".drop { border: 1px dashed red; }",
+      [`${views}seller_listing_page.css`]: ".drop, .empty { border: 1px dashed red; }",
+      [`${views}desk_page.css`]: ".row { border: 2px dotted red; }",
+      [`${views}cart_page.css`]: ".row { --edge: 1px dashed red; }",
+    };
+    expect(checkDashedBorders(elsewhere)).toHaveLength(4);
+  });
+
+  it("folds a page's parts in one of three ways", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    const page = `${views}orders_page.rs`;
+    expect(
+      checkFolds({
+        [page]: [
+          "<Fold title={t.notes()} note={None} open={false}>",
+          '<details class={(Accordion {}, Stage)} name="stage" open={a > b}>\n  <summary>{title}</summary>',
+          "<details class={More}><summary class={small::outline()}>{t.reject()}</summary>",
+        ].join("\n"),
+        [`${views}search_page.rs`]: "<details class={Facet} open><summary>",
+        [`${views}tests.rs`]: "<details><summary>",
+        "deployables/corten-pilot/platform/src/fold.rs": "<details class={Fold} open={open}><summary>",
+      }),
+    ).toEqual([]);
+    const own = "<div>\n  <details class={Facet} open={open}>\n    <summary>{t.more()}</summary>";
+    expect(checkFolds({ [page]: own })).toEqual([
+      `${page}:2: fold it with platform::fold::Fold, or FoldLine inside a part.`,
+    ]);
+    expect(checkFolds({ [`${views}search_page.rs`]: "<details class={Other}><summary>" })).toHaveLength(1);
   });
 
   it("keeps red for the confirmation, not for what opens it", () => {

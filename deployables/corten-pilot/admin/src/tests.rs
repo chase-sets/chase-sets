@@ -3407,6 +3407,11 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     let (status, _, html) = pilot.send(get("/", Some("reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("No admin sections available") && !html.contains("Admin sections</h1>"), "{html}");
+    let main = &html[html.find("<main").unwrap()..html.find("</main>").unwrap()];
+    assert!(
+        main.contains(r#"<form method="post" action="/access/sign-out">"#) && main.contains("Sign out"),
+        "the way to another account: {main}"
+    );
     // Someone not signed in signs in first.
     let (status, headers, _) = pilot.send(get("/", None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -4520,7 +4525,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
         "the API's query names"
     );
     assert!(html.contains("<title>Catalog Items | Catalog Admin</title>"), "{html}");
-    assert!(html.contains("75 matching Catalog Items") && html.contains("Page 2 of 2"), "{html}");
+    assert!(html.contains("Matching Catalog Items: 75") && html.contains("Page 2 of 2"), "{html}");
     assert!(
         html.contains(&labelled_cell("Title", "Title cat_a"))
             && html.contains(&labelled_cell("Language", "Japanese"))
@@ -4529,7 +4534,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     );
     assert!(html.contains(&labelled_cell("Source", "tcgplayer, pokemon")), "the sources: {html}");
     assert!(html.contains(r#"href="/catalog/catalog-items/cat_a""#), "the item's page is the pilot's: {html}");
-    assert!(html.contains(r#"<details class="list-page__more" open>"#), "a folded filter that is set opens them: {html}");
+    assert!(html.contains(r#"<details class="fold__fold-line" open>"#), "a folded filter that is set opens them: {html}");
     assert!(html.contains(r#"value="missing" selected"#), "{html}");
     assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked"#), "{html}");
     assert!(html.contains(r#"<option value="mergeTags">Merge Tags</option>"#) && html.contains(r#"name="tags""#), "{html}");
@@ -4542,7 +4547,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     let (status, _, html) = pilot.send(get("/catalog/catalog-items", Some("catalog-reader"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!html.contains("catalog-bulk\"") && !html.contains("New Catalog Item"), "no writes for catalog.view: {html}");
-    assert!(!html.contains("<details class=\"list-page__more\" open>"), "{html}");
+    assert!(!html.contains("<details class=\"fold__fold-line\" open>"), "{html}");
 }
 
 #[tokio::test]
@@ -5757,7 +5762,8 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     assert_eq!(html.matches(r#"data-promoted-catalog-item-id="itm_1""#).count(), 1, "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf?jobs=c2" rel="next""#), "{html}");
     // The editions: English canonical, Japanese open with its candidate and its commands.
-    assert!(html.contains(r#"data-link="pending-review""#) && html.contains("Confidence is below high."), "{html}");
+    assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "only what needs a decision is open: {html}");
+    assert!(html.contains("Confidence is below high."), "{html}");
     assert!(html.contains(r#"data-language-edition-command="alias.defer""#), "{html}");
     // The import-to-promotion section: one read of the daily surface for the scope's own page, whose
     // journey the API composes from the Scope Record, its commands posting with the working set that
@@ -6116,7 +6122,7 @@ async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("<title>Unmapped Scope Inbox | Catalog Admin"), "{html}");
-    assert!(html.contains("1 scope records with 2 pending proposals (1 high-confidence)."), "{html}");
+    assert!(html.contains("Scope records: 1. Pending proposals: 2, high-confidence: 1."), "{html}");
     assert!(
         html.contains("Paldean Fates") && html.contains("New canonical record") && html.contains("2 pending (1 high-confidence)")
     );
@@ -7907,9 +7913,9 @@ async fn an_ended_return_tells_support_why_what_to_do_and_what_the_buyer_reads()
         (
             "req_ended_closed",
             [
-                "The carrier didn&#39;t scan the package by 5/22/2026",
+                "The carrier didn&#39;t scan the package by May 22, 2026",
                 "No refund has been sent, and one can&#39;t be started from this case.",
-                "The buyer is told they can report the problem again until 6/5/2026",
+                "The buyer is told they can report the problem again until Jun 5, 2026",
             ],
         ),
     ];

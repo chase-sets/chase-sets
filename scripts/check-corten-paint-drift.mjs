@@ -313,6 +313,12 @@ export function checkWayBack(styles, views) {
         violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);
       }
     }
+    // A plain link back at the end of a page is the head's own link, put where nobody looks for it.
+    const body = source.replace(/<header\b[\s\S]*?<\/header>/g, (head) => head.replace(/[^\n]/g, " "));
+    for (const link of body.matchAll(/<a\b(?![^>]*\bclass=)[^>]*>\s*\{[\w.]*(?:_back|\.back)(?:_to_\w+)?\(\)\}/g)) {
+      const line = body.slice(0, link.index).split("\n").length;
+      violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);
+    }
   }
   return violations;
 }
@@ -429,8 +435,14 @@ export function checkLocalPhoneSummaries(sources) {
   });
 }
 
-/** What a dashed edge may still mean: a place to drop a file, a picture that is missing, a test label's stamp. */
-const dashedPlaces = /input\[type="file"\]|\.(?:drop|photos|missing-picture|test)(?![\w-])/;
+/** What a dashed edge may still mean, and where: a place to drop a file, a picture that is missing, a test label's stamp. */
+const dashedPlaces = new Map([
+  ["deployables/corten-pilot/marketplace/src/views/imports_page.css", /input\[type="file"\]/],
+  ["deployables/corten-pilot/marketplace/src/views/new_listing_page.css", /\.photos(?![\w-])/],
+  ["deployables/corten-pilot/marketplace/src/views/seller_listing_page.css", /\.drop(?![\w-])/],
+  ["deployables/corten-pilot/marketplace/src/views/batch_documents_page.css", /\.test(?![\w-])/],
+  ["deployables/corten-pilot/platform/src/ui/missing_picture.css", /\.missing-picture(?![\w-])/],
+]);
 
 /** A dashed edge says "put something here". Around "nothing here yet" it invites a drop that does nothing. */
 export function checkDashedBorders(sources) {
@@ -439,8 +451,9 @@ export function checkDashedBorders(sources) {
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
       const [, selector, styles] = rule;
-      if (!/\bborder[\w-]*\s*:[^;]*\bdashed\b/.test(styles)) continue;
-      if (selectorsOf(selector).every((one) => dashedPlaces.test(one))) continue;
+      if (!/(?:\bborder[\w-]*|--[\w-]+)\s*:[^;]*\b(?:dashed|dotted)\b/.test(styles)) continue;
+      const allowed = dashedPlaces.get(file);
+      if (allowed && selectorsOf(selector).every((one) => allowed.test(one))) continue;
       const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
       violations.push(
         `${file}:${line}: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`,
@@ -474,11 +487,13 @@ export function checkQuietOpeners(sources) {
   return violations;
 }
 
+const classValue = new RegExp(String.raw`\bclass=${braced(3)}`, "g");
+
 /** The stylesheet classes a view puts on one kind of tag: `class={(outline(), Wide)}` names `wide`. */
 function classesOn(tags, view = "") {
   const named = new Set();
   for (const [tag] of view.matchAll(tags)) {
-    for (const [, value] of tag.matchAll(/\bclass=\{([^}]*)\}/g)) {
+    for (const [value] of tag.matchAll(classValue)) {
       for (const [name] of value.matchAll(/\b[A-Z]\w*/g)) {
         named.add(name.replace(/(?!^)([A-Z])/g, "-$1").toLowerCase());
       }
@@ -556,10 +571,12 @@ export function checkFilterSubmits(sources) {
 }
 
 const fieldTag = new RegExp(String.raw`<(?:input|select|textarea)\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
-const fieldPaint = /(?:^|[;\s])(?:border(?:-(?:color|radius|style|width))?|background(?:-color)?|box-shadow)\s*:/;
+const fieldPaint = /(?:^|[;\s])(?:border(?:-[\w-]+)?|outline(?:-[\w-]+)?|background(?:-color)?|box-shadow)\s*:/;
 const ownFields = new Set([
   // Where a file is dropped, not a line to type in.
   'deployables/corten-pilot/marketplace/src/views/imports_page.css .field input[type="file"]',
+  // The marketplace's search has one shape wherever it stands, in the header and on Browse.
+  "deployables/corten-pilot/marketplace/src/views/market_nav.css .search .words",
   // The landing page's closing form lies on its dark scene.
   'deployables/corten-pilot/public/src/views/home_page.css .section[data-section="final_cta"] .input',
 ]);
@@ -589,6 +606,46 @@ export function checkLocalFields(styles, views) {
       if (!drawn) continue;
       const line = rules.slice(0, rule.index + prelude.search(/\S/)).split("\n").length;
       violations.push(`${file}:${line}: leave a field's border and fill to platform's page_canvas.css.`);
+    }
+  }
+  return violations;
+}
+
+const foldTag = new RegExp(
+  String.raw`<details\b(?:[^>{"]|"[^"]*"|${braced(3)})*>\s*<summary\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`,
+  "g",
+);
+const marketplaceViews = "deployables/corten-pilot/marketplace/src/views/";
+/** Folds whose closed line is more than a title, and what each is. */
+const ownFolds = new Map([
+  // The header's menus.
+  [`${marketplaceViews}market_nav.rs`, /<details>|class=\{(?:Account|Group)\}/],
+  // A group of filters in the rail.
+  [`${marketplaceViews}search_page.rs`, /class=\{(?:Facet|More)\}/],
+  // A saved answer with its Change.
+  [`${marketplaceViews}sell_checkout_page.rs`, /class=\{Saved\}/],
+  // An offer with its price.
+  [`${marketplaceViews}item_detail.rs`, /class=\{ProductBuy\}/],
+  // What a cheaper seller would save.
+  [`${marketplaceViews}cart_item.rs`, /class=\{Comparison\}/],
+  // The public site's questions and its fee note.
+  ["deployables/corten-pilot/public/src/views/home_page.rs", /class=\{(?:GroupItem|Disclosure)\}/],
+  ["deployables/corten-pilot/public/src/views/compare_page.rs", /class=\{GroupItem\}/],
+]);
+
+/**
+ * What a page folds opens from one of three things: a box with a title (`Fold`, or the kit's `Accordion`
+ * for a list of them), a line of text inside a part (`FoldLine`), or a button.
+ */
+export function checkFolds(views) {
+  const violations = [];
+  for (const [file, source] of Object.entries(views)) {
+    if (file.startsWith("deployables/corten-pilot/platform/") || file.endsWith("/tests.rs")) continue;
+    for (const fold of source.matchAll(foldTag)) {
+      const [tag] = fold;
+      if (/Accordion \{\}|\b(?:primary|outline|ghost)\(\)/.test(tag) || ownFolds.get(file)?.test(tag)) continue;
+      const line = source.slice(0, fold.index).split("\n").length;
+      violations.push(`${file}:${line}: fold it with platform::fold::Fold, or FoldLine inside a part.`);
     }
   }
   return violations;
@@ -767,7 +824,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkWayBack(styles, views),
     ...checkHeadActions(views),
     ...checkButtonKinds(views),
-    ...checkLocalFields(styles, views),
+    ...checkLocalFields({ ...styles, ...readAppStyles(rootDir) }, views),
+    ...checkFolds(views),
     ...checkOwnRedButtons(styles, views),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),

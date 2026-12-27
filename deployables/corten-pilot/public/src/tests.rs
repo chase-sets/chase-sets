@@ -619,6 +619,10 @@ async fn an_unknown_page_is_not_found_and_a_failed_read_is_a_502_no_cache_keeps(
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
     assert!(page.contains("Something went wrong") && page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
+    // A post that cannot be taken is not a page to load again.
+    let (status, _, page) = site.post("/market/down", "a=b", None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{page}");
+    assert!(page.contains("This request could not be completed.") && !page.contains("Try again</a>"), "{page}");
 }
 
 #[tokio::test]
