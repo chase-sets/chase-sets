@@ -6944,22 +6944,19 @@ async function installSyntheticPreviewProbeAdmin(page: Page, admin: SyntheticPre
     }
     if (signedIn || url.pathname === "/catalog/integrations") {
       return html(
-        syntheticPreviewProbeDocument(
-          `<h1>Provider imports</h1>`,
-          {
-            loaderData: {
-              "catalog/catalog/integrations": admin.profiles
-                ? {
-                    readModel: syntheticPreviewProbeReadModel(
-                      "daily",
-                      new URL("/catalog/integrations", url),
-                      admin.profiles,
-                    ),
-                  }
-                : {},
-            },
+        syntheticPreviewProbeDocument(`<h1>Provider imports</h1>`, {
+          loaderData: {
+            "catalog/catalog/integrations": admin.profiles
+              ? {
+                  readModel: syntheticPreviewProbeReadModel(
+                    "daily",
+                    new URL("/catalog/integrations", url),
+                    admin.profiles,
+                  ),
+                }
+              : {},
           },
-        ),
+        }),
       );
     }
     if (providerMatch && request.method() === "POST") {

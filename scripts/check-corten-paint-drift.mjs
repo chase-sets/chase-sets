@@ -276,7 +276,9 @@ export function checkLocalEyebrows(sources) {
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/\.(eyebrow|kicker)(?![\w-])/g)) {
       const line = rules.slice(0, rule.index).split("\n").length;
-      violations.push(`${file}:${line}: draw .${rule[1]} with platform::heading::Eyebrow instead of a page's own rule.`);
+      violations.push(
+        `${file}:${line}: draw .${rule[1]} with platform::heading::Eyebrow instead of a page's own rule.`,
+      );
     }
   }
   return violations;
@@ -296,13 +298,17 @@ export function checkWayBack(styles, views) {
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/\.back(?:-link)?(?![\w-])/g)) {
       const line = rules.slice(0, rule.index).split("\n").length;
-      violations.push(`${file}:${line}: draw the way back with platform::heading::BackLink instead of a page's own rule.`);
+      violations.push(
+        `${file}:${line}: draw the way back with platform::heading::BackLink instead of a page's own rule.`,
+      );
     }
   }
   for (const [file, source] of Object.entries(views)) {
     if (ownWayBack.has(file)) continue;
     for (const head of source.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
-      for (const link of head[0].matchAll(/<a\b(?![^>]*primary\(\))[^>]*>\s*\{[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b/g)) {
+      for (const link of head[0].matchAll(
+        /<a\b(?![^>]*primary\(\))[^>]*>\s*\{[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b/g,
+      )) {
         const line = source.slice(0, head.index + link.index).split("\n").length;
         violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);
       }

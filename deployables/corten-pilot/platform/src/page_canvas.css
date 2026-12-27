@@ -31,11 +31,12 @@
   width: 100%;
   min-width: 0;
 }
-:where(.canvas) :is(
-  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
-  select:not([multiple]),
-  textarea
-) {
+:where(.canvas)
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
+    select:not([multiple]),
+    textarea
+  ) {
   height: auto;
   min-height: var(--control-height);
   padding: var(--control-py) var(--control-px);
@@ -56,20 +57,22 @@
   color: var(--color-text-secondary);
   opacity: 1;
 }
-:where(.canvas) :is(
-  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
-  select:not([multiple]),
-  textarea
-):focus-visible {
+:where(.canvas)
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
+    select:not([multiple]),
+    textarea
+  ):focus-visible {
   outline: 2px solid transparent;
   border-color: var(--color-ring);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-ring) 35%, transparent);
 }
-:where(.canvas) :is(
-  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
-  select:not([multiple]),
-  textarea
-):is(:user-invalid, [aria-invalid="true"]) {
+:where(.canvas)
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
+    select:not([multiple]),
+    textarea
+  ):is(:user-invalid, [aria-invalid="true"]) {
   border-color: var(--color-danger);
 }
 /* The kit fades a disabled checkbox, radio or switch with its label. */
