@@ -42,7 +42,7 @@
         {
           "id": "guest-claim",
           "task": "After that purchase, turn it into an account so the order shows up in your purchases.",
-          "pages": ["marketplace:/checkout/claim/{id}", "marketplace:/register"]
+          "pages": ["marketplace:/checkout/claim/{id}", "marketplace:/register", "marketplace:/account/purchases"]
         },
         {
           "id": "public-understand",
@@ -538,7 +538,7 @@
         {
           "id": "ship-sent",
           "task": "Mark it as sent, and see what the buyer sees now.",
-          "pages": ["marketplace:/account/sales/shipments/{id}"]
+          "pages": ["marketplace:/account/sales/shipments/{id}", "marketplace:/account/shipments/{id}"]
         },
         {
           "id": "ship-delivered",
@@ -882,7 +882,9 @@
             "admin:/catalog/catalog-items",
             "admin:/catalog/catalog-items/{id}",
             "admin:/catalog/catalog-items/{id}/fields",
-            "admin:/catalog/catalog-items/{id}/publish"
+            "admin:/catalog/catalog-items/{id}/publish",
+            "marketplace:/search",
+            "marketplace:/items/{slug}"
           ]
         },
         {
@@ -991,7 +993,7 @@
         {
           "id": "growth-announcement",
           "task": "Announce free shipping week on the public site for this week, check it on app `public`, then take it down.",
-          "pages": ["admin:/growth", "admin:/growth/promo-bar"]
+          "pages": ["admin:/growth", "admin:/growth/promo-bar", "public:/"]
         },
         {
           "id": "growth-waitlist",
@@ -1083,9 +1085,9 @@
     "admin:/offline": "A file or answer for a browser or search engine, not a page.",
     "admin:/support/platform-feedback/export": "A file or answer for a browser or search engine, not a page.",
     "admin:/support/requests/{id}/attachments/{attachment}": "A file or answer for a browser or search engine, not a page.",
-    "admin:/access/account-select": "A step of signing in or connecting that sends the person on.",
-    "admin:/access/sign-in": "A step of signing in or connecting that sends the person on.",
-    "admin:/access/sign-in/magic": "A step of signing in or connecting that sends the person on.",
+    "admin:/access/account-select": "Signing in to the admin site, which every admin workflow starts with.",
+    "admin:/access/sign-in": "Signing in to the admin site, which every admin workflow starts with.",
+    "admin:/access/sign-in/magic": "Signing in to the admin site, which every admin workflow starts with.",
     "admin:/api/auth/admin/pilot/social/google/start": "A step of signing in or connecting that sends the person on.",
     "admin:/api/auth/social/{provider}/{step}": "A step of signing in or connecting that sends the person on.",
     "public:/buyer-protection": "An older address that leads to the page that replaced it.",
