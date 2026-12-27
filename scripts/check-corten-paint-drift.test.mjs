@@ -456,9 +456,7 @@ describe("Corten paint drift guard", () => {
     ).toEqual([]);
     expect(
       checkDashedBorders({ [page]: ".row {\n  gap: 0;\n}\n.drop,\n.empty {\n  border-block: 1px dashed red;\n}" }),
-    ).toEqual([
-      `${page}:4: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`,
-    ]);
+    ).toEqual([`${page}:4: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`]);
   });
 
   it("keeps red for the confirmation, not for what opens it", () => {

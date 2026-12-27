@@ -513,7 +513,9 @@ export function checkOwnRedButtons(styles, views) {
       if (!redPaint.test(declarations)) continue;
       const drawn = selectorsOf(prelude).some((selector) => {
         const subject = subjectOf(selector);
-        return /^button(?![\w-])/.test(subject) || [...subject.matchAll(/\.([\w-]+)/g)].some(([, name]) => named.has(name));
+        return (
+          /^button(?![\w-])/.test(subject) || [...subject.matchAll(/\.([\w-]+)/g)].some(([, name]) => named.has(name))
+        );
       });
       if (!drawn) continue;
       const line = rules.slice(0, rule.index + prelude.search(/\S/)).split("\n").length;
