@@ -1,4 +1,4 @@
-// corten ui 0.1.0: accordion 02e33401f3f502b8
+// corten ui 0.7.0: accordion 02e33401f3f502b8
 //! Sections that open one at a time: the classes of each `<details>` you write, with its
 //! `<summary>`. A shared `name` makes them exclusive, and find-in-page opens the one that holds
 //! the match, with no script:

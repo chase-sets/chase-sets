@@ -1,4 +1,4 @@
-// corten ui 0.1.0: tabs 204cd89fb0cb660e
+// corten ui 0.7.0: tabs 204cd89fb0cb660e
 //! The look of corten-ui's `TabGroup` written inside it: the tab list as a segmented control,
 //! the selected tab raised. Its behavior and markup are corten-ui's (docs/guide/ui.md); this
 //! styles them by role and state, so the app lists `corten_ui::COMPONENTS` too.

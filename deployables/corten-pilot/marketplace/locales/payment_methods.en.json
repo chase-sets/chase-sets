@@ -123,7 +123,7 @@
   "card": "Card",
   "checkout": "Checkout",
   "choose.payment.method.action": "Choose a payment method action.",
-  "default": "Default",
+  "is.default": "Default",
   "manage.payment.methods": "Manage payment methods available for faster checkout.",
   "no.saved.payment.methods": "No saved payment methods",
   "no.saved.payment.methods.description": "Add a payment method to make returning checkout faster.",

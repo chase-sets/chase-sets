@@ -521,7 +521,7 @@ pub(crate) async fn live(
             }
         })
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// What an offer's read came to: the offer, not the account's, or still catching up with the

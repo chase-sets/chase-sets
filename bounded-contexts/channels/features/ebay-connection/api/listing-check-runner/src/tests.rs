@@ -43,7 +43,7 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "legacy-discovery.ts",
         DISCOVERY_TS,
-        "9212e691e595f3f9ed8f30b6515e93fa5d982b7245dd856f172a803af61136ce",
+        "9e097952f2f3f517aa1d3316315d1c00d002e1e6e4b94e8e8f5d1abe490da10b",
     ),
     (
         "listing-discovery.ts",
