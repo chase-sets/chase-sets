@@ -313,8 +313,8 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       { role: "provider funding correlation", file: queries, lines: [65], receiver: "db" },
       { role: "projection current version", file: projection, lines: [31], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [42], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [1043], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [1123], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [1044], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [1124], receiver: "deps.pool" },
     ];
     expect(obligations).toHaveLength(10);
     const result = classify([queries, projection, runtime]);

@@ -1,5 +1,6 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -160,7 +161,7 @@ function walletFundingAggregate(eventStore: EventStore) {
   }
   /** When the processor was asked to create the funding's payment, or null when it never was. */
   async function creationClaimedAt(fundingId: WalletFundingId): Promise<string | null> {
-    const events = await eventStore.readStream({ streamId: stream(fundingId) });
+    const events = await readCompleteStream(eventStore, { streamId: stream(fundingId) });
     const claim = events.find((event) => event.eventType === "payments.wallet-funding-submission-claimed");
     return typeof claim?.payload.at === "string" ? claim.payload.at : null;
   }
