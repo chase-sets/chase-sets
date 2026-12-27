@@ -3786,6 +3786,7 @@ describe("platform API payment provider mode observation", () => {
       "bounded-contexts/payments/support/runtime-support/seed.ts",
       "bounded-contexts/payments/tests/payment-creation-recovery.db.test.ts",
       "bounded-contexts/payments/tests/payment-readers-creation-root.db.test.ts",
+      "bounded-contexts/payments/tests/payment-reconciliation-native-runner-parity.db.test.ts",
       "bounded-contexts/payments/tests/payment-reservation-sweep.db.test.ts",
       "bounded-contexts/payments/tests/payment-retry-routing.db.test.ts",
       "bounded-contexts/payments/tests/provider-journal.db.test.ts",
