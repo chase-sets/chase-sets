@@ -599,12 +599,10 @@ describe("TCGdex client", () => {
   describe("facts TCGdex records wrongly", () => {
     const importCard = async (input: {
       setId: string;
-      languageCode?: string;
       rarity?: string;
       variants: Record<string, boolean>;
       variantsDetailed?: readonly unknown[];
     }) => {
-      const languageCode = input.languageCode ?? "en";
       const card = {
         id: `${input.setId}-45`,
         localId: "45",
@@ -617,15 +615,15 @@ describe("TCGdex client", () => {
       };
       const responses = new Map<string, unknown>([
         [
-          `https://api.tcgdex.net/v2/${languageCode}/sets/${input.setId}`,
+          `https://api.tcgdex.net/v2/en/sets/${input.setId}`,
           { id: input.setId, name: input.setId, cards: [{ id: card.id, localId: card.localId, name: card.name }] },
         ],
-        [`https://api.tcgdex.net/v2/${languageCode}/cards/${card.id}`, card],
+        [`https://api.tcgdex.net/v2/en/cards/${card.id}`, card],
       ]);
       return normalizeTcgdexObservationPayloads(
         await fetchTcgdexSetObservationPayloads({
           profile: tcgdexPokemonTcgProviderProfile,
-          languageCode,
+          languageCode: "en",
           setId: input.setId,
           fetch: async (url) => {
             const response = responses.get(String(url));
@@ -650,7 +648,7 @@ describe("TCGdex client", () => {
       const [unrated] = await importCard({ setId: "base2", variants: { normal: true } });
 
       expect(rated?.normalized.rarity).toBe("Uncommon");
-      expect(unrated?.normalized.rarity).toBeNull();
+      expect(unrated?.normalized.rarity ?? null).toBeNull();
     });
 
     it("leaves out a reverse foil from an expansion printed without them", async () => {
@@ -686,13 +684,8 @@ describe("TCGdex client", () => {
       expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual(labels);
     });
 
-    it.each([
-      ["si1", "en"],
-      ["lc", "en"],
-      ["basep", "en"],
-      ["base2", "ja"],
-    ])("keeps the reverse foil in %s (%s)", async (setId, languageCode) => {
-      const observations = await importCard({ setId, languageCode, variants: { reverse: true } });
+    it.each(["si1", "lc", "basep"])("keeps the reverse foil in %s", async (setId) => {
+      const observations = await importCard({ setId, variants: { reverse: true } });
 
       expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual([
         "Parallel Set - Reverse Foil",

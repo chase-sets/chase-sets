@@ -15,8 +15,11 @@ const blackStarPromoSetIds: ReadonlySet<string> = new Set([
   "mep",
 ]);
 
-/** English expansions printed without reverse foils. TCGdex marks one on two Jungle cards. */
-const englishSetIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
+/**
+ * Expansions printed without reverse foils. TCGdex marks one on two Jungle cards. Japanese expansions
+ * have ids of their own.
+ */
+const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "base1",
   "base2",
   "base3",
@@ -32,14 +35,13 @@ const englishSetIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
 
 export function correctTcgdexCard<
   Card extends Readonly<{ rarity?: string; variants?: Readonly<Record<string, boolean>> }>,
->(input: { card: Card; setId: string; languageCode: string }): Card {
-  const { card, setId } = input;
+>(card: Card, setId: string): Card {
   if (blackStarPromoSetIds.has(setId)) {
     return { ...card, rarity: "Promo" };
   }
   const variants = card.variants;
-  if (input.languageCode === "en" && variants?.reverse && englishSetIdsWithoutReverseFoils.has(setId)) {
-    // The card itself is real, so with no other finish the mark stands for the ordinary printing.
+  if (variants?.reverse && setIdsWithoutReverseFoils.has(setId)) {
+    // The card itself is real, so unless it is a holo the mark stands for the ordinary printing.
     const normal = variants.normal === true || variants.holo !== true;
     return { ...card, variants: { ...variants, normal, reverse: false } };
   }

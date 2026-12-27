@@ -324,7 +324,7 @@ async function toObservations(input: {
   const connector = requireTcgdexConnector(input.profile);
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
-  const card = correctTcgdexCard({ card: input.card, setId: input.set.id, languageCode: input.languageCode });
+  const card = correctTcgdexCard(input.card, input.set.id);
   const sourceImageUrls = input.card.image ? [`${input.card.image}/${connector.highQualityAssetVariant}`] : [];
   const variants = normalizeVariants(card.variants);
   const cardVariants = normalizeCardVariants(input.profile, card.variants);
