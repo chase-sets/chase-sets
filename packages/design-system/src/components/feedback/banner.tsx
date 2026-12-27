@@ -11,6 +11,10 @@ export interface BannerProps extends Omit<HTMLAttributes<HTMLDivElement>, "class
   actions?: ReactNode;
 }
 
+/**
+ * Page or section message with a tone icon and optional actions; danger and warning interrupt a
+ * screen reader, the other tones wait their turn.
+ */
 export function Banner({
   title,
   description,

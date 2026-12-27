@@ -5,11 +5,12 @@
 //! is chosen until the person chooses. Resolve this order first? is drawn by the server after a submit
 //! that needs it, its heading focused; Continue with feedback only needs its acknowledgement
 //! (`required`) and Go back does not (`formnovalidate`). The page's one script (`draft`) keeps the form
-//! in the tab's session storage when Open an order issue is followed and fills it again the next time
+//! in the tab's session storage when Report a problem is followed and fills it again the next time
 //! the form opens, and counts marketplace's resolution funnel events; without it the page works the same.
 use corten::{form::HintId, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
+    heading::PartTitle,
     section::Section,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -22,8 +23,8 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::AccountHeader,
-    fold::Fold,
     order_page::display_reference,
     review_card::{Guidance, NotPosted, unsettled},
 };
@@ -191,7 +192,7 @@ fn ReviewForm<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> imp
     }
 }
 
-/// Resolve this order first?: Open an order issue (or why one cannot be opened), for a buyer the review
+/// Resolve this order first?: Report a problem (or why one cannot be opened), for a buyer the review
 /// alone with its acknowledgement, and Go back.
 #[component(css = OrderReviewPage)]
 fn Resolve<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl Render {
@@ -204,7 +205,7 @@ fn Resolve<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl R
             aria-labelledby={ResolveTitleId}
             on:connect={draft::shown(target, buyer, screen.intake_available)}
         >
-            <h3 id={ResolveTitleId} class={ResolveTitle} tabindex="-1" autofocus>{t.write_resolution_title()}</h3>
+            <h3 id={ResolveTitleId} class={PartTitle {}} tabindex="-1" autofocus>{t.write_resolution_title()}</h3>
             if screen.intake_available {
                 <p>{if buyer { p.reviews_resolve_about() } else { t.write_resolution_general_description() }}</p>
                 <div class={Cluster { gap: Gap::Sm }}>

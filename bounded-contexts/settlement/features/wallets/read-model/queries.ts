@@ -61,6 +61,15 @@ export type SettlementLedgerEntryRow = Readonly<{
   adjustment_reversed_by_adjustment_id?: string | null;
 }>;
 
+/**
+ * A ledger entry as its account reads it. An adjustment's description carries the operator's explanation and a returned
+ * payout's carries the provider's words, so neither is shown; the kind and the linked fields say what the entry is.
+ */
+export function accountLedgerEntry(entry: SettlementLedgerEntryRow): SettlementLedgerEntryRow {
+  const returnedPayout = entry.payout_id != null && entry.direction === "credit";
+  return entry.kind === "adjustment" || returnedPayout ? { ...entry, description: null } : entry;
+}
+
 const walletSelect = `
   SELECT
     account_id,
@@ -630,6 +639,14 @@ export type SettlementHeldFundingFactRow = Readonly<{
   account_id: string;
   funding_id: string;
   held_reason: string;
+  /** The operator who last set this row aside or returned it, when one did. */
+  operator_user_id: string | null;
+  operator_action_at: string | null;
+  /**
+   * Who last set this fact's funding aside, why and when. Present on every fact held because an
+   * operator set its funding aside, also on later facts that were held with it. Null otherwise.
+   */
+  set_aside: Readonly<{ by: string; reason: string; at: string }> | null;
   kept_at: string;
 }>;
 
@@ -645,7 +662,30 @@ export type SettlementFailingFundingFactRow = Readonly<{
   funding_id: string;
   attempt_count: number;
   next_attempt_at: string;
+  /** Why it could not be applied when it was last tried, when that is known. */
+  last_failure_reason: string | null;
+  /** Until when a pass that began applying it may still finish. It cannot be set aside before then. */
+  applying_until: string | null;
   kept_at: string;
+}>;
+
+/**
+ * One operator action on a kept Wallet Funding fact. It stays after the fact has been returned or
+ * applied. `by` is null only for `applied`: a pass removed a fact that was set aside while that
+ * pass was already applying it.
+ */
+export type SettlementKeptFundingFactActionRow = Readonly<{
+  action_id: string;
+  action: "set-aside" | "returned" | "applied";
+  event_id: string;
+  event_type: string;
+  account_id: string;
+  funding_id: string;
+  /** How many kept facts the action changed. */
+  fact_count: number;
+  by: string | null;
+  reason: string;
+  at: string;
 }>;
 
 export type SettlementOpenPrepaidItems = Readonly<{
@@ -654,27 +694,39 @@ export type SettlementOpenPrepaidItems = Readonly<{
   /** Every Wallet Funding fact not yet applied, waiting or held. */
   kept_funding_fact_count: number;
   held_funding_fact_count: number;
-  /** The oldest held facts, at most 50. */
+  /** One page of the held facts, oldest first. */
   held_funding_facts: SettlementHeldFundingFactRow[];
   /** Waiting facts that have failed at least once and are still kept. */
   failing_funding_fact_count: number;
-  /** The facts that have failed most often, at most 50. */
+  /** One page of the failing facts, the ones that have failed most often first. */
   failing_funding_facts: SettlementFailingFundingFactRow[];
+  /** Every operator action on a kept fact, including those on facts since returned or applied. */
+  kept_funding_fact_action_count: number;
+  /** One page of those actions, newest first. */
+  kept_funding_fact_actions: SettlementKeptFundingFactActionRow[];
 }>;
 
 /**
  * What an operator needs to look at for Prepaid Balance, oldest first: refund reservations that have
  * not ended, paid refunds that matched no reservation, and lost disputes not yet taken back. Also
  * counts Wallet Funding facts still kept from a time Prepaid Balance was off, and lists the ones
- * that are held for an operator and the ones that keep failing.
+ * that are held for an operator, the ones that keep failing, and what operators did to kept facts.
+ * Each of the four lists is one page of `limit` rows, from its own offset.
  */
 export async function listOpenPrepaidItems(
   db: PgQueryable,
-  params: Readonly<{ limit?: number; offset?: number }> = {},
+  params: Readonly<{
+    limit?: number;
+    offset?: number;
+    heldOffset?: number;
+    failingOffset?: number;
+    actionsOffset?: number;
+  }> = {},
 ): Promise<SettlementOpenPrepaidItems> {
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? 50) || 50, 1), 200);
-  const offset = Math.max(Math.trunc(params.offset ?? 0) || 0, 0);
-  const [items, totals, held, failing] = await Promise.all([
+  const from = (value: number | undefined) => Math.max(Math.trunc(value ?? 0) || 0, 0);
+  const offset = from(params.offset);
+  const [items, totals, held, failing, actions] = await Promise.all([
     db.query<SettlementPrepaidItemRow>(
       `SELECT account_id, item_kind, item_id, funding_id, refund_id,
               amount::text AS amount, fee_amount::text AS fee_amount, status, reason,
@@ -685,7 +737,13 @@ export async function listOpenPrepaidItems(
        LIMIT $1 OFFSET $2`,
       [limit, offset],
     ),
-    db.query<{ open_items: string; kept_facts: string; held_facts: string; failing_facts: string }>(
+    db.query<{
+      open_items: string;
+      kept_facts: string;
+      held_facts: string;
+      failing_facts: string;
+      fact_actions: string;
+    }>(
       `SELECT
          (SELECT COUNT(*) FROM settlement_wallet_prepaid_items
            WHERE status IN ('active', 'open', 'pending'))::text AS open_items,
@@ -693,21 +751,50 @@ export async function listOpenPrepaidItems(
          (SELECT COUNT(*) FROM settlement_wallet_funding_kept_facts
            WHERE held_reason IS NOT NULL)::text AS held_facts,
          (SELECT COUNT(*) FROM settlement_wallet_funding_kept_facts
-           WHERE held_reason IS NULL AND attempt_count > 0)::text AS failing_facts`,
+           WHERE held_reason IS NULL AND attempt_count > 0)::text AS failing_facts,
+         (SELECT COUNT(*) FROM settlement_wallet_funding_kept_fact_actions)::text AS fact_actions`,
     ),
-    db.query<SettlementHeldFundingFactRow>(
-      `SELECT event_id, event_type, account_id, funding_id, held_reason, kept_at
-       FROM settlement_wallet_funding_kept_facts
-       WHERE held_reason IS NOT NULL
-       ORDER BY kept_sequence ASC
-       LIMIT 50`,
+    // A fact held with its funding carries no operator of its own, so the funding's last set-aside
+    // is read for every fact held for that reason.
+    db.query<
+      Omit<SettlementHeldFundingFactRow, "set_aside"> &
+        Readonly<{ set_aside_by: string | null; set_aside_reason: string | null; set_aside_at: Date | string | null }>
+    >(
+      `SELECT kept.event_id, kept.event_type, kept.account_id, kept.funding_id, kept.held_reason,
+              kept.operator_user_id, kept.operator_action_at, kept.kept_at,
+              aside.operator_user_id AS set_aside_by, aside.reason AS set_aside_reason,
+              aside.acted_at AS set_aside_at
+       FROM settlement_wallet_funding_kept_facts kept
+       LEFT JOIN LATERAL (
+         SELECT action.operator_user_id, action.reason, action.acted_at
+         FROM settlement_wallet_funding_kept_fact_actions action
+         WHERE kept.held_reason = 'set-aside-by-operator'
+           AND action.account_id = kept.account_id AND action.funding_id = kept.funding_id
+           AND action.action = 'set-aside'
+         ORDER BY action.action_sequence DESC
+         LIMIT 1
+       ) aside ON true
+       WHERE kept.held_reason IS NOT NULL
+       ORDER BY kept.kept_sequence ASC
+       LIMIT $1 OFFSET $2`,
+      [limit, from(params.heldOffset)],
     ),
     db.query<SettlementFailingFundingFactRow>(
-      `SELECT event_id, event_type, account_id, funding_id, attempt_count, next_attempt_at, kept_at
+      `SELECT event_id, event_type, account_id, funding_id, attempt_count, next_attempt_at,
+              last_failure_reason, applying_until, kept_at
        FROM settlement_wallet_funding_kept_facts
        WHERE held_reason IS NULL AND attempt_count > 0
        ORDER BY attempt_count DESC, kept_sequence ASC
-       LIMIT 50`,
+       LIMIT $1 OFFSET $2`,
+      [limit, from(params.failingOffset)],
+    ),
+    db.query<SettlementKeptFundingFactActionRow>(
+      `SELECT action_sequence::text AS action_id, action, event_id, event_type, account_id, funding_id,
+              fact_count, operator_user_id AS by, reason, acted_at AS at
+       FROM settlement_wallet_funding_kept_fact_actions
+       ORDER BY action_sequence DESC
+       LIMIT $1 OFFSET $2`,
+      [limit, from(params.actionsOffset)],
     ),
   ]);
   return {
@@ -715,8 +802,16 @@ export async function listOpenPrepaidItems(
     total: Number(totals.rows[0]?.open_items ?? 0),
     kept_funding_fact_count: Number(totals.rows[0]?.kept_facts ?? 0),
     held_funding_fact_count: Number(totals.rows[0]?.held_facts ?? 0),
-    held_funding_facts: held.rows,
+    held_funding_facts: held.rows.map(({ set_aside_by, set_aside_reason, set_aside_at, ...fact }) => ({
+      ...fact,
+      set_aside:
+        set_aside_by !== null && set_aside_reason !== null && set_aside_at !== null
+          ? { by: set_aside_by, reason: set_aside_reason, at: new Date(set_aside_at).toISOString() }
+          : null,
+    })),
     failing_funding_fact_count: Number(totals.rows[0]?.failing_facts ?? 0),
     failing_funding_facts: failing.rows,
+    kept_funding_fact_action_count: Number(totals.rows[0]?.fact_actions ?? 0),
+    kept_funding_fact_actions: actions.rows,
   };
 }

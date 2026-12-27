@@ -6,13 +6,16 @@
   justify-content: space-between;
   margin-block-end: var(--space-5);
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-}
 .actions {
   display: flex;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+@media (--md) {
+  .actions button {
+    white-space: nowrap;
+  }
 }
 .filters {
   display: grid;
@@ -130,6 +133,7 @@
   grid-column: 1 / -1;
 }
 .more summary {
+  padding-block: var(--space-3);
   cursor: pointer;
   font-size: 0.875rem;
   font-weight: 600;
@@ -139,7 +143,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: var(--space-3);
-  margin-block-start: var(--space-3);
+  margin-block-start: var(--space-1);
 }
 
 /* Stacked at phone width, a row's View is a 44px touch target, as admin-web's card action is. */

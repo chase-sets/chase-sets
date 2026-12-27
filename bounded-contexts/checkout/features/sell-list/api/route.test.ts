@@ -12,7 +12,6 @@ import type { CheckoutSellListConfirmationRow } from "../read-model/queries";
 import { createAccountSellListRoutes, createGuestSellListRoutes } from "./route";
 import type { CheckoutSellListServices } from "./runtime";
 import { checkoutOwnerRuntimeFixture, choices, fixtureLine } from "./owner-read.fixture";
-import { createCheckoutApiClient } from "../../../client";
 
 const readySellerReadiness: SellListReadinessSnapshot["sellerReadiness"] = {
   status: "ready",
@@ -1185,13 +1184,16 @@ describe("Sell List composite HTTP reads", () => {
     ).toBe(401);
   });
 
-  it("uses only the anonymous header for the guest composite client and returns an empty envelope without it", async () => {
+  it("uses only the anonymous header for the guest composite read and returns an empty envelope without it", async () => {
     const f = checkoutOwnerRuntimeFixture("anon_fixture");
     const loadGuestCompositeReview = vi.spyOn(f.services, "loadGuestCompositeReview");
     const app = buildApp({ actor: sellerActor(), services: f.services });
-    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => app.fetch(new Request(input, init)));
-    const client = createCheckoutApiClient({ baseUrl: "http://checkout.test", fetch });
-    const guest = await client.getGuestSellListCompositeReview("anon_fixture");
+    const read = async (headers: Record<string, string>) => {
+      const response = await app.request("/guest/sell-list/composite-review", { headers });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const guest = await read({ "x-checkout-anonymous-sell-list-id": "anon_fixture" });
     expect(loadGuestCompositeReview).toHaveBeenCalledWith("anon_fixture");
     expect(guest).toMatchObject({
       inventoryItems: [],
@@ -1204,7 +1206,7 @@ describe("Sell List composite HTTP reads", () => {
         expectedSellerPayout: "10.00",
       },
     });
-    const empty = await client.getGuestSellListCompositeReview(null);
+    const empty = await read({});
     expect(loadGuestCompositeReview).toHaveBeenLastCalledWith(null);
     expect(empty.screen).toMatchObject({
       lineCount: 0,

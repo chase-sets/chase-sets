@@ -1,4 +1,4 @@
-/* Packing slips (the design system's PackingSlipPrintDocument). On screen each slip is a white
+/* Packing slips. On screen each slip is a white
    sheet the shape of its paper, in the theme's page; on a phone the slips fill the width, the
    addresses and the header stack, and each item row stacks with its quantity labelled. Printed,
    only the slips are left (the top bar hides itself), each a page of its own size: US letter or a
@@ -31,10 +31,6 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.title {
-  margin: 0;
-  font: 700 2rem/1.1 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -53,15 +49,6 @@
 .label {
   font-size: 0.875rem;
   font-weight: 600;
-}
-.button,
-.print {
-  min-height: 2.75rem;
-}
-.button[data-tone="secondary"] {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text);
 }
 
 .sheets {
@@ -180,13 +167,9 @@
   .toolbar {
     align-items: stretch;
   }
-  .title {
-    font-size: 1.6rem;
-  }
   .actions,
   .chooser,
-  .chooser > *,
-  .actions > .button {
+  .chooser > * {
     width: 100%;
   }
   .sheets[data-format] .sheet {

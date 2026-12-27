@@ -8,7 +8,11 @@
 //! `dialog::modalClosedBy` makes the sheet modal and sends Escape to the close link's address, so
 //! the address says what is open.
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    buttons::{destructive, outline, primary},
+    heading::{LeadTitle, PartTitle},
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 use serde_json::Value;
 
 use super::{
@@ -319,7 +323,7 @@ pub(crate) fn DetailSheet<'a>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={ProjectionSheetTitleId}>{&shown.title}</h2>
+                    <h2 class={LeadTitle {}} id={ProjectionSheetTitleId}>{&shown.title}</h2>
                     <p>{t.projections_drawer_description()}</p>
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.projections_close_detail()}>"×"</a>
@@ -354,7 +358,7 @@ pub(crate) fn DetailSheet<'a>(
                 let problems = group_problems(console, group);
                 if !problems.is_empty() {
                     <section class={Problems} aria-labelledby="projections-group-problems">
-                        <h3 id="projections-group-problems">
+                        <h3 class={PartTitle {}} id="projections-group-problems">
                             {t.projections_blocked_streams()}" / "{t.projections_poison_events()}
                         </h3>
                         <ul>
@@ -397,21 +401,23 @@ fn Repairs<'a>(
                 <div class={Repairs}>
                     <form method="post" action={&cancel}>
                         <input type="hidden" name={cancel_fields.operation_id} value={&o.operation_id}>
-                        <button type="submit" class={Secondary}>{t.projections_cancel()}</button>
+                        <button type="submit" class={outline()}>{t.projections_cancel()}</button>
                     </form>
                 </div>
             }
             Record::Group(g) if rebuild => {
                 <div class={Repairs}>
-                    <button type="button" class={Secondary} command="show-modal" commandfor={RebuildGroupId}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={RebuildGroupId}>
                         {t.projections_rebuild()}
                     </button>
-                    <button type="button" class={Secondary} command="show-modal" commandfor={RebuildContextId}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={RebuildContextId}>
                         {t.projections_rebuild_context()}
                     </button>
                 </div>
                 <dialog id={RebuildGroupId} class={Confirm} aria-labelledby="projections-rebuild-group-title">
-                    <h3 id="projections-rebuild-group-title">{t.projections_confirm_rebuild_group_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-group-title">
+                        {t.projections_confirm_rebuild_group_title()}
+                    </h3>
                     <p>
                         {t.projections_confirm_rebuild_group_description(crate::text::ops::ProjectionsConfirmRebuildGroupDescription { context: &g.target_context_name, projection: &g.projection_name })}
                     </p>
@@ -420,24 +426,26 @@ fn Repairs<'a>(
                         <input type="hidden" name={group_fields.context_name} value={&g.target_context_name}>
                         <input type="hidden" name={group_fields.projection_name} value={&g.projection_name}>
                         <div class={Footer}>
-                            <button type="button" class={Secondary} command="close" commandfor={RebuildGroupId}>
+                            <button type="button" class={outline()} command="close" commandfor={RebuildGroupId}>
                                 {t.projections_cancel()}
                             </button>
-                            <button type="submit" class={Danger}>{t.projections_confirm_rebuild()}</button>
+                            <button type="submit" class={destructive()}>{t.projections_confirm_rebuild()}</button>
                         </div>
                     </form>
                 </dialog>
                 <dialog id={RebuildContextId} class={Confirm} aria-labelledby="projections-rebuild-context-title">
-                    <h3 id="projections-rebuild-context-title">{t.projections_confirm_rebuild_context_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-context-title">
+                        {t.projections_confirm_rebuild_context_title()}
+                    </h3>
                     <p>{t.projections_confirm_rebuild_context_description(&g.target_context_name)}</p>
                     <p class={Muted}>{t.projections_confirm_rebuild_context_impact()}</p>
                     <form method="post" action={&rebuild_context}>
                         <input type="hidden" name={context_fields.context_name} value={&g.target_context_name}>
                         <div class={Footer}>
-                            <button type="button" class={Secondary} command="close" commandfor={RebuildContextId}>
+                            <button type="button" class={outline()} command="close" commandfor={RebuildContextId}>
                                 {t.projections_cancel()}
                             </button>
-                            <button type="submit" class={Danger}>{t.projections_confirm_rebuild_context()}</button>
+                            <button type="submit" class={destructive()}>{t.projections_confirm_rebuild_context()}</button>
                         </div>
                     </form>
                 </dialog>
@@ -447,7 +455,7 @@ fn Repairs<'a>(
                     <form method="post" action={&retry}>
                         <input type="hidden" name={retry_fields.projection_key} value={*projection_key}>
                         <input type="hidden" name={retry_fields.stream_id} value={&stream.stream_id}>
-                        <button type="submit">{t.projections_retry()}</button>
+                        <button type="submit" class={primary()}>{t.projections_retry()}</button>
                     </form>
                 </div>
             }
@@ -456,7 +464,7 @@ fn Repairs<'a>(
                     <form method="post" action={&retry}>
                         <input type="hidden" name={retry_fields.projection_key} value={*projection_key}>
                         <input type="hidden" name={retry_fields.stream_id} value={&stream.stream_id}>
-                        <button type="submit">{t.projections_retry()}</button>
+                        <button type="submit" class={primary()}>{t.projections_retry()}</button>
                     </form>
                 </div>
             }

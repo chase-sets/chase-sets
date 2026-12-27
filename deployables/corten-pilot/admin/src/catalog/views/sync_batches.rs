@@ -3,6 +3,11 @@
 //! progress with its commands. Every command is a plain form, so the page works without
 //! JavaScript; on a phone the form's fields stack and each table row is a card.
 use corten::prelude::*;
+use platform::callout::Callout;
+use platform::{
+    buttons::{destructive, outline, primary},
+    heading::{PageTitle, PartTitle},
+};
 
 use super::{Tone, TonePill};
 use crate::{
@@ -11,6 +16,7 @@ use crate::{
         sync_batches::{Batch, BatchInput, Preview, Quote, Resolution, Screen, url},
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// The page. `manage`: the viewer may write (`catalog.manage`), so the forms are offered.
@@ -54,7 +60,7 @@ fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
         <div class={Header}>
             <div>
                 <p class={Eyebrow}>{t.ssb_ui_page_catalog_operations()}</p>
-                <h1 class={Title}>{t.ssb_ui_page_title()}</h1>
+                <h1 class={(PageTitle {}, Apart)}>{t.ssb_ui_page_title()}</h1>
                 <p class={Lead}>{t.ssb_ui_page_description()}</p>
             </div>
             <a class={Link} href={back}>{t.ssb_ui_page_back_to_scopes()}</a>
@@ -66,13 +72,13 @@ fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
 #[component(css = SyncBatchPage)]
 fn Notice<'a>(tone: Tone, title: &'a str, text: &'a str) -> impl Render {
     let (hue, role) = match tone {
-        Tone::Danger => (Danger, "alert"),
-        Tone::Warning => (Warning, "status"),
-        Tone::Success => (Success, "status"),
-        Tone::Info | Tone::Neutral => (Info, "status"),
+        Tone::Danger => (Callout::DANGER, "alert"),
+        Tone::Warning => (Callout::WARNING, "status"),
+        Tone::Success => (Callout::SUCCESS, "status"),
+        Tone::Info | Tone::Neutral => (Callout::INFO, "status"),
     };
     html! {
-        <div class={(Banner, hue)} role={role}>
+        <div class={hue} role={role}>
             <p class={Strong}>{title}</p>
             <p>{text}</p>
         </div>
@@ -84,7 +90,7 @@ fn Notice<'a>(tone: Tone, title: &'a str, text: &'a str) -> impl Render {
 fn Part<'a, C: Render>(id: &'a str, title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part} aria-labelledby={id}>
-            <h2 class={PartTitle} id={id}>{title}</h2>
+            <h2 class={PartTitle {}} id={id}>{title}</h2>
             {children}
         </section>
     }
@@ -204,7 +210,7 @@ fn HeldSets<'a>(t: Cat, resolution: Option<&'a Resolution>) -> impl Render {
                     <span class={Hint}>{t.ssb_ui_held_set_file_description()}</span>
                 </label>
                 <div class={Buttons}>
-                    <button type="submit">{t.ssb_ui_held_set_resolve()}</button>
+                    <button type="submit" class={primary()}>{t.ssb_ui_held_set_resolve()}</button>
                 </div>
             </form>
             if let Some(resolution) = resolution {
@@ -272,9 +278,9 @@ fn Resolved<'a>(t: Cat, resolution: &'a Resolution, action: &'a str) -> impl Ren
         if !resolution.resolved.is_empty() {
             <form class={Inline} method="post" action={action}>
                 <Carried input={&preview} />
-                <button type="submit" name={f.intent} value="preview">{t.ssb_ui_held_set_preview()}</button>
+                <button type="submit" class={primary()} name={f.intent} value="preview">{t.ssb_ui_held_set_preview()}</button>
                 <Labeled label={t.ssb_count_cap()} name={f.count_cap} value="0" kind="number" hint={None} />
-                <button type="submit" class={Secondary} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
+                <button type="submit" class={outline()} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
             </form>
         }
     }
@@ -372,9 +378,11 @@ fn NewBatch<'a>(t: Cat, form: &'a BatchInput) -> impl Render {
                     />
                 </div>
                 <div class={Inline}>
-                    <button type="submit" name={f.intent} value="preview">{t.ssb_ui_page_preview_batch()}</button>
+                    <button type="submit" class={primary()} name={f.intent} value="preview">
+                        {t.ssb_ui_page_preview_batch()}
+                    </button>
                     <Labeled label={t.ssb_count_cap()} name={f.count_cap} value={&form.count_cap} kind="number" hint={None} />
-                    <button type="submit" class={Secondary} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
+                    <button type="submit" class={outline()} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
                 </div>
             </form>
         </Part>
@@ -466,7 +474,7 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
             if preview.confirm_allowed && manage {
                 <form class={Inline} method="post" action={&action}>
                     <Carried input={&confirm} />
-                    <button type="submit">{t.ssb_ui_page_confirm_and_enqueue()}</button>
+                    <button type="submit" class={primary()}>{t.ssb_ui_page_confirm_and_enqueue()}</button>
                 </form>
             }
         </Part>
@@ -523,7 +531,7 @@ fn QuotePart<'a>(t: Cat, quote: &'a Quote, manage: bool) -> impl Render {
                     <input type="hidden" name={f.intent} value="count-acquire">
                     <input type="hidden" name={f.quote_id} value={&quote.quote_id}>
                     <input type="hidden" name={f.count_fingerprint} value={&quote.fingerprint}>
-                    <button type="submit" disabled={!pressable}>{t.ssb_count_approve()}</button>
+                    <button type="submit" class={primary()} disabled={!pressable}>{t.ssb_count_approve()}</button>
                 </form>
             }
         </Part>
@@ -577,9 +585,9 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                     <input type="hidden" name={f.intent} value={intent}>
                     <input type="hidden" name={f.batch_id} value={&batch.batch_id}>
                     if danger {
-                        <button type="submit" class={DangerButton}>{label}</button>
+                        <button type="submit" class={destructive()}>{label}</button>
                     } else {
-                        <button type="submit">{label}</button>
+                        <button type="submit" class={primary()}>{label}</button>
                     }
                 </form>
                 if danger {
@@ -617,7 +625,7 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                                     <input type="hidden" name={f.intent} value="retry-unit">
                                     <input type="hidden" name={f.batch_id} value={&batch.batch_id}>
                                     <input type="hidden" name={f.scope_record_id} value={&unit.scope_record_id}>
-                                    <button type="submit" class={(Small, Secondary)}>{t.ssb_ui_page_retry_unit()}</button>
+                                    <button type="submit" class={small::outline()}>{t.ssb_ui_page_retry_unit()}</button>
                                 </form>
                             } else {
                                 <span class={Muted}>"\u{2014}"</span>

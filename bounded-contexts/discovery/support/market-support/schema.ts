@@ -332,6 +332,20 @@ CREATE INDEX IF NOT EXISTS discovery_listing_photo_notification_decisions_record
 
 export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
   {
+    migrationId: "20261225_discovery_market_listings_inventory_item_idx",
+    description: "Find an inventory item's latest listing without scanning every Discovery market listing.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // A concurrent build may leave an invalid index without a ledger receipt.
+      // Earlier code ignores the index, so rolling back can leave it in place.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_market_listings_inventory_item_idx`,
+      // Only the item, which is all its lookups filter on. Leaving updated_at out does not let price
+      // changes update rows in place: the account's index below holds it.
+      `CREATE INDEX CONCURRENTLY discovery_market_listings_inventory_item_idx
+  ON discovery_market_listings (inventory_item_id)`,
+    ],
+  },
+  {
     migrationId: "20261217_discovery_market_listing_json_objects",
     description:
       "Store Discovery market listing shipping measures and graded cards as jsonb objects or SQL NULL, converting the JSON text and JSON null that listing creation wrote, and refresh the search market signals of affected items (#12748).",
@@ -461,6 +475,28 @@ export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_market_account_reviews_public_list_idx
   ON discovery_market_account_reviews (subject_account_id, revealed_at, updated_at DESC)
   WHERE status = 'active' AND revealed_at IS NOT NULL;`,
+    ],
+  },
+  {
+    migrationId: "20261225_discovery_market_listings_account_visible_idx",
+    description: "Page and count an account's buyer-visible Discovery market listings without reading all of them.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // A concurrent build may leave an invalid index without a ledger receipt.
+      // Earlier code ignores the index, so rolling back can leave it in place.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_market_listings_account_visible_idx`,
+      // The listing half of buyerVisibleListingPredicateSql: a listing with nothing left to sell is
+      // not in the index, so a page never reads past sold-out ones.
+      `CREATE INDEX CONCURRENTLY discovery_market_listings_account_visible_idx
+  ON discovery_market_listings (account_id, updated_at DESC)
+  WHERE status = 'active'
+    AND price_currency_code IS NOT NULL
+    AND listing_stream_version > 0
+    AND product_measure_snapshot IS NOT NULL
+    AND LEAST(
+      quantity_cap,
+      GREATEST(COALESCE(supply_total_quantity, quantity_cap) - COALESCE(active_held_quantity, 0), 0)
+    ) > 0`,
     ],
   },
 ];

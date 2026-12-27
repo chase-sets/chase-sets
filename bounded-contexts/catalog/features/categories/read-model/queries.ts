@@ -6,6 +6,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type CategoryListRow = Readonly<{
@@ -30,10 +31,7 @@ export type CategoryListParams = ListParams &
     hierarchy?: string;
   }>;
 
-export async function listCategories(
-  db: PgQueryable,
-  params: CategoryListParams = {},
-): Promise<ListResult<CategoryListRow>> {
+function categoryListQuery(params: CategoryListParams) {
   const extraConditions: string[] = [];
   const extraValues: unknown[] = [];
 
@@ -48,7 +46,7 @@ export async function listCategories(
     extraConditions.push("parent_category_id IS NOT NULL");
   }
 
-  const query = buildFilteredQuery(
+  return buildFilteredQuery(
     "catalog_admin_category_list_pages",
     params,
     ["key", "name"],
@@ -56,7 +54,13 @@ export async function listCategories(
     extraConditions,
     extraValues,
   );
+}
 
+export async function listCategories(
+  db: PgQueryable,
+  params: CategoryListParams = {},
+): Promise<ListResult<CategoryListRow>> {
+  const query = categoryListQuery(params);
   return executeListQuery<CategoryListRow>(
     db,
     query.countSql,
@@ -67,8 +71,12 @@ export async function listCategories(
 }
 
 export async function listCategoryIds(db: PgQueryable, params: CategoryListParams = {}): Promise<string[]> {
-  const result = await listCategories(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.category_id);
+  const query = categoryListQuery(params);
+  const result = await db.query<Pick<CategoryListRow, "category_id">>(
+    catalogFilteredIdsSql(query.listSql, "category_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.category_id);
 }
 
 export async function listCategoryBulkRows(
@@ -115,4 +123,38 @@ export async function getCategoryItemCounts(db: PgQueryable, categoryIds: readon
     [categoryIds],
   );
   return new Map(result.rows.map((row) => [row.category_id, row.item_count]));
+}
+
+/** How far up a category's parents are read; Catalog's own trees are a few levels deep. */
+const CATEGORY_ANCESTOR_LIMIT = 16;
+
+export type CategoryAncestryRow = Readonly<{ id: string; name: string; parentId: string | null; status: string }>;
+
+/**
+ * The categories asked for and every category above them, each once and whatever its status, so
+ * another context can say where one belongs without a copy of the tree. An id Catalog does not have
+ * is left out.
+ */
+export async function listCategoriesWithAncestors(
+  db: PgQueryable,
+  categoryIds: readonly string[],
+): Promise<readonly CategoryAncestryRow[]> {
+  if (categoryIds.length === 0) return [];
+
+  const result = await db.query<CategoryAncestryRow>(
+    `WITH RECURSIVE ancestry AS (
+       SELECT category_id, name, parent_category_id, status, ARRAY[category_id] AS walked
+       FROM catalog_categories WHERE category_id = ANY($1::text[])
+       UNION ALL
+       SELECT parent.category_id, parent.name, parent.parent_category_id, parent.status,
+         ancestry.walked || parent.category_id
+       FROM ancestry
+       JOIN catalog_categories AS parent ON parent.category_id = ancestry.parent_category_id
+       WHERE parent.category_id <> ALL(ancestry.walked) AND cardinality(ancestry.walked) <= $2
+     )
+     SELECT DISTINCT category_id AS id, name, parent_category_id AS "parentId", status
+     FROM ancestry ORDER BY id`,
+    [[...new Set(categoryIds)], CATEGORY_ANCESTOR_LIMIT],
+  );
+  return result.rows;
 }

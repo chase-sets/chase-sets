@@ -118,6 +118,10 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
       releases.add(input.refundId);
       return { outcome: "released" };
     }),
+    credit: vi.fn<PrepaidRefundAuthority["credit"]>(async () => {
+      calls.push("credit");
+      return { outcome: "credited" };
+    }),
   };
   const query: PgQueryFunction = async <Row>(sql: string) => {
     const rows = sql.includes("COALESCE(sum")
@@ -903,6 +907,7 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
         },
         commit: async () => ({ outcome: "committed" }),
         release: async () => ({ outcome: "released" }),
+        credit: async () => ({ outcome: "credited" }),
       };
       const h = harness({ prepaidRefundAuthority: mode === "default" ? undefined : synthetic });
       await h.captured();
@@ -958,13 +963,16 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
     await h.runtime.refund(identity, context);
     h.gateway.retrieveWalletFundingRefund = vi.fn<NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>>(
       async () => ({
-        fundingId,
-        refundId: identity.refundId,
-        processorPaymentReference: "pi_synthetic",
-        processorRefundReference: "re_synthetic",
-        amount: "2.00",
-        currencyCode: "usd",
-        status: "succeeded",
+        outcome: "found",
+        refund: {
+          fundingId,
+          refundId: identity.refundId,
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_synthetic",
+          amount: "2.00",
+          currencyCode: "usd",
+          status: "succeeded",
+        },
       }),
     );
     await h.runtime.reconcile(context);
@@ -1014,12 +1022,16 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
           context,
         ),
       ).resolves.toMatchObject({
+        // The processor reports a refund as paid before it reports it failed, so a success for the
+        // same reference that arrives after the failure is only late. It moves nothing.
         state: {
           refundedAmount: "0.00",
           refunds: { [identity.refundId]: { status: "released" } },
-          refundAttention: [{ reason: "refund_terminal_outcome_conflict" }],
+          refundAttention: [],
         },
       });
+      expect(h.releases.size).toBe(1);
+      expect(h.commits.size).toBe(0);
     },
   );
   it("late pending cannot downgrade committed success", async () => {
@@ -1075,13 +1087,16 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
       h.gateway.retrieveWalletFundingRefund = vi.fn<
         NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>
       >(async () => ({
-        fundingId,
-        refundId: identity.refundId,
-        processorPaymentReference: "pi_synthetic",
-        processorRefundReference: "re_synthetic",
-        amount: "2.00",
-        currencyCode: "usd",
-        status: "succeeded",
+        outcome: "found",
+        refund: {
+          fundingId,
+          refundId: identity.refundId,
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_synthetic",
+          amount: "2.00",
+          currencyCode: "usd",
+          status: "succeeded",
+        },
       }));
       const restarted = harness({
         eventStore: store,
@@ -1127,15 +1142,19 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
     await h.runtime.command(fundingId, { type: "ClaimRefundSubmission", refundId: identity.refundId, at }, context);
     h.gateway.retrieveWalletFundingRefund = vi
       .fn<NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>>()
-      .mockResolvedValueOnce(null)
+      // A complete list without the refund frees nothing here: no refusal is on record.
+      .mockResolvedValueOnce({ outcome: "absent", evidenceId: "req_synthetic", refunds: [] })
       .mockResolvedValueOnce({
-        fundingId,
-        refundId: "wfr_wrong",
-        processorPaymentReference: "pi_synthetic",
-        processorRefundReference: "re_wrong",
-        amount: identity.amount,
-        currencyCode: "usd",
-        status: "succeeded",
+        outcome: "found",
+        refund: {
+          fundingId,
+          refundId: "wfr_wrong",
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_wrong",
+          amount: identity.amount,
+          currencyCode: "usd",
+          status: "succeeded",
+        },
       });
     for (let attempt = 0; attempt < 2; attempt++) {
       const recovery = await h.runtime.reconcile(context);
@@ -1196,7 +1215,6 @@ describe("wallet-funding contradictory observations remain visible without money
   });
 
   it.each([
-    [{ processorStatus: "failed" }, "refund_terminal_outcome_conflict"],
     [{ processorStatus: "succeeded", amount: "9.00" }, "refund_observation_conflict"],
     [{ processorStatus: "succeeded", processorRefundReference: "re_other" }, "refund_provider_reference_conflict"],
     [{ refundId: "wfr_unknown", processorStatus: "succeeded" }, "unknown-refund-identity"],
@@ -1271,7 +1289,7 @@ describe("wallet-funding contradictory observations remain visible without money
       ).toHaveLength(1);
     },
   );
-  it("does not commit or release an awaiting-success reservation on contradictory failure", async () => {
+  it("commits and then credits an awaiting-success reservation when its failure arrives, and never releases it", async () => {
     const h = harness();
     await h.captured();
     vi.mocked(h.authority.commit).mockRejectedValueOnce(new Error("synthetic outage"));
@@ -1279,8 +1297,11 @@ describe("wallet-funding contradictory observations remain visible without money
     const before = (await h.runtime.stateFor(fundingId)).refunds[identity.refundId];
     expect(before.status).toBe("success-awaiting-commit");
     await h.runtime.processWebhook(refundWebhook(), context);
-    expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId]).toEqual(before);
-    expect(h.authority.commit).toHaveBeenCalledOnce();
+    const after = await h.runtime.stateFor(fundingId);
+    expect(after.refunds[identity.refundId]).toMatchObject({ status: "credited", processorStatus: "failed" });
+    expect([after.refundedAmount, after.refundAttention]).toEqual(["0.00", []]);
+    expect(h.calls).toEqual(["reserve", "provider", "commit", "credit"]);
+    expect(h.authority.commit).toHaveBeenCalledTimes(2);
     expect(h.authority.release).not.toHaveBeenCalled();
   });
   it("correlates an unknown refund through the funding provider reference, not an adopted refund identity", async () => {
@@ -1323,10 +1344,12 @@ describe("wallet-funding-route-isolation", () => {
       { method: "POST", path: "/account/wallet-fundings/:fundingId/check" },
       { method: "POST", path: "/account/wallet-fundings/:fundingId/refunds" },
     ]);
+    // The one operator action on refunds mounts between the two, under its own prefix.
+    const operator = [{ method: "POST", path: "/admin/refunds/:refundId/resume" }];
     const finalRoutes = routes(buildPaymentsApi(services));
-    expect(finalRoutes).toEqual([...delta, ...routes(inherited)]);
-    expect(finalRoutes.slice(1)).not.toEqual([...delta, ...routes(inherited)]);
-    expect([...delta, ...routes(inherited).reverse()]).not.toEqual(finalRoutes);
+    expect(finalRoutes).toEqual([...delta, ...operator, ...routes(inherited)]);
+    expect(finalRoutes.slice(1)).not.toEqual([...delta, ...operator, ...routes(inherited)]);
+    expect([...delta, ...operator, ...routes(inherited).reverse()]).not.toEqual(finalRoutes);
   });
   it("does not expose a funding through order Payment detail and leaves checkout routes mounted", async () => {
     const h = harness();
@@ -1554,6 +1577,49 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
       [fundingId],
     );
     expect(h.authority.release).not.toHaveBeenCalled();
+  });
+  it.each(["read", "cancellation"] as const)("credits a capture only for the amount asked for (%s)", async (source) => {
+    const h = harness();
+    await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
+    let amount = "0.01";
+    const result = {
+      processorName: "stripe" as const,
+      processorPaymentKind: "payment-intent" as const,
+      processorPaymentReference: "pi_synthetic",
+      processorStatus: "succeeded",
+      currencyCode: "usd",
+      occurredAt: at,
+    };
+    let returnedMoney: "all" | null = null;
+    const captured = async () => ({ ...result, amount, returnedMoney, outcome: "captured" as const });
+    // The cancellation's own answer decides, not the read before it.
+    h.gateway.retrievePaymentResult = vi.fn(
+      source === "read"
+        ? captured
+        : async () => ({ ...result, amount: h.quote.processor_amount, outcome: "pending" as const }),
+    );
+    h.gateway.cancelPayment = vi.fn(captured);
+    const later = harness({
+      eventStore: h.store,
+      pool: h.pool,
+      processorGateway: h.gateway,
+      now: () => new Date("2026-09-29T00:00:00Z"),
+    });
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-amount-mismatch" }],
+    });
+    amount = h.quote.processor_amount;
+    returnedMoney = "all";
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-money-returned" }],
+    });
+    const webhook = { ...result, eventId: "evt_captured", kind: "payment-captured", internalPaymentId: fundingId };
+    await expect(later.runtime.processWebhook({ ...webhook, returnedMoney } as never, context)).resolves.toBe(true);
+    expect((await later.runtime.stateFor(fundingId)).capturedAt).toBeNull();
+
+    returnedMoney = null;
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({ attention: [] });
+    expect((await later.runtime.stateFor(fundingId)).capturedAt).not.toBeNull();
   });
   it("refunding all requested principal reaches refunded without returning the fee", async () => {
     const h = harness();

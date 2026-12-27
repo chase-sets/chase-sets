@@ -1,6 +1,5 @@
-//! A buyer's payment (Payments' `account-payment`, marketplace's
-//! `payments/routes/marketplace/account-payment.tsx`): `/account/payments/{id}`, where Continue to
-//! payment lands from Checkout received and a purchase's payment link goes.
+//! A buyer's payment: `/account/payments/{id}`, where Continue to payment lands from Checkout
+//! received and a purchase's payment link goes.
 //!
 //! The page reads the payment after the write whose receipt it carries, then its orders (Payments'
 //! order inputs), as marketplace's loader does. While the payment waits for the buyer
@@ -41,6 +40,9 @@
 //!
 //! Starting a payment again (`/account/payments/new`, where Retry payment goes) is `payment_start`.
 //!
+//! When to pay by is Ordering's to say (`deadline`): it cancels the unpaid orders, and it moves the
+//! time when a payment starts or fails. Payments' order inputs do not have it.
+//!
 //! Stripe's fields keep Stripe's own appearance, as marketplace's do since chase-sets/chase-sets#11187
 //! removed its custom appearance (and with it the restyle when the color mode changes).
 //! `views/stripe_paper.rs` is the light panel that keeps them readable in the dark theme.
@@ -50,21 +52,27 @@ use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
+use futures_util::{StreamExt as _, TryStreamExt as _};
 use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{AccountPayment, PaymentCalls as _, PaymentOrder},
+    api::{AccountPayment, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
+    clock::Clock,
     text::{PaymentMsg, Pilot},
     views::{self, Layout, NoticeNext},
 };
 
-/// How long the page watches a payment that waits for the buyer, as marketplace's does.
+/// How long the page watches a payment that waits for the buyer or for the provider to make it.
 const WATCH_FOR: Duration = Duration::from_secs(5 * 60);
 /// How often the status part is read again.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
+/// How long the page waits for the time to pay by.
+const DEADLINE_WAIT: Duration = Duration::from_secs(2);
+/// How many of a payment's orders are read at a time for it.
+const ORDERS_AT_ONCE: usize = 5;
 
 /// A payment's address: the receipt of the write it reads after (Pay now's).
 #[derive(Clone, Debug, Default, Fields, Route)]
@@ -100,8 +108,8 @@ pub struct Watch {
     pub until: Option<u64>,
 }
 
-/// What Stripe's fields start with (`PaymentElementDefaultValues`): the buyer's email, name and
-/// address from the first order that has an email.
+/// What Stripe's fields start with: the buyer's email, name and address from the first order that
+/// has an email.
 #[derive(Clone, Debug, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
@@ -137,6 +145,8 @@ pub struct BillingAddress {
 pub struct PaymentScreen {
     pub payment: AccountPayment,
     pub orders: Vec<PaymentOrder>,
+    /// When the first of the orders is cancelled unpaid, while the payment waits for the buyer.
+    pub deadline: Option<String>,
     pub support_details: bool,
     pub defaults: Option<Defaults>,
     /// A guest checkout's payment (`isGuestCheckoutPayment`).
@@ -198,26 +208,43 @@ impl PaymentScreen {
         WatchRoute::new(&self.payment.payment_id, Watch::default(), self.guest).href()
     }
 
-    /// Waiting for the buyer: the secure payment step is on the page. A payment Checkout already
-    /// confirmed (`deferred_checkout`) waits for the provider instead.
+    /// Waiting for the buyer: the secure payment step is on the page.
     pub fn awaits_buyer(&self) -> bool {
-        self.payment.status == "pending-confirmation"
-            && (self.payment.processor_redirect_url.is_some() || !deferred_checkout(&self.payment))
-    }
-
-    /// The earliest of the orders' payment deadlines.
-    pub fn deadline(&self) -> Option<&str> {
-        self.orders
-            .iter()
-            .filter_map(|o| o.payment_deadline_at.as_deref())
-            .filter_map(|at| corten::i18n::parse_timestamp(at).map(|when| (when, at)))
-            .min_by_key(|(when, _)| *when)
-            .map(|(_, at)| at)
+        awaits_buyer(&self.payment)
     }
 }
 
-/// Stripe's starting values (`resolvePaymentElementDefaultValues`), only while the payment waits for
-/// the buyer.
+/// A payment that waits for the buyer. One Checkout already confirmed (`deferred_checkout`) waits
+/// for the provider instead.
+fn awaits_buyer(payment: &AccountPayment) -> bool {
+    payment.status == "pending-confirmation" && (payment.processor_redirect_url.is_some() || !deferred_checkout(payment))
+}
+
+/// The earliest time one of the payment's `orders` is cancelled unpaid. None unless it is known for
+/// every order: an order left out could be the first one cancelled. None once it has passed too, as
+/// nobody can pay by then.
+fn earliest_deadline(payment: &AccountPayment, orders: &[OrderDetail], now: SystemTime) -> Option<String> {
+    let mut due = Vec::new();
+    for order in orders {
+        let at = order_deadline(payment, order)?;
+        due.push((corten::i18n::parse_timestamp(at)?, at));
+    }
+    due.into_iter().min_by_key(|(when, _)| *when).filter(|(when, _)| *when > now).map(|(_, at)| at.to_owned())
+}
+
+/// When `order` is cancelled unless `payment` pays for it. Ordering moves the time when it hears of a
+/// payment, so what it answers is this payment's only once the order names it. Before the order's
+/// first payment the time is a card's, which a card payment can only make later.
+fn order_deadline<'a>(payment: &AccountPayment, order: &'a OrderDetail) -> Option<&'a str> {
+    let by_card = payment.payment_method_category.as_deref().is_none_or(|method| method == "card");
+    let this_payments = match order.payment_id.as_deref() {
+        Some(id) => id == payment.payment_id,
+        None => by_card,
+    };
+    order.payment_deadline_at.as_deref().filter(|_| this_payments && order.status == "pending-payment")
+}
+
+/// Stripe's starting values, only while the payment waits for the buyer.
 fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Defaults> {
     if payment.status != "pending-confirmation" {
         return None;
@@ -251,7 +278,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
 /// the page has no fields to draw and only says the payment is in progress.
 pub fn deferred_checkout(payment: &AccountPayment) -> bool {
     payment.source_context.as_deref() == Some("checkout")
-        && payment.processor_payment_kind == "payment-intent"
+        && payment.processor_payment_kind.as_deref() == Some("payment-intent")
         && payment.processor_client_secret.is_none()
         && payment.saved_checkout_instrument_id.is_none()
 }
@@ -283,6 +310,31 @@ pub(crate) fn refused_access(error: &crate::api::ApiError) -> bool {
     matches!(error.status(), Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN))
 }
 
+/// When the buyer must pay by, from Ordering. A slow or failed read never holds the payment back:
+/// the page is drawn without the time.
+async fn deadline(config: &Shared, headers: &HeaderMap, payment: &AccountPayment) -> Option<String> {
+    if !awaits_buyer(payment) {
+        return None;
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    let caller = &caller;
+    let orders = futures_util::stream::iter(payment.order_ids.clone())
+        .map(|id| async move { caller.order(Side::Buyer, &id).await })
+        .buffer_unordered(ORDERS_AT_ONCE)
+        .try_collect::<Vec<_>>();
+    match tokio::time::timeout(DEADLINE_WAIT, orders).await {
+        Ok(Ok(orders)) => earliest_deadline(payment, &orders, SystemTime::now()),
+        Ok(Err(error)) => {
+            tracing::warn!("a payment's deadline could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("a payment's deadline took too long to read");
+            None
+        }
+    }
+}
+
 /// What the page needs, read after `receipt`: the screen, or the page to answer instead.
 #[allow(clippy::too_many_arguments)]
 async fn read(
@@ -307,12 +359,15 @@ async fn read(
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
-    let orders = match config.platform.caller(headers, config.proto, None).payment_orders(&payment.order_ids).await {
+    let caller = config.platform.caller(headers, config.proto, None);
+    let (orders, deadline) = tokio::join!(caller.payment_orders(&payment.order_ids), deadline(config, headers, &payment));
+    let orders = match orders {
         Ok(orders) => orders,
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
-    let watch = (payment.status == "pending-confirmation" && now() < until).then(|| {
+    let unsettled = matches!(payment.status.as_str(), "provider-pending" | "pending-confirmation");
+    let watch = (unsettled && now() < until).then(|| {
         let watch = Watch { since: Some(payment.status.clone()), until: Some(until) };
         Watching { id: id.to_owned(), watch, guest }
     });
@@ -324,14 +379,16 @@ async fn read(
         after_write: receipt.map(Receipt::param),
         payment,
         orders,
+        deadline,
         watch,
     })
 }
 
 /// The page, drawn from the screen, with `status`.
 fn draw(req: &Req, viewer: &Viewer, screen: &PaymentScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: PaymentMsg = req.t();
-    let view = html! { <views::PaymentPage t={t} p={req.t()} screen={screen} /> };
+    let view = html! { <views::PaymentPage t={t} p={req.t()} clock={clock} screen={screen} /> };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={t.payment_marketplace()} head={head}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(screen, page) } else { req.page_with_status(status, page) }
@@ -390,8 +447,8 @@ async fn watch_part<P: corten::Href>(
         Ok(screen) => screen,
         Err(page) => return req.patch_or(views::PaymentWatch { again: None }, || async { *page }).await,
     };
-    let (t, p): (PaymentMsg, Pilot) = (req.t(), req.t());
-    req.patch_or(views::PaymentContent { t, p, screen: &screen }, back).await
+    let (t, p, clock): (PaymentMsg, Pilot, _) = (req.t(), req.t(), Clock::of(req));
+    req.patch_or(views::PaymentContent { t, p, clock, screen: &screen }, back).await
 }
 
 pub(crate) async fn status(

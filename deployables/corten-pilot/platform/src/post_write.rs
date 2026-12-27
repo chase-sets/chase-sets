@@ -291,6 +291,15 @@ mod tests {
     }
 
     #[test]
+    fn a_label_is_bounded_as_marketplace_web_bounds_it() {
+        assert_eq!(label(None), "none");
+        assert_eq!(label(Some("  ")), "none");
+        assert_eq!(label(Some("item_detail.rail-1")), "item_detail.rail-1");
+        assert_eq!(label(Some("a b//c")), "a_b_c");
+        assert_eq!(label(Some(&"x".repeat(90))).len(), 80);
+    }
+
+    #[test]
     fn a_thread_keeps_what_it_records_once_asked() {
         record(Event { outcome: "read_data", ..Event::default() });
         assert!(recorded().is_empty(), "nothing is kept before the first call");

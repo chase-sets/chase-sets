@@ -1,5 +1,8 @@
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    heading::PageTitle,
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{SelectAll, SelectRow, StatusPill, dialog::format_target};
 use crate::{
@@ -15,6 +18,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// A list page's title and its actions (the create button).
@@ -22,7 +26,7 @@ use crate::{
 pub fn ListPage<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
         <header class={Header}>
-            <h1 class={Title}>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <div class={Actions}>{children}</div>
         </header>
     }
@@ -35,7 +39,7 @@ pub fn Filters<'a, C: Render>(t: Cat, action: &'a str, children: C) -> impl Rend
     html! {
         <form class={Filters} role="search" method="get" action={action} aria-label={t.list_filters()}>
             {children}
-            <button type="submit" class={Apply}>{t.list_apply_filters()}</button>
+            <button type="submit" class={(small::primary(), Apply)}>{t.list_apply_filters()}</button>
         </form>
     }
 }
@@ -99,7 +103,7 @@ pub fn MoreFilters<C: Render>(t: Cat, open: bool, children: C) -> impl Render {
 /// A table with these column headings; with `all`, a first column whose head is the bulk
 /// form's select-all box (each row then starts with its own box). With `TableLayout::Stack` each
 /// row is a block of labelled lines on a phone, as admin-web's `DataTable` stacks it, and each of
-/// its cells names its column with a `CellLabel`; `TableLayout::Scroll` scrolls sideways.
+/// its cells names its column with a `CellLabel`.
 #[component(css = ListPage)]
 pub fn Table<'a, C: Render>(
     label: &'a str,

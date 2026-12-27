@@ -4,13 +4,21 @@
 //! stacks on a phone, a row a block of labelled lines). The revision form's times are drawn in
 //! `zone`, named under each field, and the form sends it back.
 use corten::{form::DrawZone, prelude::*};
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::callout::Callout;
+use platform::{
+    buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
+};
 
 use super::{status, when};
 use crate::{
     policy_console::{PolicyScreen, RevisionForm, url},
     text::Ops,
-    views::Here,
+    views::{Here, toned},
 };
 
 /// The runbook admin-web links every policy's page to.
@@ -44,13 +52,13 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.policy_detail_eyebrow(&overview.context_name).to_string()}</p>
-                <h1 class={Words}>{&overview.policy_key}</h1>
+                <h1 class={PageTitle {}}>{&overview.policy_key}</h1>
                 <p class={(Muted, Words)}>{&overview.schema_summary}</p>
             </header>
-            <a class={(Button, Secondary)} href={RUNBOOK}>{o.policy_detail_publication_runbook()}</a>
+            <a class={outline()} href={RUNBOOK}>{o.policy_detail_publication_runbook()}</a>
             <div class={Panels}>
                 <section class={Card} aria-labelledby="policy-current">
-                    <h2 class={Heading} id="policy-current">{o.policy_detail_current_title()}</h2>
+                    <h2 class={PartTitle {}} id="policy-current">{o.policy_detail_current_title()}</h2>
                     <dl class={Pairs}>
                         <Pair term={o.policy_detail_source()} value={current.source.clone()} />
                         <Pair
@@ -69,13 +77,13 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                     <pre class={Json}>{pretty(&current.value)}</pre>
                 </section>
                 <section class={Card} aria-labelledby="policy-upcoming">
-                    <h2 class={Heading} id="policy-upcoming">{o.policy_detail_upcoming_title()}</h2>
+                    <h2 class={PartTitle {}} id="policy-upcoming">{o.policy_detail_upcoming_title()}</h2>
                     if overview.upcoming.is_empty() {
                         <p class={Muted}>{o.policy_detail_no_upcoming()}</p>
                     } else {
                         for revision in &overview.upcoming {
                             <div class={Upcoming}>
-                                <span class={Tag}>
+                                <span class={toned(BadgeTone::Neutral)}>
                                     {o.policy_detail_scheduled_for(&when(o, here, &revision.effective_from)).to_string()}
                                 </span>
                                 <pre class={Json}>{pretty(&revision.value)}</pre>
@@ -86,10 +94,10 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
             </div>
             if screen.can_manage {
                 <section class={Card} aria-labelledby="policy-revise">
-                    <h2 class={Heading} id="policy-revise">{o.policy_detail_revise_title()}</h2>
+                    <h2 class={PartTitle {}} id="policy-revise">{o.policy_detail_revise_title()}</h2>
                     <form class={Form} method="post" action={action}>
                         if let Some(refusal) = &screen.refusal {
-                            <p class={Alert} role="alert">{refusal}</p>
+                            <p class={Callout::DANGER} role="alert">{refusal}</p>
                         }
                         <label class={Field}>
                             <span>{o.policy_detail_value_label()}</span>
@@ -122,12 +130,12 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                                 <small>{zone.name()}</small>
                             </label>
                         </div>
-                        <button class={Button} type="submit">{o.policy_detail_revise_submit()}</button>
+                        <button class={primary()} type="submit">{o.policy_detail_revise_submit()}</button>
                     </form>
                 </section>
             }
             <section class={Card} aria-labelledby="policy-history">
-                <h2 class={Heading} id="policy-history">{o.policy_detail_history_title()}</h2>
+                <h2 class={PartTitle {}} id="policy-history">{o.policy_detail_history_title()}</h2>
                 <div class={Scroll}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>

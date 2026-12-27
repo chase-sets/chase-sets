@@ -90,6 +90,59 @@ RUN --network=none set -eu; \
     test ! -s /tmp/category-out; \
     test ! -s /tmp/category-err
 
+FROM rust-toolchain AS api-host-sources
+
+# The same projection for the platform API's native crate.
+RUN --network=none \
+  --mount=type=bind,source=scripts/native-host-sources.mjs,target=/context/scripts/native-host-sources.mjs \
+  --mount=type=bind,source=bounded-contexts,target=/context/bounded-contexts \
+  --mount=type=bind,source=infrastructure,target=/context/infrastructure \
+  --mount=type=bind,source=deployables/platform-api/native,target=/context/deployables/platform-api/native \
+  node /context/scripts/native-host-sources.mjs /context /out deployables/platform-api/native
+
+FROM rust-toolchain AS api-host
+
+# The platform API's native host. It depends on the pinned Corten revision, and Cargo's built-in Git
+# client takes more than twice as long to fetch it.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git \
+  && rm -rf /var/lib/apt/lists/*
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+
+COPY --from=api-host-sources /out/ /src/
+
+WORKDIR /src/deployables/platform-api/native
+# Its tests read the TypeScript it answers for, which is not projected; Native Crate Tests run them.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    set -eu; \
+    target="$(uname -m)-unknown-linux-musl"; \
+    target_env="$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"; \
+    cc_env="$(printf '%s' "$target" | tr -- '-' '_')"; \
+    host="$(rustc -vV | sed -n 's/^host: //p')"; \
+    linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
+    test -x "$linker"; \
+    env "CARGO_TARGET_${target_env}_LINKER=$linker" \
+      "CARGO_TARGET_${target_env}_RUSTFLAGS=-C linker-flavor=ld.lld -C link-self-contained=yes" \
+      "CC_${cc_env}=musl-gcc" \
+      cargo build --release --locked --target "$target" --bin chase-sets-platform-api; \
+    install -D -m 0555 "target/$target/release/chase-sets-platform-api" /out/chase-sets-platform-api; \
+    readelf -l /out/chase-sets-platform-api > /tmp/api-program-headers; \
+    readelf -d /out/chase-sets-platform-api > /tmp/api-dynamic-entries; \
+    dynamic=0; \
+    if grep INTERP /tmp/api-program-headers >&2; then dynamic=1; fi; \
+    if grep NEEDED /tmp/api-dynamic-entries >&2; then dynamic=1; fi; \
+    test "$dynamic" -eq 0; \
+    rm -rf target
+
+# Without its configuration the host names what is missing, exits 1 and binds nothing.
+RUN --network=none set -eu; \
+    status=0; \
+    env -i /out/chase-sets-platform-api > /tmp/api-out 2> /tmp/api-err || status="$?"; \
+    test "$status" -eq 1; \
+    test ! -s /tmp/api-out; \
+    grep -q PLATFORM_API_UPSTREAM /tmp/api-err
+
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
 
 WORKDIR /app
@@ -144,9 +197,10 @@ COPY --chown=node:node --from=build /app/deployables/agent-apps/build ./deployab
 COPY --chown=node:node --from=build /app/deployables/platform-api/dist ./deployables/platform-api/dist
 COPY --chown=node:node --from=build /app/deployables/platform-worker/dist ./deployables/platform-worker/dist
 # --link keeps these layers independent of the source layers above, so a release can reuse the
-# host from the previous release's image instead of compiling and testing it again.
+# hosts from the previous release's image instead of compiling and testing them again.
 COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
 COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
 COPY --chown=node:node scripts/discovery-search-identity-terms-populate.mjs ./scripts/discovery-search-identity-terms-populate.mjs
 COPY --chown=node:node scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest ./scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest
 
@@ -156,7 +210,7 @@ RUN find contracts infrastructure packages bounded-contexts deployables \
     -type f \( -name "*.test.*" -o -name "*.spec.*" -o -name "vitest.config.*" \) -delete \
   && find deployables packages bounded-contexts contracts infrastructure \
     -type f \( -name "vite.config.*" -o -name "react-router.config.*" \) -delete \
-  && rm -rf deployables/corten-pilot deployables/platform-worker/native \
+  && rm -rf deployables/corten-pilot deployables/platform-worker/native deployables/platform-api/native \
   && find infrastructure bounded-contexts -type f \( -name "*.rs" -o -name Cargo.toml -o -name Cargo.lock \) -delete
 
 ENV NODE_ENV=production

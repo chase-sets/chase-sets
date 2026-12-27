@@ -1,4 +1,5 @@
 import { compareMoney } from "../../../support/runtime-support/common";
+import type { WalletPrepaidRefundReservationStatus } from "../domain/prepaid";
 import type { WalletPrepaidBalanceDetail } from "./runtime";
 
 export const PREPAID_FUNDING_CANDIDATES_PAGE_SIZE = 100;
@@ -26,7 +27,7 @@ export type SettlementPrepaidFundingCandidate = Readonly<{
     reservation_id: string;
     refund_id: string;
     amount: string;
-    status: "active" | "committed" | "released";
+    status: WalletPrepaidRefundReservationStatus;
     reserved_at: string;
     settled_at: string | null;
   }>[];

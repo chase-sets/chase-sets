@@ -167,6 +167,29 @@ describe("provider mapping selector and transform interpreter", () => {
     });
   });
 
+  it("refuses a required template with a name it has no value for, and leaves an optional one out", () => {
+    const template = (required: boolean) => ({
+      ...baseExpression({ owner: "external-reference", uses: ["external-reference"] }),
+      selector: {
+        kind: "template" as const,
+        template: "product:{productId}:{missing}",
+        required,
+        values: { productId: expr("product.productId", { transforms: [{ kind: "coerce", to: "string" }] }) },
+      },
+    });
+
+    const refused = evaluateCatalogProviderMappingExpression(template(true), payload);
+    expect(refused.evidence).toBeNull();
+    expect(refused.diagnostics).toMatchObject([
+      { code: "missing-required-path", diagnosticText: "Template selector could not resolve value(s): missing." },
+    ]);
+
+    expect(evaluateCatalogProviderMappingExpression(template(false), payload)).toMatchObject({
+      evidence: null,
+      diagnostics: [],
+    });
+  });
+
   it("applies named selectors and transforms only when a registry explicitly provides them", () => {
     const options: CatalogProviderMappingInterpreterOptions = {
       namedSelectors: {

@@ -31,7 +31,7 @@ The shell guard discovers tracked JSON/JSONC by the `shellContributions` field, 
 3. Return the best key only if it appears in the rendered tree of at least one listed slot. Otherwise return `undefined`, with no ancestor, other-slot, or default fallback.
 4. Apply `defaultKey` only when no leaf in any listed slot matches, and only if that key is rendered in a listed slot.
 
-`AccountMenu` displays no selection. Its listed route leaves still participate in active-key resolution; resolution does not add active state to that component.
+An account menu shows no selection. Its listed route leaves still take part in active-key resolution; resolution does not mark an entry in the menu as active.
 
 ## Account Capability Declarations
 

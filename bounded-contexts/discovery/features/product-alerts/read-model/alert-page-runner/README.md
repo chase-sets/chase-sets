@@ -61,12 +61,13 @@ authority or live cutover.
 
 - Census stored product-alert created facts for non-string fields; each one
   would stall the native group. A non-object payload already stops the
-  incumbent today. The confirmed `Discovery Alert Page Decode Census`
-  workflow runs `examples/alert_page_decode_census.rs` over the Discovery
-  event store, read-only, with counts only. It also counts created facts the
-  page table refuses (the market side check, an unparseable threshold amount,
-  a missing required column), which quarantine the stream identically on both
-  runners.
+  incumbent today. The read-only
+  [Native Group Census](../../../../../../.github/workflows/native-group-census.yml)
+  with group `alert-page` rebuilds the group from an environment's stored facts
+  into an empty disposable target and reports a stall. It also counts created
+  facts the page table refuses (the market side check, an unparseable threshold
+  amount, a missing required column), which quarantine the stream identically
+  on both runners.
 - A timestamp without an offset is read in the session time zone on both
   sides. Stored facts carry `Z`; confirm the native host's roles and the
   incumbent's resolve the same `TimeZone` in the target database.

@@ -7,12 +7,15 @@ use corten::{
     prelude::*,
 };
 
-use platform::ui::{
-    alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
-    badge::{Badge as KitBadge, BadgeEmphasis, BadgeTone},
-    button::{Button as KitButton, ButtonSize, ButtonVariant},
-    card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::PageTitle,
+    ui::{
+        alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
+        button::{Button as KitButton, ButtonSize, ButtonVariant},
+        card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
+        chip::{Chip, Chips},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
@@ -21,7 +24,7 @@ use crate::{
         payouts::{FILTERS, MoneyHealth, OperationsAttention, OperationsScreen, Payout, Run, payout_href, url},
     },
     text::{Com, Ops, Pilot},
-    views::{LiveStatus, LiveWords},
+    views::{LiveStatus, LiveWords, toned_by_name},
 };
 
 pub mod ids {
@@ -42,18 +45,11 @@ fn when(t: Com, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |when| t.date_time(when, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
-/// A pill in one of the design system's tones: the kit's soft badge (admin-web's accent is the
-/// info tone), or an outlined one for any other.
-#[component]
+/// A pill in one of the design system's tones (admin-web's accent is the info tone).
+#[component(css = MoneyHealthPage)]
 fn Tone<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    let (tone, emphasis) = match tone {
-        "success" => (BadgeTone::Success, BadgeEmphasis::Soft),
-        "warning" => (BadgeTone::Warning, BadgeEmphasis::Soft),
-        "danger" => (BadgeTone::Destructive, BadgeEmphasis::Soft),
-        "accent" => (BadgeTone::Info, BadgeEmphasis::Soft),
-        _ => (BadgeTone::Neutral, BadgeEmphasis::Outline),
-    };
-    html! { <span class={KitBadge { tone, emphasis }}>{words}</span> }
+    let tone = if tone == "accent" { "info" } else { tone };
+    html! { <span class={(toned_by_name(tone), Whole)}>{words}</span> }
 }
 
 /// An empty table's words (`DataTable`'s empty state).
@@ -117,7 +113,7 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.mh_operations()}</p>
-                    <h1>{t.mh_money_health()}</h1>
+                    <h1 class={PageTitle {}}>{t.mh_money_health()}</h1>
                     <p class={Muted}>{t.mh_review_payout_demand_reconciliation_history_and()}</p>
                 </div>
                 <div class={Actions}>
@@ -484,7 +480,7 @@ pub fn PayoutOperationsPage<'a>(
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.po_settlement()}</p>
-                    <h1>{t.po_payout_operations()}</h1>
+                    <h1 class={PageTitle {}}>{t.po_payout_operations()}</h1>
                     <p class={Muted}>{t.po_monitor_payouts_that_may_need_provider()}</p>
                 </div>
                 <div class={Actions}>
@@ -498,7 +494,7 @@ pub fn PayoutOperationsPage<'a>(
                     <header class={CardHeader {}}><h2 id="po-run">{t.po_reconciliation()}</h2></header>
                     <div class={CardContent {}}>
                         if let Some(error) = &screen.error {
-                            <KitAlert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Outline}>
+                            <KitAlert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                                 <p>{error}</p>
                             </KitAlert>
                         }
@@ -594,10 +590,10 @@ pub fn PayoutOperationsPage<'a>(
                             </table>
                         </KitTable>
                     }
-                    <nav class={Filters} aria-label={t.po_needs_attention()}>
+                    <nav class={Chips {}} aria-label={t.po_needs_attention()}>
                         for (value, label) in FILTERS.into_iter().zip(filters) {
                             <a
-                                class={KitButton { variant: if screen.filter == value { ButtonVariant::Primary } else { ButtonVariant::Outline }, size: ButtonSize::Sm }}
+                                class={Chip {}}
                                 href={url::Operations { view: url::View { filter: (value != "all").then(|| value.to_owned()), job: None } }}
                                 aria-current={(screen.filter == value).then_some("page")}
                             >
@@ -612,7 +608,7 @@ pub fn PayoutOperationsPage<'a>(
                         />
                     } else {
                         <KitTable layout={TableLayout::Stack}>
-                            <table>
+                            <table class={Queue}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.po_status()}</th>

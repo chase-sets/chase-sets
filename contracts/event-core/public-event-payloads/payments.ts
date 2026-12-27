@@ -213,6 +213,12 @@ export type WalletFundingRefundedPayload = WalletFundingFactPayload &
     processorRefundReference: string;
     factId: string;
   }>;
+/** A refund that was reported paid and that the processor then failed or cancelled. */
+export type WalletFundingRefundFailedPayload = WalletFundingRefundedPayload &
+  Readonly<{
+    failureReason: string | null;
+    failureBalanceTransactionReference: string | null;
+  }>;
 export type WalletFundingDisputeRecordedPayload = WalletFundingFactPayload &
   Readonly<{
     disputeId: string;
@@ -225,6 +231,7 @@ export type PaymentsEventPayloads = Readonly<{
   "payments.wallet-funding-captured": WalletFundingFactPayload;
   "payments.wallet-funding-failed": WalletFundingFactPayload & Readonly<{ reason: string }>;
   "payments.wallet-funding-refunded": WalletFundingRefundedPayload;
+  "payments.wallet-funding-refund-failed": WalletFundingRefundFailedPayload;
   "payments.wallet-funding-dispute-recorded": WalletFundingDisputeRecordedPayload;
   "payments.payment-created": PaymentCreatedPayload;
   "payments.payment-captured": PaymentCapturedPayload;

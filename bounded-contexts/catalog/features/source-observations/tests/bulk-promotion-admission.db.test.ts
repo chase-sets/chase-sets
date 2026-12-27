@@ -250,7 +250,7 @@ describeDb("bulk promotion admission through real Catalog services", () => {
     expect(await writes(pool)).toEqual(before);
   });
 
-  it("observes a deferral unit-write failure separately from a legitimate empty selection", async () => {
+  it("keeps no deferral whose units cannot be written, and ends only an old one that has none", async () => {
     const mountedServices = sendingServices(pool);
     const app = buildApp(mountedServices.sourceObservations);
     const errors: Error[] = [];
@@ -276,43 +276,26 @@ describeDb("bulk promotion admission through real Catalog services", () => {
       expect((await post({ observationIds: ids })).status).toBe(500);
       expect(errors).toHaveLength(1);
       expect(errors[0]).toMatchObject({ code: "23514", constraint: "deferral_fixture_reject_unit" });
-      expect(await writes(pool)).toEqual({
-        ...before,
-        jobs: before.jobs + 1,
-        jobEvents: before.jobEvents + 1,
-        bindings: before.bindings + 1,
-      });
+      expect(await writes(pool)).toEqual(before);
     } finally {
       await pool.query(
         "ALTER TABLE catalog_source_observation_bulk_review_work_units DROP CONSTRAINT deferral_fixture_reject_unit",
       );
     }
-    const orphan = await pool.query<{ job_id: string; event_context: unknown }>(
-      `SELECT job_id, event_context
-       FROM catalog_source_observation_bulk_review_jobs
-       WHERE job_kind = 'defer' AND payload->'observationIds' = $1::jsonb`,
-      [JSON.stringify(ids)],
-    );
-    expect(orphan.rows).toHaveLength(1);
-    const stranded = orphan.rows[0]!;
-    expect(stranded.event_context).toEqual(routeContext);
-    expect(await unitIds(pool, stranded.job_id)).toEqual([]);
-    const binding = await pool.query(
-      "SELECT window_id, phase, pass FROM catalog_provider_send_job_bindings WHERE job_id = $1",
-      [stranded.job_id],
-    );
-    expect(binding.rows).toEqual([{ window_id: null, phase: null, pass: null }]);
-    await expect(
-      mountedServices.sourceObservations.getBulkReviewJob(stranded.job_id, routeContext),
-    ).resolves.toMatchObject({
-      status: "queued",
-      progress: { total: 2, completed: 0 },
-    });
+
+    // As a release that wrote the job before its units could leave it.
+    const accepted = await post({ observationIds: ids });
+    expect(accepted.status).toBe(202);
+    const stranded = (await accepted.json()) as { jobId: string };
+    expect(await unitIds(pool, stranded.jobId)).toEqual([...ids].sort());
+    await pool.query("DELETE FROM catalog_source_observation_bulk_review_work_units WHERE job_id = $1", [
+      stranded.jobId,
+    ]);
 
     const empty = await post({ scope: { provider: "tcgdex", search: "no-deferral-fixture-row-matches" } });
     expect(empty.status).toBe(202);
     const emptyJob = (await empty.json()) as { jobId: string };
-    expect(emptyJob.jobId).not.toBe(stranded.job_id);
+    expect(emptyJob.jobId).not.toBe(stranded.jobId);
     await expect(
       mountedServices.sourceObservations.getBulkReviewJob(emptyJob.jobId, routeContext),
     ).resolves.toMatchObject({
@@ -320,26 +303,38 @@ describeDb("bulk promotion admission through real Catalog services", () => {
       progress: { total: 0, completed: 0 },
     });
 
-    // Characterize the incumbent, not a migration requirement: the reconciler
-    // currently treats both zero-unit parents as complete, including the failed
-    // enqueue that never applied either requested deferral.
-    const writesBeforeReconcile = await writes(pool);
-    await expect(
+    const processNext = () =>
       runCatalogWithoutProviderSends(() =>
         mountedServices.sourceObservations.processNextBulkReviewJob({
           claimOwnerId: "deferral-fixture",
           claimTtlMs: 10_000,
         }),
-      ),
-    ).resolves.toBe(2);
-    for (const jobId of [stranded.job_id, emptyJob.jobId]) {
-      expect(await unitIds(pool, jobId)).toEqual([]);
-      await expect(mountedServices.sourceObservations.getBulkReviewJob(jobId, routeContext)).resolves.toMatchObject({
-        status: "completed",
-        progress: { total: 0, completed: 0 },
-        result: { requested: 0, deferred: 0, outcomes: [] },
-      });
-    }
-    expect(await writes(pool)).toEqual({ ...writesBeforeReconcile, jobEvents: writesBeforeReconcile.jobEvents + 2 });
+      );
+    const read = (jobId: string) => mountedServices.sourceObservations.getBulkReviewJob(jobId, routeContext);
+
+    // The units of a young job may still be on their way. An empty selection has none to wait for.
+    await expect(processNext()).resolves.toBe(1);
+    await expect(read(emptyJob.jobId)).resolves.toMatchObject({
+      status: "completed",
+      progress: { total: 0, completed: 0 },
+      result: { requested: 0, deferred: 0, outcomes: [] },
+    });
+    await expect(read(stranded.jobId)).resolves.toMatchObject({
+      status: "queued",
+      progress: { total: 2, completed: 0 },
+    });
+
+    await pool.query(
+      "UPDATE catalog_source_observation_bulk_review_jobs SET created_at = created_at - interval '5 minutes' WHERE job_id = $1",
+      [stranded.jobId],
+    );
+    await expect(processNext()).resolves.toBe(1);
+    await expect(read(stranded.jobId)).resolves.toMatchObject({
+      status: "failed",
+      progress: { phase: "failed", total: 2, completed: 0 },
+      result: null,
+      errorMessage: "Source Observation bulk job is missing enumerated work units.",
+    });
+    await expect(processNext()).resolves.toBe(0);
   });
 });

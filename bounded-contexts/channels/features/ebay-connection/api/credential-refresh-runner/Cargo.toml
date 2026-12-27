@@ -1,0 +1,28 @@
+[package]
+name = "chase-sets-channels-ebay-credential-refresh-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-connection-health-runner/native-postgres",
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio",
+]
+
+[dependencies]
+chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner" }
+chase-sets-channels-ebay = { path = "../ebay-client" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde_json = "1"
+tokio = { version = "1", features = ["time"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_credential_refresh_runner_parity"
+required-features = ["native-postgres"]

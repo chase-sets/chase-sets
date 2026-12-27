@@ -5,7 +5,7 @@ export const ebayListingCheckRetention: readonly BcRetentionExemption[] = [
     tableName: "channels_ebay_listing_checks",
     owner: "channels",
     reason:
-      "One current check per seller binding protects unresolved stock and retains the SKU needed to verify a missing link. A new check replaces it and account deletion clears it.",
+      "One current check per seller binding protects unresolved stock and retains the SKU needed to verify a missing link. A new check replaces it, and an eBay account deletion or the closure of the Chase Sets account clears it.",
   },
 ];
 

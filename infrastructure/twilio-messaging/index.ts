@@ -324,8 +324,9 @@ function verifyTwilioSignature(
     throw new Error("Twilio webhook signature is required.");
   }
 
+  // Twilio sorts the names by character code, so capitals come before small letters.
   const signedPayload = `${input.url}${[...input.form.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, value]) => `${key}${value}`)
     .join("")}`;
   const expected = createHmac("sha1", input.authToken).update(signedPayload).digest("base64");

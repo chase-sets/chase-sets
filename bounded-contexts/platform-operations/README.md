@@ -73,7 +73,7 @@ Run `pnpm --filter @chase-sets/platform-operations run test:watch` for the sub-s
 
 ## Platform Feedback
 
-Platform Operations hosts the former Experience bounded context as the `platform-feedback` slice. Platform feedback is internal-only product signal: a user submission is immutable after it is sent, admin lifecycle state is limited to new/reviewed/archived, and follow-up consent records permission to use existing contact methods only. Marketplace and inventory routes embed the `PlatformFeedbackPrompt` from the `./server` surface, and the feedback API stays mounted at `/api/experience`.
+Platform Operations hosts the former Experience bounded context as the `platform-feedback` slice. Platform feedback is internal-only product signal: a user submission is immutable after it is sent, admin lifecycle state is limited to new/reviewed/archived, and follow-up consent records permission to use existing contact methods only. The feedback API stays mounted at `/api/experience`.
 
 ## Support Requests
 
@@ -82,6 +82,10 @@ Platform Operations hosts the former Support bounded context as the `support-req
 Support consumes Ordering's published line totals and Payments' payment currency through the local affected-line amount source projection. That contract gives offers and adjudications a canonical line-level cap; Payments and Settlement remain the owners of refund accounting and ledger effects.
 
 Support is the source of the factual responsibility recorded when a request resolves. Every terminal resolution records the remedy independently from `seller`, `buyer`, `carrier`, `platform`, `shared`, or `undetermined` responsibility, together with a structured evidence basis and a flow-specific reason code. Accepted offers and automated decisions publish the same fact shape as operator findings; automated decisions also name the policy rule that established the result. A refund never implies seller responsibility, and legacy resolution events replay as explicitly `undetermined` with a legacy evidence basis.
+
+A case's buyer and seller read a view of it made for them (`features/support-requests/read-model/party-request.ts`), in the marketplace API and over MCP. The remedy reaches them as `customerRemedyStatus`, projected for their side. Support notes, remedy approval and recovery, closure checks and operator accounts are for operators, who read the whole case. A new column stays with operators until that file names it.
+
+When a return the refund waits for ends without the item (its label failed, it expired, or it was cancelled), the case reads carry `returnEnding` (`features/support-requests/domain/return-ending.ts`): why it ended and the buyer's one next step. That is to wait for a refund support is reviewing, follow a newer request for the order, report the problem again while its flow still allows it, or ask support about the refund. Operators also read what support can do. API, MCP and pages use this one answer. Nothing notifies the buyer or support when a return ends.
 
 Support does not assign rating weights, review eligibility, or public reputation labels. Marketplace owns those consequences and decides which privacy-safe interpretation, if any, may be shown to customers. Evidence contents and internal notes remain Support-private; the published resolution fact carries only stable codes and audit references needed by authorized consumers.
 

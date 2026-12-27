@@ -1,15 +1,19 @@
 //! The same form carries counts through searches, view changes and package disclosure.
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
-    input::Input,
-    missing_picture::MissingPicture,
-    progress::{Progress, ProgressSize, ProgressTone},
-    table::{CellLabel, Table, TableLayout},
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+    ui::{
+        input::Input,
+        missing_picture::MissingPicture,
+        progress::{Progress, ProgressSize, ProgressTone},
+        table::{CellLabel, Table, TableLayout},
+    },
 };
 
-use super::product_picture;
+use super::{Fold, product_picture};
 use crate::{
     app::url,
     picks::{List, PickInput, Ready, Row, Screen},
@@ -29,7 +33,7 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
     html! {
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
-            <h1 class={Title}>{t.picks_title()}</h1>
+            <h1 class={PageTitle {}}>{t.picks_title()}</h1>
             <PickNotice message={notice} />
             match screen {
                 Screen::Preparing{delay,attempt} => {
@@ -43,7 +47,7 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
                         for id in &input.order { <input type="hidden" name={PickInput::FIELDS.order} value={id}> }
                         if let Some(cursor) = &input.more { <input type="hidden" name={PickInput::FIELDS.more} value={cursor}> }
                         <input type="hidden" name={PickInput::FIELDS.retry} value={attempt.to_string()}>
-                        <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                        <button class={outline()} type="submit">
                             {t.picks_retry()}
                         </button>
                     </form>
@@ -52,7 +56,7 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
                 Screen::Ready(page,can_support) => { <Choose t={t} page={page} input={input} can_support={*can_support} /> }
                 Screen::List(list) => { <Work t={t} list={list} input={input} /> }
                 Screen::Unavailable(message) => {
-                    <div role="alert" class={Warning}>{message}</div>
+                    <div role="alert" class={Callout::WARNING}>{message}</div>
                     <a href={url::PickList}>{t.picks_retry()}</a>
                 }
             }
@@ -67,7 +71,7 @@ struct PickNoticeId;
 pub fn PickNotice<'a>(message: &'a str) -> impl Patch {
     html! {
         <div id={PickNoticeId} role="alert">
-            if !message.is_empty() { <p class={Warning}>{message}</p> }
+            if !message.is_empty() { <p class={Callout::WARNING}>{message}</p> }
         </div>
     }
 }
@@ -90,7 +94,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                 if let Some(revision) = &input.revision { <input type="hidden" name={f.revision} value={revision}> }
                 if let Some(replace) = &input.replace { <input type="hidden" name={f.replace} value={replace}> }
                 if let Some(start) = input.start { <input type="hidden" name={f.start} value={start.to_string()}> }
-                if !input.row.is_empty() { <h2>{t.picks_draft()}</h2> }
+                if !input.row.is_empty() { <h2 class={PartTitle {}}>{t.picks_draft()}</h2> }
                 for (index,id) in input.row.iter().enumerate() {
                     <input type="hidden" name={f.row} value={id}>
                     if let Some(label) = input.label.get(index) {
@@ -124,7 +128,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                         </label>
                     </div>
                 }
-                <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                <button type="submit" class={primary()}>
                     {t.picks_retry()}
                 </button>
             </form>
@@ -158,30 +162,31 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
     html! {
         if input.order.is_empty() && !page.resume.is_empty() {
             <section class={Panel}>
-                <h2>{t.picks_saved()}</h2>
+                <h2 class={PartTitle {}}>{t.picks_saved()}</h2>
                 for saved in &page.resume {
-                    <form method="post" action={url::PickList} data-patch class={Tools}>
+                    <form method="post" action={url::PickList} data-patch class={Saved}>
                         for id in &saved.record_ids { <input type="hidden" name={f.order} value={id}> }
-                        <div class={Field}>
-                            <strong>{orders_named(t, &saved.references)}</strong>
-                            if saved.references.len() > 2 {
-                                <details>
-                                    <summary>{t.picks_saved_all()}</summary>
+                        <strong>{orders_named(t, &saved.references)}</strong>
+                        <button type="submit" class={outline()}>
+                            {t.picks_resume()}
+                        </button>
+                        if saved.references.len() > 2 {
+                            <div class={Every}>
+                                <Fold title={t.picks_saved_all()} note={None} open={false}>
                                     <ul class={References}>
                                         for reference in &saved.references { <li>{t.picks_order(reference)}</li> }
                                     </ul>
-                                </details>
-                            }
-                        </div>
-                        <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
-                            {t.picks_resume()}
-                        </button>
+                                </Fold>
+                            </div>
+                        }
                     </form>
                 }
             </section>
         }
         <form method="post" action={url::PickList} data-patch class={Panel}>
-            <h2>{t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}</h2>
+            <h2 class={PartTitle {}}>
+                {t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}
+            </h2>
             if !input.order.is_empty() {
                 <p>{t.picks_summary(pilot::PicksSummary{label:t.picks_selected(),value:input.order.len()})}</p>
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
@@ -200,14 +205,14 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
             }
             <div class={Tools}>
                 if !page.items.is_empty() || !input.order.is_empty() {
-                    <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                    <button class={primary()} type="submit">
                         {t.picks_start()}
                     </button>
                 }
                 if let Some(next) = &page.next_cursor {
                     <button
                         type="submit"
-                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                        class={outline()}
                         name={f.more}
                         value={next}
                     >
@@ -216,12 +221,12 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
                 }
             </div>
         </form>
-        if page.needs_owner { <p class={Warning}>{t.picks_needs_owner()}</p> }
+        if page.needs_owner { <p class={Callout::WARNING}>{t.picks_needs_owner()}</p> }
         if !page.blocked.is_empty() {
             <section class={Panel}>
-                <h2>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
+                <h2 class={PartTitle {}}>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
                 for block in &page.blocked {
-                    <div class={Warning}>
+                    <div class={Callout::WARNING}>
                         <strong>{t.picks_order(&block.external_order_reference)}</strong>
                         if let Some(item) = &block.item_title { <p>{item}</p> }
                         if block.contact_support {
@@ -314,7 +319,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             </div>
             <strong>{&list.next_action}</strong>
             if list.replaces_saved && list.can_update {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <p>{t.picks_replaces()}</p>
                     <a href={url::PickList}>{t.picks_see_saved()}</a>
                 </div>
@@ -360,7 +365,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </label>
                 }
                 <button
-                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                    class={primary()}
                     type="submit"
                     name={f.apply}
                     value="1"
@@ -371,7 +376,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     <PrintButton class={Print} label={t.picks_print()} />
                 } else {
                     <button
-                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                        class={outline()}
                         type="submit"
                         name={f.detail}
                         value="all"
@@ -435,7 +440,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </span>
                     if start > 0 {
                         <button
-                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            class={outline()}
                             type="submit"
                             name={f.turn}
                             value={(start - PAGE).to_string()}
@@ -445,7 +450,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     }
                     if end < total {
                         <button
-                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            class={outline()}
                             type="submit"
                             name={f.turn}
                             value={end.to_string()}
@@ -458,7 +463,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             <div class={Tools}>
                 if list.can_update {
                     <button
-                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        class={primary()}
                         type="submit"
                         name={f.apply}
                         value="1"
@@ -468,7 +473,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </button>
                 } else {
                     <button
-                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        class={primary()}
                         type="submit"
                         name={f.apply}
                         value="1"
@@ -583,7 +588,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
             if !row.sku.is_empty() { <span class={Muted}>{t.picks_sku(&row.sku)}</span> }
             if row.unlinked { <span class={Muted}>{t.picks_unlinked()}</span> }
             if let Some(block) = &row.blocker {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <strong>{&block.reason}</strong>
                     <p>{&block.next_action}</p>
                 </div>
@@ -646,12 +651,12 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                     >
                 </label>
             </div>
-            <div class={Warning} ref={warning} role="alert" hidden>{t.picks_over()}</div>
+            <div class={Callout::WARNING} ref={warning} role="alert" hidden>{t.picks_over()}</div>
             if can_update {
                 <button
                     type="button"
                     hidden
-                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                    class={outline()}
                     on:connect={js::reveal(target)}
                     on:click={js::complete(picked,missing,warning)}
                 >
@@ -659,7 +664,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                 </button>
             }
             if let Some(shortage) = &row.shortage {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <strong>{&shortage.reason}</strong>
                     <p>{&shortage.next_action}</p>
                 </div>

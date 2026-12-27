@@ -17,10 +17,6 @@
   gap: var(--space-3);
   margin-block: var(--space-6);
 }
-.hub h2 {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .hub ul {
   display: grid;
   gap: var(--space-3);

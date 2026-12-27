@@ -18,8 +18,8 @@ export interface BillingDetails {
 }
 
 /**
- * What Stripe's fields start with (`PaymentElementDefaultValues`): the buyer's email, name and
- * address from the first order that has an email.
+ * What Stripe's fields start with: the buyer's email, name and address from the first order that
+ * has an email.
  */
 export interface Defaults {
   /** None for a card payment into the prepaid balance: Stripe's fields ask for what they need. */
@@ -27,9 +27,9 @@ export interface Defaults {
 }
 
 /**
- * What the payment step's card entry mounts with (marketplace's `DeferredStripePayment`):
- * Stripe's publishable key, what the provider charges in cents and its currency, the quote it is
- * for (another quote mounts new fields), and the buyer's details Stripe's fields start with.
+ * What the payment step's card entry mounts with: Stripe's publishable key, what the provider
+ * charges in cents and its currency, the quote it is for (another quote mounts new fields), and
+ * the buyer's details Stripe's fields start with.
  */
 export interface DeferredCard {
   amount: number;

@@ -10,24 +10,23 @@
 //! beside the item, its holds and its ledger.
 use std::time::{Duration, SystemTime};
 
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-    view::Id,
-};
+use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
+    callout::{Callout, CalloutApart},
     glyphs,
+    heading::{PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, Chips},
         icon::Icon,
         motion::{Effect, Motion},
     },
 };
 
 use super::{
-    WriteForm,
+    Fold, WriteForm,
     inventory_page::{SaleForm, SaleOutcome, language},
     product_options::options,
 };
@@ -35,6 +34,7 @@ use crate::{
     api::{Hold, LedgerEntry, segment, source_order},
     app::url,
     auth::Viewer,
+    clock::Clock,
     inventory_item::{AdjustInput, Drafts, HoldInput, ItemScreen, REASONS, ReleaseInput},
     recovery::{Check, Family},
     text::{InventoryMsg, Msg, Pilot},
@@ -102,11 +102,6 @@ fn kind(t: InventoryMsg, kind: &str) -> String {
         "restock-decision" => t.item_ledger_restock_decision().to_owned(),
         other => other.to_owned(),
     }
-}
-
-/// A time the API sent, as `formatDateTime` writes it; as sent when it is not one.
-fn when(t: InventoryMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// How long an active hold has left (`countdownLabel`), as of this answer.
@@ -196,6 +191,7 @@ fn amount(t: InventoryMsg, p: Pilot, entry: &LedgerEntry) -> Option<String> {
 pub fn InventoryItemPage<'a>(
     t: InventoryMsg,
     p: Pilot,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -215,7 +211,7 @@ pub fn InventoryItemPage<'a>(
                     <Icon glyph={glyphs::STORE} />
                     {t.item_seller()}
                 </p>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -245,14 +241,14 @@ pub fn InventoryItemPage<'a>(
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />
         if let Some(notice) = &screen.notice {
-            <p class={Notice} role="alert" tabindex="-1" autofocus>{notice}</p>
+            <p class={(Callout::WARNING, CalloutApart {})} role="alert" tabindex="-1" autofocus>{notice}</p>
         }
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
         }
         <div class={(Layout, Motion {effect: Effect::Controls})}>
             <section class={(Section, Position)} aria-labelledby="item-summary-title">
-                <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
+                <h2 id="item-summary-title" class={PartTitle {}}>{t.item_inventory_item_summary()}</h2>
                 <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
                     <StockPosition t={t} screen={screen} />
                     <div>
@@ -263,13 +259,8 @@ pub fn InventoryItemPage<'a>(
             </section>
             if screen.can_manage {
                 <div class={Aside}>
-                    <details id={ItemSaleId} class={Tool} open={drafts.sale.is_some()}>
-                        <summary>
-                            <Icon glyph={glyphs::DOLLAR} />
-                            <h2>{t.sale_title()}</h2>
-                            <Icon glyph={glyphs::CHEVRON_DOWN} />
-                        </summary>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+                    <div id={ItemSaleId}>
+                        <Fold title={t.sale_title()} note={None} open={drafts.sale.is_some()}>
                             <SaleForm
                                 t={t}
                                 p={p}
@@ -278,33 +269,19 @@ pub fn InventoryItemPage<'a>(
                                 can_honor={screen.can_honor}
                                 autofocus={false}
                             />
-                        </div>
-                    </details>
-                    <details class={Tool} open={drafts.adjust.is_some()}>
-                        <summary>
-                            <Icon glyph={glyphs::PLUS} />
-                            <h2>{t.item_adjust_quantity()}</h2>
-                            <Icon glyph={glyphs::CHEVRON_DOWN} />
-                        </summary>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <AdjustForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
-                        </div>
-                    </details>
-                    <details class={Tool} open={drafts.hold.is_some()}>
-                        <summary>
-                            <Icon glyph={glyphs::SHIELD} />
-                            <h2>{t.item_create_hold()}</h2>
-                            <Icon glyph={glyphs::CHEVRON_DOWN} />
-                        </summary>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <HoldForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
-                        </div>
-                    </details>
+                        </Fold>
+                    </div>
+                    <Fold title={t.item_adjust_quantity()} note={None} open={drafts.adjust.is_some()}>
+                        <AdjustForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                    </Fold>
+                    <Fold title={t.item_create_hold()} note={None} open={drafts.hold.is_some()}>
+                        <HoldForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                    </Fold>
                 </div>
             }
             <div class={Main}>
                 <section class={Section} aria-labelledby="item-holds-title">
-                    <h2 id="item-holds-title" class={PartTitle}>{t.item_hold_history()}</h2>
+                    <h2 id="item-holds-title" class={PartTitle {}}>{t.item_hold_history()}</h2>
                     if screen.item.holds.is_empty() {
                         <p class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                             {t.item_no_holds_have_been_created_for()}
@@ -312,12 +289,21 @@ pub fn InventoryItemPage<'a>(
                     } else {
                         <ul class={Holds}>
                             for hold in &screen.item.holds {
-                                <HoldCard t={t} p={p} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
+                                <HoldCard
+                                    t={t}
+                                    p={p}
+                                    clock={clock}
+                                    m={m}
+                                    viewer={viewer}
+                                    screen={screen}
+                                    hold={hold}
+                                    drafts={drafts}
+                                />
                             }
                         </ul>
                     }
                 </section>
-                <Ledger t={t} p={p} screen={screen} />
+                <Ledger t={t} p={p} clock={clock} screen={screen} />
             </div>
         </div>
     }
@@ -491,6 +477,7 @@ pub fn HoldForm<'a>(
 fn HoldCard<'a>(
     t: InventoryMsg,
     p: Pilot,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -529,7 +516,7 @@ fn HoldCard<'a>(
             if let Some(notes) = hold.notes.as_deref().filter(|n| !n.trim().is_empty()) {
                 <p>{notes}</p>
             }
-            <p class={Hint}>{format!("{}{}", t.item_created(), when(t, &hold.created_at))}</p>
+            <p class={Hint}>{format!("{}{}", t.item_created(), clock.moment(&hold.created_at))}</p>
             if let Some(order) = order {
                 <p class={Row}>
                     <a
@@ -584,7 +571,7 @@ pub fn ReleaseForm<'a>(
 /// The stock history: its kinds as links (All first), and the movements, each with how much it
 /// changed, why, when and by whom.
 #[component(css = InventoryItemPage, js = InventoryItemPage)]
-fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render {
+fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -> impl Render {
     let (filter, row, timeline, empty) = refs();
     let id = screen.item.item.item_id.as_str();
     let selected = screen.place.kind();
@@ -594,9 +581,9 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
     let has_matches = screen.item.ledger.iter().any(visible);
     html! {
         <section class={Section} aria-labelledby="item-ledger-title">
-            <h2 id="item-ledger-title" class={PartTitle}>{t.item_stock_ledger()}</h2>
+            <h2 id="item-ledger-title" class={PartTitle {}}>{t.item_stock_ledger()}</h2>
             <nav
-                class={Row}
+                class={Chips {}}
                 aria-label={t.item_stock_ledger()}
                 data-keep-place
                 data-no-prefetch={local}
@@ -604,7 +591,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
             >
                 <a
                     id={LedgerAll}
-                    class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                    class={Chip {}}
                     href={link(None)}
                     aria-current={selected.is_none().then_some("page")}
                     ref={filter.with("")}
@@ -614,7 +601,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                 for k in screen.kinds() {
                     <a
                         id={LedgerKind(k)}
-                        class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                        class={Chip {}}
                         href={link(Some(k))}
                         aria-current={(selected == Some(k)).then_some("page")}
                         ref={filter.with(k)}
@@ -651,7 +638,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                                 <p class={Why}>{line}</p>
                             }
                             <p class={(Row, Hint)}>
-                                <span>{when(t, &entry.occurred_at)}</span>
+                                <span>{clock.moment(&entry.occurred_at)}</span>
                                 <span>{if entry.actor == "seller" { t.item_actor_seller() } else { t.item_actor_system() }}</span>
                             </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {

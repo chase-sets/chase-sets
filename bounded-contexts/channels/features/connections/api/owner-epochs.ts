@@ -121,7 +121,8 @@ export function createConnectionEpochs(pool: PgTransactionalPool, consumers: Con
       if (status.pendingConsumers.length)
         throw new ChannelConnectionError(
           "connection-change-pending",
-          `Channels Connection writer ${status.status}; retry after closure`,
+          `Channels Connection writer ${status.status}${status.reason ? ` (${status.reason})` : ""}; retry after closure`,
+          status.permanent,
         );
     }
     const retry = await attempt();

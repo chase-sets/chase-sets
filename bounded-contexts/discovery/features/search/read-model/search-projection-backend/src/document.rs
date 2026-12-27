@@ -4,7 +4,8 @@ use indexmap::IndexSet;
 use serde_json::{Value, json};
 
 use crate::{
-    Text, aliases, embedding,
+    Text, aliases,
+    embedding::{self, Source},
     envelope::Decoded,
     fields,
     localized::{stringify, translations},
@@ -211,6 +212,17 @@ impl Mirrors {
         } else {
             vec![]
         };
+        let embedded = embedding::document(&Source {
+            title_i18n: &i.title_i18n,
+            title: &i.title,
+            subtitle_i18n: &i.subtitle_i18n,
+            subtitle,
+            description_i18n: &i.description_i18n,
+            description: &i.description,
+            resolved_aliases: &i.resolved_aliases,
+            categories: &names,
+            fields: &fields.text,
+        });
         Ok(Some(Document {
             item: i,
             title_i18n: translation(&i.title_i18n, &i.title),
@@ -222,7 +234,7 @@ impl Mirrors {
             category_names: stringify(&json!(names)),
             category_slugs: stringify(&json!(slugs)),
             tags: stringify(&json!(i.tags)),
-            embedded_text_hash: embedding::hash(i, &names, &fields.text),
+            embedded_text_hash: embedded.hash,
             field_values_text: fields.text,
             field_filter_values: format!("[{}]", fields.filters.join(",")),
             reference_filter_values: stringify(&json!(fields.references)),

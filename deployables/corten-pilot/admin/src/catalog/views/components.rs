@@ -3,7 +3,7 @@
 //! values, status change, edit dialog, and its field and dimension rules with their add dialogs
 //! and Remove buttons.
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, Bar, Bulk, BulkRows, CatalogDialog, ComponentForm, ComponentRow, DetailPage, DimensionRuleForm, Draft, Empty,
@@ -188,7 +188,7 @@ pub fn component_page<'a>(
         (t.component_name(), component.name.clone()),
         (t.component_description(), component.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "\u{2014}".into())),
         (t.component_status(), component.status.clone()),
-        (t.component_updated(), component.updated_at.clone()),
+        (t.component_updated(), super::when(t, &component.updated_at)),
     ];
     let list = url::Components::default().href();
     let (edit_action, lifecycle_action) = (url::ComponentEdit { id }.href(), url::ComponentLifecycle { id }.href());
@@ -212,7 +212,7 @@ pub fn component_page<'a>(
             <Part title={t.component_field_rules()} description="">
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_FIELD_RULE_DIALOG} label={t.component_add_field_rule()} secondary={false} />
+                        <Trigger dialog={ids::ADD_FIELD_RULE_DIALOG} label={t.component_add_field_rule()} secondary />
                     </ActionBar>
                 }
                 {field_rules(t, component, editable, removal.clone())}
@@ -223,7 +223,7 @@ pub fn component_page<'a>(
                         <Trigger
                             dialog={ids::ADD_DIMENSION_RULE_DIALOG}
                             label={t.component_add_dimension_rule()}
-                            secondary={false}
+                            secondary
                         />
                     </ActionBar>
                 }
@@ -302,7 +302,7 @@ fn field_rules<'a>(
         if component.field_rules.is_empty() {
             <Empty title={t.component_no_field_rules()} description="" />
         } else {
-            <Table label={t.component_field_rules()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.component_field_rules()} head={&head} all={None} layout={TableLayout::Stack}>
                 for row in rows {
                     {row}
                 }
@@ -317,8 +317,14 @@ fn field_rule_row<'a>(t: Cat, id: &'a str, rule: &'a FieldRule, editable: bool, 
     let name = if rule.field_name.is_empty() { &rule.field_id } else { &rule.field_name };
     html! {
         <tr>
-            <td>{name}</td>
-            <td>{if rule.required { t.component_yes() } else { t.component_no() }}</td>
+            <td>
+                <CellLabel>{t.component_field()}</CellLabel>
+                {name}
+            </td>
+            <td>
+                <CellLabel>{t.component_required()}</CellLabel>
+                {if rule.required { t.component_yes() } else { t.component_no() }}
+            </td>
             <td>
                 if editable {
                     <RemoveForm id={ids::RuleId(&key)} action={&action} label={t.component_remove()} errors={&errors} />
@@ -354,7 +360,7 @@ fn dimension_rules<'a>(
         if component.dimension_rules.is_empty() {
             <Empty title={t.component_no_dimension_rules()} description="" />
         } else {
-            <Table label={t.component_dimension_rules()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.component_dimension_rules()} head={&head} all={None} layout={TableLayout::Stack}>
                 for row in rows {
                     {row}
                 }
@@ -374,10 +380,22 @@ fn dimension_rule_row<'a>(t: Cat, id: &'a str, rule: &'a DimensionRule, editable
     };
     html! {
         <tr>
-            <td>{name}</td>
-            <td>{if rule.required { t.component_yes_2() } else { t.component_no_2() }}</td>
-            <td>{allowed}</td>
-            <td>{applicability(t, &rule.applies_when)}</td>
+            <td>
+                <CellLabel>{t.component_dimension()}</CellLabel>
+                {name}
+            </td>
+            <td>
+                <CellLabel>{t.component_required_2()}</CellLabel>
+                {if rule.required { t.component_yes_2() } else { t.component_no_2() }}
+            </td>
+            <td>
+                <CellLabel>{t.component_allowed_options()}</CellLabel>
+                {allowed}
+            </td>
+            <td>
+                <CellLabel>{t.component_applies_when()}</CellLabel>
+                {applicability(t, &rule.applies_when)}
+            </td>
             <td>
                 if editable {
                     <RemoveForm id={ids::RuleId(&key)} action={&action} label={t.component_remove_2()} errors={&errors} />

@@ -23,15 +23,18 @@ pub use durable_job_execution::{
     DurableJobClaim, DurableJobClaimStore, DurableJobExecutionContext, DurableJobExecutionError,
 };
 pub use durable_job_postgres::{
-    DurableJobAcquireBindings, DurableJobAcquirePolicy, DurableJobAcquireRequest,
-    DurableJobAcquireTransaction, DurableJobActiveSnapshot, DurableJobCancelTransaction,
-    DurableJobClaimStatements, DurableJobEnqueueRequest, DurableJobEnqueueTransaction,
-    DurableJobPostgresFailure, DurableJobPostgresReader, DurableJobPostgresStore,
-    DurableJobProgressTransaction, DurableJobReadBindings, DurableJobReadConnection,
-    DurableJobReadScope, DurableJobReleaseBindings, DurableJobReleaseTransaction,
-    DurableJobRequeueBindings, DurableJobRequeueRequest, DurableJobRequeueTransaction,
-    DurableJobScopedRead, DurableJobTerminalOutcome, DurableJobTerminalTransaction,
+    DURABLE_JOB_EXHAUSTED_REASON, DURABLE_JOB_HANDOFF_DELAY_MS, DURABLE_JOB_STORE_SOURCE,
+    DURABLE_JOB_WORK_UNITS_SOURCE, DurableJobAcquireBindings, DurableJobAcquirePolicy,
+    DurableJobAcquireRequest, DurableJobAcquireTransaction, DurableJobActiveSnapshot,
+    DurableJobCancelTransaction, DurableJobClaimStatements, DurableJobEnqueueRequest,
+    DurableJobEnqueueTransaction, DurableJobLaneStatements, DurableJobPostgresFailure,
+    DurableJobPostgresReader, DurableJobPostgresStore, DurableJobProgressTransaction,
+    DurableJobReadBindings, DurableJobReadConnection, DurableJobReadScope,
+    DurableJobReleaseBindings, DurableJobReleaseTransaction, DurableJobRequeueBindings,
+    DurableJobRequeueRequest, DurableJobRequeueTransaction, DurableJobScopedRead,
+    DurableJobTerminalOutcome, DurableJobTerminalTransaction, DurableJobWorkUnitStatements,
     DurableJobWriteError, InvalidDurableJobIdentifier, durable_job_by_id_select,
+    durable_job_event_notice,
 };
 pub use durable_job_progress::{
     DurableJobProgressCheckpoint, DurableJobProgressContext, DurableJobProgressOptions,

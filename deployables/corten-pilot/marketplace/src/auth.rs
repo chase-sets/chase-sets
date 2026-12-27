@@ -72,10 +72,9 @@ async fn look_up(parts: &Parts, config: &Shared) -> Found {
     let headers = &parts.headers;
     let cookies = [session::SESSION_COOKIE, crate::sign_in::GUEST_CHECKOUT_COOKIE];
     let Some(forward) = session::forwarded_for(headers, &cookies) else { return Found::SignedOut };
-    // A session the write just started is read after that write, as marketplace's
-    // `resolveActorFromAuthContext` reads it with the address's receipt: an invitation's
-    // acceptance or a registration signs in and lands on a page carrying its receipt. When that
-    // read fails, it is read again as it stands (`shouldRetryWithoutFreshWrite`).
+    // A session the write just started is read after that write: an invitation's acceptance or a
+    // registration signs in and lands on a page whose address carries its receipt. When that read
+    // fails, it is read again as it stands.
     let as_it_stands = config.platform.caller(&forward, config.proto, None);
     let found = match after_write(&parts.uri) {
         Some(receipt) => match config.platform.caller(&forward, config.proto, Some(&receipt)).identify().await {

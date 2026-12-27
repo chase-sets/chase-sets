@@ -9,6 +9,12 @@ use corten::{
     prelude::*,
 };
 
+use platform::{
+    buttons::{outline, primary},
+    heading::{LeadTitle, PartTitle, ReadingTitle},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
+
 use super::home_page::{Icon, IconName, WaitlistFormId, handlers};
 use crate::{
     compare::{self, Calculator, Competitor, MAX_CARDS, Schedule},
@@ -66,12 +72,12 @@ pub fn ComparePage<'a>(
         <div class={Page} on:connect={handlers::compare(target)} on:click={handlers::compared(event, target)}>
             <header class={Header}>
                 <p class={Eyebrow}>{c.eyebrow()}</p>
-                <h1 class={Title}>{compare::title_of(c, competitor)}</h1>
+                <h1 class={ReadingTitle {}}>{compare::title_of(c, competitor)}</h1>
                 <p class={Muted}>{&description}</p>
             </header>
             <section class={Section} data-public-presence-section="compare_table" aria-labelledby="compare-table">
                 <div class={SectionHead}>
-                    <h2 class={SectionTitle} id="compare-table">{c.table_title()}</h2>
+                    <h2 class={LeadTitle {}} id="compare-table">{c.table_title()}</h2>
                     <p class={Muted}>
                         {c.table_description(crate::text::compare_msg::TableDescription { competitor: name, as_of: compare::AS_OF })}
                     </p>
@@ -90,8 +96,8 @@ pub fn ComparePage<'a>(
                             for (row, ours, theirs) in &rows {
                                 <tr>
                                     <th scope="row">{*row}</th>
-                                    <td>{ours}</td>
-                                    <td>{theirs}</td>
+                                    <td data-label={t.home_fee_calculator_column_chase_sets()}>{ours}</td>
+                                    <td data-label={name}>{theirs}</td>
                                 </tr>
                             }
                         </tbody>
@@ -100,11 +106,11 @@ pub fn ComparePage<'a>(
             </section>
             <div class={Pair}>
                 <div class={Card}>
-                    <h2 class={CardTitle}>{c.why_title()}</h2>
+                    <h2 class={PartTitle {}}>{c.why_title()}</h2>
                     <p class={Muted}>{c.why_body()}</p>
                 </div>
                 <div class={Card}>
-                    <h2 class={CardTitle}>{c.honesty_title(name)}</h2>
+                    <h2 class={PartTitle {}}>{c.honesty_title(name)}</h2>
                     <p class={Muted}>{&honesty}</p>
                 </div>
             </div>
@@ -112,7 +118,7 @@ pub fn ComparePage<'a>(
                 <FeeCalculator t={t} c={c} p={p} calculator={calculator} />
             }
             <section class={Section} data-public-presence-section="compare_faq" aria-labelledby="compare-faq">
-                <h2 class={SectionTitle} id="compare-faq">{c.faq_title()}</h2>
+                <h2 class={LeadTitle {}} id="compare-faq">{c.faq_title()}</h2>
                 <div class={Group}>
                     for (value, question, answer) in &questions {
                         <details class={GroupItem} data-faq={*value}>
@@ -129,14 +135,14 @@ pub fn ComparePage<'a>(
                 <p class={Muted}>{c.cta_text()}</p>
                 <div class={Actions}>
                     <a
-                        class={(Button, Primary)}
+                        class={primary()}
                         href={crate::app::url::files::Home.at(WaitlistFormId)}
                         data-cta={&section}
                         data-target="waitlist_form"
                     >
                         {t.nav_waitlist()}
                     </a>
-                    <a class={(Button, Secondary)} href={crate::app::url::sales_fees::SalesFees.href()}>{t.nav_seller_fees()}</a>
+                    <a class={outline()} href={crate::app::url::sales_fees::SalesFees.href()}>{t.nav_seller_fees()}</a>
                 </div>
             </div>
             <p class={Note}>
@@ -147,13 +153,16 @@ pub fn ComparePage<'a>(
 }
 
 /// The calculator (`FeeCalculatorWorkbench`): the price and the card count, the three
-/// marketplaces' fees and what the seller keeps, the cap's note, Copy share link, the founders'
+/// marketplaces' fees, Order Protection and what the seller keeps before shipping, the cap's
+/// note, Copy share link, the founders'
 /// window, the sources and the other compare page. Drawn again on each calculation.
 #[component(css = ComparePage)]
 pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Calculator) -> impl Patch + 'a {
     let schedule = calculator.schedule;
     let rate = compare::percent(schedule.bps);
     let cap = money(t, schedule.cap);
+    // The seller's share for Order Protection and shipping, which Order Protection comes out of.
+    let share = compare::percent(schedule.allowance);
     let outcomes = calculator.outcomes();
     let total = calculator.price.zip(calculator.cards).map(|(p, n)| money(t, p * i64::from(n)));
     let other = calculator.competitor.other();
@@ -170,7 +179,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             aria-labelledby="fee-calculator-title"
         >
             <div class={SectionHead}>
-                <h2 class={SectionTitle} id="fee-calculator-title">{t.home_fee_calculator_title()}</h2>
+                <h2 class={LeadTitle {}} id="fee-calculator-title">{t.home_fee_calculator_title()}</h2>
                 <p class={Muted}>
                     {t.home_fee_calculator_description(crate::text::home_msg::HomeFeeCalculatorDescription { rate: &rate, cap: &cap })}
                 </p>
@@ -215,7 +224,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                     </div>
                 </div>
                 <div class={Actions} on:connect={handlers::conceal(target)}>
-                    <button class={(Button, Secondary)} type="submit">{p.compare_calculate()}</button>
+                    <button class={outline()} type="submit">{p.compare_calculate()}</button>
                 </div>
             </form>
             if let (Some((ours, tcgplayer, ebay)), Some(total), Some(price), Some(cards)) =
@@ -251,14 +260,25 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                                     <td class={Amount}>{money(t, ebay.processing)}</td>
                                 </tr>
                                 <tr>
+                                    <th scope="row">{t.home_fee_calculator_row_protection()}</th>
+                                    <td class={Amount}>{money(t, ours.protection)}</td>
+                                    <td>{t.home_fee_calculator_row_protection_competitor()}</td>
+                                    <td>{t.home_fee_calculator_row_protection_competitor()}</td>
+                                </tr>
+                                <tr>
                                     <th scope="row">{t.home_fee_calculator_row_you_keep()}</th>
-                                    <td class={Amount}><span class={Kept}>{money(t, ours.kept)}</span></td>
+                                    <td class={Amount}>
+                                        <span class={(Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }, Kept)}>
+                                            {money(t, ours.kept)}
+                                        </span>
+                                    </td>
                                     <td class={Amount}>{money(t, tcgplayer.kept)}</td>
                                     <td class={Amount}>{money(t, ebay.kept)}</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
+                    <p class={Note}>{t.home_fee_calculator_protection_note(&share)}</p>
                     if ours.capped {
                         <p class={Note} data-testid="fee-calculator-cap-note">
                             {t.home_fee_calculator_cap_note(crate::text::home_msg::HomeFeeCalculatorCapNote { rate: &rate, uncapped: money(t, schedule.uncapped(price)), cap: &cap })}
@@ -267,7 +287,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                     if let Some(share) = &calculator.share {
                         <div class={Actions}>
                             <button
-                                class={(Button, Secondary, Small)}
+                                class={outline()}
                                 type="button"
                                 hidden
                                 data-value={share}
@@ -283,8 +303,10 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             }
             <div class={Card}>
                 <div class={Actions}>
-                    <span class={Badge}>{t.home_fee_calculator_founders_badge()}</span>
-                    <a class={(Button, Secondary, Small)} href={crate::app::url::Founders.href()}>
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
+                        {t.home_fee_calculator_founders_badge()}
+                    </span>
+                    <a class={outline()} href={crate::app::url::Founders.href()}>
                         {t.home_fee_calculator_founders_action()}
                     </a>
                 </div>
@@ -293,7 +315,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             <p class={Note}>{t.home_fee_calculator_source_note()}</p>
             <div>
                 <a
-                    class={(Button, Secondary, Small)}
+                    class={outline()}
                     href={other.path()}
                     data-cta="fee_calculator"
                     data-target={format!("compare_{}", other.slug())}
@@ -312,16 +334,16 @@ pub fn ContactPage(c: CompareMsg) -> impl Render {
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{c.contact_eyebrow()}</p>
-                <h1 class={Title}>{c.contact_title()}</h1>
+                <h1 class={ReadingTitle {}}>{c.contact_title()}</h1>
                 <p class={Muted}>{c.contact_description()}</p>
             </header>
             <div class={Pair}>
                 <section class={Card} aria-labelledby="contact-support">
-                    <h2 class={CardTitle} id="contact-support">{c.contact_support_title()}</h2>
+                    <h2 class={PartTitle {}} id="contact-support">{c.contact_support_title()}</h2>
                     <p class={Muted}>{c.contact_support_body()}</p>
                 </section>
                 <section class={Card} aria-labelledby="contact-status">
-                    <h2 class={CardTitle} id="contact-status">{c.contact_status_title()}</h2>
+                    <h2 class={PartTitle {}} id="contact-status">{c.contact_status_title()}</h2>
                     <p class={Muted}>{c.contact_status_body()}</p>
                 </section>
             </div>

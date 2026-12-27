@@ -6,6 +6,7 @@
 use corten::{form::Errors, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
+    heading::{PageTitle, PartTitle},
     money::cents,
     surface::{Elevation, Surface},
     ui::{
@@ -85,7 +86,7 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
     html! {
         <header class={Header}>
             <div class={Tight}>
-                <h1 class={Title}>{p.add_funds_title()}</h1>
+                <h1 class={PageTitle {}}>{p.add_funds_title()}</h1>
                 if !matches!(screen.step, Step::Closed { .. }) { <p class={Muted}>{p.add_funds_intro()}</p> }
             </div>
             <Back p={p} back={&back} lead={false} />
@@ -177,7 +178,7 @@ fn Agree<'a>(p: Pilot, place: &'a Place, review: &'a Review) -> impl Render {
             aria-labelledby="add-funds-review-title"
             data-add-funds-review
         >
-            <h2 id="add-funds-review-title" class={PartTitle} tabindex="-1" autofocus>{p.add_funds_review_title()}</h2>
+            <h2 id="add-funds-review-title" class={PartTitle {}} tabindex="-1" autofocus>{p.add_funds_review_title()}</h2>
             if review.changed {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                     <strong>{p.add_funds_fee_changed_title()}</strong>
@@ -251,7 +252,7 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) ->
         <div id={FundingContentId} class={(Page, Narrow)} data-funding={&screen.id} data-stage={stage_name(screen.stage)}>
             <header class={Header}>
                 <div class={Tight} role="status">
-                    <h1 class={Title}>{&title}</h1>
+                    <h1 class={PageTitle {}}>{&title}</h1>
                     if let Some(says) = &says { <p>{says}</p> }
                 </div>
             </header>
@@ -293,7 +294,7 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) ->
                         action: screen.status_action(),
                         since: "confirming",
                         carry,
-                        total: &total,
+                        charged: (t.total(), total.clone()),
                     }}
                 />
             }

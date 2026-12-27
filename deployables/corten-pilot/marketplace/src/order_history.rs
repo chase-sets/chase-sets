@@ -3,6 +3,7 @@ use crate::{
     api::Method,
     app::{CHANNELS_MANAGE, ORDERS_MANAGE, Shared, read_failed, url},
     auth::{OrderSeller, Viewer},
+    clock::Clock,
     items::Raw,
     listing_new::first,
     recovery::valid_attempt,
@@ -13,12 +14,16 @@ use crate::{
 use corten::{
     SubmitKey,
     http::{HeaderMap, StatusCode},
-    i18n::{Currency, DateStyle, parse_timestamp},
+    i18n::Currency,
     prelude::*,
 };
-use platform::ui::{
-    badge::{Badge, BadgeEmphasis, BadgeTone},
-    button::{Button, ButtonSize, ButtonVariant},
+use platform::{
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+    },
 };
 use serde::Deserialize;
 
@@ -136,6 +141,7 @@ async fn render(
     offset: Option<u32>,
     notice: Option<Result<Receipt, ()>>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let page = match caller.read::<Summary>(&format!("{HISTORY}?offset={}", offset.unwrap_or(0)), "channels").await {
         Ok(page) => page,
@@ -151,27 +157,26 @@ async fn render(
         Err(()) => t.history_invalid().to_owned(),
     });
     if let Some(action) = req.action() {
-        return action
-            .patch_with_status(status, html! { <HistoryPage t={t} page={&page} notice={&message} can_upload={can_upload} /> });
+        return action.patch_with_status(
+            status,
+            html! { <HistoryPage t={t} clock={clock} page={&page} notice={&message} can_upload={can_upload} /> },
+        );
     }
     req.page_with_status(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.history_title()} head="">
-                <HistoryPage t={t} page={&page} notice={&message} can_upload={can_upload} />
+                <HistoryPage t={t} clock={clock} page={&page} notice={&message} can_upload={can_upload} />
             </Layout>
         },
     )
 }
 
-fn dollars(t: Pilot, value: Option<&str>) -> String {
+fn dollars(t: Pilot, value: Option<&str>) -> MoneyDisplay {
     match (value.and_then(platform::money::decimal), Currency::parse("USD")) {
-        (Some(value), Some(currency)) => t.money(value, currency).to_string(),
-        _ => t.history_unknown().to_owned(),
+        (Some(value), Some(currency)) => t.money(value, currency).to_string().into(),
+        _ => MoneyDisplay::Fallback(t.history_unknown().to_owned()),
     }
-}
-fn date(t: Pilot, value: &str) -> String {
-    parse_timestamp(value).map_or_else(|| value.to_owned(), |date| t.date(date, DateStyle::Medium).to_string())
 }
 fn status(t: Pilot, value: &str) -> &'static str {
     match value {
@@ -192,13 +197,13 @@ fn at(offset: u32) -> url::OrderHistory {
 pub struct HistoryId;
 
 #[component(css, js)]
-pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, can_upload: bool) -> impl Patch {
+pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Option<String>, can_upload: bool) -> impl Patch {
     let progress = &page.history;
     let f = HistoryFile::FIELDS;
     html! {
         <section id={HistoryId} class={Page}>
             <a href={url::Sales::default()}>{t.history_back()}</a>
-            <h1>{t.history_title()}</h1>
+            <h1 class={PageTitle {}}>{t.history_title()}</h1>
             <div class={Panel}>
                 <div role="status">
                     match progress.status.as_str() {
@@ -231,7 +236,7 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                 </details>
             </div>
             if let Some(message)=notice { <p role="status">{message}</p> }
-            <h2>{t.history_count(page.count)}</h2>
+            <h2 class={PartTitle {}}>{t.history_count(page.count)}</h2>
             if page.items.is_empty() { <p>{t.history_empty()}</p> }
             for row in &page.items {
                 <article class={Panel}>
@@ -247,7 +252,7 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                                 {t.history_file_source()}
                             </span>
                         }
-                        <span>{date(t,&row.sold_at)}</span>
+                        <span>{clock.day(&row.sold_at)}</span>
                         <strong>{status(t,&row.status)}</strong>
                     </div>
                     <dl class={Facts}>

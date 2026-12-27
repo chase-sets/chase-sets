@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner",
+  "holds": "Accepts one Inventory import draft message in one Marketplace transaction on the shared runner's handler: the item's supply rows, the draft listing with its fee lock and evidence requirements, the item's listing capacity and the message's immutable receipt. A message accepted before is answered with its stored receipt.",
+  "manifest": "9f23b048d47365a0e21f13b7bcd9d23d62ee9528360decec40d0cb66247b069a",
+  "consumers": {
+    "src/draft.rs": "a0f4a0bb073278af05cd2d0de5befee38893132b34b84ed4818e45b5d09916ba",
+    "src/lib.rs": "c984dfa0297a715890710c931c6e00ea3208a4a2e72db6cf02f32a2dadb3ba03",
+    "src/postgres.rs": "dbd657474fd70215e42bb3ac01ec34d89f02ec93e82d2b6b5c10960423a35a80",
+    "src/receipt.rs": "50d744ffd600f5fc67055103a9c65053e1745b76d9271f9b2e18211940c99ab9",
+    "src/tests.rs": "08bb73720bf7bbc469435a376c09d161021e58777c44f7e16eb8649016cc4a57"
+  }
+}

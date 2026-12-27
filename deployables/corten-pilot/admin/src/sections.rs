@@ -1,9 +1,8 @@
-//! admin-web's home and section homes. The home (`routes/index.tsx`) lists the sections the
-//! staff member may open, and sends someone with exactly one straight to it. Each section home
-//! (`routes/{commerce,growth,support,platform}-home.tsx`, `createAdminSectionHomeLoader`) sends
-//! them to the first page of the section's nav they may see, and answers 403 when they may see
-//! none. Access's home is a page of its own (`crate::access`), and Catalog's opens on the
-//! dimensions (`crate::catalog`).
+//! The admin's home and section homes. The home lists the sections the staff member may open, and
+//! sends someone with exactly one straight to it. Each section home (Commerce, Growth, Support and
+//! Platform) sends them to the first page of the section's nav they may see, and answers 403 when
+//! they may see none. Access's home is a page of its own (`crate::access`), and Catalog's opens on
+//! the dimensions (`crate::catalog`).
 //!
 //! | Route | Answers | Needs |
 //! |---|---|---|
@@ -42,7 +41,7 @@ pub mod platform {
 }
 
 /// The section's first page the viewer may see, in its nav's order: an entry's own page, else its
-/// first child's (`firstNavigationHref`), on the pilot when it serves it and on admin-web otherwise.
+/// first child's.
 pub(crate) fn first_page(req: &Req, viewer: &Viewer, section: &str) -> Option<String> {
     auth::section_items(viewer, section)
         .into_iter()
@@ -58,7 +57,7 @@ async fn home(req: Req, Caller(viewer): Caller<Viewer>) -> HtmlResult {
     }
 }
 
-/// admin-web's home: someone with one section goes to it; anyone else gets the sections' cards,
+/// The admin's home: someone with one section goes to it; anyone else gets the sections' cards,
 /// or the page saying they may open none.
 pub(crate) async fn index(req: Req, Caller(viewer): Caller<Viewer>) -> HtmlResult {
     let sections = auth::sections(&viewer);

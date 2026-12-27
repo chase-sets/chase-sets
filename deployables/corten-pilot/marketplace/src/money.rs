@@ -46,6 +46,7 @@ use crate::{
     },
     app::{LISTINGS_VIEW, ORDERS_VIEW, PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutViewer, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::{MoneyMsg, Pilot},
     views::{self, Layout},
@@ -206,6 +207,7 @@ async fn render(
     said: Said,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let adjustment = async {
         match place.opened() {
@@ -236,7 +238,7 @@ async fn render(
     };
     let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, may, said };
     let t: MoneyMsg = req.t();
-    let view = html! { <views::MoneyPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::MoneyPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.page_marketplace_title()} head={()}>{view}</Layout>
     };
@@ -337,6 +339,7 @@ pub(crate) async fn payout(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::payout::DeskPayout<'_>>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let (id, place) = (route.id, route.place);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
@@ -352,7 +355,7 @@ pub(crate) async fn payout(
     let screen =
         PayoutScreen { payout, requested: place.requested.as_deref() == Some("1"), may_setup: viewer.actor.can(PAYOUTS_SETUP) };
     let t: MoneyMsg = req.t();
-    let view = html! { <views::PayoutPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::PayoutPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     req.screen(
         &screen,
         html! {

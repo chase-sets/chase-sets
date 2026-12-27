@@ -22,8 +22,9 @@ const candidateKeys = [
 const diagnosticKeys = ["file", "line", "node", "outcome", "sourceFile", "sourceStart"];
 
 const production = classification.analyzeAuthoritativeStreamReads({ repoRoot });
-const approvedStandaloneRoot = "bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.tsx";
-const excludedStandaloneTestRoot = "bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.test.tsx";
+const approvedStandaloneRoot = "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx";
+const excludedStandaloneTestRoot =
+  "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.test.tsx";
 
 describe("authoritative-stream-read-classification-acceptance-control", () => {
   it("loads the exact tracked Program corpus and reports the anchor-tree classification", () => {
@@ -38,7 +39,6 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
         "infrastructure/platform-runtime/secret-envelope.ts",
         "bounded-contexts/channels/features/reconciliation/api/route.ts",
         "bounded-contexts/channels/features/reconciliation/read-model/detail.ts",
-        "bounded-contexts/channels/features/reconciliation/ui/drift-panel.tsx",
         "bounded-contexts/ordering/features/orders/api/evidence-window-source-process.ts",
         "bounded-contexts/ordering/features/orders/api/evidence-window-source-release.ts",
         "infrastructure/platform-runtime/evidence-window-source-recovery.ts",
@@ -55,15 +55,15 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
         "bounded-contexts/pricing/features/repricing-policies/read-model/migrations.ts",
       ]),
     );
-    expect(production.roots.filter((root) => root.endsWith("/offline-sale-form.tsx"))).toEqual([
+    expect(production.roots.filter((root) => root.endsWith("/payout-setup-page.tsx"))).toEqual([
       approvedStandaloneRoot,
     ]);
     expect(production.roots).not.toContain(excludedStandaloneTestRoot);
     expect(production.totals).toMatchObject({
       roots: production.roots.length,
       loadedRoots: production.roots.length,
-      discoveredCallCandidates: 31,
-      authoritativeSites: 29,
+      discoveredCallCandidates: 32,
+      authoritativeSites: 30,
       helperSites: 1,
       ambiguousOriginSites: 0,
       outOfLocationHelperSites: 0,
@@ -112,6 +112,7 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
       ["bounded-contexts/marketplace/features/listings/api/listing-attempt.ts", "INSUFFICIENT_RECEIVER_CONTRACT"],
       ["bounded-contexts/marketplace/features/mutation-recovery/api/lookup.ts", "INSUFFICIENT_RECEIVER_CONTRACT"],
       ["bounded-contexts/marketplace/features/reports/api/runtime.ts", "CANONICAL"],
+      ["bounded-contexts/ordering/features/orders/api/runtime-test-harness.ts", "CANONICAL"],
       ["bounded-contexts/payments/features/payments/api/reservation-sweep.ts", "CANONICAL"],
       ["bounded-contexts/platform-operations/features/reported-content/api/runtime.ts", "CANONICAL"],
       ["bounded-contexts/platform-operations/features/support-requests/api/evidence-access-audit.ts", "CANONICAL"],

@@ -10,10 +10,6 @@
   display: grid;
   gap: var(--space-3);
 }
-.header h1 {
-  margin: 0;
-  font: 600 1.75rem/1.25 var(--font-display);
-}
 /* Daily work has its own review and activity links. Other integration surfaces keep their header. */
 .page:has(> [data-catalog-work-links]) > .header {
   padding: var(--space-4);
@@ -86,6 +82,11 @@
 .words {
   overflow-wrap: anywhere;
   white-space: normal;
+}
+/* Under an alert's words, whose own size is 0.875rem. */
+.control-id {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 .actions {
   display: flex;
@@ -174,10 +175,15 @@
   display: grid;
   gap: var(--space-1);
 }
-/* Inside a stacked row's cell the list is one column. */
+/* Inside a row's cell the list is one column, and no wider than the cell once the row stacks. */
 td .pairs {
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 12rem;
+}
+@media (width < 48rem) {
+  td .pairs {
+    min-inline-size: 0;
+  }
 }
 .cell-text {
   display: grid;

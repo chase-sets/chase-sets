@@ -65,7 +65,7 @@ const main = (page) => page.evaluate(() => document.querySelector("main")?.inner
  * refused (printed, and a failure). */
 async function write(page, button) {
   await Promise.all([page.waitForNavigation({ timeout: 150_000 }), button.click()]);
-  const refused = page.locator("[data-tone=danger]").first();
+  const refused = page.locator('[class*="alert__destructive"]').first();
   if (await refused.isVisible()) {
     const said = (await refused.innerText()).replace(/\s+/g, " ");
     check(false, `the write was refused: ${said}`);

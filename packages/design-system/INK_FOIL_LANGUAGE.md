@@ -39,6 +39,32 @@ Surface treatment is separate from layout and semantics. A heading still belongs
 surface for page furniture, nest elevated surfaces, or use a surface role to signal a status that
 belongs to a badge or alert.
 
+A message set apart from the content (something failed, needs doing, is done, or is worth knowing) is
+the soft kit alert everywhere. In Corten, write it as `Callout::INFO`, `SUCCESS`, `WARNING`, or
+`DANGER` on an element that keeps its own role, focus, and id. A page may place that box but not
+paint one of its own: `check:corten-paint-drift` counts the page rules that fill a box with a status
+color and lets the count only go down. What it still counts in admin and public are badges, toasts,
+and previews, not notices.
+
+A list or a form that most visits do not need goes behind its title, in Corten with the shared
+`Fold`. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
+fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part
+that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
+the list's fold.
+
+Aim for one filled primary action on a page. Red is for the button that does what cannot be undone,
+whether it confirms a question or acts at once. A control that only opens that question is not red,
+and neither is one that takes a row off a list it can be put back on. In Corten,
+`check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
+
+What is chosen never looks like that primary action. The current page, filter, sort, page number, or
+option is soft primary: `--color-primary-soft` with primary text and, where it has a border, a
+primary border. Two to four choices that swap one view are a segmented control, whose chosen part is
+raised instead. Say it in the markup with `aria-current`, `aria-pressed`, or a checked input; the
+paint follows from that. A filter or a choice drawn as a pill is the shared `Chip` in Corten, and a
+passive label is a `Badge`. `check:corten-paint-drift` refuses a page's own `.chip` and a solid fill
+on a chosen control.
+
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
 page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a
@@ -55,8 +81,19 @@ instead of in a second bordered card. A section that only groups its own cards o
 
 - Lead with the human outcome, then the proof or next action.
 - Use the canonical type scale. Display headings use Space Grotesk; body, labels, and controls use
-  IBM Plex Sans. Use IBM Plex Mono with tabular numerals for prices, quantities, ratings, fees, and
-  totals.
+  IBM Plex Sans. A figure that stands alone (a price, quantity, rating, fee, or total in its own
+  cell, row, or tile) uses IBM Plex Mono with tabular numerals. An amount inside a sentence or a
+  button keeps the face of the words around it. Words where a figure would stand ("Not set", "None
+  scheduled") use the display face in a tile and the body face in a row, never mono.
+- In Corten, `NumericValue` draws the figure, `MoneyDisplay` keeps an amount apart from the words
+  that replace it, `StatValue` does both in a `Stat`, and `UnitValue` keeps the unit beside a figure
+  ("$10.00 each") in the words' own face.
+- A heading comes in five sizes, and its size says how loud it is, not how deep it sits in the
+  outline. `PageTitle` is what the page is, once per page. `LeadTitle` names what stands for the page,
+  such as a sheet or the state an order is in. `PartTitle` names a part, a panel or a list, and
+  `SubTitle` a group inside one or an item of a list. `ReadingTitle` is the title of a public page
+  that is read rather than worked in. In Corten they are classes from `platform::heading`. The
+  landing and Browse headlines are the brand's voice and keep a size of their own.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

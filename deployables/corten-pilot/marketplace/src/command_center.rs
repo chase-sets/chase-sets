@@ -32,6 +32,7 @@ use crate::{
     api::{ActionFields, CommandCenter, ShipmentAction, ShipmentCommands as _},
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
+    clock::Clock,
     packing::{Failed, Outcome, check, failed},
     postage::{self, Work},
     recovery::attempt_text,
@@ -122,7 +123,7 @@ async fn render(
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::CommandCenterPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::CommandCenterPage t={t} p={req.t()} clock={Clock::of(req)} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.sales_route_sale_shipments_marketplace()} head={head}>
             {view}

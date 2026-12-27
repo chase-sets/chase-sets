@@ -249,14 +249,7 @@ export function enumerateReviewReportAttemptCallers(sources) {
 export const marketplaceReviewReportCallerPartition = new Map([
   ["bounded-contexts/marketplace/features/reviews/api/route.ts", "attempt-input"],
   ["bounded-contexts/marketplace/features/reports/api/route.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/support/route-support/review-submission-route.tsx", "attempt-input"],
-  ["bounded-contexts/marketplace/support/route-support/review-report-action.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/support/route-support/listing-report-action.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/support/request-support/reputation-client.ts", "typed-forwarding"],
-  ["bounded-contexts/marketplace/client.ts", "typed-forwarding"],
   ["bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx", "attempt-form"],
-  ["bounded-contexts/marketplace/features/reviews/ui/review-detail-page.tsx", "attempt-form"],
-  ["bounded-contexts/marketplace/features/reviews/ui/review-report-action.tsx", "attempt-form"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "fixed-review-stream-history"],
 ]);
 
@@ -267,7 +260,6 @@ export function unpartitionedReviewReportAttemptCallers(callers) {
     const evidence = caller.identityEvidence ?? caller.call;
     if (proof === "attempt-form") return !/^<ReviewMutationForm\b/.test(caller.call);
     if (proof === "attempt-input") return !/\battemptId\b/.test(evidence);
-    if (proof === "typed-forwarding") return !/json:\s*body/.test(caller.call);
     return (
       proof !== "fixed-review-stream-history" ||
       caller.method !== "commandHandler" ||
@@ -309,16 +301,11 @@ export function enumerateListingAttemptCallers(sources) {
   return enumerateMarketplaceAttemptCallers(sources, true);
 }
 
-// Every row is a command boundary or a named deterministic authoring exemption.
+// Every row is a command boundary or a named deterministic authoring exemption. No TypeScript page sends an
+// Offer or a Listing command any more, so a form that does is refused wherever it stands.
 export const marketplaceOfferCallerPartition = new Map([
   ["deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts::mcp-offer-command", "mcp-attempt-fields"],
   ["deployables/platform-api/__tests__/seller-desk-journey.e2e.test.ts::mcp-offer-command", "mcp-attempt-fields"],
-  ["bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx::offer-command-form", "form-attemptId"],
-  ["bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx::offer-command-form", "form-attemptId"],
-  [
-    "bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx::offer-command-form",
-    "not a Marketplace command: Support Request offer response; identity owned by participant-client",
-  ],
   ["bounded-contexts/checkout/support/request-support/checkout-confirmation.ts::createSubmittedOffer", "attemptId"],
   [
     "bounded-contexts/checkout/features/sell-list/api/marketplace-handoff.ts::acceptOfferMatch",
@@ -327,10 +314,6 @@ export const marketplaceOfferCallerPartition = new Map([
   [
     "bounded-contexts/marketplace/features/offer-policy/api/route.ts::execute",
     "buyerOfferPolicyRequestSchema requires attemptId",
-  ],
-  [
-    "bounded-contexts/marketplace/features/offer-policy/api/submitted-offer-route.ts::commandBuyerOfferPolicy",
-    "buyerOfferPolicyRequestSchema requires attemptId; deterministic draft uses policyId",
   ],
   ["bounded-contexts/marketplace/features/offers/api/mcp.ts::submitOffer", "attemptId"],
   ["bounded-contexts/marketplace/features/offers/api/mcp.ts::updateOfferPrice", "attemptId"],
@@ -357,20 +340,13 @@ export function unpartitionedMarketplaceOfferCallers(callers) {
       (proof === "mcp-attempt-fields" &&
         (!/\battemptId\s*:/.test(caller.call) ||
           !/\brequestHash\s*:/.test(caller.call) ||
-          /\bsourceActionKey\s*:/.test(caller.call))) ||
-      (proof === "form-attemptId" && !/name=["']attemptId["']/.test(caller.call))
+          /\bsourceActionKey\s*:/.test(caller.call)))
     );
   });
 }
 
 // Every tracked Listing command producer is assigned once; stream exemptions keep C2's complete-history proof.
 export const marketplaceListingCallerPartition = new Map([
-  ["bounded-contexts/inventory/features/inventory-items/ui/list-from-inventory-drawer.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/listing-list-page.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/api/listing-caller-client.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/owner-predicate-enrollment.db.test.ts", "typed-owner-fixture"],
   [
@@ -396,6 +372,7 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   ["bounded-contexts/marketplace/features/listings/api/mcp.ts", "mcp-attempt-boundary"],
+  ["bounded-contexts/marketplace/features/listings/api/listing-failure.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/listings/api/pricing-worker-audit.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/listings/api/route.ts", "http-attempt-boundary"],
   ["bounded-contexts/marketplace/features/listings/api/runtime.test.ts", "typed-owner-fixture"],
@@ -425,18 +402,22 @@ export const marketplaceListingCallerPartition = new Map([
     "bounded-contexts/marketplace/features/listings/tests/seller-away-window-sweep-sql.db.test.ts",
     "typed-owner-fixture",
   ],
+  ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "authoritative-stream"],
-  ["bounded-contexts/marketplace/tests/safe-listing-feedback.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/recommendations/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/repricing-engine/api/runtime.ts", "caller-identity"],
-  ["bounded-contexts/pricing/support/request-support/marketplace-listings.ts", "imported-client-forwarder"],
   ["bounded-contexts/pricing/support/runtime-support/worker-jobs.ts", "imported-service-forwarder"],
   ["contracts/catalog-seed/representative-commerce-state.ts", "authoritative-stream"],
   ["deployables/marketplace-seed-testing/tests/representative-commerce-state.test.ts", "typed-owner-fixture"],
+  [
+    "deployables/platform-worker/__tests__/pricing-repricing-evaluation-native-runner-parity.db.test.ts",
+    "typed-owner-fixture",
+  ],
   ["deployables/marketplace-seed-testing/tests/marketplace-seed.test.ts", "typed-owner-fixture"],
   ["infrastructure/platform-runtime/mcp.test.ts", "mcp-transport-fixture"],
 ]);
@@ -445,9 +426,7 @@ export function unpartitionedListingAttemptCallers(callers) {
   return callers.filter((caller) => {
     const proof = marketplaceListingCallerPartition.get(caller.path);
     const evidence = caller.identityEvidence ?? caller.call;
-    if (!proof) return true;
-    if (caller.method === "listing-command-form")
-      return !/name=["']idempotencyKey["']|\/listing-command-form/.test(evidence);
+    if (!proof || caller.method === "listing-command-form") return true;
     if (
       proof === "Channels publication port, not Marketplace Listing commands" ||
       proof === "Pure domain command constructor, not a service caller"
@@ -463,21 +442,20 @@ export function unpartitionedListingAttemptCallers(callers) {
     if (proof === "mcp-attempt-boundary") return !/readListingAttempt\(args\)/.test(caller.call);
     if (proof === "http-attempt-boundary")
       return !/listingAttemptInput\(|\.\.\.attempt|batchId|parseListingLifecycleBatch/.test(evidence);
-    if (proof === "imported-client-forwarder") return !/\(body, options\)/.test(caller.call);
     if (proof === "imported-service-forwarder") return !/\.\.\.body|idempotencyKey/.test(caller.call);
     if (
       caller.path === "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts" &&
       caller.method === "applyBulkListingPriceUpdates"
     )
       return !/\(\{ updates \}\)/.test(caller.call);
-    // The gateway batch is typed by the Marketplace client, which requires and parses batchId; the
+    // The gateway's type requires batchId and Marketplace's service refuses one it cannot use; the
     // unknown-target re-drive replays that same batch identity with the unchanged row requests.
     if (
       caller.path === "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts" &&
       caller.method === "applyBulkListingPriceUpdates"
     )
       return !/\((?:batch|\{ \.\.\.batch, updates: unknownUpdates \})\)/.test(caller.call);
-    return !/listingFormAttempt\(|idempotencyKey|batchId|\.\.\.keyed|\bkeyed\b/.test(evidence);
+    return !/idempotencyKey|batchId|\.\.\.keyed|\bkeyed\b/.test(evidence);
   });
 }
 

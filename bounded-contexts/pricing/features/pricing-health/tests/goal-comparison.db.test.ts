@@ -1,8 +1,3 @@
-// @vitest-environment jsdom
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { cleanup, render, screen } from "@testing-library/react";
-import { createRoutesStub } from "react-router";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
@@ -29,8 +24,6 @@ import {
   comparisonTestServices,
   createComparisonPolicy,
 } from "./goal-comparison-db-fixture";
-import { PricingHealthPage } from "../ui/page";
-import { pricingApi } from "../../../support/request-support/api-client";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required.");
@@ -50,7 +43,6 @@ describeDb("Pricing Goal comparison whole target scope", () => {
   });
   afterAll(async () => closeMultiContextTestPools(pools));
   afterEach(() => {
-    cleanup();
     vi.restoreAllMocks();
   });
 

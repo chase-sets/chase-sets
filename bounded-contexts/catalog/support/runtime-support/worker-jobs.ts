@@ -2,7 +2,8 @@ import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import { refreshProjectionGroupStatuses } from "@chase-sets/bounded-context-runtime";
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker-jobs";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
-import type { DisplayIdentityRecomputeHealth } from "../../features/catalog-items/read-model/display-identity-recompute";
+import type { AliasRecomputeHealth } from "../../features/alias-equivalence/read-model/alias-recompute";
+import { DISPLAY_IDENTITY_SOURCE_PROJECTIONS } from "../../features/catalog-items/read-model/display-identity";
 import type { CatalogServices } from "../authoring-support/services";
 
 export function createCatalogDurableJobRetentionTasks(
@@ -40,10 +41,12 @@ export function readCatalogDurableWorkflowStatuses(services: unknown) {
       workflowName: "catalog.authoring-bulk",
       summary,
     })),
-    catalog?.items?.getDisplayIdentityRecomputeHealth?.().then((health) => ({
-      workflowName: DISPLAY_IDENTITY_RECOMPUTE_JOB,
-      summary: boundedDisplayIdentityHealth(health),
-    })),
+    catalog?.items && catalog.catalogAliases
+      ? readDisplayIdentityJobHealth(catalog).then((summary) => ({
+          workflowName: DISPLAY_IDENTITY_RECOMPUTE_JOB,
+          summary,
+        }))
+      : undefined,
   ];
 }
 
@@ -108,23 +111,67 @@ const DISPLAY_IDENTITY_RECOMPUTE_JOB = "catalog.display-identity-recompute";
 // one slot. Small, time-limited passes with a pause between them leave room for both.
 const DISPLAY_IDENTITY_RECOMPUTE_INTERVAL_MS = 60_000;
 const DISPLAY_IDENTITY_RECOMPUTE_PASS = { limit: 50, maxDurationMs: 5_000 };
+const ALIAS_RECOMPUTE_PASS = { limit: 50, maxDurationMs: 2_000 };
 const MAX_FAILURE_MESSAGE_LENGTH = 500;
 
-function boundedDisplayIdentityHealth(health: DisplayIdentityRecomputeHealth): DisplayIdentityRecomputeHealth {
+type DisplayIdentityJobHold = Readonly<{
+  /** The first pass this worker process held in a row. */
+  since: string;
+  checkedAt: string;
+  reason: string;
+}>;
+
+// Held passes of this process, by the Catalog Item services that the job and the
+// status page share. A restart starts the count again.
+const displayIdentityJobHolds = new WeakMap<object, DisplayIdentityJobHold>();
+
+type DisplayIdentityJobServices = Pick<CatalogServices, "items" | "catalogAliases">;
+
+async function readDisplayIdentityJobHealth({ items, catalogAliases }: DisplayIdentityJobServices) {
+  const [health, itemAliases, referenceRecordAliases] = await Promise.all([
+    items.getDisplayIdentityRecomputeHealth(),
+    catalogAliases.getCatalogItemAliasRecomputeHealth(),
+    catalogAliases.getReferenceRecordAliasRecomputeHealth(),
+  ]);
+  return {
+    ...withBoundedFailureMessage(health),
+    itemAliases: withBoundedFailureMessage(itemAliases),
+    referenceRecordAliases: withBoundedFailureMessage(referenceRecordAliases),
+    held: displayIdentityJobHolds.get(items) ?? null,
+  };
+}
+
+function withBoundedFailureMessage<THealth extends Pick<AliasRecomputeHealth, "latestFailureMessage">>(
+  health: THealth,
+): THealth {
   return {
     ...health,
     latestFailureMessage: health.latestFailureMessage?.slice(0, MAX_FAILURE_MESSAGE_LENGTH) ?? null,
   };
 }
 
-// The job publishes what catalog_items says. While that projection replays or is
+// The job publishes what these projections' rows say. While one replays or is
 // behind, its rows can hold old words, and a published fact cannot be taken back.
-async function readCatalogItemProjectionStatus(runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">) {
-  const projectionGroups = runtime.projectionGroups.filter(
-    (group) => group.targetContextName === "catalog" && group.projectionName === "catalog-item-projection",
-  );
-  const [status] = await refreshProjectionGroupStatuses({ projectionGroups });
-  return status;
+async function readDisplayIdentityHoldReason(
+  runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">,
+): Promise<string | null> {
+  const statuses = await refreshProjectionGroupStatuses({
+    projectionGroups: runtime.projectionGroups.filter(
+      (group) =>
+        group.targetContextName === "catalog" &&
+        DISPLAY_IDENTITY_SOURCE_PROJECTIONS.some((projectionName) => projectionName === group.projectionName),
+    ),
+  });
+  const reasons = DISPLAY_IDENTITY_SOURCE_PROJECTIONS.flatMap((projectionName) => {
+    const status = statuses.find((candidate) => candidate.projectionName === projectionName);
+    if (!status) return [`${projectionName}: not mounted in this worker`];
+    if (status.caughtUp && !status.revisionStale) return [];
+    const state = status.revisionStale ? "waiting for a rebuild" : status.state;
+    return [
+      `${projectionName}: ${state}, ${status.outstandingEventCount} event(s) outstanding, ${status.blockedStreamCount} blocked`,
+    ];
+  });
+  return reasons.length > 0 ? reasons.join("; ") : null;
 }
 
 type CreateCatalogDisplayIdentityRecomputeRunnersConfig = Readonly<{
@@ -140,49 +187,83 @@ export function createCatalogDisplayIdentityRecomputeRunners({
   WorkerJobInput<CreateCatalogDisplayIdentityRecomputeRunnersConfig>,
   "services" | "config" | "controlPlane" | "logger" | "runtime"
 >): readonly WorkerRunner[] {
-  const items = (services.catalog as CatalogServices | undefined)?.items;
-  if (!items || !input.catalogDisplayIdentityRecomputeEnabled) {
+  const catalog = services.catalog as CatalogServices | undefined;
+  if (!catalog?.items || !catalog.catalogAliases || !input.catalogDisplayIdentityRecomputeEnabled) {
     return [];
   }
+  const { items, catalogAliases } = catalog;
   const type = DISPLAY_IDENTITY_RECOMPUTE_JOB;
-  const readHealth = async () => boundedDisplayIdentityHealth(await items.getDisplayIdentityRecomputeHealth());
+  const readHealth = () => readDisplayIdentityJobHealth(catalog);
   let firstPass = true;
+  const sourcesAreCurrent = async () => {
+    const reason = await readDisplayIdentityHoldReason(runtime);
+    if (reason !== null) {
+      const checkedAt = new Date().toISOString();
+      const since = displayIdentityJobHolds.get(items)?.since ?? checkedAt;
+      displayIdentityJobHolds.set(items, { since, checkedAt, reason });
+      return false;
+    }
+    displayIdentityJobHolds.delete(items);
+    if (firstPass) {
+      logger.info("Catalog display identity recompute queue before the first pass.", {
+        type,
+        health: await readHealth(),
+      });
+      firstPass = false;
+    }
+    return true;
+  };
   return [
     createScheduledJobRunner(type, DISPLAY_IDENTITY_RECOMPUTE_INTERVAL_MS, controlPlane, async () => {
-      const projection = await readCatalogItemProjectionStatus(runtime);
-      if (!projection?.caughtUp || projection.revisionStale) {
-        logger.info("Catalog display identity recompute skipped: the catalog item projection is not current.", {
-          type,
-          projection: projection
-            ? {
-                state: projection.state,
-                outstandingEventCount: projection.outstandingEventCount,
-                blockedStreamCount: projection.blockedStreamCount,
-                revisionStale: projection.revisionStale,
-              }
-            : null,
-        });
-        return 0;
-      }
-      if (firstPass) {
-        logger.info("Catalog display identity recompute queue before the first pass.", {
+      const result = await items.processDisplayIdentityRecomputeBatch(SYSTEM_CONTEXT, {
+        ...DISPLAY_IDENTITY_RECOMPUTE_PASS,
+        sourcesAreCurrent,
+      });
+      if (displayIdentityJobHolds.has(items)) {
+        logger.info("Catalog display identity recompute held: a projection it reads is not current.", {
           type,
           health: await readHealth(),
         });
-        firstPass = false;
+        return 0;
       }
-      const result = await items.processDisplayIdentityRecomputeBatch(SYSTEM_CONTEXT, DISPLAY_IDENTITY_RECOMPUTE_PASS);
+      // An alias change queues its target in the transaction that stores it, so the
+      // check above covers these two as well.
+      const itemAliases = await catalogAliases.processCatalogItemAliasRecomputeBatch(
+        SYSTEM_CONTEXT,
+        ALIAS_RECOMPUTE_PASS,
+      );
+      const referenceRecordAliases = await catalogAliases.processReferenceRecordAliasRecomputeBatch(
+        SYSTEM_CONTEXT,
+        ALIAS_RECOMPUTE_PASS,
+      );
       const health = await readHealth();
-      logger.info("Catalog display identity recompute sweep completed.", { type, result, health });
+      logger.info("Catalog display identity recompute sweep completed.", {
+        type,
+        result: { ...result, itemAliases, referenceRecordAliases },
+        health,
+      });
       // Failed items are already queued for a retry. Failing the runner as well
       // makes the worker log an error, so they cannot pass unnoticed. An item that
       // fails again with the same error stays visible in `pendingWithError`.
-      if (result.newFailures > 0) {
+      const failures = [
+        { name: "display identity", batch: result, queue: health },
+        { name: "item alias", batch: itemAliases, queue: health.itemAliases },
+        { name: "reference record alias", batch: referenceRecordAliases, queue: health.referenceRecordAliases },
+      ].filter(({ batch }) => batch.newFailures > 0);
+      if (failures.length > 0) {
         throw new Error(
-          `Catalog display identity recompute has ${result.newFailures} new failure(s). Latest failure: ${health.latestFailureMessage ?? "unknown error"}`,
+          failures
+            .map(
+              ({ name, batch, queue }) =>
+                `Catalog ${name} recompute has ${batch.newFailures} new failure(s). Latest failure: ${queue.latestFailureMessage ?? "unknown error"}`,
+            )
+            .join(" "),
         );
       }
-      return result.processed + result.missing;
+      return [result, itemAliases, referenceRecordAliases].reduce(
+        (total, batch) => total + batch.processed + batch.missing,
+        0,
+      );
     }),
   ];
 }

@@ -92,9 +92,9 @@ describe("design-system export coverage guard", () => {
 
     expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toEqual(sorted);
     expect(new Set(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).size).toBe(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS.length);
-    expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toContain("Breadcrumbs");
-    expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toContain("Pagination");
-    expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toContain("useMediaQuery");
+    expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toContain("Banner");
+    expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toContain("Surface");
+    expect(TESTED_DESIGN_SYSTEM_ROOT_EXPORTS).toContain("useFormContext");
   });
 
   it("returns a failing process code with actionable output when coverage drifts", async () => {

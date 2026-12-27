@@ -651,12 +651,14 @@ describe("real repository execution membership", () => {
       // vite-excluded declarations (its context registry and the admin route
       // modules) and four vitest-excluded ones in deleted route tests. The
       // listing photo invalidation unit test added two vitest-excluded manifest
-      // imports (Discovery's and Marketplace's).
+      // imports (Discovery's and Marketplace's), and the listing picture database
+      // test added one (Marketplace's). Deleting Auth's guest claim route removed
+      // one node-enforced import.
       expect(result.inventory.declarations).toHaveLength(80);
       expect(result.inventory.partition).toEqual({
-        "node-enforced": 58,
+        "node-enforced": 57,
         "vite-excluded": 0,
-        "vitest-excluded": 22,
+        "vitest-excluded": 23,
         "manifest-only": 0,
         indeterminate: 0,
       });
@@ -674,7 +676,7 @@ describe("real repository execution membership", () => {
       expect(normalized.filter((entry) => entry.disposition === "vite-excluded")).toEqual([]);
       expect(normalized.filter((entry) => /\/(?:ui\/)?routes\//.test(entry.relativeFile))).toEqual([]);
       expect(createHash("sha256").update(JSON.stringify(normalized)).digest("hex")).toBe(
-        "71785b20dd11576c9c84ae81132755fe77c56b1027a8481f2b5b757951ace3a0",
+        "11186db7f6beb1f03208ffebb5b2dbcab7005ef1c5f150fda8109399ea6ec27f",
       );
       expect(
         normalized.filter(
@@ -712,15 +714,15 @@ describe("real repository execution membership", () => {
       ).toMatchObject({ disposition: "node-enforced", attributeText: 'with { type: "json" }' });
       expect(
         normalized.filter(
-          (entry) => entry.relativeFile === "bounded-contexts/auth/support/route-support/guest-payment-claim/route.ts",
+          (entry) => entry.relativeFile === "bounded-contexts/identity/features/account-management/api/fences.ts",
         ),
       ).toEqual([
         {
-          relativeFile: "bounded-contexts/auth/support/route-support/guest-payment-claim/route.ts",
+          relativeFile: "bounded-contexts/identity/features/account-management/api/fences.ts",
           form: "import",
           specifier: "../../../context.json",
           attributeText: 'with { type: "json" }',
-          resolved: "bounded-contexts/auth/context.json",
+          resolved: "bounded-contexts/identity/context.json",
           disposition: "node-enforced",
         },
       ]);

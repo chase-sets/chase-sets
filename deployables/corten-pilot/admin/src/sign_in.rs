@@ -1,6 +1,6 @@
 //! Signing in to admin: admin-web's `/access/sign-in` (and `/catalog/sign-in`, the same page),
-//! `/access/sign-in/magic`, `/access/account-select` and `/access/sign-out`, through Auth's API as
-//! its auth host does (`adminAuthHostConfig`, through `platform::auth`).
+//! `/access/sign-in/magic`, `/access/account-select` and `/access/sign-out`, through Auth's API
+//! (`platform::auth`).
 //!
 //! The page asks for an email or phone first, as admin-web's does; that step is a GET to the same
 //! page (`signInIdentifier`, `signInMethod=password`), so the page needs no script. An email
@@ -276,7 +276,7 @@ pub fn label(t: SignInMsg, method: Method) -> &'static str {
     }
 }
 
-/// A sign-in's refusal in the page's words (`authApiActionError`), and the status the page has.
+/// A sign-in's refusal in the page's words, and the status the page has.
 fn refusal(t: SignInMsg, intent: &str, error: &ApiError) -> (StatusCode, &'static str) {
     let refused = Refusal::of(intent, error);
     let message = match refused {
@@ -437,8 +437,8 @@ fn secure(config: &Config, cookie: SetCookie) -> SetCookie {
     if config.proto == "https" { cookie } else { cookie.insecure() }
 }
 
-/// The browser signed in (`completeBrowserAuthentication`): the session's cookie and back to
-/// `return_to`, or the selection's cookie and the choice of account, which then goes there.
+/// The browser signed in: the session's cookie and back to `return_to`, or the selection's cookie
+/// and the choice of account, which then goes there.
 fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     // A token the API wrote that a cookie cannot carry is the API's mistake: 502, not a panic.
     let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;

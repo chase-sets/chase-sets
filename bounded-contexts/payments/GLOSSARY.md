@@ -4,7 +4,7 @@ This glossary defines the canonical terminology for the Payments bounded context
 
 ## Guest Payment Claimability
 
-Payments' server-only `readGuestPaymentClaimability` reader supplies eligibility for a caller-authorized guest claim attempt. It reuses the request-scoped payment read and captured rule, preserving freshness metadata and propagating failures unchanged.
+A guest checkout's Payment can be saved to an account once it is **captured**. The guest claim page reads the Payment after the guest's latest write and offers the claim only then.
 
 ## Payment
 
@@ -28,9 +28,17 @@ The **Wallet Funding Fee** is the non-refundable processing fee quoted from the 
 
 A **Wallet Funding Refund** returns an exact reserved amount of unspent prepaid money to the original card, subject to processor acceptance. Pending or unknown provider outcomes retain their reservation and require reconciliation, not expiry or another refund attempt.
 
+## Refund Creation Refusal
+
+A **Refund Creation Refusal** is the processor's answer that it will never make a Wallet Funding Refund as it was sent: an invalid-request answer with the processor's request id. A timeout, an outage, a rate limit, an access fault, a missing payment and an idempotency fault are not refusals. A refusal alone releases nothing. The Refund Reservation is released only after the processor's complete list of the payment's refunds shows that none was made for it. The creation is never sent again.
+
+## Wallet Funding Refund Failure
+
+A **Wallet Funding Refund Failure** is a Wallet Funding Refund that the processor reported as paid and then failed or cancelled, so the money did not reach the card. Payments publishes it once per refund, after the refund's own fact. Settlement then returns the refunded amount to the Prepaid Balance once. The Wallet Funding Fee is not returned.
+
 ## Refund Reservation
 
-A **Refund Reservation** is Settlement's durable authorization of one account, funding, refund, currency and amount. Payments persists the identity before provider submission, commits it after one successful refund fact, and releases it only after definitive terminal non-execution evidence. It is not a refundable-balance snapshot or a Payments wallet write.
+A **Refund Reservation** is Settlement's durable authorization of one account, funding, refund, currency and amount. Payments persists the identity before provider submission, commits it after one successful refund fact, and releases it only after definitive terminal non-execution evidence: a refund the processor made and then failed or cancelled before it was paid, or a Refund Creation Refusal with a complete list that holds no refund for it. It is not a refundable-balance snapshot or a Payments wallet write.
 
 ## Payment Intent
 
@@ -202,7 +210,7 @@ A **Saved Checkout Instrument Attempt** is one caller's single request to set up
 Notes:
 
 - Payments records a private stream per account and attempt id: a closed `started` fact before any processor call or write, then a closed `completed` fact with the first receipt. The raw attempt id is never stored.
-- Repeating the same attempt replays: it returns the first receipt, or finishes a local write that needs no processor call, and never re-sends a processor write. Remove never detaches twice; a locally removed instrument completes with no detach or audit.
+- Repeating the same attempt replays: it returns the first receipt, or finishes a local write that needs no processor call, and never re-sends a processor write. Remove never detaches twice; a locally removed instrument completes with no detach or audit, and the account's list is published again.
 - The attempt's fingerprint covers kind, account, actor (Agent Grant or account), target instrument, effective setup UI mode and normalized return URL. Reusing an id with a different fingerprint is `attempt_conflict`; a history that cannot be confirmed, including a malformed one, is `attempt_unconfirmed`.
 - Only a response, an exact replay or one owner read resolves an attempt; connectivity alone proves nothing.
 

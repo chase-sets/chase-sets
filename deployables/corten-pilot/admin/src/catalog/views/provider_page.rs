@@ -8,6 +8,7 @@
 //! row a block of labelled lines.
 use corten::prelude::*;
 use platform::{
+    heading::SubTitle,
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -52,7 +53,7 @@ pub struct ProviderRefusalId;
 pub fn ProviderRefusal<'a>(errors: &'a Errors) -> impl Patch {
     html! {
         <div class={Notice} id={ProviderRefusalId}>
-            <FormAlert errors={errors} emphasis={AlertEmphasis::Outline} />
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
         </div>
     }
 }
@@ -337,8 +338,8 @@ fn Head<'a>(t: Cat, p: Pilot, model: &'a Model, key: &'a str) -> impl Render {
     }
 }
 
-/// The source-option refresh schedule (`ProviderRefreshSchedulePanel`): its cadence, its last and
-/// next run, and Pause or Resume and Run now for a manager.
+/// The source-option refresh schedule: its cadence, its last and next run, and Pause or Resume
+/// and Run now for a manager.
 #[component(css = ProviderPage)]
 fn SchedulePanel<'a>(
     t: Cat,
@@ -352,7 +353,7 @@ fn SchedulePanel<'a>(
     let _ = req;
     html! {
         <section class={Panel} aria-labelledby="pd-schedule" data-catalog-provider-refresh-schedule="panel">
-            <h2 id="pd-schedule" class={PanelTitle}>{t.schedule_title()}</h2>
+            <h2 id="pd-schedule" class={SubTitle {}}>{t.schedule_title()}</h2>
             <p class={Muted}>{t.schedule_description()}</p>
             if schedules.is_empty() {
                 <Empty title={t.schedule_empty()} description="" />
@@ -523,7 +524,7 @@ fn Evidence<'a>(
     html! {
         <section class={Panel} aria-labelledby={id}>
             <div class={Row}>
-                <h2 id={id} class={PanelTitle}>{title}</h2>
+                <h2 id={id} class={SubTitle {}}>{title}</h2>
                 <Pill text={status} tone={tone} />
             </div>
             <p class={Muted}>{description}</p>
@@ -695,7 +696,7 @@ fn History<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, c
             </div>
             <section class={Panel} aria-labelledby="pd-retirement">
                 <div class={Row}>
-                    <h3 id="pd-retirement" class={PanelTitle}>{t.recovery_strict_retirement_title()}</h3>
+                    <h3 id="pd-retirement" class={SubTitle {}}>{t.recovery_strict_retirement_title()}</h3>
                     <Pill text={t.recovery_strict_retirement_badge()} tone="danger" />
                 </div>
                 <p class={Muted}>{t.recovery_strict_retirement_description()}</p>
@@ -705,7 +706,7 @@ fn History<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, c
                 <Empty title={t.recovery_audit_empty_title()} description={t.recovery_audit_empty_description()} />
             } else {
                 <section class={Panel} aria-labelledby="pd-audit-events">
-                    <h3 id="pd-audit-events" class={PanelTitle}>{t.recovery_audit_title()}</h3>
+                    <h3 id="pd-audit-events" class={SubTitle {}}>{t.recovery_audit_title()}</h3>
                     <ul class={List}>
                         for event in &r.recent_audit_events {
                             <li class={Words}>{format!("{}: {}", event.event_name, event.summary)}</li>
@@ -743,7 +744,7 @@ fn OperationPanel<'a>(t: Cat, p: Pilot, op: &'a Operation, key: &'a str, action:
     html! {
         <section class={Panel} aria-labelledby={&id} data-catalog-lifecycle-command={&op.operation}>
             <div class={Row}>
-                <h3 id={&id} class={PanelTitle}>{&op.label}</h3>
+                <h3 id={&id} class={SubTitle {}}>{&op.label}</h3>
                 <Pill text={&status} tone={action_tone(&op.state)} />
             </div>
             <p class={Muted}>{&op.description}</p>

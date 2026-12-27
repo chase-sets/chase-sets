@@ -17,6 +17,12 @@ impl DurableJobStatus {
             Self::Failed => "failed",
         }
     }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Queued, Self::Running, Self::Completed, Self::Failed]
+            .into_iter()
+            .find(|status| status.as_str() == text)
+    }
 }
 
 /// The default incumbent status event, not a serialization of the stored row.
@@ -55,6 +61,17 @@ impl DurableJobPublicFields<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_status_is_read_back_and_no_other_text_is_one() {
+        use DurableJobStatus::*;
+        for status in [Queued, Running, Completed, Failed] {
+            assert_eq!(DurableJobStatus::parse(status.as_str()), Some(status));
+        }
+        for text in ["", "Queued", "skipped", "running "] {
+            assert_eq!(DurableJobStatus::parse(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn status_projection_preserves_the_exact_fields_and_explicit_nulls() {

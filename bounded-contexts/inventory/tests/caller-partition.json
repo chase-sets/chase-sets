@@ -7,14 +7,6 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
-  "bounded-contexts/channels/support/request-support/setup-locations.ts": {
-    "families": ["location-read"],
-    "authority": "trusted account-scoped reader",
-    "attempt": "no mutation",
-    "read": "existing Inventory reader",
-    "consumer": "channels",
-    "status": "retained-reader"
-  },
   "bounded-contexts/checkout/support/request-support/checkout-confirmation.ts": {
     "families": ["hold-create", "hold-release", "attempt-read"],
     "authority": "authenticated request actor/account; checkout targets require server authority",
@@ -32,24 +24,11 @@
     "status": "unrelated"
   },
   "bounded-contexts/inventory/client.ts": {
-    "families": [
-      "hold-create",
-      "hold-read",
-      "hold-release",
-      "import-commit",
-      "import-create",
-      "import-resolve",
-      "item-adjust",
-      "item-create",
-      "item-read",
-      "listing-stock-ensure",
-      "restock-record",
-      "attempt-read"
-    ],
+    "families": ["hold-create", "hold-release", "attempt-read"],
     "authority": "authenticated request headers, never payload account",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "request callers",
+    "attempt": "the caller's own Inventory-Mutation-Attempt, required for every write",
+    "read": "private actor/requesting-account-bound mutation receipt",
+    "consumer": "checkout",
     "status": "cutover"
   },
   "bounded-contexts/inventory/features/channel-sales/api/runtime.ts": {
@@ -164,14 +143,6 @@
     "consumer": "Inventory command owner",
     "status": "cutover"
   },
-  "bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.tsx": {
-    "families": ["item-adjust"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "offline sale retained on its existing path: explicit C1 non-goal",
-    "read": "existing offline sale result",
-    "consumer": "inventory",
-    "status": "retained-family"
-  },
   "bounded-contexts/inventory/features/reservations/api/order-reservation-workflow.ts": {
     "families": ["hold-create"],
     "authority": "trusted Ordering event context and reservation owner",
@@ -196,14 +167,6 @@
     "consumer": "Inventory restock HTTP",
     "status": "cutover"
   },
-  "bounded-contexts/inventory/features/storage-locations/api/client.ts": {
-    "families": ["location-create", "location-read", "location-update"],
-    "authority": "authenticated request headers, never payload account",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "retained account-scoped queries",
-    "consumer": "request callers",
-    "status": "cutover"
-  },
   "bounded-contexts/inventory/features/storage-locations/api/route.ts": {
     "families": ["location-create", "location-read", "location-update"],
     "authority": "authenticated request actor/account; checkout targets require server authority",
@@ -226,14 +189,6 @@
     "attempt": "opaque source event identity; owner and child receipts surround planned combined append",
     "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
     "consumer": "Ordering",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/support/ui-support/mutation-recovery.tsx": {
-    "families": ["attempt-read"],
-    "authority": "authenticated acting User and requesting account; no payload scope",
-    "attempt": "exact original caller UUID; read-only restore",
-    "read": "immutable private receipt; no-store",
-    "consumer": "Inventory browser recovery",
     "status": "cutover"
   },
   "bounded-contexts/inventory/support/request-support/mutation-recovery.ts": {

@@ -13,15 +13,6 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -66,22 +57,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
 .card {
   display: grid;
   gap: var(--space-4);
@@ -115,4 +90,7 @@
   gap: var(--space-3);
   align-items: center;
   justify-content: space-between;
+}
+.apart {
+  margin-block-end: var(--space-5);
 }

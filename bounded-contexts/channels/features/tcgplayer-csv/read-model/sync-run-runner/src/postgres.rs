@@ -100,43 +100,49 @@ impl Projection for ChannelSyncRuns {
         postgres::truncate_owned_tables(handler, TRUNCATE, OWNED_TABLES).await
     }
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        match plan(row).map_err(stopped)? {
-            None => Ok(()),
-            Some(Plan::Create {
-                insert,
-                members,
-                run,
-                reservation,
-                count,
-                digest,
-            }) => {
-                if write(handler, &insert).await? == 1 {
-                    return write(handler, &members).await.map(drop);
-                }
-                // The API writes a run with its fact, so this is the usual case.
-                let held = stored(handler, HELD_SQL, &run).await?;
-                let matches = match &held {
-                    Some(held) => {
-                        read::<String>(held, 0)? == reservation
-                            && read::<i32>(held, 1)? == count
-                            && read::<String>(held, 2)? == digest
-                            && read::<i64>(held, 3)? >= row.version
-                    }
-                    None => false,
-                };
-                settled(matches)
+        apply(handler, row).await
+    }
+}
+
+/// Projects one fact, for a command that stored it in this transaction as well as
+/// for the group.
+pub async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+    match plan(row).map_err(stopped)? {
+        None => Ok(()),
+        Some(Plan::Create {
+            insert,
+            members,
+            run,
+            reservation,
+            count,
+            digest,
+        }) => {
+            if write(handler, &insert).await? == 1 {
+                return write(handler, &members).await.map(drop);
             }
-            Some(Plan::Change { update, run }) => {
-                if write(handler, &update).await? == 1 {
-                    return Ok(());
+            // The API writes a run with its fact, so this is the usual case.
+            let held = stored(handler, HELD_SQL, &run).await?;
+            let matches = match &held {
+                Some(held) => {
+                    read::<String>(held, 0)? == reservation
+                        && read::<i32>(held, 1)? == count
+                        && read::<String>(held, 2)? == digest
+                        && read::<i64>(held, 3)? >= row.version
                 }
-                let held = stored(handler, VERSION_SQL, &run).await?;
-                let reached = match &held {
-                    Some(held) => read::<i64>(held, 0)? >= row.version,
-                    None => false,
-                };
-                settled(reached)
+                None => false,
+            };
+            settled(matches)
+        }
+        Some(Plan::Change { update, run }) => {
+            if write(handler, &update).await? == 1 {
+                return Ok(());
             }
+            let held = stored(handler, VERSION_SQL, &run).await?;
+            let reached = match &held {
+                Some(held) => read::<i64>(held, 0)? >= row.version,
+                None => false,
+            };
+            settled(reached)
         }
     }
 }

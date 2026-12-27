@@ -1,0 +1,43 @@
+//! The five sizes a heading comes in, as classes for the element you write. The level (`<h1>` to
+//! `<h3>`) says where a heading stands in the page's outline; the class says how loud it is.
+//!
+//! ```rust,ignore
+//! <h1 class={PageTitle {}}>{t.title()}</h1>
+//! <h2 class={PartTitle {}} id="orders">{t.orders()}</h2>
+//! ```
+//!
+//! They set a face, a size and no margin: the space around a heading is its page's. A page that needs
+//! a class of its own for that gives both, `class={(PageTitle {}, Title)}`. Give a new page one of
+//! these instead of a font of its own; `scripts/check-corten-paint-drift.mjs` counts the ones left.
+use corten::prelude::*;
+
+/// What the page is: its one `<h1>`.
+#[component(css)]
+pub fn PageTitle() -> impl ClassList {
+    PageTitle
+}
+
+/// The title of something that stands for the page: a sheet, the state an order is in, a chapter of
+/// a page that is read.
+#[component(css = PageTitle)]
+pub fn LeadTitle() -> impl ClassList {
+    LeadTitle
+}
+
+/// A part of the page, and a panel or a list with a name.
+#[component(css = PageTitle)]
+pub fn PartTitle() -> impl ClassList {
+    PartTitle
+}
+
+/// A group inside a part, and one item of a list.
+#[component(css = PageTitle)]
+pub fn SubTitle() -> impl ClassList {
+    SubTitle
+}
+
+/// The `<h1>` of a public page that is read rather than worked in: help, a policy, a comparison.
+#[component(css = PageTitle)]
+pub fn ReadingTitle() -> impl ClassList {
+    ReadingTitle
+}

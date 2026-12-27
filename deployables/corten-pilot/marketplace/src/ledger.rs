@@ -3,6 +3,7 @@ use crate::{
     api::Method,
     app::{MANAGE, Shared, read_failed, url},
     auth::{Seller, Viewer},
+    clock::Clock,
     items::Raw,
     listing_new::first,
     recovery::valid_attempt,
@@ -13,10 +14,14 @@ use crate::{
 use corten::{
     Relay, SubmitKey,
     http::{Body, HeaderMap, StatusCode, header},
-    i18n::{Currency, DateStyle, parse_timestamp},
+    i18n::Currency,
     prelude::*,
 };
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::{
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
+    ui::button::{Button, ButtonSize, ButtonVariant},
+};
 use serde::Deserialize;
 
 const API: &str = "/api/inventory/switching-tools";
@@ -300,6 +305,7 @@ async fn render(
     place: Place,
     notice: Option<Result<String, String>>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let mut path = format!("{API}?offset={}&groupOffset={}", place.offset.unwrap_or(0), place.group_offset.unwrap_or(0));
     if let Some(run) = place.run {
@@ -316,14 +322,16 @@ async fn render(
     let can_upload = viewer.actor.can(MANAGE);
     let status = if matches!(notice, Some(Err(_))) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
     if let Some(action) = req.action() {
-        return action
-            .patch_with_status(status, html! { <LedgerPage t={t} page={&page} notice={notice} can_upload={can_upload} /> });
+        return action.patch_with_status(
+            status,
+            html! { <LedgerPage t={t} clock={clock} page={&page} notice={notice} can_upload={can_upload} /> },
+        );
     }
     req.page_with_status(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.ledger_title()} head="">
-                <LedgerPage t={t} page={&page} notice={notice} can_upload={can_upload} />
+                <LedgerPage t={t} clock={clock} page={&page} notice={notice} can_upload={can_upload} />
             </Layout>
         },
     )
@@ -355,13 +363,13 @@ fn variant(t: Pilot, row: &Difference) -> String {
     });
     row.options.iter().map(String::as_str).chain(language).collect::<Vec<_>>().join(" · ")
 }
-fn price(t: Pilot, row: &Difference) -> String {
+fn price(t: Pilot, row: &Difference) -> MoneyDisplay {
     match (row.price.as_deref().and_then(platform::money::decimal), row.currency.as_deref().and_then(Currency::parse)) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
+        (Some(amount), Some(currency)) => t.money(amount, currency).to_string().into(),
         (Some(_), None) => {
-            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default())
+            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default()).into()
         }
-        _ => t.ledger_unpriced().to_owned(),
+        _ => MoneyDisplay::Fallback(t.ledger_unpriced().to_owned()),
     }
 }
 
@@ -369,21 +377,27 @@ fn price(t: Pilot, row: &Difference) -> String {
 pub struct LedgerId;
 
 #[component(css)]
-pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String, String>>, can_upload: bool) -> impl Patch {
+pub fn LedgerPage<'a>(
+    t: Pilot,
+    clock: Clock,
+    page: &'a Summary,
+    notice: Option<Result<String, String>>,
+    can_upload: bool,
+) -> impl Patch {
     let f = UploadFields::FIELDS;
     let portal = page.source_kind.as_deref() == Some("tcgplayer-file");
     let expected_label = if portal { t.ledger_portal_expected() } else { t.ledger_expected() };
     html! {
         <section id={LedgerId} class={Page}>
             <a href={url::Imports::default()}>{t.ledger_back()}</a>
-            <h1>{t.ledger_title()}</h1>
+            <h1 class={PageTitle {}}>{t.ledger_title()}</h1>
             if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
             if let Some(Ok(message)) = &notice {
                 <p role="status">{if portal {t.ledger_portal_success()}else{message.as_str()}}</p>
             }
             <div class={Panel}>
                 <div class={Heading}>
-                    <h2>
+                    <h2 class={PartTitle {}}>
                         match page.status.as_str() {
                             "review" => { {t.ledger_review()} }
                             "matched" => { {t.ledger_matched()} }
@@ -397,10 +411,10 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String,
                     </h2>
                     if page.comparison.is_some() { <a href={at(page,0,0)}>{t.ledger_recheck()}</a> }
                 </div>
-                if let Some(time)=page.imported_at.as_deref().and_then(parse_timestamp) {
-                    <p class={Muted}>{t.ledger_portal_date()} " " {t.date(time,DateStyle::Medium)}</p>
-                } else if let (Some(source), Some(time)) = (&page.source, page.as_of.as_deref().and_then(parse_timestamp)) {
-                    <p class={Muted}>{source} " · " {t.ledger_exported()} " " {t.date(time, DateStyle::Medium)}</p>
+                if let Some(day) = page.imported_at.as_deref().and_then(|at| clock.known_day(at)) {
+                    <p class={Muted}>{t.ledger_portal_date()} " " {day}</p>
+                } else if let (Some(source), Some(day)) = (&page.source, page.as_of.as_deref().and_then(|at| clock.known_day(at))) {
+                    <p class={Muted}>{source} " · " {t.ledger_exported()} " " {day}</p>
                 }
                 if let (Some(saved),Some(expected))=(page.staged.filter(|_| !portal),page.expected) {
                     <p>{t.ledger_saved(pilot::LedgerSaved{saved:t.number(saved),expected:t.number(expected)})}</p>
@@ -461,7 +475,7 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String,
                 }
             </div>
             if let Some(c) = &page.comparison {
-                if !c.differences.is_empty() { <h2>{t.ledger_differences()}</h2> }
+                if !c.differences.is_empty() { <h2 class={PartTitle {}}>{t.ledger_differences()}</h2> }
                 for row in &c.differences {
                     <article class={Row}>
                         <div>

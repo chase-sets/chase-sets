@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildInventoryApi, type InventoryApiEnv } from "../api";
 import { createInventoryServices } from "../support/runtime-support/services";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 
 describe("issue-7169-c1-boundary-recovery: AC9/10/13 full router", () => {
   function router(permissions = ["inventory.manage", "inventory.view"], mismatch = false) {
@@ -19,6 +20,7 @@ describe("issue-7169-c1-boundary-recovery: AC9/10/13 full router", () => {
       result: { holdId: "hld_synthetic" },
     });
     const app = new Hono<InventoryApiEnv>();
+    app.onError(errorHandler);
     app.use("*", async (c, next) => {
       c.set("actor", { accountId: "acc_synthetic", permissions });
       c.set("context", {
@@ -142,9 +144,32 @@ describe("issue-7169-c1-boundary-recovery: AC9/10/13 full router", () => {
       ["an unknown line field", [{ ...line, price: "1.00" }], attempt],
       ["an unknown option field", [{ ...line, selectedOptions: [{ dimensionId: "a", optionId: "b", c: 1 }] }], attempt],
       ["a quantity in words", [{ ...line, quantity: "1" }], attempt],
+      ["a market value of nothing", [{ ...line, marketUnitAmount: "0.00" }], attempt],
     ])("refuses %s before persistence", async (_name, lines, headers) => {
       const { query, response } = intake(lines, headers);
       expect((await response).status).toBe(400);
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no cost", { lines: [line] }],
+      ["a cost per copy", { lines: [line], cost: { kind: "actual", currencyCode: "USD", unitAmount: "1.00" } }],
+      ["an unknown field", { lines: [line], cost: { kind: "market-rate-v2", rateBps: 1, deductionCents: 0 }, more: 1 }],
+    ])("refuses to work out a cost from %s before persistence", async (_name, body) => {
+      const { app, query } = router();
+      const response = await app.request("/api/inventory/stock-intake/cost-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("works out a cost only for someone who may add stock", async () => {
+      const { app, query } = router(["inventory.view"]);
+      const response = await app.request("/api/inventory/stock-intake/cost-preview", { method: "POST", body: "{}" });
+      expect(response.status).toBe(403);
       expect(query).not.toHaveBeenCalled();
     });
 

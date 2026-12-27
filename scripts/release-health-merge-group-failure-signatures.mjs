@@ -53,11 +53,13 @@ const BROWSER_INSTALL_STEP = "Install provider browser boundary";
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
   const repeatedLanes = readRepeatedOptions(argv, "--lane");
+  const checkedAt = readOption(argv, "--checked-at");
   return {
     command: readOption(argv, "--command") ?? "reconcile",
     repository: readOption(argv, "--repository") ?? readEnv("GITHUB_REPOSITORY", env),
     token: readOption(argv, "--token") ?? readEnv("GH_TOKEN", env) ?? readEnv("GITHUB_TOKEN", env),
-    checkedAt: readOption(argv, "--checked-at") ?? new Date().toISOString(),
+    checkedAt: checkedAt ?? new Date().toISOString(),
+    now: () => checkedAt ?? new Date().toISOString(),
     windowDays: positiveInteger(readOption(argv, "--window-days"), DEFAULT_WINDOW_DAYS),
     sourceRunId: readOption(argv, "--source-run-id") ?? readEnv("SOURCE_WORKFLOW_RUN_ID", env),
     workflowRunId: readOption(argv, "--workflow-run-id") ?? readEnv("GITHUB_RUN_ID", env),
@@ -207,16 +209,41 @@ export function thresholdForObservations(observations, checkedAt) {
     );
     const distinct30 = new Set(within30.map((entry) => entry.candidateSha).filter(Boolean)).size;
     if (distinct30 >= 2) {
-      return { crossed: true, reason: "same deterministic signature on 2 distinct candidates within 30 minutes" };
+      return {
+        crossed: true,
+        reason: "same deterministic signature on 2 distinct candidates within 30 minutes",
+        observedAt: endpoint.observedAt,
+      };
     }
     const within6h = valid.filter(
       (entry) => end - Date.parse(entry.observedAt) >= 0 && end - Date.parse(entry.observedAt) <= 6 * 60 * 60 * 1000,
     );
     if (within6h.length >= 3) {
-      return { crossed: true, reason: "same deterministic signature observed 3 times within 6 hours" };
+      return {
+        crossed: true,
+        reason: "same deterministic signature observed 3 times within 6 hours",
+        observedAt: endpoint.observedAt,
+      };
     }
   }
-  return { crossed: false, reason: null };
+  return { crossed: false, reason: null, observedAt: null };
+}
+
+// Written by the pass that first sees the repeat, so Delivery Health can measure how late that was.
+function thresholdCrossing(previous, previousObservations, threshold, checkedAt) {
+  const stored = previous.thresholdCrossing ?? null;
+  // The last measurement stands until the failure repeats again, even after a recovery.
+  if (!threshold.crossed) return stored;
+  const recoveredAt = previous.state === "recovered" ? previous.recoveredAt : previous.lastRecoveredAt;
+  if (stored && !(Date.parse(stored.observedAt) <= Date.parse(recoveredAt))) {
+    // An earlier failure can be recorded late. Never move forward: old observations are dropped from the marker.
+    return Date.parse(threshold.observedAt) < Date.parse(stored.observedAt)
+      ? { ...stored, observedAt: threshold.observedAt }
+      : stored;
+  }
+  // A marker that crossed before this field existed cannot say when it was noticed.
+  if (thresholdForObservations(previousObservations, checkedAt).crossed) return stored;
+  return { observedAt: threshold.observedAt, detectedAt: checkedAt };
 }
 
 /**
@@ -342,6 +369,7 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     // A later pass can read failures from before the last recovery again. Keep them out of this window.
     ...(startsFreshWindow ? { lastRecoveredAt: previous.recoveredAt ?? null } : {}),
     recoveryReason: state === "recovered" ? previous.recoveryReason : null,
+    thresholdCrossing: thresholdCrossing(previous, previousObservations, threshold, checkedAt),
     observations: allObservations.slice(-100),
   };
 }
@@ -576,12 +604,16 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title).includes(`[${observation.signature.rootCauseSignature}]`),
         );
       }
-      const previous = parseCircuitMarker((replaced ?? issue)?.body);
+      let previous = parseCircuitMarker((replaced ?? issue)?.body);
+      // A recovered circuit keeps its own measurement, so its next incident starts without one.
+      if (replaced && previous?.state === "recovered") previous = { ...previous, thresholdCrossing: null };
       const failedAt = Date.parse(observation.occurrence.observedAt);
       const key = observationKey(observation.occurrence);
       if (failedAt <= Date.parse(previous?.recoveredAt ?? previous?.lastRecoveredAt)) continue;
       if (previous?.observations?.some((entry) => observationKey(entry) === key)) continue;
-      let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], options.checkedAt);
+      // A failure can end after the pass started. Judge it by the time it is written down.
+      const recordedAt = options.now?.() ?? options.checkedAt;
+      let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], recordedAt);
       if (issue) record.canonicalIssueNumber = issue.number;
       // A successful production deploy closes its incidents. Only a later failure opens one again.
       const reopen = record.state === "holding" || !(failedAt <= Date.parse(issue?.closed_at));
@@ -646,6 +678,7 @@ export async function collectMergeGroupFailureSignatures(options) {
       state: "recovered",
       recoveredAt: options.checkedAt,
       recoveryReason: `circuit continues in #${canonical.number}`,
+      thresholdCrossing: null,
     };
     await updateCircuitIssue(options, issue, moved, { close: true });
   }
@@ -675,7 +708,7 @@ export async function collectMergeGroupFailureSignatures(options) {
 
 async function analyzeRun(options, run, recorded) {
   const workflow = run.name || options.sourceWorkflow;
-  if (!isEligibleRun(workflow, run.event)) return [];
+  if (!isEligibleRun(options, workflow, run)) return [];
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
     return [await analyzeAttempt(options, run, jobs, jobs.filter(isFailedJob))];
@@ -942,7 +975,7 @@ async function fetchEligibleRuns(options) {
   url.searchParams.set("created", `${window.start}..${window.end}`);
   url.searchParams.set("per_page", "100");
   const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs, options.maxRuns);
-  return runs.filter((run) => isEligibleRun(run.name, run.event));
+  return runs.filter((run) => isEligibleRun(options, run.name, run));
 }
 
 /**
@@ -1029,11 +1062,23 @@ async function fetchDeployJobs(options, runId) {
   return fetchPaginated(options, url, (body) => body?.jobs, MAX_DEPLOY_JOBS);
 }
 
-function isEligibleRun(workflow, event) {
+// Any branch can carry a workflow with one of these names, so the name alone does not identify a run.
+const ELIGIBLE_WORKFLOWS = new Map([
+  ["Platform PR", { path: ".github/workflows/platform-pr.yml", event: "merge_group" }],
+  ["Platform Deploy", { path: ".github/workflows/platform-production.yml", event: "workflow_dispatch" }],
+  [
+    "Platform Ephemeral Verification",
+    { path: ".github/workflows/platform-ephemeral-verification.yml", event: "workflow_dispatch" },
+  ],
+]);
+
+function isEligibleRun(options, workflow, run) {
+  const expected = ELIGIBLE_WORKFLOWS.get(workflow);
   return (
-    (workflow === "Platform PR" && event === "merge_group") ||
-    (workflow === "Platform Deploy" && event === "workflow_dispatch") ||
-    workflow === "Platform Ephemeral Verification"
+    expected !== undefined &&
+    run.path === expected.path &&
+    run.event === expected.event &&
+    run.head_repository?.full_name === options.repository
   );
 }
 

@@ -10,6 +10,11 @@
 //! because every policy page loads it for the shell anyway: a module of their own would be one
 //! more request for a page that is otherwise only text.
 use corten::prelude::*;
+use platform::{
+    callout::Callout,
+    heading::{LeadTitle, PartTitle, ReadingTitle},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use crate::{
     policy::{Doc, Policy},
@@ -86,7 +91,7 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
             <header class={Header}>
                 <div class={Heading}>
                     <p class={Eyebrow}>{doc.eyebrow(t)}</p>
-                    <h1 class={Title}>{&policy.title}</h1>
+                    <h1 class={ReadingTitle {}}>{&policy.title}</h1>
                     <p class={Description}>{&policy.description}</p>
                 </div>
                 <button
@@ -100,19 +105,19 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                 </button>
             </header>
             if policy.effective_at.is_none() {
-                <div class={Pending} role="alert">
+                <div class={Callout::WARNING} role="alert">
                     <p class={PendingTitle}>{words.pending_title}</p>
                     <p>{words.pending_description}</p>
                 </div>
             }
             <section class={Card} aria-label={words.metadata_label}>
-                <h2 class={CardTitle}>{words.metadata_title}</h2>
+                <h2 class={PartTitle {}}>{words.metadata_title}</h2>
                 <p>{&words.version}</p>
                 <p>{&effective}</p>
                 <p>{&words.locale}</p>
             </section>
             <nav class={Card} aria-label={words.toc_label}>
-                <h2 class={CardTitle}>{words.toc_title}</h2>
+                <h2 class={PartTitle {}}>{words.toc_title}</h2>
                 <ul class={Contents}>
                     for section in &policy.sections {
                         <li><a href={format!("#{}", section.id)}>{&section.title}</a></li>
@@ -122,9 +127,11 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
             <article class={Sections}>
                 for section in &policy.sections {
                     <section class={Part} aria-labelledby={&section.id}>
-                        <h2 class={PartTitle} id={&section.id}>{&section.title}</h2>
+                        <h2 class={LeadTitle {}} id={&section.id}>{&section.title}</h2>
                         if section.counsel_required {
-                            <span class={Badge}>{words.counsel_required}</span>
+                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                {words.counsel_required}
+                            </span>
                         }
                         if !section.text.is_empty() {
                             <p class={Text}>
