@@ -1,7 +1,7 @@
 use corten::prelude::*;
 use platform::{
     heading::{HeadRow, PageTitle},
-    ui::table::{CellLabel, Table as KitTable, TableLayout},
+    ui::{table::{CellLabel, Table as KitTable, TableLayout}, empty_state::EmptyState},
 };
 
 use super::{SelectAll, SelectRow, StatusPill, dialog::format_target};
@@ -415,9 +415,10 @@ pub fn FieldRow<'a>(t: Cat, row: &'a Field, select: Option<Pilot>) -> impl Rende
 #[component(css = ListPage)]
 pub fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Empty}>
-            <p class={EmptyTitle}>{title}</p>
-            <p>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            if !description.is_empty() {
+                <p>{description}</p>
+            }
+        </EmptyState>
     }
 }

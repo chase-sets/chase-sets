@@ -4,7 +4,7 @@ use corten::{
 };
 use platform::{
     heading::PartTitle,
-    ui::table::{CellLabel, Table as KitTable, TableLayout},
+    ui::{table::{CellLabel, Table as KitTable, TableLayout}, empty_state::EmptyState},
 };
 
 use super::{Pager, StatusBadge, TableSheet, keep, small};
@@ -52,10 +52,9 @@ pub fn PolicyTable<'a>(
         <section class={Group}>
             <h2 class={PartTitle {}}>{title}</h2>
             if policies.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{empty_title}</p>
+                <EmptyState title={empty_title}>
                     <p>{empty_description}</p>
-                </div>
+                </EmptyState>
             } else {
                 <div class={TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>

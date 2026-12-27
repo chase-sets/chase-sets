@@ -1,7 +1,7 @@
 use corten::{prelude::*, view::Id};
 use platform::{
     buttons::{outline, primary},
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    ui::{badge::{Badge, BadgeEmphasis, BadgeTone}, empty_state::EmptyState},
 };
 
 use super::{Fold, WriteForm, marketplace};
@@ -79,7 +79,7 @@ pub fn DecisionList<C: Render>(children: C) -> impl Render {
 /// No decision is pending (marketplace's tinted card).
 #[component(css = DecisionCard)]
 pub fn NoDecisions(t: Restock) -> impl Render {
-    html! { <p class={Empty}>{t.queue_empty()}</p> }
+    html! { <EmptyState title={t.queue_empty()}>{""}</EmptyState> }
 }
 
 /// One decision: how it came back and how many, the item, when, its order and ledger (marketplace's

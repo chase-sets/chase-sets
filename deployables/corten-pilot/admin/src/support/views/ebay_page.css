@@ -29,18 +29,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.empty {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-}
 .words {
   overflow-wrap: anywhere;
 }

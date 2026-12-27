@@ -9,6 +9,7 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         button::{Button, ButtonSize, ButtonVariant},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -115,10 +116,9 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
                 </p>
             }
             if screen.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{empty}</p>
-                    <p class={Muted}>{t.cfa_description()}</p>
-                </div>
+                <EmptyState title={empty}>
+                    <p>{t.cfa_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>

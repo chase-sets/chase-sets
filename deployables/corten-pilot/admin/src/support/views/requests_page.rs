@@ -11,6 +11,7 @@ use platform::{
     heading::{HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         chip::{Chip, Chips},
         stack::{Gap, StackStart},
@@ -332,14 +333,13 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                 </form>
             </div>
             if screen.queue.items.is_empty() {
-                <div class={Empty}>
-                    if f.status == "unresolved" {
-                        <p class={EmptyTitle}>{t.ops_no_unresolved_requests()}</p>
-                    } else {
-                        <p class={EmptyTitle}>{t.ops_no_requests()}</p>
-                        <p class={Muted}>{t.ops_no_requests_description()}</p>
-                    }
-                </div>
+                if f.status == "unresolved" {
+                    <EmptyState title={t.ops_no_unresolved_requests()}>{""}</EmptyState>
+                } else {
+                    <EmptyState title={t.ops_no_requests()}>
+                        <p>{t.ops_no_requests_description()}</p>
+                    </EmptyState>
+                }
             } else {
                 <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
@@ -554,10 +554,9 @@ fn RequestSheet<'a>(
             <section class={Part}>
                 <h3 class={SubTitle {}}>{t.ops_notes()}</h3>
                 if notes.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.ops_notes_empty()}</p>
-                        <p class={Muted}>{t.ops_notes_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.ops_notes_empty()}>
+                        <p>{t.ops_notes_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <ul class={List}>
                         for note in &notes {
@@ -656,10 +655,9 @@ fn RemedyPanel<'a>(t: Sup, screen: &'a QueueScreen, detail: &'a Detail, href: &'
                 <Workflow t={t} offer={offer} workflow={workflow} remedy={detail.remedy.as_ref()} href={href} />
             }
             (None, None) => {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.ops_remedy_unavailable_title()}</p>
-                    <p class={Muted}>{t.ops_remedy_unavailable_description()}</p>
-                </div>
+                <EmptyState title={t.ops_remedy_unavailable_title()}>
+                    <p>{t.ops_remedy_unavailable_description()}</p>
+                </EmptyState>
             }
             (None, Some(propose)) => {
                 <Proposal t={t} propose={propose} screen={screen} detail={detail} href={href} />
@@ -1085,10 +1083,9 @@ fn AuditTrail<'a>(t: Sup, detail: &'a Detail) -> impl Render {
     let items: Vec<Activity<'_>> = detail.activity();
     html! {
         if items.is_empty() {
-            <div class={Empty}>
-                <p class={EmptyTitle}>{t.ops_audit_empty()}</p>
-                <p class={Muted}>{t.ops_audit_empty_description()}</p>
-            </div>
+            <EmptyState title={t.ops_audit_empty()}>
+                <p>{t.ops_audit_empty_description()}</p>
+            </EmptyState>
         } else {
             <ul class={List}>
                 for item in &items {
@@ -1207,9 +1204,7 @@ fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
                     </ul>
                 }
             } else {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.ops_adjudication_no_buyer_position()}</p>
-                </div>
+                <EmptyState title={t.ops_adjudication_no_buyer_position()}>{""}</EmptyState>
             }
         </section>
     }
@@ -1259,10 +1254,9 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
     let evidence: Vec<_> = detail.evidence.iter().filter(|e| e.evidence_type != "support-note").collect();
     html! {
         if detail.order_return_context.is_empty() {
-            <div class={Empty}>
-                <p class={EmptyTitle}>{t.ops_no_return_context()}</p>
-                <p class={Muted}>{t.ops_no_return_context_description()}</p>
-            </div>
+            <EmptyState title={t.ops_no_return_context()}>
+                <p>{t.ops_no_return_context_description()}</p>
+            </EmptyState>
         } else {
             <ul class={List}>
                 for line in &detail.order_return_context {
@@ -1286,10 +1280,9 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
             </ul>
         }
         if evidence.is_empty() {
-            <div class={Empty}>
-                <p class={EmptyTitle}>{t.ops_no_evidence()}</p>
-                <p class={Muted}>{t.ops_no_evidence_description()}</p>
-            </div>
+            <EmptyState title={t.ops_no_evidence()}>
+                <p>{t.ops_no_evidence_description()}</p>
+            </EmptyState>
         } else {
             <ul class={List}>
                 for item in &evidence {

@@ -68,18 +68,6 @@
   gap: var(--space-3);
   margin-block: var(--space-6);
 }
-.empty {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-}
 .strong {
   display: block;
   font-weight: 600;

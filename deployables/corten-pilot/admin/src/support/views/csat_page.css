@@ -45,18 +45,6 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
-.empty-box {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty-box p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-}
 @media (min-width: 40rem) {
   .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));

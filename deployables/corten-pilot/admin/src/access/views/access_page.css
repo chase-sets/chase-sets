@@ -55,17 +55,6 @@
   list-style: none;
 }
 
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.empty-title {
-  margin: 0;
-  font-weight: 600;
-}
 .named {
   display: inline-flex;
   flex-wrap: wrap;

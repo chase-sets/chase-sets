@@ -14,6 +14,7 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     surface::{Elevation, Surface},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         icon::Icon,
         motion::{Effect, Motion},
@@ -170,10 +171,9 @@ fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
             >
                 <h2 class={PartTitle {}} id="attention-queue-title">{t.attention_queue_title()}</h2>
                 if queue.items.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.attention_empty_title()}</p>
-                        <p class={Muted}>{t.attention_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.attention_empty_title()}>
+                        <p>{t.attention_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={Scroll}>
                         <table class={Table}>

@@ -7,7 +7,7 @@ use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
     heading::{HeadStack, PageTitle, PartTitle},
-    ui::badge::BadgeTone,
+    ui::{badge::BadgeTone, empty_state::EmptyState},
 };
 
 use crate::{support::LookupScreen, text::Sup, views::toned};
@@ -77,10 +77,9 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                         }
                     </div>
                 } else {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.lookup_not_found_title()}</p>
-                        <p class={Muted}>{t.lookup_not_found_description(&screen.query)}</p>
-                    </div>
+                    <EmptyState title={t.lookup_not_found_title()}>
+                        <p>{t.lookup_not_found_description(&screen.query)}</p>
+                    </EmptyState>
                 }
             </section>
         }

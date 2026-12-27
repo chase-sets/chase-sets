@@ -11,6 +11,7 @@ use platform::{
     buttons::primary,
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -128,10 +129,9 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
             <section class={Card} aria-labelledby="rr-queue">
                 <h2 class={PartTitle {}} id="rr-queue">{t.rr_queue()}</h2>
                 if screen.items.is_empty() {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.rr_empty_title()}</p>
-                        <p class={Muted}>{t.rr_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.rr_empty_title()}>
+                        <p>{t.rr_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

@@ -30,14 +30,6 @@
 .table td {
   min-inline-size: 7rem;
 }
-.nothing {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
 .goal {
   display: grid;
   gap: var(--space-1);

@@ -531,16 +531,6 @@
   display: inline-block;
   padding: 0.625rem 0;
 }
-.empty {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-5);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.empty p {
-  margin: 0;
-}
 .rows {
   display: grid;
   gap: var(--space-2);

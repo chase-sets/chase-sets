@@ -19,6 +19,7 @@ use platform::{
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
+        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -431,9 +432,10 @@ fn PoliciesPart<'a>(t: RepricingMsg, screen: &'a RepricingScreen) -> impl Render
                     <p>{t.shared_catching_up_description()}</p>
                 </div>
             } else if rows.is_empty() {
-                <div class={(Card, Empty)} data-repricing-policies-empty="true">
-                    <p class={Strong}>{t.list_empty_title()}</p>
-                    <p class={Muted}>{t.list_empty_description()}</p>
+                <div data-repricing-policies-empty="true">
+                    <EmptyState title={t.list_empty_title()}>
+                        <p>{t.list_empty_description()}</p>
+                    </EmptyState>
                 </div>
             } else {
                 <table class={Table} data-repricing-policies="true">
@@ -524,10 +526,9 @@ fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -
         <section class={Section} aria-labelledby="repricing-runs-title">
             <h2 id="repricing-runs-title" class={PartTitle {}}>{t.list_dry_runs_title()}</h2>
             if runs.is_empty() {
-                <div class={(Card, Empty)}>
-                    <p class={Strong}>{t.list_dry_runs_empty_title()}</p>
-                    <p class={Muted}>{t.list_dry_runs_empty_description()}</p>
-                </div>
+                <EmptyState title={t.list_dry_runs_empty_title()}>
+                    <p>{t.list_dry_runs_empty_description()}</p>
+                </EmptyState>
             } else {
                 <table class={Table} data-repricing-dry-runs="true">
                     <caption class={VisuallyHidden {}}>{t.list_dry_runs_caption()}</caption>
@@ -1796,9 +1797,10 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                     <p>{t.activity_error_description()}</p>
                 </div>
             } else if rows.is_empty() {
-                <div class={(Card, Empty)} data-repricing-activity-empty="true">
-                    <p class={Strong}>{t.activity_empty_title()}</p>
-                    <p class={Muted}>{t.activity_empty_description()}</p>
+                <div data-repricing-activity-empty="true">
+                    <EmptyState title={t.activity_empty_title()}>
+                        <p>{t.activity_empty_description()}</p>
+                    </EmptyState>
                 </div>
             } else {
                 <table class={Table} data-repricing-activity="true">

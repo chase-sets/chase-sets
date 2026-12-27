@@ -7,6 +7,7 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -70,10 +71,9 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
             <section class={Card} aria-labelledby="oe-trend">
                 <h2 class={PartTitle {}} id="oe-trend">{o.oe_sell_through_trend()}</h2>
                 if s.weekly_sell_through.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{o.oe_sell_through_empty_title()}</p>
-                        <p class={Muted}>{o.oe_sell_through_empty_description()}</p>
-                    </div>
+                    <EmptyState title={o.oe_sell_through_empty_title()}>
+                        <p>{o.oe_sell_through_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

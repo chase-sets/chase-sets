@@ -14,6 +14,7 @@ use platform::{
     heading::PartTitle,
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         button::Button,
         chip::{Chip, Chips},
@@ -470,10 +471,9 @@ pub fn WalletMissing<'a>(t: Com, title: &'a str, description: &'a str) -> impl R
     html! {
         <div class={Page}>
             <crate::views::PageHeader eyebrow={t.ww_settlement()} title={t.ww_wallet_workbench()} description="" />
-            <div class={Empty}>
-                <p class={Strong}>{title}</p>
-                <p class={Muted}>{description}</p>
-            </div>
+            <EmptyState title={title}>
+                <p>{description}</p>
+            </EmptyState>
         </div>
     }
 }
@@ -572,10 +572,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                     }
                 </nav>
                 if screen.adjustments.is_empty() {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.ww_no_adjustments_title()}</p>
-                        <p class={Muted}>{t.ww_no_adjustments_description()}</p>
-                    </div>
+                    <EmptyState title={t.ww_no_adjustments_title()}>
+                        <p>{t.ww_no_adjustments_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
@@ -685,10 +684,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
             <section class={Card} aria-labelledby="wallet-ledger">
                 <h2 class={PartTitle {}} id="wallet-ledger">{t.ww_ledger()}</h2>
                 if screen.ledger.is_empty() {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.ww_no_ledger_title()}</p>
-                        <p class={Muted}>{t.ww_no_ledger_description()}</p>
-                    </div>
+                    <EmptyState title={t.ww_no_ledger_title()}>
+                        <p>{t.ww_no_ledger_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>

@@ -13,19 +13,3 @@
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
 }
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  color: var(--color-text-secondary);
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-  color: var(--color-text);
-}

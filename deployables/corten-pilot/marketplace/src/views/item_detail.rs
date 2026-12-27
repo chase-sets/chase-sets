@@ -15,6 +15,7 @@ use platform::{
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
+        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         chip::Chip,
@@ -720,13 +721,12 @@ fn Sales<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Addr
         <div class={Panel}>
             match &screen.history {
                 Some(History::NoProduct) => {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.panel_select_condition_title()}</p>
-                        <p class={Muted}>{t.panel_select_condition_description()}</p>
-                    </div>
+                    <EmptyState title={t.panel_select_condition_title()}>
+                        <p>{t.panel_select_condition_description()}</p>
+                    </EmptyState>
                 }
                 Some(History::Failed) => {
-                    <div class={Empty}>
+                    <div class={Callout::WARNING}>
                         <p class={Strong}>{t.panel_error_title()}</p>
                         <p class={Muted}>{t.panel_error_description()}</p>
                     </div>
@@ -848,16 +848,14 @@ fn SalesRead<'a>(
                         />
                     }
                     Chart::Empty => {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.panel_chart_empty_title()}</p>
-                            <p class={Muted}>{t.panel_chart_empty_description()}</p>
-                        </div>
+                        <EmptyState title={t.panel_chart_empty_title()}>
+                            <p>{t.panel_chart_empty_description()}</p>
+                        </EmptyState>
                     }
                     Chart::Insufficient => {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.panel_chart_insufficient_title()}</p>
-                            <p class={Muted}>{t.panel_chart_insufficient_description()}</p>
-                        </div>
+                        <EmptyState title={t.panel_chart_insufficient_title()}>
+                            <p>{t.panel_chart_insufficient_description()}</p>
+                        </EmptyState>
                     }
                 }
             </section>
@@ -2399,11 +2397,8 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                 </p>
             }
             if screen.listings.is_empty() {
-                <div class={Empty}>
-                    <p>
-                        {if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() }}
-                    </p>
-                </div>
+                let none = if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() };
+                <EmptyState title={none}>{""}</EmptyState>
             } else {
                 <ul class={Rows}>
                     for l in &screen.listings {
@@ -2463,11 +2458,8 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
                 </p>
             }
             if screen.offers.is_empty() {
-                <div class={Empty}>
-                    <p>
-                        {if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() }}
-                    </p>
-                </div>
+                let none = if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() };
+                <EmptyState title={none}>{""}</EmptyState>
             } else {
                 <ul class={Rows}>
                     for o in &screen.offers {

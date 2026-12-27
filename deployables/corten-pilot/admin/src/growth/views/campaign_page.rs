@@ -5,6 +5,7 @@ use corten::prelude::*;
 use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         progress::{Progress as KitProgress, ProgressSize, ProgressTone},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -71,10 +72,9 @@ fn Figure<'a>(label: &'a str, value: String) -> impl Render {
 #[component(css = CampaignPage)]
 fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 

@@ -13,6 +13,7 @@ use platform::{
     buttons::{destructive, outline, primary},
     heading::PartTitle,
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -180,10 +181,9 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
         <section class={Part}>
             <h2 class={PartTitle {}}>{t.reported_queue()}</h2>
             if screen.queue.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.reported_empty_title()}</p>
-                    <p class={Muted}>{t.reported_empty_description()}</p>
-                </div>
+                <EmptyState title={t.reported_empty_title()}>
+                    <p>{t.reported_empty_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::FRAMED.tight()}>
                     <KitTable layout={TableLayout::Stack}>
@@ -497,10 +497,9 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
         <section class={Part}>
             <h2 class={PartTitle {}}>{t.risk_queue()}</h2>
             if screen.queue.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.risk_empty_title()}</p>
-                    <p class={Muted}>{t.risk_empty_description()}</p>
-                </div>
+                <EmptyState title={t.risk_empty_title()}>
+                    <p>{t.risk_empty_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::FRAMED.tight()}>
                     <KitTable layout={TableLayout::Stack}>

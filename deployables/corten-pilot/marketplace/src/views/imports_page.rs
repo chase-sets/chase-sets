@@ -37,6 +37,7 @@ use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
+        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         motion::{Effect, Motion},
@@ -616,10 +617,9 @@ fn Review<'a>(
                 </div>
             }
             if detail.rows.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.page_no_rows()}</p>
-                    <p class={Muted}>{t.page_upload_csv_to_review_rows()}</p>
-                </div>
+                <EmptyState title={t.page_no_rows()}>
+                    <p>{t.page_upload_csv_to_review_rows()}</p>
+                </EmptyState>
             } else {
                 <table class={Table}>
                     <thead>

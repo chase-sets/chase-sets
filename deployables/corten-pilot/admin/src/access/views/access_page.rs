@@ -23,6 +23,7 @@ use crate::{
 use platform::{
     heading::{PageTitle, PartTitle},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -107,10 +108,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
             <h2 class={PartTitle {}}>{t.home_attention()}</h2>
             <p class={Muted}>{t.home_attention_description()}</p>
             if rows.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.home_attention_empty()}</p>
-                    <p class={Muted}>{t.home_attention_empty_description()}</p>
-                </div>
+                <EmptyState title={t.home_attention_empty()}>
+                    <p>{t.home_attention_empty_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
@@ -156,10 +156,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                 </form>
                 <p class={Muted}>{t.home_account_count(screen.home.account_total)}</p>
                 if screen.home.accounts.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.home_accounts_empty()}</p>
-                        <p class={Muted}>{t.home_accounts_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.home_accounts_empty()}>
+                        <p>{t.home_accounts_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

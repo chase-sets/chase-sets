@@ -12,6 +12,7 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -92,10 +93,9 @@ fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
 #[component(css = OpsDashboardPage)]
 fn Nothing<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Empty}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 

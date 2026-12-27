@@ -13,6 +13,7 @@ use platform::{
     heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -403,10 +404,9 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
 #[component(css = CsatPage)]
 fn Empty(t: Sup) -> impl Render {
     html! {
-        <div class={EmptyBox}>
-            <p class={EmptyTitle}>{t.csat_empty_title()}</p>
-            <p class={Muted}>{t.csat_empty_description()}</p>
-        </div>
+        <EmptyState title={t.csat_empty_title()}>
+            <p>{t.csat_empty_description()}</p>
+        </EmptyState>
     }
 }
 

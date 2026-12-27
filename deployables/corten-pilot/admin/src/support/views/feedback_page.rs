@@ -13,6 +13,7 @@ use platform::{
     heading::PartTitle,
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -174,10 +175,9 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
         <section class={Part}>
             <h2 class={PartTitle {}}>{t.fb_review_queue()}</h2>
             if screen.entries.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.fb_empty_title()}</p>
-                    <p class={Muted}>{t.fb_empty_description()}</p>
-                </div>
+                <EmptyState title={t.fb_empty_title()}>
+                    <p>{t.fb_empty_description()}</p>
+                </EmptyState>
             } else {
                 <form class={Queue} method="post" action={&here}>
                     if screen.can_manage {

@@ -11,6 +11,7 @@ use platform::{
     buttons::{destructive, outline, primary},
     heading::{Eyebrow, HeadStack, LeadTitle, PageTitle, PartTitle},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -250,10 +251,9 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
             <section class={Card} aria-labelledby="pb-messages">
                 <h2 class={PartTitle {}} id="pb-messages">{t.promo_messages_title()}</h2>
                 if screen.messages.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{t.promo_empty_title()}</p>
-                        <p class={Muted}>{t.promo_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.promo_empty_title()}>
+                        <p>{t.promo_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

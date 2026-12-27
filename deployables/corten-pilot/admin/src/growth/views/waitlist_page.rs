@@ -11,6 +11,7 @@ use platform::{
     numeric_value::{MoneyDisplay, StatValue},
     search::{SearchBox, SearchGlyph},
     ui::{
+        empty_state::EmptyState,
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -141,10 +142,9 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
             <section class={Card} aria-labelledby="wl-signups">
                 <h2 class={PartTitle {}} id="wl-signups">{t.admin_signups()}</h2>
                 if screen.signups.items.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{t.admin_empty_title()}</p>
-                        <p class={Muted}>{t.admin_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.admin_empty_title()}>
+                        <p>{t.admin_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

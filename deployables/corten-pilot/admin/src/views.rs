@@ -63,7 +63,7 @@ pub use table_sheet::{SheetRows, TableSheet};
 /// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
 /// because no area can be at `/`, and the error page's (`RecoveryState`, its `Button` and mark)
 /// because any address can fail. Its `Badge` is every area's statuses and tags (`toned`), and
-/// `Chip` its lists' status filters.
+/// `Chip` its lists' status filters, and `EmptyState` what a list says with nothing in it.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
@@ -89,6 +89,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::chip::Chip,
     platform::ui::alert::Alert,
     platform::callout::Callout,
+    platform::ui::empty_state::EmptyState,
     RecoveryState,
     platform::search::SearchBox,
     corten_ui::MenuButton,

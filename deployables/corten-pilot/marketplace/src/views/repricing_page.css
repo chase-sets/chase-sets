@@ -63,9 +63,6 @@
 .card > p {
   margin: 0;
 }
-.empty {
-  justify-items: start;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;

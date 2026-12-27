@@ -17,6 +17,7 @@ use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
+        empty_state::EmptyState,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::Button,
         icon::Icon,
@@ -224,10 +225,9 @@ pub fn CommandCenterPage<'a>(
                 Some(center) if center.total_needing_attention == 0 => {
                     // Only when the channel orders are known to need nothing either.
                     if screen.channel.is_some() && work.is_none() {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.center_empty_title()}</p>
-                            <p class={Muted}>{t.center_empty_description()}</p>
-                        </div>
+                        <EmptyState title={t.center_empty_title()}>
+                            <p>{t.center_empty_description()}</p>
+                        </EmptyState>
                     }
                 }
                 Some(center) => {

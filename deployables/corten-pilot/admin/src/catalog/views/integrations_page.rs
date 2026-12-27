@@ -11,6 +11,7 @@ use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     theme::gap_4,
     ui::{
+        empty_state::EmptyState,
         accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
         button::{Button, ButtonSize, ButtonVariant},
@@ -110,10 +111,9 @@ pub(super) fn Pairs<'a>(items: &'a [(&'a str, String)]) -> impl Render {
 #[component(css = IntegrationsPage)]
 pub(super) fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 

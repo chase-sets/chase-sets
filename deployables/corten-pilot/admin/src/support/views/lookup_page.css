@@ -54,18 +54,6 @@
   overflow-wrap: anywhere;
   color: var(--color-text-secondary);
 }
-.empty {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-}
 @media (min-width: 40rem) {
   .search {
     grid-template-columns: minmax(0, 1fr) auto;

@@ -130,12 +130,6 @@
 .table [data-tone] {
   white-space: nowrap;
 }
-.nothing {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
-}
 @media (min-width: 40rem) {
   .filters,
   .facts {

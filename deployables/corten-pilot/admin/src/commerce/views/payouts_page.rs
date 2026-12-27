@@ -10,6 +10,7 @@ use corten::{
 use platform::{
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     ui::{
+        empty_state::EmptyState,
         alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
         button::{Button as KitButton, ButtonSize, ButtonVariant},
         card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
@@ -56,10 +57,9 @@ fn Tone<'a>(words: &'a str, tone: &'static str) -> impl Render {
 #[component(css = MoneyHealthPage)]
 fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 

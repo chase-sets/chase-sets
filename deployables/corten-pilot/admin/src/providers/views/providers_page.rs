@@ -6,6 +6,7 @@ use corten::{
     prelude::*,
 };
 use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::ui::empty_state::EmptyState;
 use platform::{
     callout::Callout,
     heading::{HeadStack, PageTitle, PartTitle},
@@ -113,7 +114,7 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
                 <p class={Muted}>{description}</p>
             </div>
             if section.state == "unavailable" {
-                <div class={Nothing} role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{o.pc_unavailable()}</p>
                     <p class={Muted}>{o.pc_unavailable_description()}</p>
                 </div>
@@ -122,10 +123,9 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
                     <p class={Callout::WARNING} role="status">{o.pc_partial()}</p>
                 }
                 if section.rows.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{empty}</p>
-                        <p class={Muted}>{o.pc_empty_description()}</p>
-                    </div>
+                    <EmptyState title={empty}>
+                        <p>{o.pc_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
