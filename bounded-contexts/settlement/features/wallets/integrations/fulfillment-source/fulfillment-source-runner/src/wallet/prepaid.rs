@@ -12,8 +12,7 @@ mod tests;
 pub const FUNDED: &str = "settlement.wallet.prepaid-funded.v1";
 pub const REFUND_RESERVED: &str = "settlement.wallet.prepaid-refund-reserved.v1";
 pub const REFUND_COMMITTED: &str = "settlement.wallet.prepaid-refund-committed.v1";
-pub const REFUND_FAILURE_CREDITED: &str =
-    "settlement.wallet.prepaid-refund-failure-credited.v1";
+pub const REFUND_FAILURE_CREDITED: &str = "settlement.wallet.prepaid-refund-failure-credited.v1";
 pub const REFUND_RELEASED: &str = "settlement.wallet.prepaid-refund-released.v1";
 pub const REFUND_EXCEPTION: &str = "settlement.wallet.prepaid-refund-exception-recorded.v1";
 pub const DISPUTE_LOST: &str = "settlement.wallet.prepaid-dispute-lost-recorded.v1";

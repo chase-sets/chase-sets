@@ -407,10 +407,7 @@ fn a_refund_that_fails_after_it_was_paid_is_back_in_its_lot() {
         .and([whole.clone()])
         .decides(|wallet| wallet.open("acc_seller", Some(&at(9))), &[taken])
         .and([part(REFUND_FAILURE_CREDITED)])
-        .stands(
-            [5000, 0, 5000, 0],
-            &[("wfp_1", 600, 0), ("wfp_2", 1400, 0)],
-        );
+        .stands([5000, 0, 5000, 0], &[("wfp_1", 600, 0), ("wfp_2", 1400, 0)]);
     // One for a funding this wallet never had moves nothing.
     Stream::new()
         .and([refund(REFUND_FAILURE_CREDITED, "wfp_9", "6.00")])
