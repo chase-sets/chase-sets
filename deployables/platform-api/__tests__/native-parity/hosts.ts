@@ -156,6 +156,8 @@ export async function nativeHosts(
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
+        // What the stand-in for the payment provider calls its own.
+        STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),

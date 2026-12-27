@@ -454,7 +454,8 @@ fn line(photos: Option<&Base>, mut row: Row) -> Result<Row, Failed> {
         *options = json!([]);
     }
     let listing = row.get("listing_id").and_then(Value::as_str);
-    let gallery = gallery(photos, listing.ok_or_else(unread)?, snapshot).map_err(|_| unread())?;
+    let gallery =
+        gallery(photos, Some(listing.ok_or_else(unread)?), snapshot).map_err(|_| unread())?;
     row.insert("listing_evidence_gallery".into(), gallery);
     Ok(row)
 }
@@ -481,19 +482,6 @@ async fn money(db: &Pool, side: Side, id: &str) -> Result<Value, Failed> {
         "refunded_amount": refunded,
         "currency_code": currency,
     }))
-}
-
-/// Where the environment says listing photos are served from.
-pub const PHOTO_BASE: &str = "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL";
-pub const PHOTO_STORAGE: &str = "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND";
-pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
-
-/// Photos kept in files, as they are unless the environment says otherwise, are served from this
-/// machine only on a developer's.
-pub fn photos<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> Option<Base> {
-    let in_files = setting(PHOTO_STORAGE).is_none_or(|kind| kind == "filesystem");
-    let is_developer_s = matches!(setting(ENVIRONMENT), Some("dev" | "local"));
-    Base::of(setting(PHOTO_BASE)?, in_files && is_developer_s)
 }
 
 #[cfg(test)]
@@ -547,29 +535,5 @@ mod tests {
             told,
             r#"{"listing_id":"lst_1","selected_options":[],"quantity":2,"listing_evidence_gallery":[]}"#
         );
-    }
-
-    #[test]
-    fn photos_of_this_machine_are_a_developer_s() {
-        let base = |storage: &'static str, environment: &'static str, base: &'static str| {
-            photos(|name| {
-                let value = match name {
-                    PHOTO_STORAGE => storage,
-                    ENVIRONMENT => environment,
-                    PHOTO_BASE => base,
-                    _ => panic!("{name}"),
-                };
-                Some(value).filter(|value| !value.is_empty())
-            })
-            .is_some()
-        };
-        let (local, hosted) = ("http://localhost:4000", "https://photos.example.com");
-        assert!(base("filesystem", "dev", local));
-        assert!(base("", "local", local));
-        assert!(!base("filesystem", "", local));
-        assert!(!base("filesystem", "production", local));
-        assert!(!base("s3", "dev", local));
-        assert!(base("s3", "production", hosted));
-        assert!(!base("s3", "production", ""));
     }
 }

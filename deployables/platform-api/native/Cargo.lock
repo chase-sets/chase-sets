@@ -185,6 +185,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-commercial-terms-public-fee-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "ryu-js",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-discovery-account-detail"
 version = "0.1.0"
 dependencies = [
@@ -335,6 +344,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
@@ -346,6 +368,7 @@ dependencies = [
  "chase-sets-notifications-api",
  "chase-sets-observability",
  "chase-sets-ordering-api",
+ "chase-sets-payments-api",
  "chase-sets-projection-runner",
  "chase-sets-settlement-api",
  "corten-run",

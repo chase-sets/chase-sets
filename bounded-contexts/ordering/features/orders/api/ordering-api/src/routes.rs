@@ -3,7 +3,7 @@
 
 use crate::{
     NAME,
-    orders::{self, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, Side},
+    orders::{self, Side},
     postage,
 };
 use chase_sets_api_mounts::{
@@ -11,7 +11,7 @@ use chase_sets_api_mounts::{
     Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
-use chase_sets_marketplace_public_gallery::Base;
+use chase_sets_marketplace_public_gallery::{Base, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE};
 use http::Method;
 use std::sync::Arc;
 
@@ -87,6 +87,7 @@ const fn relayed(path: &'static str) -> Relayed {
     Relayed {
         method: Method::GET,
         path,
+        asked: None,
     }
 }
 
@@ -175,7 +176,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             ordering: hosted.database(NAME),
-            photos: orders::photos(|name| hosted.setting(name)),
+            photos: Base::configured(|name| hosted.setting(name)),
         }
     }
 }
