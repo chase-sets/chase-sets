@@ -250,7 +250,9 @@ describe("native crate test scope", () => {
 
   it("runs the native hosts' tests here because their image build does not", async () => {
     const stages = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8").replaceAll("\r\n", "\n").split("\nFROM ");
-    const built = stages.filter((stage) => stage.includes("cargo build --release") || stage.includes('cargo build "$@"'));
+    const built = stages.filter(
+      (stage) => stage.includes("cargo build --release") || stage.includes('cargo build "$@"'),
+    );
     const hosts = built.map((stage) => /^WORKDIR \/src\/(\S+)$/m.exec(stage)?.[1]);
     expect(hosts).toEqual(["deployables/platform-worker/native", "deployables/platform-api/native"]);
     for (const stage of stages) expect(stage).not.toContain("cargo test");
