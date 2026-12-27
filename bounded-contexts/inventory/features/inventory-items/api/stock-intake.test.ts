@@ -66,11 +66,11 @@ describe("ways to count a card in", () => {
           : option,
       ),
     });
-    const codes = (...dimensions: Dimension[]) =>
-      stockIntakeSelections(schema(...dimensions)).map(({ option }) => option?.code);
-    expect(codes(form, only("form", "opt_Graded"))).toEqual(["near-mint"]);
-    expect(codes(form, only("form", "opt_Raw"))).toEqual(["near-mint", "damaged"]);
-    expect(codes(form, only("printing", "opt_Normal"), dimension("printing", "Printing", ["Normal"]))).toEqual([]);
+    const ways = (...dimensions: Dimension[]) => stockIntakeSelections(schema(...dimensions));
+    // The one condition left chooses itself.
+    expect(ways(form, only("form", "opt_Graded"))).toEqual([{ option: null, selectedOptions: nearMint }]);
+    expect(ways(form, only("form", "opt_Raw")).map(({ option }) => option?.code)).toEqual(["near-mint", "damaged"]);
+    expect(ways(form, only("printing", "opt_Normal"), dimension("printing", "Printing", ["Normal"]))).toEqual([]);
   });
 
   it("has one way, with nothing to choose, for a product without options", () => {
