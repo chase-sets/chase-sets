@@ -123,15 +123,18 @@ Production smoke sets `SMOKE_ADMIN_TOPOLOGY`; when production runs with the mark
 
 ## Signed-In Reads
 
-After the probes, `pnpm run smoke:platform` makes these reads with the same admin session. A probe accepts a refusal; these do not. Each must answer 200 with its data, so a release fails when the API server that answers a context does not recognize a caller's session. Every context the native API host answers (`nativeApiContexts` in `scripts/render-platform-helm-values.mjs`) needs one. They run with `SMOKE_ADMIN_WEB=absent` too, and are skipped when production runs with the marketplace platform disabled.
+After the probes, `pnpm run smoke:platform` makes these reads with the same admin session. A probe accepts a refusal; these do not. Each must give the status below with its answer, so a release fails when the API server that answers a context does not recognize a caller's session. The 403 is a buyer's read that an admin may not make, where a caller nobody recognizes gets 401. Every context the native API host answers (`nativeApiContexts` in `scripts/render-platform-helm-values.mjs`) needs one. They run with `SMOKE_ADMIN_WEB=absent` too, and are skipped when production runs with the marketplace platform disabled.
 
-| ID | Path |
-| --- | --- |
-| SMOKE-READ-NOTIFICATIONS-UNREAD | `/api/notifications/center/unread-count` |
-| SMOKE-READ-NOTIFICATIONS-PREFERENCES | `/api/notifications/preferences` |
-| SMOKE-READ-COLLECTIONS-SAVED-LISTS | `/api/collections/saved-lists` |
-| SMOKE-READ-SETTLEMENT-ADJUSTMENTS | `/api/settlement/wallet-adjustments?limit=1` |
-| SMOKE-READ-DISCOVERY-PRODUCT-ALERTS | `/api/marketplace/account/product-alerts` |
+| ID | Path | Status |
+| --- | --- | --- |
+| SMOKE-READ-NOTIFICATIONS-UNREAD | `/api/notifications/center/unread-count` | 200 |
+| SMOKE-READ-NOTIFICATIONS-PREFERENCES | `/api/notifications/preferences` | 200 |
+| SMOKE-READ-COLLECTIONS-SAVED-LISTS | `/api/collections/saved-lists` | 200 |
+| SMOKE-READ-SETTLEMENT-ADJUSTMENTS | `/api/settlement/wallet-adjustments?limit=1` | 200 |
+| SMOKE-READ-DISCOVERY-PRODUCT-ALERTS | `/api/marketplace/account/product-alerts` | 200 |
+| SMOKE-READ-ORDERING-POSTAGE-POLICY | `/api/marketplace/admin/postage-policies/active` | 200 |
+| SMOKE-READ-PAYMENTS-FEE-POLICY-REFUSED | `/api/marketplace/account/marketplace-checkout-fee-policy` | 403 |
+| SMOKE-READ-CHECKOUT-SELL-LIST | `/api/marketplace/account/sell-list` | 200 |
 
 ## Topology Modes
 

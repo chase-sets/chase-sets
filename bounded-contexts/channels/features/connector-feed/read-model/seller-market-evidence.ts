@@ -5,6 +5,7 @@ import {
   type SecondaryProduct,
   type TcgplayerMarketObservationRequest,
 } from "@chase-sets/tcgplayer-market-observations";
+import { tcgplayerProductKeyPattern } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type {
   ChannelSellerMarketEvidenceAdmittedPayload,
   ChannelSellerMarketEvidenceWithdrawnPayload,
@@ -139,7 +140,7 @@ const dueProductSkus = marketSkusSql({
 /**
  * The seller's in-stock catalog items with a linked TCGplayer product and at least one TCGplayer
  * SKU to read, least recently requested on this connection first. A request names one Item per
- * product, so a card and its foil listed under the same product take turns.
+ * product, so the printings of a card listed under the same product take turns.
  */
 async function readDueProducts(
   db: PgQueryable,
@@ -152,7 +153,7 @@ async function readDueProducts(
        FROM channels_inventory_item_facts item
        JOIN channels_external_catalog_item_reference_facts ref
          ON ref.provider_key='tcgplayer' AND ref.catalog_item_id=item.catalog_item_id AND ref.link_state='linked'
-        AND ref.external_key ~ '^product:[1-9][0-9]{0,9}(:foil)?$'
+        AND ref.external_key ~ '${tcgplayerProductKeyPattern}'
        WHERE item.account_id=$2 AND item.total_quantity > 0
          AND item.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
      ), requested AS (

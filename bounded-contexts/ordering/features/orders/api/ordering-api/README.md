@@ -37,13 +37,16 @@ would take them.
 
 ## Settings
 
-1. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`: where the photos on an order line are served from.
-   Required. The TypeScript API has other places to take it from (the Catalog asset storage in
-   production, its own port on a developer's machine), and this host does not.
+1. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`: where the photos on an order line are served from. The
+   TypeScript API falls back to its own port on a developer's machine, and this host does not.
 2. `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` and `DEPLOYMENT_ENVIRONMENT`: photos kept in files are
    served from this machine only where the environment is `dev` or `local`, by name.
+3. `CATALOG_ASSET_PUBLIC_BASE_URL` and `CHASE_SETS_RUNTIME_PROFILE`: in production without a storage
+   kind, photos are served from where Catalog's pictures are, unless the profile is `landing`.
 
-With an address that is not a hosted name over https, orders are answered without photos.
+Without an address, or with one that is not a hosted name over https, orders are answered without
+photos. The chart sets neither of the first two for either API, so staging and previews answer
+without photos from both.
 
 ## Database access
 

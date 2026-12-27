@@ -739,6 +739,10 @@ async function collectStagingEvidence({
           run.status !== "completed"
         )
           throw new Error("run-invalid");
+        if (run.conclusion === "cancelled") {
+          reason(`${run.id}/${run.run_attempt}:cancelled`);
+          continue;
+        }
         const artifacts = await client.paginate(
           `/actions/runs/${run.id}/artifacts?per_page=100`,
           (payload) => payload?.artifacts,

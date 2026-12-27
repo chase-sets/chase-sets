@@ -16731,7 +16731,7 @@
               "name": "Fail marketplace E2E advisory signal",
               "uses": null,
               "run": true,
-              "if": "always() && steps.marketplace_e2e.outcome != 'success'",
+              "if": "always() && steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success' && steps.marketplace_e2e.outcome != 'success'",
               "outputReferences": [],
               "artifact": null
             }

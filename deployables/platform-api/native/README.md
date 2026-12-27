@@ -72,7 +72,7 @@ Per context:
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging and previews first: add it to
    `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
-   needs also goes in `nativeApiSettings` there. Both servers read and append
+   needs also goes in `nativeApiContextSettings` there. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
 4. When nothing has been handed back for long enough, the TypeScript routes are removed.
 

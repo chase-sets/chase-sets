@@ -309,7 +309,11 @@ function stagingQualificationTransport({ defect = null, incident = null } = {}) 
     head_sha: fixture.releaseCommit,
     event: "workflow_dispatch",
     status: "completed",
-    conclusion: "success",
+    conclusion: defect?.startsWith("cancelled-staging-")
+      ? "cancelled"
+      : defect === "failed-staging-with-fresh-artifact"
+        ? "failure"
+        : "success",
     created_at: "2026-07-21T10:30:00.000Z",
     updated_at: fixture.checkedAt,
   };
@@ -474,7 +478,7 @@ function stagingQualificationTransport({ defect = null, incident = null } = {}) 
         );
       }
       const artifacts =
-        defect === "omitted-staging-artifact"
+        defect === "omitted-staging-artifact" || defect === "cancelled-staging-without-artifact"
           ? []
           : defect === "duplicate-artifact"
             ? [artifact, { ...artifact, id: 702 }]
@@ -1162,6 +1166,28 @@ describe("canonical advisory collection", () => {
     expect(ledger).toContain(`/actions/artifacts/${real.artifact.id}/zip`);
     expect(result.markdown).toContain("qualification:staging:orphan-unknown-freshness");
     expect(result.record.qualification.metrics.staging).toMatchObject({ catches: 0, denominator: 0, orphans: 1 });
+  });
+
+  it.each(["cancelled-staging-without-artifact", "cancelled-staging-with-fresh-artifact"])(
+    "does not qualify %s",
+    async (defect) => {
+      const fixture = stagingQualificationTransport({ defect });
+      const { record, markdown } = await collect(fixture);
+      expect(record.qualification.stagingJoins.some((entry) => entry.status === "joined")).toBe(false);
+      expect(record.qualification).toMatchObject({
+        status: "partial",
+        stagingEvidence: [],
+        metrics: { staging: { denominator: 0, catches: 0 } },
+      });
+      expect(record.qualification.reasons).toContain("qualification:staging:7000/1:cancelled");
+      expect(markdown).toContain("qualification:staging:7000/1:cancelled");
+      expect(fixture.ledger.some(({ path }) => path === "/actions/runs/7000/artifacts")).toBe(false);
+    },
+  );
+
+  it("still collects a fresh staging window when a separate advisory phase failed", async () => {
+    const { record } = await collect(stagingQualificationTransport({ defect: "failed-staging-with-fresh-artifact" }));
+    expect(record.qualification.stagingJoins[0].status).toBe("joined");
   });
 
   it("staging source refuses unsafe archives, incomplete artifacts and nonexecuted deployment authority", async () => {

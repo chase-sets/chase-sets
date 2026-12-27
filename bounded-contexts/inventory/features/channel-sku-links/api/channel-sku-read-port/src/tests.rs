@@ -65,29 +65,85 @@ fn skus_are_locked_as_numbers() {
     assert_eq!(skus, ["9", "10", "11", "200"]);
 }
 
+/// The entries of one of the vocabulary's lists: its key, then its values.
+fn entries(list: &str) -> Vec<Vec<&'static str>> {
+    let after = NAMES
+        .split_once(&format!("export const {list} = ["))
+        .unwrap();
+    let list = after.1.split_once("\n]").unwrap().0;
+    let quoted = list
+        .lines()
+        .map(|line| line.split('"').skip(1).step_by(2).collect::<Vec<_>>());
+    quoted.filter(|line| !line.is_empty()).collect()
+}
+
+/// Every plain name TCGplayer gives one of these option keys, in any product line.
+fn named(keys: &[&str]) -> std::collections::BTreeSet<String> {
+    let any = "export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = Object.freeze([";
+    let lists = NAMES
+        .split_once(any)
+        .unwrap()
+        .1
+        .split_once("]);")
+        .unwrap()
+        .0;
+    let lists = lists
+        .split(',')
+        .filter_map(|list| list.trim().strip_prefix("..."));
+    let meant = lists
+        .flat_map(entries)
+        .filter(|entry| keys.contains(&entry[0]));
+    meant
+        .flat_map(|entry| {
+            entry[1..]
+                .iter()
+                .map(|name| plain(name))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 #[test]
-fn a_foil_is_known_by_every_name_for_it() {
-    for name in ["Foil", "Holofoil", " cold-foil ", "FOIL", "FO\u{130}L"] {
-        assert!(foil(name), "{name}");
+fn a_printing_is_known_by_every_name_for_it() {
+    let own = |tables: &[Names]| {
+        let row = |(of, names): &Names| {
+            (
+                of.to_string(),
+                names.iter().map(|name| name.to_string()).collect(),
+            )
+        };
+        tables
+            .iter()
+            .map(row)
+            .collect::<Vec<(String, std::collections::BTreeSet<String>)>>()
+    };
+    let shared = entries("tcgplayerSharedPrintings");
+    let shared = shared
+        .iter()
+        .map(|entry| (entry[0].to_owned(), named(&entry[1..])));
+    assert_eq!(own(&SHARED), shared.collect::<Vec<_>>());
+    let proven = entries("catalogCardVariantPrintings");
+    let proven = proven
+        .iter()
+        .map(|entry| (plain(entry[0]), named(&entry[1..])));
+    assert_eq!(own(&PROVEN), proven.collect::<Vec<_>>());
+
+    assert!(NAMES.contains("return `product:${productId}:${printing}`;"));
+    assert_eq!(keys("7", " cold-foil "), ["product:7:foil", "product:7"]);
+    assert_eq!(keys("7", "FO\u{130}L"), ["product:7:foil", "product:7"]);
+    assert_eq!(
+        keys("7", "1st Edition Holofoil"),
+        ["product:7:1st-edition", "product:7"]
+    );
+    for plain in ["", "Normal", "Unlimited", "Etched Foil", "Parallel Foil"] {
+        assert_eq!(keys("7", plain), ["product:7"], "{plain}");
     }
-    for name in [
-        "",
-        "Reverse Holofoil",
-        "Normal",
-        "Etched Foil",
-        "Parallel Foil",
-    ] {
-        assert!(!foil(name), "{name}");
-    }
-    assert_eq!(foil_key("14240"), "product:14240:foil");
-    let key = "optionKey: \"foil\", providerValues: [";
-    let named = NAMES.split(key).skip(1).flat_map(|rest| {
-        let names = rest.split_once(']').unwrap().0;
-        names.split(", ").map(|name| name.trim_matches('"'))
-    });
-    let named: std::collections::BTreeSet<_> = named.collect();
-    assert_eq!(Vec::from_iter(named), ["Cold Foil", "Foil", "Holofoil"]);
-    assert!(NAMES.contains("return `product:${productId}:foil`;"));
+    assert!(proves(Some("Standard Set Foil"), "Unlimited Holofoil"));
+    assert!(proves(Some("shadowless - red cheeks"), "Unlimited"));
+    assert!(!proves(Some("Standard Set Foil"), "Unlimited"));
+    assert!(!proves(Some("Character"), "Holofoil"));
+    assert!(!proves(None, "Normal"));
+    assert!(!proves(Some("Standard Set"), ""));
 }
 
 /// Every statement is the incumbent's, but for the casts a typed binding needs.
@@ -131,7 +187,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "noteListedSkus",
             between(RUNTIME, "async noteListedSkus(", "/** Due matching work"),
-            "3b1822b448c5b7aa28143e5943cde286eecbebd35eb5f1941281216608e3b183",
+            "bc7125c07d153a7328411a199f7564b8a7c4102c8412be8b16a4faabe5a2d804",
         ),
         (
             "openChannelSkuLinks",
@@ -144,13 +200,13 @@ fn the_decisions_are_the_incumbents() {
             "3bec32b6ed1f4857b159d203c201f48e2fa904010ea6476f7c803ac40540bc58",
         ),
         (
-            "reopenFoilChannelSkuLinks",
+            "reopenHeldOutChannelSkuPrintings",
             between(
                 STORE,
-                "export async function reopenFoilChannelSkuLinks(",
+                "export async function reopenHeldOutChannelSkuPrintings(",
                 "\n}\n",
             ),
-            "8884d765b59399a2d12dbde9b86daf3fed0e9c53b1629cb7eaaaf4be51099ff2",
+            "eb3e07b51740fbedac5474645bb0bf41793bf449b2464ed5498512fb2ac90fab",
         ),
         (
             "readDecidedChannelSkuProducts",

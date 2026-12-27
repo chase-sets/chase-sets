@@ -61,9 +61,12 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+  ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
+  payments: "bounded-contexts/payments/features/payments/api/payments-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
@@ -168,7 +171,12 @@ describe("the platform API's native host in its pod", () => {
     for (const [context, reads] of Object.entries(nativeApiContexts)) {
       const source = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
       const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(source);
-      expect([...listed.matchAll(/"([^"]+)"/gu)].map(([, name]) => name)).toEqual(reads);
+      // A route names a context by its text or by a constant of the same file.
+      const named = new Map(
+        [...source.matchAll(/^const ([A-Z_]+): &str = "([^"]+)";$/gmu)].map(([, name, value]) => [name, value]),
+      );
+      const names = [...listed.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
+      expect(names).toEqual(reads);
     }
     const databases = nativeApiHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
     const contexts = ["auth", "identity", "platform-operations", ...Object.entries(nativeApiContexts).flat(2)];
@@ -182,6 +190,8 @@ describe("the platform API's native host in its pod", () => {
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
+      "bounded-contexts/marketplace/features/listings/domain/native-public-gallery/src/lib.rs",
+      ...Object.keys(nativeApiContexts).map((context) => `${crates[context]}/src/routes.rs`),
     ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
     const read = new Set(
       sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
@@ -192,7 +202,13 @@ describe("the platform API's native host in its pod", () => {
       const { containers } = workload(documents(render(build()))).spec.template.spec;
       const [api, native] = containers.map((container) => Object.keys(settings(container)));
       const shared = api.filter((name) => read.has(name));
-      expect(shared).toContain("PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS");
+      expect(shared).toEqual(
+        expect.arrayContaining([
+          "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+          "CATALOG_ASSET_PUBLIC_BASE_URL",
+          "STRIPE_PUBLISHABLE_KEY",
+        ]),
+      );
       expect(native).toEqual(expect.arrayContaining(shared));
     }
   });

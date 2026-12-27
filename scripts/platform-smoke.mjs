@@ -594,10 +594,11 @@ async function expectAdminDeployedApiProbes(adminOrigin, sessionToken) {
 }
 
 async function expectAdminDeployedSignedInReads(adminOrigin, sessionToken) {
-  for (const { id, path, answerKey } of selectAdminDeployedSignedInReads({ topologyMode: adminTopologyMode })) {
-    const response = await expectOk(`${id} ${path}`, `${adminOrigin}${path}`, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${sessionToken}` },
-    });
+  const reads = selectAdminDeployedSignedInReads({ topologyMode: adminTopologyMode });
+  const headers = { Accept: "application/json", Authorization: `Bearer ${sessionToken}` };
+  for (const { id, path, status, answerKey } of reads) {
+    const isExpected = (candidate) => candidate.status === status;
+    const response = await fetchWithRetry(`${id} ${path}`, `${adminOrigin}${path}`, { headers }, isExpected);
     const body = await response.json();
     if (!Object.hasOwn(body ?? {}, answerKey)) {
       throw new Error(`${id} ${path} did not answer with '${answerKey}'.`);

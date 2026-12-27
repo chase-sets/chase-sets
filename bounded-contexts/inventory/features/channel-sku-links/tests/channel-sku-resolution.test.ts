@@ -676,9 +676,15 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
 
     it("matches a SKU whose printing is the one the item's variant names", () => {
       for (const [cardVariant, printings] of [
-        ["Standard Set", ["Normal", "Standard"]],
-        ["Standard Set Foil", ["Holofoil", "Holo"]],
+        // TCGplayer calls the ordinary print of a card with a 1st Edition Unlimited.
+        ["Standard Set", ["Normal", "Standard", "Unlimited"]],
+        ["Standard Set Foil", ["Holofoil", "Holo", "Unlimited Holofoil"]],
+        ["Shadowless", ["Unlimited", "Unlimited Holofoil"]],
+        ["Shadowless - Red Cheeks", ["Unlimited", "Unlimited Holofoil"]],
+        ["1st Edition", ["1st Edition", "1st Edition Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Reverse Holofoil", "Reverse Holo"]],
+        ["Premium Parallel Set - Poke Ball", ["Holofoil"]],
+        ["Premium Parallel Set - Master Ball", ["Holofoil"]],
       ] as const) {
         for (const printing of printings) {
           expect(resolveChannelSku(sku(printing), variantTarget(cardVariant))).toEqual(heldOnForm(nearMint));
@@ -691,13 +697,13 @@ describe("reading TCGplayer's names with Catalog's TCGplayer vocabulary", () => 
 
     it("holds out every other printing, Normal included, before asking anything", () => {
       const cases = [
-        ["Standard Set", ["Holofoil", "Reverse Holofoil", "1st Edition", "Unlimited"]],
-        ["Standard Set Foil", ["Normal", "Reverse Holofoil", "Foil Etched"]],
+        ["Standard Set", ["Holofoil", "Reverse Holofoil", "1st Edition", "Unlimited Holofoil"]],
+        ["Standard Set Foil", ["Normal", "Reverse Holofoil", "Foil Etched", "Unlimited", "1st Edition Holofoil"]],
+        ["Shadowless", ["Normal", "Holofoil", "1st Edition", "1st Edition Holofoil"]],
+        ["1st Edition", ["Normal", "Holofoil", "Unlimited", "Unlimited Holofoil"]],
         ["Parallel Set - Reverse Foil", ["Normal", "Holofoil"]],
-        // Known variants that are no plain TCGplayer printing.
-        ["1st Edition", ["Normal", "Holofoil", "1st Edition"]],
-        ["Premium Parallel Set - Poke Ball", ["Normal", "Holofoil", "Reverse Holofoil"]],
-        ["Premium Parallel Set - Master Ball", ["Normal", "Holofoil", "Reverse Holofoil"]],
+        ["Premium Parallel Set - Poke Ball", ["Normal", "Reverse Holofoil"]],
+        ["Premium Parallel Set - Master Ball", ["Normal", "Reverse Holofoil"]],
       ] as const;
       for (const [cardVariant, printings] of cases) {
         for (const printing of printings) {

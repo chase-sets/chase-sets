@@ -1,4 +1,4 @@
-use crate::{Listed, foil, foil_key, order};
+use crate::{Listed, keys, order, proves};
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, steps::Steps},
@@ -51,9 +51,17 @@ pub(crate) const OPEN: &str = "INSERT INTO inventory_channel_sku_links AS link
          next_attempt_at = EXCLUDED.next_attempt_at, revision = link.revision + 1, updated_at = EXCLUDED.updated_at
        WHERE link.evidence_digest <> EXCLUDED.evidence_digest
        RETURNING sku_id";
-pub(crate) const HELD: &str = "SELECT sku_id, facts, catalog_item_id FROM inventory_channel_sku_links
-     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'excluded'
-       AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL AND catalog_item_id IS NOT NULL";
+pub(crate) const HELD: &str = "SELECT link.sku_id, link.facts, link.catalog_item_id,
+       CASE WHEN NOT EXISTS (
+         SELECT 1 FROM jsonb_path_query(card.product_schema, '$.dimensions[*]') AS dimension,
+           unnest(ARRAY[dimension->>'dimensionName', dimension->>'dimensionId']) AS name
+         WHERE regexp_replace(lower(name), '[^a-z0-9]', '', 'g') IN ('printing', 'finish')
+       ) THEN card.card_variant END AS card_variant
+     FROM inventory_channel_sku_links AS link
+     LEFT JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'excluded'
+       AND link.reason = 'printing-not-in-catalog' AND link.facts IS NOT NULL AND link.catalog_item_id IS NOT NULL";
 pub(crate) const ADDED: &str = "SELECT reference.external_key, reference.catalog_item_id
      FROM inventory_catalog_external_catalog_item_references AS reference
      JOIN inventory_catalog_items AS card ON card.catalog_item_id = reference.catalog_item_id AND card.status = 'active'
@@ -87,7 +95,7 @@ pub struct Product {
 
 /// `noteListedSkus`: opens a link for each SKU an export lists that is new, or
 /// that the export says something else of, and returns how many. Then it opens
-/// again the foils that were held out until Catalog had their Item.
+/// again those held out for their printing that Catalog can place now.
 ///
 /// `sequence` is the export's place in its connection's admissions. Once a newer
 /// export was noted this one opens nothing more. Each part commits by itself, and
@@ -125,7 +133,7 @@ pub async fn note(
     }
     steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
-            reopen_foils(handler, account, at).await
+            reopen_printings(handler, account, at).await
         })
         .await?;
     Ok(opened)
@@ -162,34 +170,40 @@ async fn fence(handler: &Handler<'_>, account: &str, skus: &[&str]) -> Result<()
     rows(handler, LOCK, &[&account, &skus]).await.map(drop)
 }
 
-/// `reopenFoilChannelSkuLinks`.
-async fn reopen_foils(
+/// `reopenHeldOutChannelSkuPrintings`.
+async fn reopen_printings(
     handler: &Handler<'_>,
     account: &str,
     at: DateTime<Utc>,
 ) -> Result<u64, Error> {
     let held = rows(handler, HELD, &[&account]).await?;
-    let mut foils = Vec::new();
+    if held.is_empty() {
+        return Ok(0);
+    }
+    let mut cards = Vec::new();
     for row in &held {
         let (sku, facts, item): (&str, Value, &str) = (get(row, 0)?, get(row, 1)?, get(row, 2)?);
         let fact = |name: &str| facts[name].as_str().ok_or(Error::State);
-        if foil(fact("printing")?) {
-            foils.push((sku, foil_key(fact("productId")?), item));
-        }
+        let printing = fact("printing")?;
+        let proven = proves(get(row, 3)?, printing);
+        cards.push((sku, keys(fact("productId")?, printing), item, proven));
     }
-    if foils.is_empty() {
-        return Ok(0);
-    }
-    let keys: HashSet<&str> = foils.iter().map(|(_, key, _)| key.as_str()).collect();
+    let keys: HashSet<&str> = cards
+        .iter()
+        .flat_map(|(_, keys, ..)| keys.iter().map(String::as_str))
+        .collect();
     let keys: Vec<&str> = keys.into_iter().collect();
     let added = rows(handler, ADDED, &[&keys]).await?;
     let added = added.iter().map(|row| Ok((get(row, 0)?, get(row, 1)?)));
     let added = added.collect::<Result<HashMap<&str, &str>, Error>>()?;
-    // One held out against the foil's own Item stays as it is.
-    let mut skus: Vec<&str> = foils
+    // One held out against its own Item stays as it is, unless the label proves it.
+    let mut skus: Vec<&str> = cards
         .iter()
-        .filter(|(_, key, item)| added.get(key.as_str()).is_some_and(|foil| foil != item))
-        .map(|(sku, _, _)| *sku)
+        .filter(|(_, keys, item, proven)| {
+            let named = keys.iter().find_map(|key| added.get(key.as_str()));
+            *proven || named.is_some_and(|named| named != item)
+        })
+        .map(|(sku, ..)| *sku)
         .collect();
     if skus.is_empty() {
         return Ok(0);
