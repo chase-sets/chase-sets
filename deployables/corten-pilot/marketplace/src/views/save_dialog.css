@@ -70,10 +70,6 @@
   padding: 0;
   border: 0;
 }
-.lists legend {
-  margin-block-end: var(--space-2);
-  padding: 0;
-}
 .choice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

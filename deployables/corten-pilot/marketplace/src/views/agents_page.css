@@ -175,9 +175,6 @@
   padding: 0;
   border: 0;
 }
-.rails legend {
-  padding: 0;
-}
 .field {
   display: grid;
   gap: var(--space-1);

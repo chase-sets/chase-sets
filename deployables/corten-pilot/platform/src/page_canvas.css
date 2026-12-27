@@ -63,6 +63,12 @@
     --control-font-size: 1rem;
   }
 }
+/* A group's name lines up with its fields and stands clear of the first: a legend takes no part in its
+   fieldset's gaps. */
+:where(.canvas) :where(legend) {
+  margin-block-end: var(--space-2);
+  padding: 0;
+}
 :where(.canvas) :is(input, textarea)::placeholder {
   color: var(--color-text-secondary);
   opacity: 1;
