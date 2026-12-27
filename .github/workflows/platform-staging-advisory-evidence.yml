@@ -364,12 +364,12 @@ jobs:
           exit 1
 
       - name: Fail marketplace E2E advisory signal
-        if: always() && steps.marketplace_e2e.outcome != 'success'
+        if: always() && steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success' && steps.marketplace_e2e.outcome != 'success'
         timeout-minutes: 1
         env:
           MARKETPLACE_E2E_OUTCOME: ${{ steps.marketplace_e2e.outcome || 'skipped' }}
         run: |
-          echo "Advisory marketplace E2E phase failed with outcome ${MARKETPLACE_E2E_OUTCOME}; production promotion is unaffected." >&2
+          echo "Advisory marketplace E2E did not produce successful evidence (outcome: ${MARKETPLACE_E2E_OUTCOME}); production promotion is unaffected." >&2
           exit 1
 
   notify-staging-advisory-evidence:
