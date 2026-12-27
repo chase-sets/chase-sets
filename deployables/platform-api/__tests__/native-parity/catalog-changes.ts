@@ -419,7 +419,7 @@ export async function relayed(bench: Bench) {
     ["a path with a slash at its end", 404, at("/dimensions/", admin)],
     ["a method the path does not have", 404, at(`/dimensions/${dimension.draft}`, admin, { method: "DELETE" })],
     ["a preview that is read", 404, at("/fields/bulk-lifecycle/preview", admin)],
-    ["an escape a path does not need", 200, at(`/dimensions/${dimension.draft.replace("_", "%5F")}`, admin)],
+    ["an escape a path does not need", 200, at(`/dimensions/${dimension.draft.replaceAll("_", "%5F")}`, admin)],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
