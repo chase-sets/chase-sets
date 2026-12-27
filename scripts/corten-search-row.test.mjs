@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { shell } from "../deployables/corten-pilot/marketplace/src/views/header_search.js";
+
+// The phone header's folding search row, checked here because the Corten pilot has no unit lane for
+// its browser scripts. jsdom lays nothing out, so each test says how the page is laid out.
+const size = { width: 390, height: 3000, y: 0 };
+let observed;
+let page;
+
+const row = () => document.body.getAttribute("data-search-row-state");
+const scroll = (y) => {
+  size.y = y;
+  dispatchEvent(new Event("scroll"));
+};
+
+beforeEach(() => {
+  Object.assign(size, { width: 390, height: 3000, y: 0 });
+  Object.defineProperty(window, "innerWidth", { configurable: true, get: () => size.width });
+  Object.defineProperty(window, "scrollY", { configurable: true, get: () => size.y });
+  Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, get: () => size.height });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback) {
+        observed = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  document.body.innerHTML = "<header><input></header><main></main>";
+  page = new AbortController();
+  shell(document.querySelector("header"), page.signal);
+});
+
+afterEach(() => {
+  page.abort();
+  vi.unstubAllGlobals();
+});
+
+describe("the phone header's search row", () => {
+  it("folds as the reader goes down and opens as they turn back", () => {
+    expect(row()).toBe("expanded");
+    scroll(200);
+    expect(row()).toBe("collapsed");
+    scroll(170);
+    expect(row()).toBe("expanded");
+  });
+
+  it("stays folded when a new layout moves the page and the scroll is told first", () => {
+    scroll(200);
+    Object.assign(size, { width: 320, height: 3400 });
+    scroll(723);
+    Object.assign(size, { width: 390, height: 3000 });
+    scroll(200);
+    expect(row()).toBe("collapsed");
+  });
+
+  it("stays folded when a new layout moves the page and the size is told first", () => {
+    scroll(200);
+    Object.assign(size, { height: 2900, y: 120 });
+    observed();
+    scroll(120);
+    expect(row()).toBe("collapsed");
+  });
+
+  it("does not fold an open row when a new layout moves the page down", () => {
+    scroll(200);
+    scroll(170);
+    size.height = 3400;
+    scroll(570);
+    expect(row()).toBe("expanded");
+  });
+
+  it("still follows the reader after a new layout", () => {
+    scroll(300);
+    size.height = 2800;
+    scroll(250);
+    expect(row()).toBe("collapsed");
+    scroll(220);
+    expect(row()).toBe("expanded");
+  });
+
+  it("opens near the top however the page got there", () => {
+    scroll(200);
+    size.height = 900;
+    scroll(56);
+    expect(row()).toBe("expanded");
+  });
+});
