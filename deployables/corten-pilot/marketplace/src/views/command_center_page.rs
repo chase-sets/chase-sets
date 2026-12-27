@@ -542,6 +542,9 @@ fn CenterStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a C
                         </p>
                     </div>
                 }
+                Outcome::Applied(_) if screen.center.is_some() => {
+                    <p class={Callout::SUCCESS} role="status">{p.packing_center_applied()}</p>
+                }
                 _ => {}
             }
             <form ref={check_form} method="get" action={&page} hidden>

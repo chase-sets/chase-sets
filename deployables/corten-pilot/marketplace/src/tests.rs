@@ -13146,6 +13146,12 @@ async fn an_action_is_sent_with_its_attempt_and_the_command_center_reads_after_i
     assert_eq!(place["shipment"], "shp_rtd");
     assert!(place["after_write"].contains("\"commitPosition\":\"42\""), "read after the write: {to}");
     assert_eq!(center_writes(&pilot), [("/shp_rtd/dispatch".to_owned(), ATTEMPT.to_owned(), "{}".to_owned())]);
+    let saved = "The shipment is updated.";
+    let (_, _, html) =
+        pilot.send(get(&format!("/account/sales/shipments?done={ATTEMPT}&shipment=shp_rtd"), Some("shipper"))).await;
+    assert!(text(&html).contains(saved), "{}", text(&html));
+    let (_, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper"))).await;
+    assert!(!text(&html).contains(saved), "{}", text(&html));
 
     let form = format!("attempt={ATTEMPT}&shipment=shp_rtd&intent=raise-exception&exception_type=lost-in-transit&notes=");
     pilot.send(post("/account/sales/shipments", "shipper", &form, false)).await;
@@ -13588,11 +13594,13 @@ async fn a_scan_packs_one_more_of_the_line_it_names_or_says_what_it_found() {
     assert!(text(&patch).contains("Added one packed item"), "a reference's short form: {}", text(&patch));
     let (_, _, patch) = pilot.send(post(scan, "shipper", &format!("attempt={ATTEMPT}&code=pikachu&after_write="), true)).await;
     assert!(text(&patch).contains("No packing line matched that scan."), "{}", text(&patch));
+    assert!(patch.contains(ATTEMPT), "the browser forgets the attempt, since nothing was sent: {patch}");
     let (_, _, patch) = pilot.send(post(scan, "shipper", &format!("attempt={ATTEMPT}&code=cat_&after_write="), true)).await;
     assert!(text(&patch).contains("No packing line matched"), "a part of a reference is not a match: {}", text(&patch));
     let full = "/account/sales/shipments/shp_full/packing/scan";
     let (_, _, patch) = pilot.send(post(full, "shipper", &format!("attempt={ATTEMPT}&code=charizard&after_write="), true)).await;
     assert!(text(&patch).contains("Charizard is already fully packed."), "{}", text(&patch));
+    assert!(patch.contains(ATTEMPT), "nor for a line that is packed already: {patch}");
     let (status, headers, _) =
         pilot.send(post(full, "shipper", &format!("attempt={ATTEMPT}&code=pikachu&after_write="), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);

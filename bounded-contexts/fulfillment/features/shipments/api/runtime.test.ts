@@ -1180,6 +1180,36 @@ describe("fulfillment shipment runtime", () => {
     },
   );
 
+  it.each([{}, { packages: [] }, null])("asks for the package size when the saved plan is %j", async (plan) => {
+    const memory = createInMemoryEventStore();
+    const db = createPostageOperationDb(createPackedShipmentRow({ shipping_plan_snapshot: plan }));
+    const postageLabelProvider = {
+      providerName: "synthetic-postage",
+      providerMode: "test",
+      purchaseUspsLabel: vi.fn(async () => purchasedSandboxLabel),
+      voidLabel: vi.fn(),
+    } as unknown as PostageLabelProvider;
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      postageLabelProvider,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+
+    await expect(
+      services.purchaseUspsLabel(
+        { shipmentId: "shp_1", sellerAccountId: "acc_seller", serviceLevel: "USPS_GROUND_ADVANTAGE" },
+        context,
+      ),
+    ).rejects.toThrow("This shipment has no saved package size.");
+    expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
+  });
+
   it("closes a fresh operation without buying when the stored shipment is cancelled behind its page row", async () => {
     const memory = createInMemoryEventStore();
     const db = createPostageOperationDb();

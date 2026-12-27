@@ -1071,9 +1071,11 @@ function normalizePackagePlanSnapshot(value: PackagePlan | null | undefined) {
 
 function postagePackageFromShippingPlan(plan: PackagePlan | null): PostagePackage {
   const selectedPackage =
-    plan?.packages.find((candidate) => candidate.mailpieceClass === "parcel") ?? plan?.packages[0] ?? null;
+    plan?.packages?.find((candidate) => candidate.mailpieceClass === "parcel") ?? plan?.packages?.[0] ?? null;
   if (!selectedPackage) {
-    throw new FulfillmentDomainError("Shipment does not have a package plan for label purchase.");
+    throw new FulfillmentDomainError(
+      "This shipment has no saved package size. Open it, enter the size and weight, and buy the label there.",
+    );
   }
   if (selectedPackage.mailpieceClass === "letter") {
     return {
