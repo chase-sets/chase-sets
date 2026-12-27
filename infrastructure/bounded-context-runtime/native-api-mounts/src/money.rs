@@ -5,6 +5,11 @@ use chase_sets_event_store::DbError;
 /// `MONEY_AMOUNT_MAX_CENTS`
 const MOST: i64 = 999_999_999_999;
 
+/// An amount no larger than money can be.
+pub fn within(cents: i64) -> Option<i64> {
+    (-MOST..=MOST).contains(&cents).then_some(cents)
+}
+
 /// `trySignedMoneyToCents` of a text the database wrote.
 pub fn cents(text: &str) -> Option<i64> {
     let unsigned = text.strip_prefix('-').unwrap_or(text);
@@ -19,7 +24,7 @@ pub fn cents(text: &str) -> Option<i64> {
         _ => return None,
     };
     let cents = number(whole)?.checked_mul(100)?.checked_add(part)?;
-    (cents <= MOST).then_some(if text.starts_with('-') { -cents } else { cents })
+    within(if text.starts_with('-') { -cents } else { cents })
 }
 
 /// An amount that a column of money has to hold.
@@ -29,11 +34,7 @@ pub fn stored(text: &str) -> Result<i64, DbError> {
 
 /// `subtractMoney`: what is left has to be money as well.
 pub fn less(cents: i64, other: i64) -> Result<i64, DbError> {
-    let left = cents - other;
-    if left.abs() > MOST {
-        return Err(DbError::Column);
-    }
-    Ok(left)
+    within(cents - other).ok_or(DbError::Column)
 }
 
 /// `formatCents`
@@ -77,6 +78,12 @@ mod tests {
         ] {
             assert_eq!(cents(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn money_has_a_largest_amount_either_way() {
+        assert_eq!([within(MOST), within(-MOST)], [Some(MOST), Some(-MOST)]);
+        assert_eq!([within(MOST + 1), within(-MOST - 1)], [None, None]);
     }
 
     #[test]

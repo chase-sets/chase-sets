@@ -2223,20 +2223,6 @@
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "docker-image",
-      "stepAnchor": "name:Boot smoke runtime image#8",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-pr.yml",
-      "jobId": "docker-image",
-      "stepAnchor": "name:Boot smoke runtime image#8",
-      "secretName": "DIGITALOCEAN_REGISTRY_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-pr.yml",
-      "jobId": "docker-image",
       "stepAnchor": "name:Build runtime image#6",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"

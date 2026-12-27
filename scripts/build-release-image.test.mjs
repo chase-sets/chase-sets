@@ -17,6 +17,7 @@ import { parse } from "yaml";
 import { buildReleaseImage, EARLIER_RELEASES } from "./build-release-image.mjs";
 
 const script = "scripts/build-release-image.mjs";
+const smokeScript = "scripts/platform-image-boot-smoke.mjs";
 const job = parse(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs["build-image"];
 const step = job.steps.find(({ name }) => name === "Build release image");
 
@@ -182,7 +183,7 @@ describe("the Build release image step", () => {
 
   // Windows tar reads a drive letter as a remote host.
   it.skipIf(process.platform === "win32")(
-    "runs the workflow's script on a shallow checkout and keeps its history",
+    "runs the workflow's script on a shallow checkout, keeps its history and leaves the boot smoke for the next step",
     () => {
       const origin = join(root, "origin");
       const bin = join(root, "bin");
@@ -203,6 +204,7 @@ describe("the Build release image step", () => {
       const history = Array.from({ length: 15 }, (_, index) => save(`release ${index}`));
       const older = history.at(-1);
       cpSync(script, join(origin, script));
+      cpSync(smokeScript, join(origin, smokeScript));
       const workflowCommit = save("workflow");
 
       mkdirSync(bin);
@@ -240,13 +242,19 @@ describe("the Build release image step", () => {
             ...env,
           },
         });
-        return { ...result, output: readFileSync(output, "utf8"), calls: readFileSync(calls, "utf8") };
+        return {
+          ...result,
+          output: readFileSync(output, "utf8"),
+          calls: readFileSync(calls, "utf8"),
+          smokeExtracted: existsSync(join(runner, "release-image", smokeScript)),
+        };
       };
 
       for (const release of [older, workflowCommit]) {
         const built = run(release);
         expect(built.status, built.stderr).toBe(0);
         expect(built.output).toBe(`image=${repository}:${release}\nbuilt=true\n`);
+        expect(built.smokeExtracted).toBe(true);
         const looked = [...history, workflowCommit].filter((entry) =>
           built.calls.includes(`inspect ${repository}:${entry}\n`),
         );
