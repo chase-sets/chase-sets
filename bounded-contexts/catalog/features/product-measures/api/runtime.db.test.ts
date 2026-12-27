@@ -295,6 +295,23 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
       expect(publication, item).toMatchObject({ event_type: resolvedType, stream_version: 2, weight: "0.07" });
   });
 
+  it("publishes again when only the precedence decides that another profile matches first", async () => {
+    const { services } = await setup(3);
+    await pool.query(
+      `INSERT INTO catalog_product_measure_profiles
+       SELECT (jsonb_populate_record(profile, jsonb_build_object(
+         'profile_id', 'p_heavy', 'key', 'heavy', 'precedence', 200,
+         'measure_snapshot', profile.measure_snapshot || '{"unitWeightOunces": 0.07}'::jsonb))).*
+       FROM catalog_product_measure_profiles AS profile WHERE profile_id = 'p_card'`,
+    );
+    await services.sweepProductMeasures(context);
+    expect((await newestPublications()).get("cat_0001")).toMatchObject({ stream_version: 1, weight: "0.064" });
+
+    await pool.query("UPDATE catalog_product_measure_profiles SET precedence = 50 WHERE profile_id = 'p_heavy'");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 3, resolved: 3 });
+    expect((await newestPublications()).get("cat_0001")).toMatchObject({ stream_version: 2, weight: "0.07" });
+  });
+
   it("starts again when a profile changes during the pass, so the pages before it get the change too", async () => {
     const { services, upsertProfile } = await setup();
     const original = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
