@@ -9275,7 +9275,9 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
         html.contains(r#"<corten-live src="/items/cat_charizard/live?market=sell&amp;book=sales&amp;clock=UTC"></corten-live>"#),
         "{html}"
     );
-    let events = pilot.events(get("/items/cat_charizard/live?market=sell&book=sales", None), 1).await;
+    let mut first = get("/items/cat_charizard/live?market=sell&book=sales", None);
+    first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:40000".parse().unwrap()));
+    let events = pilot.events(first, 1).await;
     assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
@@ -9287,8 +9289,10 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     assert!(!data.contains(r#"id="rail-title""#) && !data.contains(r#"id="select-options""#), "{data}");
     assert!(data.contains("Best offer") && data.contains(r#"aria-current="page">Sales</a>"#), "{data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
-    assert_eq!(calls.iter().filter(|c| c.path.starts_with("/api/realtime/")).count(), 1);
-    assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=item%3Acat_charizard"), "the item's topic only");
+    let streams: Vec<_> = calls.iter().filter(|c| c.path.starts_with("/api/realtime/")).collect();
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0].path, "/api/realtime/public/events?topic=item%3Acat_charizard", "the item's topic only");
+    assert_eq!(streams[0].headers["x-forwarded-for"], "203.0.113.7", "the visitor's address, for the API's limit");
     assert!(calls.iter().any(|c| c.path == "/api/marketplace/items/cat_charizard"), "the item is read again");
     // The Sales tab's history is read again with the redraw (so nothing needs marketplace-web's
     // `/items/{id}/market-history`): the market stats, by the page and again by the change.

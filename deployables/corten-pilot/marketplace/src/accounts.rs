@@ -242,6 +242,7 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::accounts::AccountLive<'_>>,
 ) -> LiveResponse {
@@ -249,7 +250,7 @@ pub(crate) async fn live(
     let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
     let (id, place) = (route.id.to_owned(), route.query);
     let topic = format!("public-account:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
         .filter_map(|tick| {

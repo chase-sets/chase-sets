@@ -22,6 +22,9 @@ time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "net", "sync", "test-util"] }
+
 [features]
 # Web apps use exported design tokens and components; API services do not.
 default = ["web-ui"]

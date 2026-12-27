@@ -35,6 +35,8 @@ pub mod search;
 #[cfg(feature = "web-ui")]
 pub mod section;
 pub mod session;
+#[cfg(test)]
+mod stand_in;
 pub mod surface;
 #[cfg(feature = "otlp")]
 pub mod telemetry;

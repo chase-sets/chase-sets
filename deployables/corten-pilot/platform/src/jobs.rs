@@ -8,11 +8,11 @@
 use std::time::Duration;
 
 use futures_util::{Stream, StreamExt, stream::BoxStream};
-use reqwest::{StatusCode, header};
+use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    api::Caller,
+    api::{Caller, opened},
     realtime::{Event, events},
 };
 
@@ -36,7 +36,8 @@ impl Caller<'_> {
     /// The record of the job whose stream is at `path`, after each change after `from` (an
     /// event's id an update carried) or from the job's first event, until `done` says one is
     /// final (that one is the last) or the API refuses. The stream owns what it needs, so it can
-    /// outlive the request that opened it.
+    /// outlive the request that opened it. The API limits these streams by address, so the page
+    /// names the browser's ([`Caller::client`]).
     pub fn watch_job<T>(
         &self,
         path: &str,
@@ -47,7 +48,7 @@ impl Caller<'_> {
     where
         T: DeserializeOwned + Send + 'static,
     {
-        let open = self.request(reqwest::Method::GET, path, context).header(header::ACCEPT, "text/event-stream");
+        let open = self.request_events(path, context);
         let state = Upstream { open, last: from, events: None, wait: None, over: false, done };
         futures_util::stream::unfold(state, Upstream::next).boxed()
     }
@@ -79,7 +80,7 @@ impl<T: DeserializeOwned> Upstream<T> {
                 if let Some(last) = &self.last {
                     open = open.header("last-event-id", last);
                 }
-                match open.send().await {
+                match opened(open).await {
                     Ok(res) if res.status().is_success() => {
                         self.events = Some(events(res.bytes_stream().map(|chunk| chunk.map_err(|_| ()))).boxed());
                     }
@@ -139,7 +140,10 @@ fn record<T: DeserializeOwned>(event: &Event) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
+    use corten::ClientIp;
+
     use super::*;
+    use crate::stand_in::{Answer, StandIn, past_a_calls_limit};
 
     #[derive(Debug, serde::Deserialize, PartialEq)]
     struct Job {
@@ -153,5 +157,24 @@ mod tests {
         let sync = r#"{"kind":"sync.required","reason":"replay-backpressure","snapshot":{"status":"completed"}}"#;
         assert_eq!(record::<Job>(&event("sync.required", sync)), Some(Job { status: "completed".into() }));
         assert_eq!(record::<Job>(&event("job.progress", "not json")), None);
+    }
+
+    #[tokio::test]
+    async fn a_jobs_stream_stays_open_past_a_calls_limit_and_names_the_visitor() {
+        const RUNNING: &str = "id: 1\nevent: job.progress\ndata: {\"status\":\"running\"}\n\n";
+        const DONE: &str = "id: 2\nevent: job.progress\ndata: {\"status\":\"completed\"}\n\n";
+        let api = StandIn::new(vec![Answer::Events(RUNNING, DONE), Answer::Events(RUNNING, DONE)]).await;
+        let visitor = ClientIp("203.0.113.7".parse().unwrap());
+        let caller = api.caller().client(Some(visitor));
+        let done = |job: &Job| job.status == "completed";
+        let mut updates = std::pin::pin!(caller.watch_job::<Job>("/jobs/job_1/events", "catalog", None, done));
+        assert_eq!(updates.next().await, Some(Update::Job(Job { status: "running".into() }, Some("1".into()))));
+        past_a_calls_limit().await;
+        api.go_on();
+        assert_eq!(updates.next().await, Some(Update::Job(Job { status: "completed".into() }, Some("2".into()))));
+        assert_eq!(updates.next().await, None);
+        let asked = api.asked();
+        assert_eq!(asked.len(), 1, "the same connection: {asked:?}");
+        assert!(asked[0].contains("\r\nx-forwarded-for: 203.0.113.7\r\n"), "{}", asked[0]);
     }
 }

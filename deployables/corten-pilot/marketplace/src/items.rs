@@ -1347,11 +1347,13 @@ impl MarketRedraw {
 /// did not ask for. Each fragment carries the realtime stream's cursor, so a reconnect goes on
 /// from there. Marketplace also listens to `public:market`, every change in the marketplace;
 /// the item's own topic carries every change the page shows.
+#[allow(clippy::too_many_arguments, reason = "each is an extractor of the request")]
 pub(crate) async fn live(
     req: Req,
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<url::ItemLive<'_>>,
     Form(raw): Form<Raw>,
@@ -1361,7 +1363,7 @@ pub(crate) async fn live(
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
     let topic = format!("item:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
     let mut redraw = MarketRedraw::default();
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
