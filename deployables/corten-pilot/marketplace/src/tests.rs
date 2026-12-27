@@ -19357,7 +19357,9 @@ async fn a_new_seller_verifies_their_email_before_selling_and_is_not_asked_to_re
         assert_eq!(headers[header::LOCATION], verify_to_sell(page), "{from}");
     }
     let calls = pilot.stand.calls.lock().unwrap().clone();
-    assert!(!calls.iter().any(|c| c.method != Method::GET), "nothing was written: {calls:?}");
+    // The Sell tab's fee preview is a read that is posted.
+    let written = |c: &&Call| c.method != Method::GET && !c.path.ends_with("/listing-preview");
+    assert_eq!(calls.iter().filter(written).map(|c| c.path.as_str()).collect::<Vec<_>>(), [""; 0], "nothing was written");
     // One who may never list is still refused.
     let (status, _, _) = pilot.send(get("/account/bulk-reprice", Some("offers_unverified"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
