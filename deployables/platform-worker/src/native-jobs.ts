@@ -198,6 +198,14 @@ export const NATIVE_JOBS = Object.freeze({
     asksStripe: true,
     alarms: true,
   }),
+  // Ordering: cancels the orders nobody paid in time, once neither Payments nor Stripe knows of a capture.
+  "ordering.payment-deadline-sweep": Object.freeze({
+    targetContextName: "ordering",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalKey: "paymentDeadlineSweepIntervalMs",
+    asksStripe: true,
+    long: true,
+  }),
   // Pricing: derives daily rollups, market states and product aggregates from the Trades Tape.
   "pricing.market-rollups-closer": Object.freeze({
     targetContextName: "pricing",

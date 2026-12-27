@@ -3175,6 +3175,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
@@ -3243,6 +3244,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
                 "settlement.liability-reconciliation.run"
+            ),
+            (
+                payment_deadlines::PaymentDeadlines::SCHEDULE.name,
+                "ordering.payment-deadline-sweep.run"
             ),
             (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
@@ -3601,12 +3606,13 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
 }
 
 #[test]
-fn only_a_job_that_asks_stripe_comes_with_its_account() {
+fn only_the_jobs_that_ask_stripe_come_with_its_account() {
     assert!(job_config(&[]).unwrap().stripe.is_some());
-    let [job] = jobs::PAID else {
-        panic!("one job asks Stripe");
-    };
-    assert!(jobs::JOBS.iter().any(|j| j.name() == *job));
+    assert!(
+        jobs::PAID
+            .iter()
+            .all(|name| jobs::JOBS.iter().any(|j| j.name() == *name))
+    );
     let base = |text| job_config(&[(jobs::STRIPE_BASE, Some(text))]);
     assert!(base("https://stripe.example.test").is_some());
     for bad in ["", "http://stripe.example.test", "https://a@stripe.test"] {
@@ -3615,14 +3621,22 @@ fn only_a_job_that_asks_stripe_comes_with_its_account() {
     for bad in [None, Some(""), Some("sk test")] {
         assert!(job_config(&[(jobs::STRIPE_KEY, bad)]).is_none(), "{bad:?}");
     }
-    // It does not come without the job.
-    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
-    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
-    assert!(job_config(&edits).is_none());
-    edits.push((jobs::STRIPE_KEY, None));
-    assert!(job_config(&edits).unwrap().stripe.is_none());
-    edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
-    assert!(job_config(&edits).is_none());
+    // It comes with any of them, and not without all.
+    let settings = |job: &str| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    let without = |jobs: &[&str], more: &[(&str, Option<&str>)]| {
+        let off: Vec<String> = jobs.iter().flat_map(|job| settings(job)).collect();
+        let off = off.iter().map(|name| (name.as_str(), None));
+        job_config(&off.chain(more.iter().copied()).collect::<Vec<_>>())
+    };
+    for only in 0..jobs::PAID.len() {
+        let mut others = jobs::PAID.to_vec();
+        others.remove(only);
+        assert!(without(&others, &[]).unwrap().stripe.is_some());
+    }
+    assert!(without(jobs::PAID, &[]).is_none());
+    let (key, base) = ((jobs::STRIPE_KEY, None), "https://stripe.example.test");
+    assert!(without(jobs::PAID, &[key]).unwrap().stripe.is_none());
+    assert!(without(jobs::PAID, &[key, (jobs::STRIPE_BASE, Some(base))]).is_none());
 }
 
 #[test]

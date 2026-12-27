@@ -1,9 +1,11 @@
-//! What native jobs ask Stripe, as `createStripeConnectMoneyMovementGateway` asks
-//! it. An error never carries the key, the address or anything Stripe wrote.
-use reqwest::{Client, Url, redirect::Policy};
+//! What native jobs ask Stripe, as `createStripeConnectMoneyMovementGateway` and, for
+//! `payments`, `createStripePaymentProcessorGateway` ask it. An error never carries the
+//! key, the address or anything Stripe wrote.
+use reqwest::{Client, RequestBuilder, Url, redirect::Policy};
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
+pub mod payments;
 #[cfg(test)]
 mod tests;
 
@@ -64,9 +66,12 @@ impl Stripe {
 
     async fn get(&self, path: &str) -> Result<Value, Error> {
         let url = self.base.join(path).map_err(|_| Error::Unreachable)?;
-        let mut reply = self
-            .client
-            .get(url)
+        self.send(self.client.get(url)).await
+    }
+
+    /// Sends a request with the account's key and reads the whole reply.
+    async fn send(&self, request: RequestBuilder) -> Result<Value, Error> {
+        let mut reply = request
             .basic_auth(&self.key, Some(""))
             .header("Stripe-Version", VERSION)
             .send()
