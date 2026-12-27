@@ -3,6 +3,7 @@ import {
   fetchTcgdexEnglishMirrorEntity,
   fetchTcgdexExpansionOptions,
   fetchTcgdexSeriesOptions,
+  fetchTcgdexSetFacts,
   fetchTcgdexSetObservationPayloads,
   listTcgdexLanguageOptions,
   normalizeTcgdexImageAsset,
@@ -35,6 +36,35 @@ describe("TCGdex client", () => {
     expect(listTcgdexLanguageOptions(tcgdexPokemonTcgProviderProfile)).toEqual(
       expect.arrayContaining([{ languageCode: "en" }, { languageCode: "ja" }, { languageCode: "zh-tw" }]),
     );
+  });
+
+  it("reads the series, code and release date its set list leaves out, and nothing it cannot use", async () => {
+    const read = (setId: string, set: unknown, status = 200) =>
+      fetchTcgdexSetFacts({
+        profile: tcgdexPokemonTcgProviderProfile,
+        languageCode: "EN",
+        setId,
+        fetch: async (input) => {
+          expect(String(input)).toBe(`https://api.tcgdex.net/v2/en/sets/${setId}`);
+          return new Response(JSON.stringify(set), { status });
+        },
+      });
+
+    await expect(
+      read("base2", {
+        id: "base2",
+        serie: { id: "base", name: "Base" },
+        abbreviation: { official: "JU" },
+        releaseDate: "1999-06-16",
+      }),
+    ).resolves.toEqual({ seriesId: "base", officialSetCode: "JU", releaseDate: "1999-06-16" });
+    await expect(read("basep", { id: "basep", tcgOnline: "PR", releaseDate: "July 1999" })).resolves.toEqual({
+      seriesId: null,
+      officialSetCode: "PR",
+      releaseDate: null,
+    });
+    await expect(read("base2", { id: "base3" })).rejects.toThrow("answered with another set");
+    await expect(read("base2", {}, 503)).rejects.toThrow("failed with 503");
   });
 
   it("normalizes TCGdex series and expansion metadata for import selection", async () => {

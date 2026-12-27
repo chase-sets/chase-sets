@@ -131,6 +131,9 @@ describe("new set over MCP journey", () => {
         }),
         providerScopeMappingCommandHandler: services.providerScopeMappings.commandHandler,
         referenceRecordCommandHandler: services.referenceData.referenceRecordCommandHandler,
+        readTcgdexSetFacts: async () => {
+          throw new Error("unexpected TCGdex set read");
+        },
       },
     );
     const discoveryHandlers = createProviderScopeDiscoveryMcpHandlers(discovery).toolHandlers;

@@ -207,6 +207,9 @@ describeDb("provider scope discovery runtime db", () => {
           };
         },
         referenceRecordCommandHandler: createReferenceDataRuntime(deps).referenceRecordCommandHandler,
+        readTcgdexSetFacts: async () => {
+          throw new Error("unexpected TCGdex set read");
+        },
       },
       input.cadenceConfig ?? testCadence,
     );
@@ -519,7 +522,7 @@ INSERT INTO catalog_provider_scope_observations (
       expect(await runtime.listScopeObservations({ providerKey: "tcgdex", scopeKind: "expansion" })).toEqual([
         expect.objectContaining({ languageCode: "ja", externalId: "XY2", label: "ワイルドブレイズ" }),
       ]);
-      const proposals = await runtime.listCanonicalScopeRecordProposals({ productDomain: "pokemon" });
+      const proposals = (await runtime.listCanonicalScopeRecordProposals({ productDomain: "pokemon" })).items;
       expect(proposals).toEqual([
         expect.objectContaining({
           name: "ワイルドブレイズ",
@@ -555,7 +558,7 @@ INSERT INTO catalog_provider_scope_observations (
         "succeeded",
       );
 
-      const proposals = await runtime.listCanonicalScopeRecordProposals({ productDomain: "pokemon" });
+      const proposals = (await runtime.listCanonicalScopeRecordProposals({ productDomain: "pokemon" })).items;
       expect(proposals).toEqual([
         expect.objectContaining({ name: "ワイルドブレイズ", officialSetCode: "XY2", languageEditions: ["ja"] }),
       ]);
@@ -644,7 +647,7 @@ INSERT INTO catalog_provider_scope_observations (
           "exact-id-or-code",
         ],
       ]);
-      expect(await runtime.listCanonicalScopeRecordProposals({ productDomain: "pokemon" })).toEqual([
+      expect((await runtime.listCanonicalScopeRecordProposals({ productDomain: "pokemon" })).items).toEqual([
         expect.objectContaining({ officialSetCode: "XY2", languageEditions: ["ja"] }),
       ]);
     });
@@ -716,7 +719,7 @@ INSERT INTO catalog_provider_scope_observations (
     await runtime.runProviderRefreshNow({ providerKey: "lorcanajson", context: TEST_CONTEXT });
     await runtime.runProviderRefreshNow({ providerKey: "lorcast", context: TEST_CONTEXT });
 
-    const proposals = await runtime.listCanonicalScopeRecordProposals({ productDomain: "lorcana" });
+    const proposals = (await runtime.listCanonicalScopeRecordProposals({ productDomain: "lorcana" })).items;
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({
       name: "Fabled",
@@ -770,7 +773,7 @@ INSERT INTO catalog_provider_scope_observations (
       "catalog.provider-scope-mapping.proposed",
       "catalog.provider-scope-mapping.rejected",
     ]);
-    expect(await second.runtime.listCanonicalScopeRecordProposals()).toHaveLength(1);
+    expect((await second.runtime.listCanonicalScopeRecordProposals()).items).toHaveLength(1);
   });
 
   it("never claims manual-only credit-consuming providers and honors operator pause", async () => {
@@ -992,6 +995,9 @@ INSERT INTO catalog_scope_record_proposals (
             return services.providerScopeMappings.commandHandler(input);
           },
           referenceRecordCommandHandler: services.referenceData.referenceRecordCommandHandler,
+          readTcgdexSetFacts: async () => {
+            throw new Error("unexpected TCGdex set read");
+          },
         },
         [cadence("ygoprodeck"), cadence("ygojson")],
       );
@@ -1074,7 +1080,7 @@ INSERT INTO catalog_scope_record_proposals (
       const sdy = (await fixture("ygoprodeck-yugioh-set-reference/normal.json")).set;
       await harness.refresh("ygoprodeck", [sdy, LOB_YGOPRODECK_ROW]);
       await harness.refresh("ygojson", [(await fixture("ygojson-yugioh-set-reference-data/normal.json")).set]);
-      const proposals = await harness.runtime.listCanonicalScopeRecordProposals({ productDomain: "yugioh" });
+      const proposals = (await harness.runtime.listCanonicalScopeRecordProposals({ productDomain: "yugioh" })).items;
       expect(proposals).toHaveLength(2);
       const sdyProposal = proposals.find((proposal) => proposal.officialSetCode === "SDY")!;
       const lobProposal = proposals.find((proposal) => proposal.officialSetCode === "LOB")!;
@@ -1160,7 +1166,7 @@ INSERT INTO catalog_scope_record_proposals (
     it("finishes a re-point interrupted after the target mapping was proposed", async () => {
       const harness = await yugiohHarness();
       await harness.refresh("ygoprodeck", [(await fixture("ygoprodeck-yugioh-set-reference/normal.json")).set]);
-      const [proposal] = await harness.runtime.listCanonicalScopeRecordProposals({ productDomain: "yugioh" });
+      const [proposal] = (await harness.runtime.listCanonicalScopeRecordProposals({ productDomain: "yugioh" })).items;
       const acceptedId = acceptedReferenceRecordIdForProposal(proposal!.proposalId);
       const source = mappingStream(proposal!.scopeRecordId, "ygoprodeck", YGOPRODECK_UNIT);
       const target = mappingStream(acceptedId, "ygoprodeck", YGOPRODECK_UNIT);

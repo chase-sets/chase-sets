@@ -94,7 +94,7 @@ describe("Provider Scope Mapping MCP handlers", () => {
     ).rejects.toThrow("provider_scope_mapping_no_candidates");
     const discovery = {
       listScopeObservations: vi.fn().mockResolvedValue([]),
-      listCanonicalScopeRecordProposals: vi.fn().mockResolvedValue([]),
+      listCanonicalScopeRecordProposals: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     };
     const dh = createProviderScopeDiscoveryMcpHandlers(discovery as never).toolHandlers;
     await dh["catalog.list-scope-observations"]!({
@@ -109,12 +109,15 @@ describe("Provider Scope Mapping MCP handlers", () => {
     });
     await dh["catalog.list-scope-record-proposals"]!({
       actor: operator,
-      arguments: { productDomain: "Magic", reviewStatus: "open" },
+      arguments: { productDomain: "Magic", reviewStatus: "open", scopeKind: "language", offset: "-1" },
     } as never);
     expect(discovery.listCanonicalScopeRecordProposals).toHaveBeenCalledWith({
       reviewStatus: null,
       productDomain: null,
+      scopeKind: null,
+      search: undefined,
       limit: undefined,
+      offset: undefined,
     });
     const reference = { referenceRecordCommandHandler: vi.fn() };
     const referenceHandlers = createReferenceDataMcpHandlers(reference as never).toolHandlers;
@@ -148,7 +151,7 @@ describe("Provider Scope Mapping MCP handlers", () => {
       setRefreshPaused: vi.fn().mockResolvedValue({ providerKey: "p" }),
       runProviderRefreshNow: vi.fn().mockResolvedValue({ status: "succeeded" }),
       listScopeObservations: vi.fn().mockResolvedValue([]),
-      listCanonicalScopeRecordProposals: vi.fn().mockResolvedValue([]),
+      listCanonicalScopeRecordProposals: vi.fn().mockResolvedValue({ items: [], total: 0 }),
       createScopesFromProposals: vi.fn(),
     };
     const dh = createProviderScopeDiscoveryMcpHandlers(discovery as never).toolHandlers;

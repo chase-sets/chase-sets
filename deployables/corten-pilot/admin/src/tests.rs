@@ -2687,6 +2687,59 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         {
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Unavailable.")
         }
+        (Method::GET, "/provider-scope-discovery/canonical-scope-record-proposals") => {
+            if query.contains("search=down") {
+                return Some(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Unavailable."));
+            }
+            let proposal = |id: &str, name: &str, code: Value, date: Value| {
+                json!({ "proposalId": id, "productDomain": "magic", "scopeKind": "set", "name": name, "officialSetCode": code,
+                        "releaseDate": date, "languageEditions": ["en"], "reviewStatus": "proposed" })
+            };
+            // 51 of them: two pages, the second with one.
+            let (items, total) = if query.contains("search=none") {
+                (vec![], 0)
+            } else if query.contains("offset=0") {
+                let known = proposal("prp_known", "Time Spiral", json!("TSP"), json!("2006-10-06"));
+                (vec![known, proposal("prp_blank", "Mystery Booster", Value::Null, Value::Null)], 51)
+            } else if query.contains("offset=50") {
+                (vec![proposal("prp_last", "Alliances", json!("ALL"), Value::Null)], 51)
+            } else {
+                (vec![], 51)
+            };
+            Json(json!({ "count": items.len(), "items": items, "total": total })).into_response()
+        }
+        (Method::POST, "/provider-scope-discovery/canonical-scope-record-proposals/create") => {
+            if body.contains("prp_busy") {
+                let message = "Another request is creating Scope Records. Nothing was changed. Try again in a moment.";
+                return Some(refusal(StatusCode::CONFLICT, "scope_record_proposal_creation_busy", message));
+            }
+            if body.contains("prp_broken") {
+                return Some(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Unavailable."));
+            }
+            let refused = |id: &str, name: &str, message: &str, details: Value| {
+                json!({ "proposalId": id, "name": name, "outcome": "refused",
+                        "error": { "code": "refused", "message": message, "details": details } })
+            };
+            Json(json!({
+                "counts": { "created": 1, "already-created": 1, "refused": 2, "failed": 1, "not-started": 1 },
+                "items": [
+                    { "proposalId": "prp_known", "name": "Time Spiral", "outcome": "created", "scopeRecordId": "scp_tsp",
+                      "mappingsAccepted": 2, "otherNames": ["Time Spiral Timeshifted"],
+                      "mappingsNeedingReview": [{ "mappingId": "map_9", "providerKey": "scrydex", "unitKey": "scrydex:magic",
+                                                  "reason": "provider-set-used-elsewhere", "otherScopeRecordIds": ["scp_paf"] }] },
+                    { "proposalId": "prp_again", "name": "Mirage", "outcome": "already-created", "scopeRecordId": "scp_mir",
+                      "mappingsAccepted": 1, "mappingsNeedingReview": [], "otherNames": [] },
+                    refused("prp_blank", "Mystery Booster", "An attribute is missing.",
+                            json!({ "proposalId": "prp_blank", "attributeKey": "release-date" })),
+                    refused("prp_twin", "Chronicles", "Existing Scope Records may already be this proposal.",
+                            json!({ "proposalId": "prp_twin", "candidates": [{ "scopeRecordId": "scp_chr", "name": "Chronicles 1995" }] })),
+                    { "proposalId": "prp_half", "name": "Homelands", "outcome": "failed",
+                      "error": { "code": "failed", "message": "Send the proposal again to finish it." } },
+                    { "proposalId": "prp_late", "name": "Fallen Empires", "outcome": "not-started" },
+                ],
+            }))
+            .into_response()
+        }
         (Method::GET, "/provider-scope-mappings/inbox") => {
             let paf = json!({ "scopeRecordId": "scp_paf", "scopeName": "Paldean Fates", "productDomain": "pokemon",
                 "scopeKind": "set", "officialSetCode": "PAF", "isDraftCanonicalRecord": true,
@@ -6134,6 +6187,83 @@ async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
     assert!(html.contains("Nothing pending review") && html.contains(r#"<option value="magic" selected>"#), "{html}");
     let (status, _, _) = pilot.send(get("/catalog/scope-coverage", Some("reader"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "catalog.view is needed");
+}
+
+#[tokio::test]
+async fn the_proposed_sets_are_listed_by_filter_and_page_with_fields_for_missing_facts() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/catalog/scope-coverage", Some("staff"))).await;
+    assert!(html.contains(r#"href="/catalog/scopes/proposed""#), "the inbox leads here: {html}");
+
+    let uri = "/catalog/scopes/proposed?search=time&product_domain=magic&scope_kind=set";
+    let (status, _, html) = pilot.send(get(uri, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let read = "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals?reviewStatus=proposed\
+                &search=time&productDomain=magic&scopeKind=set&limit=50&offset=0";
+    assert!(pilot.catalog_calls().iter().any(|c| c.path == read), "{:?}", pilot.catalog_calls());
+    assert!(html.contains("51 proposed sets") && html.contains(r#"<option value="magic" selected>"#), "{html}");
+    assert!(html.contains("2006-10-06") && !html.contains("Release date of Time Spiral"), "a known date is text: {html}");
+    assert!(html.contains("Set code of Mystery Booster") && html.contains("Release date of Mystery Booster"), "{html}");
+    assert_eq!(html.matches(r#"name="code""#).count(), 2, "each row sends one code, so the lists pair: {html}");
+    assert_eq!(html.matches(r#"name="date""#).count(), 2, "{html}");
+    assert!(html.contains("page=2"), "the next page: {html}");
+
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed", Some("catalog-viewer"))).await;
+    assert!(html.contains("Mystery Booster") && html.contains("51 proposed sets"), "{html}");
+    assert!(!html.contains(r#"name="ids""#) && !html.contains(r#"name="code""#), "a viewer cannot create: {html}");
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed?search=none", Some("staff"))).await;
+    assert!(html.contains("No proposed sets") && !html.contains("Create chosen sets"), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed?page=9", Some("staff"))).await;
+    assert!(html.contains("Alliances"), "past the last page is the last one: {html}");
+    let (status, _, _) = pilot.send(get("/catalog/scopes/proposed?search=down", Some("staff"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn creating_the_chosen_sets_says_what_became_of_each_and_offers_their_sync() {
+    let pilot = Pilot::new().await;
+    let form = "ids=prp_known&ids=prp_blank&row=prp_known&code=&date=&row=prp_blank&code=+MB1+&date=";
+    let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/proposed?product_domain=magic", form, false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let writes = pilot.catalog_writes();
+    let sent: Value = serde_json::from_str(&writes.last().unwrap().body).unwrap();
+    assert_eq!(
+        sent,
+        json!({ "proposals": [{ "proposalId": "prp_known" }, { "proposalId": "prp_blank", "officialSetCode": "MB1" }] })
+    );
+    assert!(html.contains("2 sets are in the Catalog.") && html.contains("4 sets were not created or not finished."), "{html}");
+    assert!(html.contains(r#"href="/catalog/scopes/scp_tsp""#) && html.contains("2 provider sources accepted"), "{html}");
+    assert!(html.contains("another set already uses this source.") && html.contains("Time Spiral Timeshifted"), "{html}");
+    assert!(html.contains(r#"href="/catalog/scope-coverage/scp_tsp""#), "where to review it: {html}");
+    assert!(html.contains("It needs a release date."), "what is missing, in words: {html}");
+    assert!(html.contains(r#"href="/catalog/scopes/scp_chr""#), "the set it may already be: {html}");
+    assert!(html.contains("Send the proposal again to finish it.") && html.contains("reached. Create it again."), "{html}");
+    assert!(html.contains(r#"value="scp_tsp,scp_mir""#), "the sync preview takes the sets that exist: {html}");
+    assert!(html.contains(r#"value="MB1""#), "what was typed stays on a set that is still proposed: {html}");
+    assert!(html.contains(r#"product_domain=magic""#), "the list keeps its filter: {html}");
+}
+
+#[tokio::test]
+async fn a_creation_that_is_not_sent_refused_or_unanswered_says_so_and_keeps_the_form() {
+    let pilot = Pilot::new().await;
+    let uri = "/catalog/scopes/proposed";
+    let (status, _, html) = pilot.send(post_as("staff", uri, "row=prp_blank&code=MB1&date=", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Choose at least one set to create.") && html.contains(r#"value="MB1""#), "{html}");
+    assert!(pilot.catalog_writes().is_empty(), "nothing was sent");
+
+    let (status, _, html) = pilot.send(post_as("staff", uri, "ids=prp_busy", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Another request is creating Scope Records."), "{html}");
+    let (status, _, html) = pilot.send(post_as("staff", uri, "ids=prp_broken", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("nothing is created twice"), "it may have worked, and sending again is safe: {html}");
+
+    // The answer outlives a list that cannot be read after it.
+    let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/proposed?search=down", "ids=prp_known", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("2 sets are in the Catalog.") && html.contains("Reload the page to see them."), "{html}");
+    assert!(!html.contains("No proposed sets"), "a list that failed is not an empty one: {html}");
 }
 
 #[tokio::test]

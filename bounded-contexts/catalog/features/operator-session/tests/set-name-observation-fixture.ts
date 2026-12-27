@@ -235,6 +235,9 @@ export function createInMemoryObservationStore() {
     referenceRecordCommandHandler: async () => {
       throw new Error("operator-extension posts never accept a Reference Record proposal");
     },
+    readTcgdexSetFacts: async () => {
+      throw new Error("unexpected TCGdex set read");
+    },
   };
   const runtime = createProviderScopeDiscoveryRuntime(runtimeDeps, ports);
 
