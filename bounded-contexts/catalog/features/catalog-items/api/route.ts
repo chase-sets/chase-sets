@@ -20,6 +20,19 @@ import {
 } from "../../../support/runtime-support/bulk-lifecycle";
 import { promotionTargetKeySchema } from "../../source-observations/api/promotion/promotion-target-identity";
 
+/** What an operator reads when references cannot be released, by the code the promotion boundary throws. */
+const DETACH_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["promotion-target-detach-item-not-found", "This Catalog Item does not exist, so nothing was released."],
+  [
+    "promotion-target-detach-bound-elsewhere",
+    "Imports count this reference as another Catalog Item's, so nothing was released. Use Unlink to take it off this item.",
+  ],
+  [
+    "promotion-target-detach-execution-incomplete",
+    "An import started writing this Catalog Item and did not finish, so nothing was released. Run that import again, then try again.",
+  ],
+]);
+
 export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
 
@@ -430,18 +443,22 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     const itemId = parseTypedIdBoundary(c.req.param("id"), "cat", "itemId");
     const body = await c.req.json().catch(() => ({}));
     if (!body || !Array.isArray(body.references) || body.references.length > 50)
-      throw new Error("promotion-target-detach-reference-limit");
+      throw new CatalogDomainError("Send a list of at most 50 references to release.");
     const references = body.references.map((reference: unknown) => {
-      const parsed = promotionTargetKeySchema.parse(reference);
-      if (parsed.level === "member") throw new Error("promotion-target-detach-invalid-level");
-      return parsed;
+      const parsed = promotionTargetKeySchema.safeParse(reference);
+      if (!parsed.success || parsed.data.level === "member")
+        throw new CatalogDomainError(
+          "A reference needs a level of item or product, a provider key and an external key.",
+        );
+      return parsed.data;
     });
-    const result = await services.detachPromotionTargetReferences({
-      itemId,
-      references,
-      context: c.get("context"),
-    });
-    return c.json(result);
+    try {
+      return c.json(await services.detachPromotionTargetReferences({ itemId, references, context: c.get("context") }));
+    } catch (error) {
+      const refusal = error instanceof Error ? DETACH_REFUSALS.get(error.message) : undefined;
+      if (refusal) throw new CatalogDomainError(refusal);
+      throw error;
+    }
   });
 
   app.put("/:id/gtins/:gtin", async (c) => {

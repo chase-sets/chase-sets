@@ -20,7 +20,7 @@
     "src/contents.rs": "511e229dc4c5d483287e1455e3f56df977dea3dac7c1461c5ab02afa2d375020",
     "src/dimensions.rs": "45643941ea0f1e62e9d33b821f433cbc86e87e16e43a514d533a9eee194fe241",
     "src/fields.rs": "27b9e034c5348603b9d12811dc129c9f9329c25b8fc6c6e47b0b193fcf37780a",
-    "src/incumbent_tests.rs": "92c858b97d48ff1733f6b1b7a4c99e8fb1abed41a11c035b206fa0dda088bcb8",
+    "src/incumbent_tests.rs": "1ddcd4e1dcd1cb118ce42a0bf8b5cd13145fc19839898482e4acb376d8cab9cf",
     "src/item.rs": "7435204514abe3151159dbc48b805ad74191538e8043b714bf0674b23471bc70",
     "src/items.rs": "ed8bd4af7017e6155142fb4946b5a8d550f753075165e7a4e5c12af34257a2df",
     "src/lib.rs": "f0daee9a8b9dc4efe06bde2eeeb8dfeb1b0b9453a1fa5a8f9b31cc56628011aa",

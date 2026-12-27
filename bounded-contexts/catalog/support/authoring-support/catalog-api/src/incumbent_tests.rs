@@ -253,7 +253,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_ROUTES,
             "export function catalogItemRoutes(",
             "",
-            0xe35b_230a_18d8_b247,
+            0x23c6_6168_8173_e113,
         ),
         (
             ITEM_RUNTIME,
