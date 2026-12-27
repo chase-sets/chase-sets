@@ -151,6 +151,77 @@ export function sellListAttemptCases(store: () => EventStore, db: () => PgQuerya
       ).status,
     ).toBe("ready");
   });
+  it("takes the current Listing when a selected Offer is added again, and nothing when it is the same", async () => {
+    const real = store();
+    let listing = { listing_id: "lst_first", listing_price_amount: "12.00", listing_stream_version: 1 };
+    const matched: PgQueryable = {
+      query: async (query: unknown, values?: readonly unknown[]) =>
+        String(query).includes("checkout_sell_offer_pages")
+          ? {
+              rows: [
+                {
+                  offer_id: "off_attempt",
+                  buyer_account_id: "acc_buyer",
+                  buyer_display_name: "Synthetic Buyer",
+                  catalog_catalog_item_id: "cat_attempt",
+                  product_id: "cat_attempt::",
+                  item_title: "Synthetic Item",
+                  item_subtitle: null,
+                  selected_options: [],
+                  product_summary: null,
+                  price_amount: "10.00",
+                  price_currency_code: "USD",
+                  last_stream_version: 4,
+                  quantity_requested: 1,
+                  status: "submitted",
+                  seller_available_quantity: 1,
+                  listing_price_currency_code: "USD",
+                  ...listing,
+                },
+              ],
+            }
+          : (catalogDb.query as (query: unknown, values?: readonly unknown[]) => unknown)(query, values),
+    } as never;
+    const runtime = createCheckoutSellListRuntime({ eventStore: real, db: matched, checkpointStore });
+    const add = async (attemptId: string, listingId: string) => {
+      const line = {
+        sellerAccountId: "acc_reselect" as never,
+        lineType: "selected-offer" as const,
+        offerId: "off_attempt",
+        listingId,
+        catalogItemId: "cat_attempt",
+        productId: "cat_attempt::",
+        itemTitle: "Synthetic Item",
+        itemSubtitle: null,
+        selectedOptions: [],
+        productSummary: null,
+      };
+      const requestHash = await computeCheckoutCommandAttemptRequestHash(line);
+      return runtime.addLine({ ...line, attemptId, requestHash }, context);
+    };
+    const streamId = "checkout.sell-list-acc_reselect";
+    const added = await add("sell-list-reselect-one", "lst_first");
+    expect(await add("sell-list-reselect-two", "lst_first")).toMatchObject({ lineId: added.lineId, status: "merged" });
+    expect(await readCompleteStream(real, { streamId })).toHaveLength(1);
+
+    listing = { listing_id: "lst_second", listing_price_amount: "11.00", listing_stream_version: 7 };
+    expect(await add("sell-list-reselect-three", "lst_second")).toMatchObject({
+      lineId: added.lineId,
+      status: "merged",
+    });
+    const events = await readCompleteStream(real, { streamId });
+    expect(events.map((event) => event.eventType)).toEqual([
+      "checkout.sell-list.line-added",
+      "checkout.sell-list.line-removed",
+      "checkout.sell-list.line-added",
+    ]);
+    expect(events.at(-1)?.payload).toMatchObject({
+      lineId: added.lineId,
+      listingId: "lst_second",
+      listingPriceAmount: "11.00",
+      listingStreamVersion: 7,
+    });
+  });
   for (const owner of ["acc_seller", "anon_attempt_seller"]) {
     it(`commit then loss: new add, merge and remove replay once for ${owner}`, async () => {
       const real = store();

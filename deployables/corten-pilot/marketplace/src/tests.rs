@@ -639,7 +639,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
-            "lookout" | "lookout_pending" | "lookout_restricted" => actor(&["listings.view"]),
+            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_moved" | "lookout_changed" => {
+                actor(&["listings.view"])
+            }
             // The account's orders: `shopper` buys and may cancel, `merchant` sells too, `looker`
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
@@ -2392,7 +2394,7 @@ fn sell_evidence(listing: &str, complete: bool) -> Value {
 /// onboarding and a code the page does not know).
 fn sell_payout(session: &str) -> Value {
     let (status, missing) = match session {
-        "trader" | "lister" => ("ready", json!([])),
+        "trader" | "lister" | "lookout_moved" | "lookout_changed" => ("ready", json!([])),
         "lookout_pending" => ("pending", json!([])),
         "lookout_restricted" => ("restricted", json!(["individual.verification.document"])),
         _ => ("not-started", json!(["external_account", "provider-onboarding", "bank account", "tax.id"])),
@@ -2411,7 +2413,11 @@ fn sell_screen(session: Option<&str>, lines: bool, back: &str) -> Value {
         format!("/account/inventory?catalogItemId=cat_pika&returnTo=%2Faccount%2Fsell-list&selectedOptions={options}");
     let offer_setup = format!("/account/listings/new?catalogItemId=cat_pika&recommendedPrice=17.75&selectedOptions={options}");
     let missing_back = session == Some("lister");
-    let offer = if missing_back {
+    let renewed = matches!(session, Some("lookout_moved" | "lookout_changed"));
+    let offer = if renewed {
+        json!({ "ready": false, "canSubmit": false, "labelCode": "needs-refresh", "detailCode": "offer-terms-need-refresh",
+            "unmetEvidenceCodes": [] })
+    } else if missing_back {
         json!({ "ready": false, "canSubmit": false, "labelCode": "evidence-needs-action", "detailCode": "evidence-incomplete",
             "unmetEvidenceCodes": ["slot-missing"] })
     } else {
@@ -2420,7 +2426,7 @@ fn sell_screen(session: Option<&str>, lines: bool, back: &str) -> Value {
     };
     let mut offer = offer;
     offer["parameters"] = json!({});
-    offer["message"] = Value::Null;
+    offer["message"] = json!(renewed.then_some("The words Checkout gives."));
     offer["setupHref"] = json!(offer_setup);
     offer["inventoryHref"] = json!(inventory);
     offer["recoveryHref"] = json!(offer_setup);
@@ -2435,7 +2441,7 @@ fn sell_screen(session: Option<&str>, lines: bool, back: &str) -> Value {
         (true, None) => (json!({ "sll_offer": offer }), 2),
     };
     let count = answers.as_object().map_or(0, |a| a.len());
-    let blocked = usize::from(lines && missing_back);
+    let blocked = usize::from(lines && (missing_back || renewed));
     let payout = session.map(sell_payout);
     let payout_ready = payout.as_ref().is_none_or(|p| p["status"] == "ready");
     let setup = format!("/account/payouts/setup?returnTo={}", crate::api::segment(back));
@@ -2519,7 +2525,9 @@ fn sell_review(snapshot: &str, decisions: &Value, seller: Option<&str>) -> Value
 /// for the rest from 21.00) whose Smart Match offer is `off_short` for 2, with inventory `inv_pika`;
 /// `lister`'s offer misses its back photo, and only `trader` and `lister` have payouts set up:
 /// `lookout`'s are not started (a bank account twice, onboarding and a code the page does not
-/// know), `lookout_pending`'s pending and `lookout_restricted`'s restricted.
+/// know), `lookout_pending`'s pending and `lookout_restricted`'s restricted. The offer line of
+/// `lookout_moved` holds a listing no longer on sale, and `lookout_changed`'s an offer changed since;
+/// both have payouts set up.
 /// `trader`'s latest seller confirmation is `slc_01J`; any other account's list is empty. A read that
 /// waits for 43 is still catching up. The guest list `anon_one` has the offer line, which merging
 /// moves at 73; any other guest's is empty. Continue's review (`selections`) decides the offer line
@@ -2542,7 +2550,7 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         _ => return None,
     };
     let guest = headers.get("x-checkout-anonymous-sell-list-id").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let has_lines = matches!(session, "trader" | "lister" | "lookout" | "lookout_pending" | "lookout_restricted");
+    let has_lines = matches!(session, "trader" | "lister") || session.starts_with("lookout");
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
         ("GET", "") if waits_for(headers).as_deref() == Some("43") => refusal(
@@ -2589,9 +2597,13 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             let back = uri.query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("sellListPath=")));
             let back = if back == Some("%2Faccount%2Fdesk%2Foffers") { "/account/desk/offers" } else { "/account/sell-list" };
             Json(json!({
-                "offerReviews": [{
-                    "lineId": "sll_offer", "status": "ready", "terms": sell_terms("fq_offer"),
-                    "evidence": sell_evidence("lst_pika", session != "lister"),
+                "offerReviews": [match session {
+                    "lookout_moved" => json!({ "lineId": "sll_offer", "status": "unavailable", "terms": null, "evidence": null,
+                        "currentListingId": "lst_other" }),
+                    "lookout_changed" => json!({ "lineId": "sll_offer", "status": "unavailable", "terms": null, "evidence": null,
+                        "currentListingId": "lst_pika" }),
+                    _ => json!({ "lineId": "sll_offer", "status": "ready", "terms": sell_terms("fq_offer"),
+                        "evidence": sell_evidence("lst_pika", session != "lister"), "currentListingId": null }),
                 }],
                 "productOfferReviews": [{
                     "lineId": "sll_product", "status": "ready",
@@ -29428,6 +29440,26 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     let review = "GET /api/marketplace/account/sell-list/composite-review?sellListPath=%2Faccount%2Fsell-list";
     assert!(calls.iter().any(|c| c == review), "{calls:?}");
     assert!(!calls.iter().any(|c| c.ends_with("/payout-readiness")), "the review brings it: {calls:?}");
+}
+
+/// An offer whose listing went off sale, or that changed since it was added, is put right by adding it
+/// again: the line offers that, not another listing, and the summary leads to the line.
+#[tokio::test]
+async fn an_offer_line_that_moved_on_is_added_again_in_one_press() {
+    let pilot = Pilot::new().await;
+    for (session, words) in [("lookout_moved", "Use your listing on sale"), ("lookout_changed", "Use the offer as it is now")] {
+        let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("The words Checkout gives."), "{html}");
+        assert!(!text(&html).contains("Create matching listing"), "{session}: {html}");
+        let form = html.split(words).next().unwrap().rsplit("<form").next().unwrap();
+        assert!(form.contains(r#"value="add-selected-offer""#) && form.contains(r#"name="offerId" value="off_ready""#), "{form}");
+        let link = html.split("data-sell-list-recovery").next().and_then(|before| before.rsplit("<a ").next()).unwrap();
+        let id = link.split(r##"href="#"##).nth(1).and_then(|rest| rest.split('"').next()).expect("a link on this page");
+        assert_eq!(html.matches(&format!(r#"id="{id}""#)).count(), 1, "{id}: {html}");
+    }
+    let (_, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("trader"))).await;
+    assert!(!html.contains("add-selected-offer"), "a ready line needs nothing: {html}");
 }
 
 #[tokio::test]

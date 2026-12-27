@@ -239,6 +239,11 @@ export type CheckoutSellListOfferReview = Readonly<{
   comparison: CheckoutSellListOfferTermsComparison | null;
   message: string | null;
   evidence: MarketplaceListingEvidenceCoverage | null;
+  /**
+   * For an unavailable line, the seller's Listing the Offer can be sold from now, when that Listing or
+   * the Offer's terms are not the ones the line was added with. Adding the Offer again takes them.
+   */
+  currentListingId?: string | null;
 }>;
 
 export type CheckoutSellListOfferTermsComparisonField =
@@ -614,7 +619,11 @@ function selectedOfferMatchesLine(offer: ReturnType<typeof mapSellOfferRow>, lin
   );
 }
 
-function selectedOfferUnavailableMessage(offer: ReturnType<typeof mapSellOfferRow> | null | undefined, error: unknown) {
+function selectedOfferUnavailableMessage(
+  offer: ReturnType<typeof mapSellOfferRow> | null | undefined,
+  error: unknown,
+  otherListing: boolean,
+) {
   if (offer === null) {
     return error instanceof Error ? error.message : "Offer not found.";
   }
@@ -629,7 +638,9 @@ function selectedOfferUnavailableMessage(offer: ReturnType<typeof mapSellOfferRo
 
   const message = error instanceof Error ? error.message : "";
   if (message === "Offer not found.") {
-    return "Create a matching listing before accepting this offer.";
+    return otherListing
+      ? "The listing you added this offer with can't be used right now. You have another one on sale for this item."
+      : "None of your listings on sale fits this offer. Put yours back on sale, or create one, then accept the offer.";
   }
 
   return message || "Offer terms are unavailable.";
@@ -1110,7 +1121,7 @@ export async function loadCheckoutSellListRawReview(
           throw new Error("Offer is unavailable.");
         }
         if (!selectedOfferMatchesLine(offer, line)) {
-          throw new Error("Selected offer no longer matches this Sell List line.");
+          throw new Error("This offer changed after you added it.");
         }
         if (offer.status !== "submitted") {
           throw new Error("Offer is no longer submitted.");
@@ -1135,6 +1146,8 @@ export async function loadCheckoutSellListRawReview(
         };
       } catch (error) {
         const standardPreview = await standardPreviewPromise;
+        const otherListing = match !== null && match.listing_id !== line.listing_id;
+        const changed = offer !== null && !selectedOfferMatchesLine(offer, line);
         return {
           lineId: line.line_id,
           status: "unavailable",
@@ -1142,8 +1155,9 @@ export async function loadCheckoutSellListRawReview(
           comparison: params.includeStandardComparison
             ? { status: "final-unavailable", standardPreview, changedFields: [] }
             : null,
-          message: selectedOfferUnavailableMessage(offer, error),
+          message: selectedOfferUnavailableMessage(offer, error, otherListing),
           evidence,
+          currentListingId: match && (otherListing || changed) ? match.listing_id : null,
         };
       }
     }),

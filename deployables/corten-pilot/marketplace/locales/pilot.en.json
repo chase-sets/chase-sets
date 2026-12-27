@@ -1292,7 +1292,9 @@
     "worse": "You get less than the standard estimate showed. Check the difference before you continue.",
     "changed": "Your terms differ from the standard estimate. Check what you get before you continue.",
     "standard_preview": "Estimated with our standard fees. Create an account to see exactly what you get before you accept.",
-    "match_offer": "Quantity {quantity}. You get {amount} each (estimated)."
+    "match_offer": "Quantity {quantity}. You get {amount} each (estimated).",
+    "use_listing": "Use your listing on sale",
+    "use_changed_offer": "Use the offer as it is now"
   },
   "sale_review": {
     "you_get": "You get (estimated)",
