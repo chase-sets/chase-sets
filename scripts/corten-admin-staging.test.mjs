@@ -121,7 +121,8 @@ describe("Corten admin staging deployment", () => {
       // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
       // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
       // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
-      "values.production.yaml": "2d8af2d7db84ed07e21161f2db8883dc43f984e1fe8d6334c1fe5071eaed42fa",
+      // Then for the native API host, which relays every production request to the TypeScript API.
+      "values.production.yaml": "c80188c5b30c4ec6d651a0176f19e94c3a06a7b4728025724acb7f7cbb93da40",
     })) {
       expect(
         createHash("sha256")
