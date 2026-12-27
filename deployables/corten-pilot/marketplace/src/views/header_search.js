@@ -4,8 +4,7 @@
 // as `q`, and the row stays open.
 //
 // 1. `shell`: below 48rem the search row folds away as the reader scrolls down and comes back as
-//    they scroll up, as the design system's `searchRowReducer` decides it, published as
-//    `data-search-row-state` on <body>, which the stylesheet reads. /search keeps it open, and so
+//    they scroll up (`next` decides it), published as `data-search-row-state` on <body>, which the stylesheet reads. /search keeps it open, and so
 //    does focus anywhere in the header, so a keyboard reader always sees where they are.
 // 2. `combobox`: the box lists "Search for" and Discovery's suggestions as the words change (the
 //    pilot's /search/suggest, 250 ms after the last key), or the recent searches while it is empty,
@@ -29,8 +28,9 @@ const clamp = (travel) => Math.max(-DELTA, Math.min(DELTA, travel));
 /**
  * How far the reader went back up (down is negative) while the page went from `last` to `scrollY`. A
  * page laid out again above them (a turned phone, a late font, a part taken out) is moved by the
- * browser to keep their place, by about as much as it grew or shrank, so that much of a move the same
- * way is not counted as theirs.
+ * browser to keep their place, so a move the same way as the page grew or shrank is counted as theirs
+ * only past that much. The page's height stands in for what changed above them: one that shrinks above
+ * and grows below at once is still taken for the reader.
  * @param {{ last: number, height: number }} state @param {{ scrollY: number, height: number }} now
  */
 function wentUp(state, now) {
@@ -40,7 +40,7 @@ function wentUp(state, now) {
 }
 
 /**
- * One event's next state (`searchRowReducer`): a mount, a route change or an md crossing starts
+ * One event's next state: a mount, a route change or an md crossing starts
  * folded and decides again; a focus change clears the travel; a scroll adds to it, starting again
  * when the direction turns. Then, first match wins: no row at md and up, open on /search, open
  * with focus in the header, open near the top, open after scrolling up far enough, folded after
@@ -123,7 +123,16 @@ export function shell(header, signal) {
   addEventListener("popstate", routed, { signal });
   const main = document.querySelector("main");
   if (main) {
-    const observer = new MutationObserver(routed);
+    const address = () => location.pathname + location.search;
+    let drawn = address();
+    const observer = new MutationObserver(() => {
+      // Another page's height is not this one laid out again: Back's return to its place counts in full.
+      if (drawn !== address()) {
+        drawn = address();
+        state = { ...state, height: document.documentElement.scrollHeight };
+      }
+      routed();
+    });
     observer.observe(main, { childList: true });
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   }

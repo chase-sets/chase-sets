@@ -560,6 +560,7 @@ test.describe("marketplace shell search-row collapse (#5709)", () => {
     expect(Math.max(...observation.scrollSamples), "the page must have moved by itself").toBeGreaterThan(
       COLLAPSE_FLOOR + 104 + DIRECTION_DELTA,
     );
+    expect(observation.scrollSamples.at(-1), "and back up, as a reader turning back would").toBe(COLLAPSE_FLOOR + 104);
     expect(observation.mutations).toEqual([]);
     expect(observation.endState).toBe("collapsed");
 

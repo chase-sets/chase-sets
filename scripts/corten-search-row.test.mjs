@@ -36,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   page.abort();
+  history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
@@ -96,6 +97,19 @@ describe("the phone header's search row", () => {
     size.height = 5000;
     observed();
     scroll(200);
+    expect(row()).toBe("collapsed");
+  });
+
+  it("folds when Back returns to a place far down a taller page", async () => {
+    size.height = 2400;
+    observed();
+    // Back tells the address first, while the page left is still shown.
+    history.replaceState(null, "", "/items/one");
+    dispatchEvent(new PopStateEvent("popstate"));
+    document.querySelector("main").append(document.createElement("section"));
+    size.height = 9000;
+    await Promise.resolve();
+    scroll(1500);
     expect(row()).toBe("collapsed");
   });
 
