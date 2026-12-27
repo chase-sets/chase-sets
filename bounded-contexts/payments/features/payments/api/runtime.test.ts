@@ -1533,7 +1533,11 @@ describe("payment runtime", () => {
     expect(readAllEvents()).toEqual([]);
   });
 
-  async function refundWebhookFixture(reserve: boolean) {
+  /**
+   * With `balance`, the payment applies that much wallet balance and the request is for the whole
+   * payment, naming that balance as its wallet part.
+   */
+  async function refundWebhookFixture(reserve: boolean, balance?: string) {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const { db } = createReconciliationDb({});
     const parseWebhook = vi.fn<PaymentProcessorGateway["parseWebhook"]>();
@@ -1551,11 +1555,26 @@ describe("payment runtime", () => {
         retrieveCheckoutSessionPaymentIntentReference: async (session) =>
           session === `cs_${payment.payment_id}` ? "pi_linked" : null,
       },
+      ...(balance
+        ? {
+            balanceCreditResolver: {
+              resolveBalanceCredit: async ({ orderTotalAmount }) => ({
+                requestedAmount: balance,
+                appliedAmount: balance,
+                remainingExternalAmount: money.centsToMoneyAmount(
+                  money.moneyToCents(orderTotalAmount) - money.moneyToCents(balance),
+                ),
+                blockedReason: null,
+              }),
+            },
+          }
+        : {}),
     });
     const input = {
       accountId: "acc_buyer" as AccountId,
       orderIds: ["ord_1" as OrderId],
       paymentMethodCategory: "card" as const,
+      ...(balance ? { requestedBalanceCreditAmount: balance } : {}),
     };
     const quote = await services.getCheckoutStatus(input);
     const payment = await services.createAccountPayment(
@@ -1574,9 +1593,24 @@ describe("payment runtime", () => {
       context,
     });
     const refundId = "rfd_synthetic_webhook" as RefundId;
-    const request = { refundId, orderIds: input.orderIds, amount: "3.00", requestedAt: at };
+    const request = { refundId, orderIds: input.orderIds, amount: balance ? payment.amount : "3.00", requestedAt: at };
     if (reserve) {
-      await services.commandHandler({ streamId, command: { type: "RequestPaymentRefund", ...request }, context });
+      if (balance) {
+        // A request that names its wallet part, as a later release records it.
+        await eventStore.appendToStream({
+          streamId,
+          expectedVersion: (await paymentAggregate(eventStore).repository.load(streamId)).version,
+          events: [
+            {
+              eventType: "payments.payment-refund-requested",
+              payload: { paymentId: payment.payment_id, ...request, balanceCreditRefundAmount: balance },
+            },
+          ],
+          context,
+        } as never);
+      } else {
+        await services.commandHandler({ streamId, command: { type: "RequestPaymentRefund", ...request }, context });
+      }
       await refundAggregate(eventStore).commandHandler({
         streamId: `payments.refund-${refundId}`,
         command: {
@@ -1689,6 +1723,39 @@ describe("payment runtime", () => {
     await deliver();
     expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
     expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
+  });
+
+  it("completes a refund of a payment that used wallet balance from the processor's own share", async () => {
+    const { deliver, state, refundState, facts } = await refundWebhookFixture(true, "10.00");
+    const { amount } = await state();
+    const processorShare = money.centsToMoneyAmount(money.moneyToCents(amount!) - 1000n);
+    expect(await state()).toMatchObject({
+      balanceCreditAmount: "10.00",
+      processorAmount: processorShare,
+      refundRequests: [{ amount, balanceCreditRefundAmount: "10.00" }],
+    });
+    // An amount that is neither the whole request nor the processor's share is not this refund.
+    await expect(deliver({ amount: "1.00" })).resolves.toMatchObject({ ignored: true });
+    expect(facts()).toEqual([]);
+
+    await deliver({ amount: processorShare, refundedAmount: processorShare });
+    await deliver({ amount: processorShare, refundedAmount: processorShare });
+
+    expect(await refundState()).toMatchObject({ status: "issued", amount });
+    expect(await state()).toMatchObject({
+      status: "refunded",
+      refundedAmount: amount,
+      balanceCreditRefundedAmount: "10.00",
+      refundRequests: [],
+    });
+    expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
+  });
+
+  it("counts only the processor's own refunds against its cumulative total", async () => {
+    const { deliver, state } = await refundWebhookFixture(false, "10.00");
+    await deliver({ amount: "2.00", refundedAmount: "2.00" });
+    await deliver({ processorRefundReference: "re_second", amount: "3.00", refundedAmount: "5.00" });
+    expect(await state()).toMatchObject({ refundedAmount: "5.00", balanceCreditRefundedAmount: "0.00" });
   });
 
   it("records a requested refund the processor reports as failed, keeps its hold and still takes a matching success", async () => {
@@ -6137,14 +6204,19 @@ describe("payment runtime", () => {
       ],
     });
 
-    async function pass(age: number, answer: () => Promise<unknown>, row: Record<string, unknown> = {}) {
+    async function pass(
+      age: number,
+      answer: () => Promise<unknown>,
+      row: Record<string, unknown> = {},
+      eventStore: EventStore = createUnusedEventStore(),
+    ) {
       const { db, succeededProviderOperations } = createReconciliationDb({
         unconfirmedRefundOperations: () => [{ ...handedOver(age), ...row }],
       });
       const retrievePaymentRefunds = vi.fn(answer);
       const processorGateway = { ...createProcessorGateway(), retrievePaymentRefunds };
       const services = createPaymentRuntime({
-        eventStore: createUnusedEventStore(),
+        eventStore,
         checkpointStore: createCheckpointStore(),
         db: db as never,
         processorGateway: processorGateway as never,
@@ -6184,6 +6256,36 @@ describe("payment runtime", () => {
       // Asking is all the pass does: nothing is sent, and the refund is only noted as checked.
       expect(processorGateway.createRefund).not.toHaveBeenCalled();
       expect(checked.map((values) => values[0])).toEqual(["payments:refund:rfd_synthetic_unreported"]);
+    });
+
+    it("compares a refund that also returns wallet balance by the processor's part of it", async () => {
+      const { eventStore } = createInMemoryEventStore();
+      await eventStore.appendToStream({
+        streamId: "payments.payment-pay_synthetic_refund" as never,
+        expectedVersion: "any" as never,
+        context,
+        events: [
+          {
+            eventType: "payments.payment-refund-requested",
+            payload: {
+              paymentId: "pay_synthetic_refund",
+              refundId: "rfd_synthetic_unreported",
+              orderIds: ["ord_1"],
+              amount: "10.00",
+              balanceCreditRefundAmount: "4.00",
+              requestedAt: "2026-06-02T00:00:00.000Z",
+            },
+          },
+        ],
+      } as never);
+
+      const under = await pass(2 * hours, async () => atProcessor("6.00", "pending"), {}, eventStore);
+      expect(under.result).toMatchObject({ attention: 0, attention_items: [] });
+
+      const whole = await pass(2 * hours, async () => atProcessor("10.00", "pending"), {}, eventStore);
+      expect(whole.result.attention_items).toEqual([
+        expect.objectContaining({ reason: expect.stringMatching(/for an amount other than the one recorded/) }),
+      ]);
     });
 
     it("does not list it while the processor is still carrying it out", async () => {

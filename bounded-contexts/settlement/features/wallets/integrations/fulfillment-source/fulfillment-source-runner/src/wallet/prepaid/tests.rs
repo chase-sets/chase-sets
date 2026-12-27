@@ -368,6 +368,65 @@ fn a_credit_gives_back_what_a_spend_took() {
 }
 
 #[test]
+fn a_refund_returns_the_balance_its_payment_applied_once() {
+    let of = |payment: &str| json!({ "paymentId": payment });
+    let capture = |portions: &[(&str, &str)]| {
+        let said = with(of("pay_1"), json!({ "prepaidPortions": parts(portions) }));
+        posted("led_balance_credit_pay_1", "debit", "4.50", 5, said)
+    };
+    let paid = || {
+        let history = [opened(), funded("wfp_1", "3.00", 1), earned("10.00")];
+        Stream(history.into()).and([capture(&[("wfp_1", "3.00")])])
+    };
+    let returns = |payment: &'static str, refund: &'static str, cents| {
+        move |wallet: &Wallet| wallet.return_applied(payment, refund, cents, Some(&at(6)))
+    };
+    let credit = |refund: &str, amount: &str, extra: Value| {
+        let entry = format!("led_balance_credit_refund_pay_1_{refund}");
+        let text = "Refund of wallet balance applied to payment pay_1";
+        let said = with(of("pay_1"), json!({ "description": text }));
+        posted(&entry, "credit", amount, 6, with(said, extra))
+    };
+    let lot = |portion: &str| {
+        json!({
+            "prepaidPortions": parts(&[("wfp_1", portion)]),
+            "refundOfLedgerEntryId": "led_balance_credit_pay_1",
+        })
+    };
+    // Three dollars go back to the lot in two parts, and the rest is available.
+    let twice = paid()
+        .decides(
+            returns("pay_1", "rfd_1", 200),
+            &[credit("rfd_1", "2.00", lot("2.00"))],
+        )
+        .decides(returns("pay_1", "rfd_1", 200), &[])
+        .decides(
+            returns("pay_1", "rfd_2", 200),
+            &[credit("rfd_2", "2.00", lot("1.00"))],
+        );
+    twice.stands([950, 0, 1100, 150], &[("wfp_1", 300, 0)]);
+    let wallet = fold(&twice.0).unwrap();
+    for (payment, refund, cents) in [
+        // Another amount for a refund that is returned, and a cent too much.
+        ("pay_1", "rfd_1", 201),
+        ("pay_1", "rfd_3", 51),
+        // A payment that applied nothing.
+        ("pay_2", "rfd_3", 1),
+    ] {
+        let returned = returns(payment, refund, cents)(&wallet);
+        assert_eq!(returned, Err(Stop::Poison), "{payment} {refund} {cents}");
+    }
+    twice
+        .decides(
+            returns("pay_1", "rfd_3", 50),
+            &[credit("rfd_3", "0.50", json!({}))],
+        )
+        .stands([1000, 0, 1150, 150], &[("wfp_1", 300, 0)]);
+    let closed = fold(&[]).unwrap();
+    assert_eq!(returns("pay_1", "rfd_1", 200)(&closed), Err(Stop::Poison));
+}
+
+#[test]
 fn a_refund_to_the_card_takes_only_what_was_paid() {
     let lots = |left| [("wfp_1", left, 0), ("wfp_2", 2000, 0)];
     let reserved = || Stream::new().and([refund(REFUND_RESERVED, "wfp_1", "6.00")]);

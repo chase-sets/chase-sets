@@ -1,7 +1,8 @@
 //! A wallet, as far as Settlement's projections move money in it: the balances,
 //! the negative status, the entries and the spend holds `evolveWallet` keeps, and
 //! the `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
-//! `MarkLedgerEntryAvailable` and `ReleaseSpendHold` branches of `decideWallet`.
+//! `MarkLedgerEntryAvailable`, `RefundBalanceCredit` and `ReleaseSpendHold`
+//! branches of `decideWallet`.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -30,6 +31,8 @@ pub const PROOF_CREDIT: &str = "settlement.wallet.staging-proof-credit-posted";
 /// `MONEY_AMOUNT_MAX_CENTS`.
 const MAX_CENTS: i64 = 999_999_999_999;
 const USD: &str = "usd";
+/// `BALANCE_CREDIT_REFUND_ENTRY_PREFIX`.
+const RETURNED: &str = "led_balance_credit_refund_";
 
 /// An event a wallet command decides.
 pub type Event = (&'static str, Value);
@@ -387,6 +390,61 @@ impl Wallet {
             at,
         })?);
         Ok(events)
+    }
+
+    /// `RefundBalanceCredit` on a wallet that is open: what one refund returns of
+    /// the balance a payment applied, once. A payment's refunds together return no
+    /// more than its capture took.
+    pub fn return_applied(
+        &self,
+        payment: &str,
+        refund: &str,
+        cents: i64,
+        at: Option<&Value>,
+    ) -> Result<Vec<Event>, Stop> {
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
+        let entry = format!("{RETURNED}{payment}_{refund}");
+        let of_payment = |direction: &'static str| {
+            let entries = self.entries.iter();
+            entries.filter(move |own| {
+                own.payment.as_deref() == Some(payment) && own.direction == direction
+            })
+        };
+        let mut total = cents;
+        for own in of_payment("credit").filter(|own| own.id.starts_with(RETURNED)) {
+            let returned = signed_cents(&own.amount).ok_or(Stop::Poison)?;
+            if own.id == entry {
+                let same = own.kind == PURCHASE && own.currency == USD && returned == cents;
+                return if same {
+                    self.settled(Vec::new())
+                } else {
+                    Err(Stop::Poison)
+                };
+            }
+            total = in_range(total + returned)?;
+        }
+        let capture = format!("led_balance_credit_{payment}");
+        let applied = of_payment("debit").find(|own| own.id == capture);
+        let applied = applied.ok_or(Stop::Poison)?;
+        if total > signed_cents(&applied.amount).ok_or(Stop::Poison)? {
+            return Err(Stop::Poison);
+        }
+        let posted = self.decide(&Posting {
+            account: account.clone(),
+            entry,
+            kind: PURCHASE,
+            credit: true,
+            cents,
+            pending: false,
+            order: None,
+            payment: Some(payment.into()),
+            description: format!("Refund of wallet balance applied to payment {payment}"),
+            overdraw: false,
+            // The prepaid part goes back to its lots, which are never paid out to a bank.
+            prepaid: Prepaid::Returns(capture),
+            at,
+        })?;
+        self.settled(posted)
     }
 
     /// `negativeBalanceTransitionEvents`: what the next available balance changes

@@ -777,6 +777,7 @@ describe("Scrydex One Piece provider adapter", () => {
               name: "The Time Of Battle",
             }),
           }),
+          sealedProductForm: "booster-box",
           sourceUrl: selectedCodeSealedUrl,
         },
       }),
@@ -797,9 +798,83 @@ describe("Scrydex One Piece provider adapter", () => {
         kind: "one-piece-sealed-product",
         name: "The Time Of Battle Booster Box",
         tcg: "one-piece",
-        sealedProductForm: "sealed-product",
+        sealedProductForm: "booster-box",
       }),
     });
+  });
+
+  it.each([
+    ["Romance Dawn - Booster Pack", "booster-pack"],
+    ["Romance Dawn - Sleeved Booster Pack", "booster-pack"],
+    ["Romance Dawn Booster Box (Wave 1 - Blue Bottom)", "booster-box"],
+    ["Romance Dawn Booster Box Case", "sealed-product"],
+    ["Romance Dawn - Sleeved Booster Pack Case", "sealed-product"],
+    ["Romance Dawn Promotion Pack", "sealed-product"],
+    ["Starter Deck 1: Straw Hat Crew", "deck"],
+    ["Romance Dawn Bundle", "sealed-product"],
+  ])("reads the form of a sealed product named %s as %s, whatever its Scrydex type", async (name, form) => {
+    for (const type of ["Booster Pack", "Booster Box", undefined]) {
+      const adapter = createScrydexOnePieceProviderAdapter({
+        credentials: fixtureCredentials,
+        baseUrl: fixtureBaseUrl,
+        fetch: async (input) =>
+          Response.json(
+            String(input).endsWith("/usage")
+              ? scrydexUsageResponse
+              : {
+                  data: {
+                    id: "OP01-s1",
+                    name,
+                    type,
+                    language_code: "EN",
+                    expansion: { id: "OP01", name: "Romance Dawn" },
+                  },
+                },
+          ),
+        now: () => fixtureNow,
+      });
+      const plan = await adapter.planImport({
+        unitKey: SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+        scopeKey: "single-sealed-product",
+        values: { sealedProductId: "OP01-s1" },
+      });
+      const [envelope] = await collectPayloads(adapter.fetchPayloads(plan));
+      const { observation } = normalizeCatalogProviderSourceObservation({
+        contract: scrydexOnePieceSealedProductSourceObservationMappingContract,
+        payload: envelope?.payload ?? null,
+        observedAt: fixtureNow.toISOString(),
+      });
+      expect(observation?.normalized).toMatchObject({
+        kind: "one-piece-sealed-product",
+        name,
+        sealedProductForm: form,
+      });
+    }
+  });
+
+  it("records a change when a payload from before the form was read is imported again", () => {
+    const payload = {
+      kind: "one-piece-sealed-product",
+      sealedProduct: {
+        id: "OP01-s1",
+        name: "Romance Dawn - Booster Pack",
+        language_code: "EN",
+        expansion: { id: "OP01", name: "Romance Dawn" },
+      },
+      sourceUrl: `${fixtureBaseUrl}/sealed/OP01-s1`,
+    };
+    const [before, after] = [payload, { ...payload, sealedProductForm: "booster-pack" }].map(
+      (value) =>
+        normalizeCatalogProviderSourceObservation({
+          contract: scrydexOnePieceSealedProductSourceObservationMappingContract,
+          payload: value,
+          observedAt: fixtureNow.toISOString(),
+        }).observation,
+    );
+    expect(before?.normalized).toMatchObject({ sealedProductForm: "sealed-product" });
+    expect(after?.normalized).toMatchObject({ sealedProductForm: "booster-pack" });
+    expect(after?.observationId).toBe(before?.observationId);
+    expect(after?.sourceRecordHash).not.toBe(before?.sourceRecordHash);
   });
 
   it("completes an OP-code sealed import with no payloads when Scrydex has the expansion but no sealed child page", async () => {
@@ -882,6 +957,7 @@ describe("Scrydex One Piece provider adapter", () => {
         }),
         payload: {
           kind: "one-piece-card",
+          cardVariantLabel: "Nonfoil",
           card: {
             id: "op01-003",
             name: "Monkey.D.Luffy",

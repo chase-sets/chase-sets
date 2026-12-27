@@ -249,6 +249,30 @@ fn the_rules_are_the_incumbent_text() {
             0x297e_4972_01f3_f613,
         ),
         (
+            RUNTIME,
+            "  async function commitSpendHoldChange(",
+            "\n  }\n",
+            0x43a0_c656_af07_3297,
+        ),
+        (
+            RUNTIME,
+            "    async refundBalanceCredit(",
+            "\n    },\n",
+            0x5582_ef38_0d34_70e5,
+        ),
+        (
+            DOMAIN,
+            "export function balanceCreditLedgerEntryId(",
+            "/** The only computation of when",
+            0xf0c5_c114_c5a7_764a,
+        ),
+        (
+            DOMAIN,
+            "    case \"RefundBalanceCredit\": {",
+            "    case \"ReleaseSpendHold\": {",
+            0xcc29_0a5d_22bf_57f7,
+        ),
+        (
             DOMAIN,
             "export const initialWalletState",
             "\n};\n",
