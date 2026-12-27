@@ -140,6 +140,18 @@ impl DimensionRule {
         })
     }
 
+    /// Whether it allows what `was` did, on the same terms, and perhaps more Options. A rule without
+    /// Options allows all of them, so naming some would take others away.
+    pub fn allows_all_that(&self, was: &Self) -> bool {
+        let now = &self.allowed_option_ids;
+        let is_open = was.allowed_option_ids.is_empty();
+        self.dimension_id == was.dimension_id
+            && self.required == was.required
+            && self.applies_when == was.applies_when
+            && is_open == now.is_empty()
+            && was.allowed_option_ids.iter().all(|id| now.contains(id))
+    }
+
     /// `normalizeDimensionRule`
     pub fn normal(self) -> Result<Self, Refused> {
         let Self {

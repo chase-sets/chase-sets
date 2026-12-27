@@ -365,6 +365,30 @@ describe("buildCatalogMirrorProjectionHandlers", () => {
         },
       ],
     });
+
+    await handlers["catalog.dimension.option-added"]!(
+      event(
+        "catalog.dimension.option-added",
+        { optionId: "opt_new", code: "NEW", label: "New" },
+        "catalog.dimension-dim_condition",
+      ),
+    );
+    await handlers["catalog.blueprint.dimensions-set"]!(
+      event(
+        "catalog.blueprint.dimensions-set",
+        {
+          dimensionRules: [
+            { dimensionId: "dim_condition", required: true, allowedOptionIds: ["opt_nm", "opt_gone", "opt_new"] },
+          ],
+        },
+        "catalog.blueprint-bp_1",
+      ),
+    );
+
+    const widened = JSON.parse(String(replayDb.snapshotState().items.cat_1!.product_schema));
+    const allowed = widened.dimensions[0].allowedOptions;
+    expect(allowed.slice(0, 2)).toEqual(productSchema.dimensions[0].allowedOptions);
+    expect(allowed.slice(2)).toMatchObject([{ optionId: "opt_new", code: "NEW", label: "New" }]);
   });
 
   it("refreshes only items assigned to blueprints affected by dimension and option changes", async () => {

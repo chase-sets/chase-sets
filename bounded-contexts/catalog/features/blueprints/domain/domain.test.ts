@@ -260,6 +260,83 @@ describe("Blueprint aggregate", () => {
       });
     });
 
+    describe("dimension rules of a published blueprint", () => {
+      const [raw, near, graded, ten] = ["chc_raw", "chc_near", "chc_graded", "chc_ten"] as OptionId[];
+      const finish = "dim_c" as DimensionId;
+      const appliesWhen = [{ dimensionId: dimA, optionIds: [raw] }];
+      const form = { dimensionId: dimA, required: true, allowedOptionIds: [raw], appliesWhen: [] };
+      const condition = { dimensionId: dimB, required: true, allowedOptionIds: [near], appliesWhen };
+      const anyFinish = { dimensionId: finish, required: false, allowedOptionIds: [] as OptionId[], appliesWhen: [] };
+      const published = (...after: BlueprintEvent[]) =>
+        givenEvents(createdState(), evolveBlueprint, [
+          { type: "catalog.blueprint.dimensions-set", data: { dimensionRules: [form, condition, anyFinish] } },
+          {
+            type: "catalog.blueprint.product-resolution-rules-set",
+            data: { canonicalDimensionOrder: [finish, dimA, dimB] },
+          },
+          { type: "catalog.blueprint.published", data: {} },
+          ...after,
+        ] as BlueprintEvent[]);
+      const more = [anyFinish, { ...condition, allowedOptionIds: [ten, near] }, form];
+
+      it("takes one more allowed option and keeps the order products are identified by", () => {
+        const events = decide(decideBlueprint, published(), {
+          type: "SetBlueprintDimensions" as const,
+          dimensionRules: more,
+        });
+
+        const dimensionRules = [form, { ...condition, allowedOptionIds: [near, ten] }, anyFinish];
+        expect(events).toEqual([{ type: "catalog.blueprint.dimensions-set", data: { dimensionRules } }]);
+        expect(evolveBlueprint(published(), events[0])).toMatchObject({
+          status: "active",
+          dimensionRules,
+          canonicalDimensionOrder: [finish, dimA, dimB],
+        });
+      });
+
+      it.each([
+        ["repeats the same rules", [form, condition, anyFinish]],
+        ["swaps an option", [form, { ...condition, allowedOptionIds: [ten] }, anyFinish]],
+        [
+          "adds one option and drops another",
+          [{ ...form, allowedOptionIds: [raw, graded] }, { ...condition, allowedOptionIds: [ten] }, anyFinish],
+        ],
+        ["empties a list", [form, { ...condition, allowedOptionIds: [] }, anyFinish]],
+        ["names options where all were allowed", [form, condition, { ...anyFinish, allowedOptionIds: [ten] }]],
+        ["drops a dimension", [form, { ...condition, allowedOptionIds: [near, ten] }]],
+        ["adds a dimension", [...more, { ...form, dimensionId: "dim_d" as DimensionId }]],
+        ["swaps a dimension", [{ ...form, dimensionId: "dim_d" as DimensionId }, more[1], anyFinish]],
+        ["makes a dimension optional", [form, { ...more[1], required: false }, anyFinish]],
+        ["makes a dimension required", [form, more[1], { ...anyFinish, required: true }]],
+        ["changes when a dimension applies", [form, { ...more[1], appliesWhen: [] }, anyFinish]],
+      ])("refuses a change that %s", (_case, dimensionRules) => {
+        expectDomainError(
+          () => decide(decideBlueprint, published(), { type: "SetBlueprintDimensions" as const, dimensionRules }),
+          "An active blueprint can only allow more options of its dimensions.",
+        );
+      });
+
+      it.each([
+        ["deprecated", [{ type: "catalog.blueprint.deprecated", data: {} }]],
+        [
+          "archived",
+          [
+            { type: "catalog.blueprint.deprecated", data: {} },
+            { type: "catalog.blueprint.archived", data: {} },
+          ],
+        ],
+      ])("refuses any change once %s", (_status, after) => {
+        expectDomainError(
+          () =>
+            decide(decideBlueprint, published(...(after as BlueprintEvent[])), {
+              type: "SetBlueprintDimensions" as const,
+              dimensionRules: more,
+            }),
+          "Only draft blueprints can change identity-bearing structure.",
+        );
+      });
+    });
+
     it("lifecycle: active -> deprecated -> archived", () => {
       const events = decide(decideBlueprint, activeState(), { type: "DeprecateBlueprint" as const });
 

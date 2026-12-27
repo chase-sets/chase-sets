@@ -8,7 +8,13 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
-import type { CatalogItemId } from "../../ids";
+import type { BlueprintId, CatalogItemId, DimensionId, OptionId } from "../../ids";
+import {
+  decideBlueprint,
+  initialBlueprintState,
+  type BlueprintDimensionRule,
+  type BlueprintState,
+} from "../../features/blueprints/domain/domain";
 import { buildBlueprintProjectionHandlers } from "../../features/blueprints/read-model/projection";
 import { refreshCatalogAdminBlueprintDetailPage } from "../../features/blueprints/read-model/admin-projection";
 import { catalogBlueprintSchemaSql } from "../../features/blueprints/read-model/schema";
@@ -128,6 +134,46 @@ describeDb("Catalog Product selection against domain Blueprints", () => {
     ],
   ])("rejects %s as an invalid selection", async (_label, selection) => {
     expect(await resolve(selection)).toEqual({ availability: "active", product: null });
+  });
+
+  it("resolves an Option added to a Blueprint in use and keeps the products there were", async () => {
+    const added = [
+      { dimensionId: "d1", optionId: "o1" },
+      { dimensionId: "d2", optionId: "o3" },
+    ];
+    const before = await resolve(fullSelection);
+    expect(await resolve(added)).toEqual({ availability: "active", product: null });
+
+    const { dimension_rules, canonical_dimension_order } = (
+      await pools!.catalog.query<{
+        dimension_rules: BlueprintDimensionRule[];
+        canonical_dimension_order: DimensionId[];
+      }>("SELECT dimension_rules, canonical_dimension_order FROM catalog_blueprints WHERE blueprint_id = 'blueprint'")
+    ).rows[0]!;
+    const inUse: BlueprintState = {
+      ...initialBlueprintState,
+      id: "blueprint" as BlueprintId,
+      status: "active",
+      dimensionRules: dimension_rules,
+      canonicalDimensionOrder: canonical_dimension_order,
+    };
+    const [event] = decideBlueprint(inUse, {
+      type: "SetBlueprintDimensions",
+      dimensionRules: dimension_rules.map((rule) =>
+        rule.dimensionId === "d2" ? { ...rule, allowedOptionIds: [...rule.allowedOptionIds, "o3" as OptionId] } : rule,
+      ),
+    });
+    await buildBlueprintProjectionHandlers(pools!.catalog)[event!.type]!({
+      ...event,
+      streamId: "catalog.blueprint-blueprint",
+      timing: { recordedAt: "2026-10-16T00:00:00.000Z" },
+    } as never);
+
+    expect(await resolve(added)).toEqual({
+      availability: "active",
+      product: { catalogItemId: "item", productId: "item::d1:o1|d2:o3", selectedOptions: added },
+    });
+    expect(await resolve(fullSelection)).toEqual(before);
   });
 
   describe("Option applicability", () => {

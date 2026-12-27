@@ -3148,6 +3148,11 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints/bpr_seed" | "/blueprints/bpr_other") => {
             Json(catalog_blueprint(rest.trim_start_matches("/blueprints/"))).into_response()
         }
+        (Method::GET, "/blueprints/bpr_active") => {
+            let mut active = catalog_blueprint("bpr_active");
+            active["status"] = json!("active");
+            Json(active).into_response()
+        }
         (Method::DELETE, "/blueprints/bpr_seed/components/cmp_gone") => {
             refusal(StatusCode::CONFLICT, "invalid_transition", "The component is not attached to this blueprint.")
         }
@@ -4037,6 +4042,27 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
         (&Method::DELETE, "/api/catalog/blueprints/bpr_seed/components/cmp_seed")
     );
     assert_eq!(sent.len(), 7);
+}
+
+#[tokio::test]
+async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/blueprints/bpr_active";
+    let (_, _, html) = pilot.send(get(at, Some("staff"))).await;
+    assert!(html.contains(&format!(r#"action="{at}/dimension-rules" data-patch"#)), "{html}");
+    for closed in ["field-rules", "product-resolution-rules", "components/cmp_seed/detach"] {
+        assert!(!html.contains(&format!(r#"action="{at}/{closed}""#)), "{closed}: {html}");
+    }
+    let (_, headers, html) = pilot.send(opened(&format!("{at}/dimension-rules"))).await;
+    assert!(headers.contains_key("corten-patch") && html.contains(r#"value="chc_a""#), "{html}");
+    let one_more =
+        "dimension_id=dim_seed&required=0&allowed_option_ids=chc_a%2C+chc_new&applies_when=dim_b%3Dchc_x";
+    let (status, _, _) = pilot.send(post(&format!("{at}/dimension-rules"), one_more, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let sent = pilot.catalog_writes();
+    assert_eq!((sent.len(), sent[0].path.as_str()), (1, "/api/catalog/blueprints/bpr_active/dimensions"));
+    let sent: Value = serde_json::from_str(&sent[0].body).unwrap();
+    assert_eq!(sent["dimensionRules"][0]["allowedOptionIds"], json!(["chc_a", "chc_new"]));
 }
 
 #[tokio::test]
