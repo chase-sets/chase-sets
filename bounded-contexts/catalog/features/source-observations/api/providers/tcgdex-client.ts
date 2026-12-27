@@ -475,11 +475,11 @@ export async function normalizeTcgdexImageAsset(input: {
 }
 
 function sanitizeTcgdexCardPayload(card: TcgdexCard): JsonRecord {
-  const { pricing: _pricing, variants_detailed: details, ...payload } = card;
   // Prices change daily and are no fact about the card, on the card or on one version of it.
-  return details
-    ? { ...payload, variants_detailed: details.map(({ pricing: _detailPricing, ...detail }) => detail) }
-    : payload;
+  const { pricing: _pricing, ...payload } = card;
+  const details = payload.variants_detailed?.map(({ pricing: _detailPricing, ...detail }) => detail);
+  // The record hash reads the keys in order, so the list keeps its place.
+  return details ? { ...payload, variants_detailed: details } : payload;
 }
 
 function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefined): JsonObject {
