@@ -17,8 +17,10 @@
 //!
 //! The Sell List API takes an offer only against the seller's own active listing
 //! (chase-sets/chase-sets#8830), so the line is Checkout's own match for the offer, as an offer
-//! match's page adds it. A seller with no such listing is told to list the item first (422), and a
-//! visitor, who can have none, signs in.
+//! match's page adds it, and only on the terms the item page shows. A seller with no such listing is
+//! told to list the item first (422), and a visitor, who can have none, signs in. The seller's own
+//! offer, and one their stock cannot fill, are refused here: Checkout would add either, and the
+//! acceptance would then fail.
 //!
 //! An add is one Checkout command attempt (`submitCheckoutSellListAdd`,
 //! chase-sets/chase-sets#9995): the form's `SubmitKey` is its id, so a form sent twice adds its
@@ -34,7 +36,7 @@ use corten::{
 use serde::Serialize;
 
 use crate::{
-    api::{Caller, CartWrite, Discovery as _, Item, Offer, OfferMatchCalls as _, Selected},
+    api::{Caller, CartWrite, Discovery as _, Item, Offer, OfferMatch, OfferMatchCalls as _, Selected},
     app::{GUEST_CHECKOUT, Shared, sign_in_back_to, url},
     auth::Session,
     buying::{BuyNotice, quantity},
@@ -158,6 +160,50 @@ fn takeable<'a>(item: &'a Item, id: &str) -> Option<&'a Offer> {
             && o.catalog_catalog_item_id == item.catalog_item_id
             && o.status.as_deref() == Some("submitted")
     })
+}
+
+/// Whether Checkout's read of the offer has the terms the item page shows: the two are read models
+/// of their own, and one may have an offer's change before the other.
+fn as_shown(matched: &OfferMatch, offer: &Offer) -> bool {
+    let cents = platform::money::cents;
+    matched.product_id == offer.product_id
+        && matched.quantity_requested == offer.quantity_requested
+        && cents(&matched.price_amount) == cents(&offer.price_amount)
+        && matched.price_currency_code == offer.price_currency_code
+}
+
+/// Why the seller `account` cannot take the offer shown, given Checkout's match for it, or the
+/// line that takes it.
+pub(crate) fn offer_line(
+    p: Pilot,
+    item: &Item,
+    offer: &Offer,
+    account: &str,
+    matched: Option<&OfferMatch>,
+) -> Result<SellListLine, String> {
+    if offer.buyer_account_id == account {
+        return Err(p.item_offer_own().to_owned());
+    }
+    match matched {
+        Some(matched) if matched.status == "submitted" && !matched.is_from_inventory() => {
+            if !as_shown(matched, offer) {
+                Err(p.item_offer_changed().to_owned())
+            } else if !matched.can_fulfill {
+                Err(p.item_offer_short().to_owned())
+            } else {
+                Ok(SellListLine::offer_match(matched))
+            }
+        }
+        // Checkout has no match for an offer that ended, or whose buyer is away, as well as for a
+        // seller with no active listing.
+        _ => {
+            let selling = item
+                .market_listings
+                .iter()
+                .any(|l| l.account_id == account && l.product_id == offer.product_id && l.status == "active");
+            Err(if selling { p.item_offer_not_now() } else { p.item_offer_needs_listing() }.to_owned())
+        }
+    }
 }
 
 impl SellListLine {
@@ -317,19 +363,18 @@ pub(crate) async fn add(
             if !account {
                 return sign_in(&req, &slug, address);
             }
-            if !matches!(session, Some(Session::Account(viewer)) if viewer.actor.can(OFFERS_MANAGE)) {
-                return Err(corten::Error::status(StatusCode::FORBIDDEN));
-            }
-            match caller.sell_list_offer(&offer.offer_id).await {
-                Ok(Some(matched)) if matched.status == "submitted" && !matched.is_from_inventory() => {
-                    SellListLine::offer_match(&matched)
-                }
-                Ok(_) => {
-                    let message = req.t::<Pilot>().item_offer_needs_listing().to_owned();
-                    return refused(&req, session, &caller, item, &address, SellForm::Offer, typed, message).await;
-                }
+            let seller = match session {
+                Some(Session::Account(viewer)) if viewer.actor.can(OFFERS_MANAGE) => viewer.actor.account_id.as_str(),
+                _ => return Err(corten::Error::status(StatusCode::FORBIDDEN)),
+            };
+            let matched = match caller.sell_list_offer(&offer.offer_id).await {
+                Ok(matched) => matched,
                 Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(&req, &slug, address),
                 Err(error) => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+            };
+            match offer_line(req.t(), &item, offer, seller, matched.as_ref()) {
+                Ok(line) => line,
+                Err(message) => return refused(&req, session, &caller, item, &address, SellForm::Offer, typed, message).await,
             }
         }
         SellIntent::AddProduct => {

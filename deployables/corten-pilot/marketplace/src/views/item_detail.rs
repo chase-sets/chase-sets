@@ -1691,7 +1691,8 @@ fn OfferPays<'a>(
 /// The Sell tab's forms (marketplace's sell action card): for the offer shown, its total and what
 /// accepting it pays, Accept offer and Add offer to Sell List; for the product chosen (folded
 /// under the offer when there is one), Add product to Sell List. Plain forms (`selling`). An offer
-/// is accepted from the seller's own listing, so a visitor is asked to sign in instead.
+/// is accepted from the seller's own listing, so a visitor is asked to sign in instead, and the
+/// viewer's own offer has no form.
 #[component(css = ItemDetail)]
 fn SellForms<'a>(
     t: ItemMsg,
@@ -1754,6 +1755,10 @@ fn SellForms<'a>(
                     {p.item_offer_sign_in()}
                 </a>
             </div>
+        } else if offer.is_some_and(|o| screen.viewer_account_id.as_deref() == Some(o.buyer_account_id.as_str())) {
+            <div class={Buy}>
+                <p class={Muted}>{p.item_offer_own()}</p>
+            </div>
         } else if let Some(o) = offer {
             <form
                 class={Buy}
@@ -1766,7 +1771,13 @@ fn SellForms<'a>(
                 <input type="hidden" name={selling::field::OFFER} value={&o.offer_id}>
                 <OfferPays t={t} total={total.as_ref()} rows={rows.as_deref()} labels={(offer_workflow, offer_selection)} />
                 if let Some(message) = error(SellForm::Offer) {
-                    <p class={Error} role="alert" on:connect={analytics::refused("sell", offer_workflow, offer_selection, "")}>
+                    <p
+                        class={Error}
+                        role="alert"
+                        tabindex="-1"
+                        autofocus
+                        on:connect={analytics::refused("sell", offer_workflow, offer_selection, "")}
+                    >
                         {message}
                     </p>
                 } else if screen.seller_features && matched.is_none() {
