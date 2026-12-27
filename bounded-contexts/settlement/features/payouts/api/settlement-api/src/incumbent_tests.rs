@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
+const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
@@ -69,13 +70,31 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "app.get(\"/account-status\"",
             "\n  app.route(",
-            0xbb07_f4f4_c12a_b64d,
+            0x5eb1_5e74_8c25_a9e2,
         ),
         (
             WALLET_ROUTES,
             "function requireWalletAccess(",
+            "\n}\n",
+            0xc53c_58f8_6fa5_d38f,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet\",",
+            "\n  });\n",
+            0x70ec_1ad5_a0ec_940a,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/entries\"",
             "\n  app.post(",
-            0x4f63_55a6_0475_5c6c,
+            0xe376_fc60_cbbe_864f,
+        ),
+        (
+            WALLET_RUNTIME,
+            "async getSpendableBalanceAmount(wallet) {",
+            "\n    },\n",
+            0xfd7d_dc3e_4975_e948,
         ),
         (
             HOLD_ROUTES,
@@ -147,19 +166,19 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_QUERIES,
             "const walletSelect",
             "\nexport async function listNegativeBalanceAccounts(",
-            0xb972_68f1_8643_3483,
+            0x6722_eb76_ae43_f3a1,
         ),
         (
             WALLET_QUERIES,
             "export async function listWalletEntries(",
             "\n}\n",
-            0x41d9_14ab_2abe_2055,
+            0xedde_d832_08c0_8b6a,
         ),
         (
             WALLET_QUERIES,
             "export async function getAccountActiveSpendHoldAmount(",
             "\n}\n",
-            0xc94f_b7cd_7b8c_040b,
+            0xbc8f_aaad_c2c5_c090,
         ),
         (
             WALLET_QUERIES,
@@ -355,7 +374,7 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 9] = [
+const LEFT: [&str; 11] = [
     "/clearance-policy",
     "/clearance-policy/{id}",
     "/money-health",
@@ -364,6 +383,8 @@ const LEFT: [&str; 9] = [
     "/payouts/platform-balance-forecast",
     "/payouts/reconciliation/jobs/{jobId}/events",
     "/provider-health",
+    "/wallet/prepaid/accounts/{accountId}",
+    "/wallet/prepaid/attention",
     "/wallet/staging-proof-credits/{accountId}",
 ];
 

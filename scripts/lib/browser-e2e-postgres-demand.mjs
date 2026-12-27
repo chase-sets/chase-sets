@@ -435,6 +435,7 @@ const previewWorkflowPaths = [
 ];
 const previewProcesses = new Map([
   ["pnpm --filter @chase-sets/app-platform-api run start:production", "api"],
+  ["cd deployables/platform-api && exec node --enable-source-maps dist/main.js", "api"],
   ["cd deployables/platform-worker && exec node --enable-source-maps dist/main.js", "worker"],
   ["pnpm --filter @chase-sets/app-platform-api run bootstrap:production", "api-bootstrap"],
 ]);

@@ -4,7 +4,7 @@
   "manifest": "1d4829db3c85638fe2e7e546948da64010e8f4e51ca67f603c20c641098def4f",
   "consumers": {
     "examples/settlement_wallet_sweeps_runner_parity.rs": "e9ab277de13b6a8e89d7697f1bd842b7cf8a1ebf49ff1b5dca73b745f7dcc348",
-    "src/lib.rs": "cb397905297b14df9b85181522d617ffdbfac54ebd73fba97fff7dbf23d1a3e7",
+    "src/lib.rs": "b08d0dda533409e0139df3ae7cb257a7184ee8c721c1e794b2d49b2bae467ee0",
     "src/linkage.rs": "94f4e62cc8ea3b126f669418f8b0573cd465aca765984d079d75e095405eaa32",
     "src/postgres.rs": "f4cf8a2ffde39f00a8bacfd4a41f84acc3f33eb8d9c7deb16745f819bcaca050",
     "src/postgres/holds.rs": "4e19ddb7634c0b79d84eed184a506191f22e4492c0d39edc4ef9f17b2dd6a1ca",

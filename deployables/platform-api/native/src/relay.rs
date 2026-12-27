@@ -31,9 +31,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// What Kubernetes asks of this process itself. The TypeScript API answers the same checks for
-/// itself under `/api/health`, which is relayed.
-const OWN_HEALTH: [&str; 2] = ["/health/live", "/health/ready"];
+/// What Kubernetes asks of this process itself, and where Corten answers it. Corten's own paths are
+/// the TypeScript API's too, and callers mean that one, so they are relayed.
+const OWN_HEALTH: [(&str, &str); 2] = [
+    ("/native-host/live", "/health/live"),
+    ("/native-host/ready", "/health/ready"),
+];
 
 /// Headers about one connection rather than the message (RFC 9110, 7.6.1).
 const HOP_BY_HOP: [HeaderName; 8] = [
@@ -206,7 +209,8 @@ where
 
     fn call(&mut self, mut request: Request) -> Self::Future {
         let path = request.uri().path();
-        if OWN_HEALTH.contains(&path) {
+        if let Some((_, check)) = OWN_HEALTH.iter().find(|(asked, _)| *asked == path) {
+            *request.uri_mut() = Uri::from_static(check);
             return Box::pin(self.inner.call(request));
         }
         if let Some(owned) = self.relay.0.ownership.route(request.method(), path) {
