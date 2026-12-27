@@ -640,6 +640,13 @@
     {
       "file": ".github/workflows/platform-production.yml",
       "jobId": "deploy-production",
+      "stepAnchor": "name:Apply production Kubernetes runtime secrets#36",
+      "secretName": "EBAY_PRODUCTION_RUNAME",
+      "purpose": "application-runtime"
+    },
+    {
+      "file": ".github/workflows/platform-production.yml",
+      "jobId": "deploy-production",
       "stepAnchor": "uses:actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1",
       "secretName": "PRODUCTION_MARKER_APP_PRIVATE_KEY",
       "purpose": "release-marker-publication"

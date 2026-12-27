@@ -447,6 +447,24 @@ missing key makes custody unavailable; it does not authorize overwriting a
 receipt or treating a retry as a different subject. Root metadata lives in the
 fingerprint, not an additional table column or keyring.
 
+### Real eBay accounts
+
+Production connects real eBay seller accounts. Its API and worker read
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and the consent address `EBAY_OAUTH_RUNAME`, which
+comes from the GitHub `production` secret `EBAY_PRODUCTION_RUNAME`. The client ID and secret
+are the ones account-deletion notices already use. Staging and previews never set the switch.
+
+A release stops before it changes the runtime Secret when any of the three values is missing or
+the client secret belongs to the Sandbox. The API and worker also refuse to start in that case.
+
+To turn it off, set the switch to `"false"` under `productionEbayEnv` in
+`infrastructure/helm/platform/runtime-values.json`, run
+`node scripts/render-platform-helm-values.mjs`, and release. While it is off, nobody can connect
+an eBay account, and connected accounts stop working when their current access runs out, because
+it is not renewed. Their connections stay stored and are used again once the switch is back on. A
+seller who disconnects while it is off is disconnected here only: tell them to remove access on
+eBay too. Account-deletion notices are still received and handled.
+
 ### Closed Chase Sets accounts
 
 Closing a Chase Sets account ends its eBay and TCGplayer connections and removes

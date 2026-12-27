@@ -306,6 +306,8 @@ export function buildPlatformSecretBundle(options = {}) {
 // platform-api refuses to start on an eBay application key it cannot send, and a rolled back release would
 // read the same Secret, so a malformed or half-set pair stops here. The rule is that of
 // parseEbayApplicationKeyAuthorityConfiguration, applied to the Secret keys each component reads.
+// Where real seller accounts are on, parseEbayOAuthConfiguration also refuses to start without all three
+// production values, so none of them may be missing there.
 function refuseUnusableEbayApplicationKeys({ env, values, environmentComponents }) {
   const components = values.components ?? {};
   for (const id of new Set([...Object.keys(components), ...Object.keys(environmentComponents)])) {
@@ -316,8 +318,20 @@ function refuseUnusableEbayApplicationKeys({ env, values, environmentComponents 
     };
     const idKey = keyFor("EBAY_APPLICATION_CLIENT_ID");
     const secretKey = keyFor("EBAY_APPLICATION_CLIENT_SECRET");
-    if (!idKey || !secretKey || (!env[idKey] && !env[secretKey])) continue;
     const usable = (value) => /^[\x21-\x7e]{1,2048}$/.test(value ?? "");
+    const connectsRealAccounts = entries.some(
+      (entry) => entry.name === "EBAY_PRODUCTION_CONNECTION_ENABLED" && entry.value === "true",
+    );
+    if (connectsRealAccounts) {
+      const ruNameKey = keyFor("EBAY_OAUTH_RUNAME");
+      const complete = [idKey, secretKey, ruNameKey].every((key) => key && usable(env[key]));
+      if (!complete || env[secretKey].startsWith("SBX-")) {
+        throw new Error(
+          `${id} connects real eBay accounts, so ${[idKey, secretKey, ruNameKey].filter(Boolean).join(", ")} must all be set to production values. The Kubernetes Secret was not changed.`,
+        );
+      }
+    }
+    if (!idKey || !secretKey || (!env[idKey] && !env[secretKey])) continue;
     if (!usable(env[idKey]) || env[idKey].includes(":") || !usable(env[secretKey])) {
       throw new Error(
         `${idKey} and ${secretKey} are not a usable eBay application key pair. The Kubernetes Secret was not changed.`,
