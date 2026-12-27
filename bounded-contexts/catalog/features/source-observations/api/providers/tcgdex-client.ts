@@ -1,3 +1,4 @@
+import { correctTcgdexCard } from "./tcgdex/card-corrections";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
@@ -323,12 +324,13 @@ async function toObservations(input: {
   const connector = requireTcgdexConnector(input.profile);
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
+  const card = correctTcgdexCard({ card: input.card, setId: input.set.id, languageCode: input.languageCode });
   const sourceImageUrls = input.card.image ? [`${input.card.image}/${connector.highQualityAssetVariant}`] : [];
-  const variants = normalizeVariants(input.card.variants);
-  const cardVariants = normalizeCardVariants(input.profile, input.card.variants);
+  const variants = normalizeVariants(card.variants);
+  const cardVariants = normalizeCardVariants(input.profile, card.variants);
   const externalCatalogItemReferencesByVariant = marketplaceCatalogItemReferencesByVariantKey(
     input.profile,
-    input.card,
+    card,
     cardVariants,
     input.languageCode,
   );
@@ -336,7 +338,7 @@ async function toObservations(input: {
   return cardVariants.map((variant) => {
     const externalCatalogItemReferences = externalCatalogItemReferencesByVariant.get(variant.key) ?? [];
     const mappingPayload = {
-      card: input.card,
+      card,
       set: input.set,
       variant,
       languageCode: input.languageCode,
@@ -389,7 +391,7 @@ async function toObservations(input: {
             expansionParallelSetCardCount: mappingPayload.expansionParallelSetCardCount,
             seriesId: mappingPayload.seriesId,
             seriesName: mappingPayload.seriesName,
-            rarity: input.card.rarity ?? null,
+            rarity: card.rarity ?? null,
             illustrator: input.card.illustrator ?? null,
             releaseDate: mappingPayload.releaseDate,
             releaseYear,
