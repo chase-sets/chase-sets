@@ -42,6 +42,22 @@ function ebayProblem(conflict: EbayRowConflict) {
   }
 }
 
+function decodeUpload(bytes: ArrayBuffer) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ImportCsvError("encoding", null, "Import CSV is not UTF-8.");
+  }
+}
+
+function hasNoRows(csvText: string) {
+  try {
+    return parseImportCsv(csvText).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** What to tell the seller when none of an upload was taken: what is wrong with it, and where. */
 function unreadImport(error: unknown, csvText: string | undefined) {
   if (error instanceof ImportCsvError) {
@@ -57,7 +73,7 @@ function unreadImport(error: unknown, csvText: string | undefined) {
         return t("inventory.features.importBatches.api.route.csv.quotes", { row });
     }
   }
-  if (csvText !== undefined && error instanceof InventoryDomainError && parseImportCsv(csvText).length === 0) {
+  if (csvText !== undefined && error instanceof InventoryDomainError && hasNoRows(csvText)) {
     return t("inventory.features.importBatches.api.route.csv.empty");
   }
   return t("inventory.features.importBatches.api.route.import.source.not.accepted");
@@ -87,7 +103,7 @@ async function parseCreateBatchRequest(c: Context<InventoryApiEnv>) {
     const file = formData.get("file");
     const uploadedFile = file instanceof File ? file : null;
     const csvText = uploadedFile
-      ? new TextDecoder("utf-8", { fatal: true }).decode(await uploadedFile.arrayBuffer())
+      ? decodeUpload(await uploadedFile.arrayBuffer())
       : String(formData.get("csvText") ?? "");
     const sourceFilename = uploadedFile
       ? uploadedFile.name
@@ -260,7 +276,8 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
     let csvText: string | undefined;
     try {
       const body = await parseCreateBatchRequest(c);
-      csvText = body.csvText;
+      // Rows sent already read are what the import takes, whatever text came with them.
+      if (body.parsedRows === undefined) csvText = body.csvText;
       if (c.req.raw.signal.aborted) throw new Error("Import request was aborted before acceptance.");
       const job = await services.enqueueCreateBatchJob(
         {

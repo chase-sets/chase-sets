@@ -5,6 +5,7 @@ import type { InventoryApiEnv } from "../../../api";
 import { inventoryImportBatchRoutes } from "./route";
 import { prepareInventoryImportSnapshot } from "./safe-snapshot";
 import type { InventoryImportBatchServices, InventoryImportBatchJob } from "./runtime";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { hasInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 
 describe("inventory import batch routes", () => {
@@ -147,6 +148,25 @@ describe("inventory import batch routes", () => {
     expect(error.message).not.toMatch(/Pikachu|Mew/);
   });
 
+  it.each(['Title,Quantity\n"Mew,1', ""])(
+    "answers for the rows it was sent, not the text beside them: %j",
+    async (csvText) => {
+      const app = privateApp({
+        async enqueueCreateBatchJob() {
+          throw new InventoryDomainError("Import source snapshot is invalid.");
+        },
+      });
+      const response = await app.request("/", {
+        method: "POST",
+        headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
+        body: JSON.stringify({ sourceKey: "native-csv", csvText, parsedRows: [] }),
+      });
+      expect(response.status).toBe(400);
+      const { error } = await response.json();
+      expect(error.message).toContain("We couldn't read this import.");
+    },
+  );
+
   it("rejects malformed UTF-8 before calling the create owner", async () => {
     const enqueueCreateBatchJob = vi.fn();
     const form = new FormData();
@@ -157,7 +177,9 @@ describe("inventory import batch routes", () => {
       headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
     });
     expect(response.status).toBe(400);
-    expect(await response.text()).not.toContain("private-synthetic");
+    const answer = await response.text();
+    expect(answer).toContain("Save it again as CSV UTF-8");
+    expect(answer).not.toContain("private-synthetic");
     expect(enqueueCreateBatchJob).not.toHaveBeenCalled();
   });
 
