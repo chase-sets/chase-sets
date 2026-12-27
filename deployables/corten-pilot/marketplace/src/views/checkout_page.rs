@@ -571,6 +571,14 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             <input type="hidden" name={f.accelerated_saved_payment} value={if screen.accelerated { "true" } else { "" }}>
             // Stripe's token for the card the payment step took, which Pay now's handler fills.
             <input type="hidden" name={f.confirmation_token_id} value="">
+            // Verifying leaves this page, so it is offered before anything is typed here.
+            if let Some(verify) = screen.verify_email.as_ref().filter(|_| screen.can_confirm) {
+                <div class={Callout::INFO} data-verify-first>
+                    <p class={Strong}>{p.checkout_verify_first()}</p>
+                    <p>{p.checkout_verify_first_text()}</p>
+                    <p><a class={outline()} href={verify.as_str()}>{p.checkout_verify_first_link()}</a></p>
+                </div>
+            }
             if steps.rows() {
                 <SavedRows t={t} screen={screen} />
             }

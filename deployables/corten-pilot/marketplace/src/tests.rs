@@ -546,6 +546,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Authentication required."),
         };
     }
+    if uri.path() == "/api/auth/session" && session == "tok_fresh" && waits_for(&headers).as_deref() != Some("92") {
+        return refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Authentication required.");
+    }
     if uri.path() == "/api/auth/session" && session.starts_with("appearance-") {
         return Json(json!({ "actor": {
             "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller",
@@ -3726,6 +3729,14 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/magic-link/request" => Json(json!({ "tokenId": "ml_1", "expiresAt": later })).into_response(),
         "/api/auth/magic-link/consume" => match text("token").as_str() {
             "good" => started("tok_magic"),
+            // A link that made the account or verified its email: Auth's read of the session waits
+            // for that write (Identity's position 92).
+            "fresh" => {
+                let receipt = r#"[{"sourceContextName":"identity","maxGlobalPosition":"92","eventIds":["evt_link"]}]"#;
+                let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
+                let headers = [("chase-sets-commit-position", "92".to_owned()), ("chase-sets-commit-receipt", receipt)];
+                (headers, started("tok_fresh")).into_response()
+            }
             "broken" => refusal(StatusCode::BAD_REQUEST, "validation_failed", "Magic link could not be read."),
             _ => unknown(),
         },
@@ -22969,10 +22980,14 @@ async fn a_buyer_whose_payment_awaits_email_verification_is_offered_the_sign_in_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(&format!(r#"href="{link}">Verify your email to pay</a>"#)), "{html}");
     assert!(!html.contains(r#"data-commit="pay""#), "no Pay now: {html}");
+    // Leaving to verify drops what was typed, so the page says so before its first field.
+    let first = html.find("data-verify-first").expect("offered first");
+    assert!(first < html.find(r#"autocomplete="email""#).expect("the contact's email"), "{html}");
+    assert!(html[first..].contains(&format!(r#"href="{link}">Send me a link</a>"#)), "{html}");
     // Not for an agent, nor for a buyer who may pay.
     for session in ["unverified_agent", "payer"] {
         let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some(session))).await;
-        assert!(!text(&html).contains("Verify your email to pay"), "{session}: {html}");
+        assert!(!text(&html).contains("Verify your email"), "{session}: {html}");
         assert!(html.contains(r#"data-commit="pay""#), "{session}: {html}");
     }
     // Checkout's refusal of Pay now is the page again, with its words and the link.
@@ -24570,6 +24585,38 @@ async fn a_magic_link_signs_in_or_says_why_it_could_not() {
     assert!(html.contains("We sent a sign-in link to collector@example.test.") && html.contains("Send another link"), "{html}");
     let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/magic-link/request")[0].body).unwrap();
     assert_eq!(sent, json!({ "email": "collector@example.test", "landingPath": "/sign-in/magic", "returnTo": "/search" }));
+}
+
+/// What the sign-in read of the session `token` it started, before it answered: the commit
+/// position each read waited for.
+fn session_reads(pilot: &Pilot, token: &str) -> Vec<Option<String>> {
+    let cookie = format!("chase_sets_session={token}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    let own = calls.iter().filter(|c| {
+        c.path == "/api/auth/session" && c.headers.get(header::COOKIE).is_some_and(|v| v.to_str().is_ok_and(|v| v == cookie))
+    });
+    own.map(|c| waits_for(&c.headers)).collect()
+}
+
+#[tokio::test]
+async fn a_sign_in_that_wrote_waits_for_auth_to_read_it_before_the_browser_goes_on() {
+    // A link that made the account or verified its email.
+    let pilot = Pilot::new().await;
+    let (status, headers, _) = pilot.send(get("/sign-in/magic?token=fresh&returnTo=%2Faccount%2Fcart", Some("unverified"))).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/cart"));
+    assert!(cookies_set(&headers)["chase_sets_session"].starts_with("chase_sets_session=tok_fresh;"));
+    assert_eq!(session_reads(&pilot, "tok_fresh"), [Some("92".to_owned())], "the new session, not the one it replaces");
+
+    // One that wrote nothing has nothing to wait for.
+    let (status, _, _) = pilot.send(get("/sign-in/magic?token=good&returnTo=%2Fsearch", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(session_reads(&pilot, "tok_magic").is_empty());
+
+    // A registration goes on to where it was going, whose address carries no receipt.
+    let body = "intent=password&displayName=New+Seller&email=new%40example.test&password=hunter22";
+    let (status, headers, _) = pilot.send(sign_in_post("/register?returnTo=%2Faccount%2Fcart", None, body)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/cart"));
+    assert_eq!(session_reads(&pilot, "tok_new"), [Some("77".to_owned())]);
 }
 
 #[tokio::test]

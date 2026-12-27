@@ -725,7 +725,10 @@
     "method_changed_text": "Check the total before you pay. Fees depend on the payment method.",
     "check_total": "Check the total",
     "new_card": "Use a new card",
-    "new_bank_account": "Use a new bank account"
+    "new_bank_account": "Use a new bank account",
+    "verify_first": "Verify your email first",
+    "verify_first_text": "You need a verified email to pay. We’ll send you a link that brings you back here. Do this before you fill in the page, because what you type isn’t kept.",
+    "verify_first_link": "Send me a link"
   },
   "listing": {
     "price": "Price",
