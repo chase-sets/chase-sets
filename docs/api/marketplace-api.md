@@ -142,16 +142,26 @@ Listing publication:
 
 For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certification-number` accepts `certificationNumber` and an `idempotencyKey` (and an optional `requestHash`). It requires `listings.manage` and validates against the active Listing Evidence Policy. It returns `certification-number-set` with the Listing id and version. Invalid values return `400 listing_certification_number_invalid`; ungraded or previously published Listings refuse the command. Publishing a graded draft without a number returns `409 listing_certification_number_required`. Seller-initiated Listing creation still requires a number for graded items. Certification entry is HTTP-only; it has no MCP tool.
 
-Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item.
+Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item. `GET /api/inventory/items?search={words}` returns the items where every word appears in the title, subtitle, number, printing or the seller's own SKU. Letter case and accents don't matter; the first 100 characters and 8 different words count.
 
 Counting stock in:
 
 1. `GET /api/inventory/stock-intake/cards?catalogItemIds={id},{id}`
-2. `POST /api/inventory/stock-intake`
+2. `POST /api/inventory/stock-intake/cost-preview`
+3. `POST /api/inventory/stock-intake`
 
 The read takes up to 100 Catalog Items and returns every ungraded way to count each one in, such as its conditions, with the `selectedOptions` to send back and the copies already held. `choices` is empty when a card needs more than one choice; create that item with `POST /api/inventory/items`.
 
-The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards` and `inventory.add-stock`.
+The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards`, `inventory.preview-stock-cost` and `inventory.add-stock`.
+
+Instead of a cost per copy, the write takes one `cost` for all the lines:
+
+- `{"kind":"actual","totalAmount":"25.00","currencyCode":"USD"}` shares a total between the lines, and the shares add up to it to the cent. It is shared by market value when every line has one, and otherwise, or when market values cannot be read, evenly between all copies. `estimated` also takes a total.
+- `{"kind":"market-rate-v2","rateBps":7000,"deductionCents":0}` records 70% of each card's market value as an estimate. Send both numbers. A deduction larger than a card's share makes its estimate zero. The cost of a card without a market value stays unknown.
+
+A new item keeps what its dearest copy cost as its `acquisitionCostAmount`, which repricing floors use. It stays `null` when the share of a total or the estimate is zero. Adding copies to an existing item records their cost on the receipt and leaves the item's own cost as it was, as with a cost per copy. A line whose copies cost more than 9999999999.99 in total is refused.
+
+Send the same `lines` and `cost` to the cost preview first. It adds nothing, needs `inventory.manage`, and returns each line's `marketUnitAmount`, its total and what each copy costs. A `marketUnitAmount` is the current Market Price in US dollars, or `null` when the card has none that is up to date. Send each one back with its line in the write. The write never looks prices up, so the cost recorded is the one that was shown, even when prices have moved since. A rate needs a `marketUnitAmount` on every line, `null` included.
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 
@@ -187,7 +197,7 @@ Sale shipment printing:
 
 Seller fulfillment command center:
 
-1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
+1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with the title of its first line (`firstItemTitle`, null when it has no line yet) and its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
 
 Notification center:
 
@@ -264,6 +274,22 @@ Payments quotes the buyer-side Marketplace Checkout Fee at payment level after w
 Payment creation must submit the confirmed `marketplaceCheckoutFeeQuoteFingerprint`. Stale payment quotes return `409 fee_quote_stale` with the current `marketplace_checkout_fee`; clients should show the returned quote and retry with the new fingerprint.
 
 `GET /api/marketplace/account/marketplace-checkout-fee-policy` exposes the active policy version, method adjustments, enabled jurisdictions, and quote audit fields for payment operations. The current fee policy lives in [Payments Marketplace Checkout Fee Policy](../../bounded-contexts/payments/docs/marketplace-checkout-fee-policy.md).
+
+## Adding Funds By Card
+
+A card payment into an account's Prepaid Balance is a Wallet Funding Payment, separate from order payments. It works only where Settlement's Prepaid Balance setting is on.
+
+1. `GET /api/marketplace/account/wallet-fundings/availability` answers `available: true` with `minimumAmount` and `maximumAmount` (the most one payment can add now, the account's rolling limit included), or `available: false` with a `reason` code. Offer adding funds only when it is available.
+2. `POST /api/marketplace/account/wallet-fundings` with `requestedAmount`, `currencyCode` `usd` and `paymentMethodCategory` `card` answers a `fundingId` and a `quote`: `marketplace_checkout_fee_amount` is the fee and `processor_amount` is what the card is charged. It starts nothing.
+3. The same request with that `fundingId` and the `quoteFingerprint` the person agreed to starts the payment and answers `201`. Sent again it answers `201` with that same payment, even when the fee, the limits, the account or the setting has changed since; the same id for another amount, card or quote is refused as `funding_identity_conflict`. For an id that started nothing, a fee that changed answers `409` with the new `quote`. Starting charges nothing: the person confirms the card in the processor's own fields. Only a `4xx` answer is a refusal. After any other answer, or before saying that nothing was charged, read `GET /api/marketplace/account/wallet-fundings/{fundingId}`: nothing was started only when it answers `404` or `paymentStarted: false`. A `status` of `quoted` alone does not say that.
+4. `POST /api/marketplace/account/wallet-fundings/{fundingId}/check` asks the processor and answers `paymentState`: `ready` or `declined` (can still be paid, with a `confirmation` for the processor's fields), `processing`, `captured`, `closed` (never charged), `unavailable` (not paid, and the account may not add funds now) or `unknown`. Never present `unknown` as unpaid. It creates no payment, so it is safe to repeat.
+5. `GET /api/settlement/wallet/prepaid-funding-candidates/{fundingId}` answers `404` until the balance in `GET /api/settlement/wallet` includes the money. Say the funds were added only once it is found.
+
+While the setting is off, availability answers `funding_prepaid_balance_off`, and quotes and new payments are refused with it before the processor is asked for anything. Reads need `orders.view`, writes and the check `orders.manage`, and Settlement's reads `payouts.view`. An agent may read, but it is refused every quote, payment, check and refund with `403 funding_agent_forbidden`: a person does those. Never store or log the `confirmation`.
+
+`GET /api/settlement/wallet/prepaid-funding-candidates` lists every payment the balance holds, in `funding_id` order, up to 100 at a time, with what is left of each and what its card could be refunded. Follow `next_cursor` with `after` and the first page's `revision`; `409 prepaid_funding_candidates_changed` means the wallet changed and the read starts again. `refundable_total_amount` is what refunds of all of them could ask for together, which is less than their own `refundable_amount`s added up when the account owes money.
+
+`POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds` with `refundId` (`wfr_` and a ULID you make) and `amount` asks for a refund to the card that payment used. The processing fee is not refunded. It answers `202` with the `refund` and its `status`: `202` means the request is recorded, not that the card was refunded. Send the same `refundId` and `amount` again when the answer was lost: it is the same refund and is never made twice. A `4xx` is a refusal, and the card's processor was not asked for a refund: `400` with a `code` such as `funding_not_refundable` when the request itself is refused, `409` when the balance could not set the money aside. After any other answer, read what became of it before you ask again under another `refundId`. Read what became of it from that payment's `refunds` in the list above: `active` is still in progress or being checked, `committed` was submitted to the card, and after `released` or `credited` the money is back in the balance. Only those last two mean it can be spent.
 
 Payout setup:
 

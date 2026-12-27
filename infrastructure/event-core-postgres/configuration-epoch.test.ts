@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { ConfigurationEpochGrant } from "@chase-sets/event-core/configuration-epoch";
+import { ConfigurationEpochError, type ConfigurationEpochGrant } from "@chase-sets/event-core/configuration-epoch";
 import {
   CONFIGURATION_EPOCH_LOCK_SQL,
   createPostgresConfigurationEpochStore,
   lockConfigurationGrantVectorInTransaction,
   validateConfigurationGrantVectorInTransaction,
 } from "./configuration-epoch";
-import type { PgQueryable } from "./types";
+import type { PgQueryable, PgTransactionalPool } from "./types";
 
 const grant: ConfigurationEpochGrant = {
   key: "owner/key",
@@ -124,21 +124,82 @@ function fakePool(tables: Readonly<Record<string, readonly Record<string, unknow
   return { query, connect: async () => ({ query, release: () => undefined }) };
 }
 
+/** The tables of an owner whose source journal holds these records. */
+function sourceJournal(records: readonly Readonly<Record<string, unknown>>[]) {
+  let digest = "0".repeat(64);
+  const history = records.map((record, index) => {
+    digest = createHash("sha256").update(digest).update(JSON.stringify(record)).digest("hex");
+    return { sequence: String(index + 1), record, digest };
+  });
+  return {
+    event_configuration_journal_heads: [{ sequence: String(history.length), digest }],
+    event_configuration_guard_history: history,
+  };
+}
+
+describe("a closure its consumer cannot confirm", () => {
+  const closing = [
+    { kind: "CREATED", sourceIncarnation: grant.sourceIncarnation, keyCreationEpoch: grant.keyCreationEpoch },
+    { kind: "REGISTERED", consumer: grant.consumer },
+    { kind: "CLOSING", epoch: grant.epoch, topologyRevision: grant.topologyRevision },
+  ];
+  const blocked = { kind: "BLOCKED", reason: "consumer consumer closure unavailable" };
+  async function drive(pool: PgTransactionalPool | null, records: readonly Readonly<Record<string, unknown>>[]) {
+    const owner = fakePool(sourceJournal(records));
+    const status = await createPostgresConfigurationEpochStore({
+      pool: owner,
+      sourceIncarnation: grant.sourceIncarnation,
+      consumers: pool ? [{ identity: grant.consumer, pool }] : [],
+    }).driveClosure(grant.key);
+    const appended = owner.query.mock.calls.flatMap(([sql, values]) =>
+      sql.startsWith("INSERT INTO event_configuration_guard_history") ? [JSON.parse(String(values?.[3]))] : [],
+    );
+    return { status, appended };
+  }
+  const unreachable = (error: Error): PgTransactionalPool => ({
+    query: vi.fn(),
+    connect: async () => {
+      throw error;
+    },
+  });
+
+  it.each([
+    ["a store without a route", null, "Configuration epoch: unavailable store consumer"],
+    [
+      "a replaced store",
+      fakePool({ event_configuration_store_identity: [{ store_id: "consumer", incarnation: "replaced" }] }),
+      "Configuration epoch: unknown or old consumer store incarnation",
+    ],
+  ])("reports %s as permanent, with its reason", async (_name, pool, reason) => {
+    const { status, appended } = await drive(pool, closing);
+    expect(status).toMatchObject({ pendingConsumers: [grant.consumer], permanent: true, reason });
+    expect(appended).toEqual([blocked]);
+  });
+
+  it.each([
+    ["a refused connection", Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })],
+    ["a step out of time", new ConfigurationEpochError("participation query timed out; closure remains pending")],
+  ])("leaves %s open to another attempt, with its reason", async (_name, error) => {
+    const { status } = await drive(unreachable(error), closing);
+    expect(status).toMatchObject({ pendingConsumers: [grant.consumer], reason: error.message });
+    expect(status.permanent).toBeUndefined();
+  });
+
+  it("does not record the same block again", async () => {
+    const { status, appended } = await drive(null, [...closing, blocked]);
+    expect(status).toMatchObject({ status: "BLOCKED", permanent: true });
+    expect(appended).toEqual([]);
+  });
+});
+
 describe("configuration-epoch lock order", () => {
   it("closes a consumer under its key's EXCLUSIVE lock before reading the consumer journal", async () => {
-    const records = [
-      { kind: "CREATED", sourceIncarnation: grant.sourceIncarnation, keyCreationEpoch: grant.keyCreationEpoch },
-      { kind: "REGISTERED", consumer: grant.consumer },
-    ];
-    let digest = "0".repeat(64);
-    const history = records.map((record, index) => {
-      digest = createHash("sha256").update(digest).update(JSON.stringify(record)).digest("hex");
-      return { sequence: String(index + 1), record, digest };
-    });
-    const owner = fakePool({
-      event_configuration_journal_heads: [{ sequence: String(history.length), digest }],
-      event_configuration_guard_history: history,
-    });
+    const owner = fakePool(
+      sourceJournal([
+        { kind: "CREATED", sourceIncarnation: grant.sourceIncarnation, keyCreationEpoch: grant.keyCreationEpoch },
+        { kind: "REGISTERED", consumer: grant.consumer },
+      ]),
+    );
     const consumer = fakePool({ event_configuration_store_identity: empty.identities });
     const store = createPostgresConfigurationEpochStore({
       pool: owner,

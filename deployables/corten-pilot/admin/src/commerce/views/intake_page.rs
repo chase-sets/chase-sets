@@ -2,21 +2,29 @@
 //! status, the banners, the facility form (before a facility is open), the scan, six figures (one
 //! column on a phone, two from 40rem, three from 64rem), then the scanned package beside its form
 //! (stacked on a phone) or the unidentified-package form, the queue and the unidentified packages,
-//! each table scrolling on its own on a phone. Every form is a plain post or get; the script only
+//! each table's rows a block of labelled lines on a phone. Every form is a plain post or get; the script only
 //! says when the station is offline (and disables its submits, as admin-web does) and prints.
 use corten::{
     form::DrawZone,
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
+    buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     search::{SearchBox, SearchGlyph},
-    ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
     commerce::intake::{IntakeForm, Shipment, StationScreen, duration, url},
     text::{Com, Pilot},
+    views::toned,
 };
 
 /// A time as the queue shows it, else the API's text, else `missing`.
@@ -126,7 +134,7 @@ fn Photos<'a>(label: &'a str, description: &'a str) -> impl Render {
     }
 }
 
-/// The scanned package's facts (`TaskSummary`).
+/// The scanned package's facts.
 #[component(css = IntakePage)]
 fn Summary<'a>(t: Com, shipment: &'a Shipment) -> impl Render {
     let intake = shipment.intake();
@@ -210,38 +218,38 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.ri_eyebrow()}</p>
-                    <h1>{t.ri_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.ri_title()}</h1>
                     <p class={Muted}>{t.ri_description()}</p>
                 </div>
                 <div class={Connection} role="status" aria-live="polite">
-                    <span class={(Pill, Online)}>{t.ri_online()}</span>
-                    <span class={(Pill, Offline)}>{t.ri_offline()}</span>
+                    <span class={(toned(BadgeTone::Success), Online)}>{t.ri_online()}</span>
+                    <span class={(toned(BadgeTone::Destructive), Offline)}>{t.ri_offline()}</span>
                     <p class={(Muted, OfflineNote)}>{t.ri_offline_description()}</p>
                 </div>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Alert} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.ri_not_saved()}</p>
                     <p>{error}</p>
-                    <a class={(Button, Secondary)} href={&here}>{t.ri_reload_current_state()}</a>
+                    <a class={outline()} href={&here}>{t.ri_reload_current_state()}</a>
                 </div>
             }
             if let Some(status) = status {
-                <p class={Success} role="status">{status}</p>
+                <p class={Callout::SUCCESS} role="status">{status}</p>
             }
             if screen.catching_up {
-                <p class={Note} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
             }
             if !open {
                 <section class={Card}>
-                    <h2 class={Heading}>{t.ri_choose_facility()}</h2>
+                    <h2 class={PartTitle {}}>{t.ri_choose_facility()}</h2>
                     <p class={Muted}>{t.ri_choose_facility_description()}</p>
                     <form class={Inline} method="get" action={url::Intake::default()}>
                         <label class={Field}>
                             <span>{t.ri_facility_identifier()}</span>
                             <input type="text" name="facilityId" required autofocus autocomplete="off">
                         </label>
-                        <button type="submit" class={Button}>{t.ri_open_facility_station()}</button>
+                        <button type="submit" class={primary()}>{t.ri_open_facility_station()}</button>
                     </form>
                 </section>
             }
@@ -265,7 +273,9 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         >
                     </span>
                 </label>
-                <button type="submit" class={Button} disabled={!open}>{t.ri_resolve_package()}</button>
+                <button type="submit" class={if screen.resolved.is_none() { primary() } else { outline() }} disabled={!open}>
+                    {t.ri_resolve_package()}
+                </button>
             </form>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
                 <Stat
@@ -308,13 +318,13 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             if let Some(shipment) = &screen.resolved {
                 <div class={Workstation}>
                     <section class={Card}>
-                        <h2 class={Heading}>{t.ri_expected_package()}</h2>
+                        <h2 class={PartTitle {}}>{t.ri_expected_package()}</h2>
                         <p class={Muted}>{t.ri_expected_package_description()}</p>
                         <Summary t={t} shipment={shipment} />
                         if intake.is_some() {
                             <button
                                 type="button"
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 hidden
                                 on:connect={js::reveal(target)}
                                 on:click={js::print()}
@@ -325,17 +335,17 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                     </section>
                     if let Some(intake) = &intake {
                         <section class={Card}>
-                            <h2 class={Heading}>{t.ri_existing_result()}</h2>
+                            <h2 class={PartTitle {}}>{t.ri_existing_result()}</h2>
                             <p class={Muted}>{t.ri_existing_result_description()}</p>
                             if review {
-                                <span class={(Pill, Warning)}>{t.ri_exception_routed()}</span>
-                                <div class={Warn} role="status">
+                                <span class={toned(BadgeTone::Warning)}>{t.ri_exception_routed()}</span>
+                                <div class={Callout::WARNING} role="status">
                                     <p class={Strong}>{t.ri_routed_to(&intake.disposition)}</p>
                                     <p>{t.ri_duplicate_description()}</p>
                                 </div>
                             } else {
-                                <span class={(Pill, Done)}>{t.ri_complete()}</span>
-                                <div class={Note} role="status">
+                                <span class={toned(BadgeTone::Success)}>{t.ri_complete()}</span>
+                                <div class={Callout::INFO} role="status">
                                     <p class={Strong}>{t.ri_double_scan_prevention()}</p>
                                     <p>{t.ri_duplicate_description()}</p>
                                 </div>
@@ -361,12 +371,12 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                     <span>{t.ri_corrected_custody_identifier()}</span>
                                     <input type="text" name={f.custody_identifier} autocomplete="off">
                                 </label>
-                                <button type="submit" class={Button}>{t.ri_record_correction()}</button>
+                                <button type="submit" class={primary()}>{t.ri_record_correction()}</button>
                             </form>
                         </section>
                     } else {
                         <section class={Card}>
-                            <h2 class={Heading}>{t.ri_record_custody()}</h2>
+                            <h2 class={PartTitle {}}>{t.ri_record_custody()}</h2>
                             <p class={Muted}>{t.ri_record_custody_description()}</p>
                             <form
                                 class={Form}
@@ -421,14 +431,14 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                     <textarea name={f.notes} rows="3"></textarea>
                                 </label>
                                 <p id="intake-help" role="note" class={Muted}>{t.ri_physical_truth_reminder()}</p>
-                                <button type="submit" class={Button}>{t.ri_complete_facility_intake()}</button>
+                                <button type="submit" class={primary()}>{t.ri_complete_facility_intake()}</button>
                             </form>
                         </section>
                     }
                 </div>
             } else if open {
                 <section class={Card}>
-                    <h2 class={Heading}>{t.ri_unidentified_exception()}</h2>
+                    <h2 class={PartTitle {}}>{t.ri_unidentified_exception()}</h2>
                     <p class={Muted}>{t.ri_unidentified_exception_description()}</p>
                     <form class={Form} method="post" action={&here} enctype="multipart/form-data">
                         <input type="hidden" name={f.intent} value="unidentified">
@@ -450,91 +460,126 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <span>{t.ri_next_action()}</span>
                             <input type="text" name={f.next_action} value={t.ri_hold_for_review()} required>
                         </label>
-                        <button type="submit" class={Button}>{t.ri_record_unidentified()}</button>
+                        <button type="submit" class={outline()}>{t.ri_record_unidentified()}</button>
                     </form>
                 </section>
             }
             <section class={Card}>
-                <h2 class={Heading}>{t.ri_queue()}</h2>
+                <h2 class={PartTitle {}}>{t.ri_queue()}</h2>
                 <p class={Muted}>{t.ri_queue_description()}</p>
-                <div class={Scroll}>
-                    <table class={Table}>
-                        <caption>{t.ri_queue_caption()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.ri_return_shipment()}</th>
-                                <th scope="col">{t.ri_tracking()}</th>
-                                <th scope="col">{t.ri_status()}</th>
-                                <th scope="col">{t.ri_delivered()}</th>
-                                <th scope="col">{t.ri_received()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for item in &screen.queue {
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <KitTable layout={TableLayout::Stack}>
+                        <table class={Table}>
+                            <caption>{t.ri_queue_caption()}</caption>
+                            <thead>
                                 <tr>
-                                    <td class={Words}>{&item.return_shipment_id}</td>
-                                    <td class={Words}>{item.tracking_identifier.as_deref().unwrap_or("\u{2014}")}</td>
-                                    <td>{&item.status}</td>
-                                    <td>{when(t, item.delivered_at.as_deref(), "\u{2014}")}</td>
-                                    <td>{when(t, item.received_at.as_deref(), "\u{2014}")}</td>
+                                    <th scope="col">{t.ri_return_shipment()}</th>
+                                    <th scope="col">{t.ri_tracking()}</th>
+                                    <th scope="col">{t.ri_status()}</th>
+                                    <th scope="col">{t.ri_delivered()}</th>
+                                    <th scope="col">{t.ri_received()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                for item in &screen.queue {
+                                    <tr>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_return_shipment()}</CellLabel>
+                                            {&item.return_shipment_id}
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_tracking()}</CellLabel>
+                                            {item.tracking_identifier.as_deref().unwrap_or("\u{2014}")}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_status()}</CellLabel>
+                                            {&item.status}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_delivered()}</CellLabel>
+                                            {when(t, item.delivered_at.as_deref(), "\u{2014}")}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_received()}</CellLabel>
+                                            {when(t, item.received_at.as_deref(), "\u{2014}")}
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </KitTable>
                 </div>
             </section>
             <section class={Card}>
-                <h2 class={Heading}>{t.ri_unidentified_packages()}</h2>
+                <h2 class={PartTitle {}}>{t.ri_unidentified_packages()}</h2>
                 <p class={Muted}>{t.ri_unidentified_description()}</p>
-                <div class={Scroll}>
-                    <table class={Table}>
-                        <caption>{t.ri_unidentified_caption()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.ri_custody_identifier()}</th>
-                                <th scope="col">{t.ri_received()}</th>
-                                <th scope="col">{t.ri_condition()}</th>
-                                <th scope="col">{t.ri_reconciled_return_shipment()}</th>
-                                <th scope="col">{t.ri_reconcile()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for item in &screen.unidentified {
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <KitTable layout={TableLayout::Stack}>
+                        <table class={Table}>
+                            <caption>{t.ri_unidentified_caption()}</caption>
+                            <thead>
                                 <tr>
-                                    <td class={Words}>{&item.custody_identifier}</td>
-                                    <td>{when(t, Some(&item.received_at), "\u{2014}")}</td>
-                                    <td>{&item.package_condition}</td>
-                                    <td class={Words}>
-                                        {item.return_shipment_id.as_deref().unwrap_or(t.ri_awaiting_reconciliation())}
-                                    </td>
-                                    <td>
-                                        if item.return_shipment_id.is_some() {
-                                            {t.ri_complete()}
-                                        } else {
-                                            <form class={Form} method="post" action={&station} enctype="multipart/form-data">
-                                                <input type="hidden" name={f.intent} value="reconcile">
-                                                <input type="hidden" name={f.facility_id} value={&screen.facility_id}>
-                                                <input
-                                                    type="hidden"
-                                                    name={f.unidentified_package_id}
-                                                    value={&item.unidentified_package_id}
-                                                >
-                                                <label class={Field}>
-                                                    <span>{t.ri_return_shipment()}</span>
-                                                    <input type="text" name={f.return_shipment_id} required autocomplete="off">
-                                                </label>
-                                                <label class={Field}>
-                                                    <span>{t.ri_reason()}</span>
-                                                    <input type="text" name={f.reason} required>
-                                                </label>
-                                                <button type="submit" class={(Button, Secondary)}>{t.ri_reconcile()}</button>
-                                            </form>
-                                        }
-                                    </td>
+                                    <th scope="col">{t.ri_custody_identifier()}</th>
+                                    <th scope="col">{t.ri_received()}</th>
+                                    <th scope="col">{t.ri_condition()}</th>
+                                    <th scope="col">{t.ri_reconciled_return_shipment()}</th>
+                                    <th scope="col">{t.ri_reconcile()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                for item in &screen.unidentified {
+                                    <tr>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_custody_identifier()}</CellLabel>
+                                            {&item.custody_identifier}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_received()}</CellLabel>
+                                            {when(t, Some(&item.received_at), "\u{2014}")}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_condition()}</CellLabel>
+                                            {&item.package_condition}
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_reconciled_return_shipment()}</CellLabel>
+                                            {item.return_shipment_id.as_deref().unwrap_or(t.ri_awaiting_reconciliation())}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_reconcile()}</CellLabel>
+                                            if item.return_shipment_id.is_some() {
+                                                {t.ri_complete()}
+                                            } else {
+                                                <form class={Form} method="post" action={&station} enctype="multipart/form-data">
+                                                    <input type="hidden" name={f.intent} value="reconcile">
+                                                    <input type="hidden" name={f.facility_id} value={&screen.facility_id}>
+                                                    <input
+                                                        type="hidden"
+                                                        name={f.unidentified_package_id}
+                                                        value={&item.unidentified_package_id}
+                                                    >
+                                                    <label class={Field}>
+                                                        <span>{t.ri_return_shipment()}</span>
+                                                        <input
+                                                            type="text"
+                                                            name={f.return_shipment_id}
+                                                            required
+                                                            autocomplete="off"
+                                                        >
+                                                    </label>
+                                                    <label class={Field}>
+                                                        <span>{t.ri_reason()}</span>
+                                                        <input type="text" name={f.reason} required>
+                                                    </label>
+                                                    <button type="submit" class={outline()}>{t.ri_reconcile()}</button>
+                                                </form>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </KitTable>
                 </div>
             </section>
         </div>

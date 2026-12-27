@@ -17,6 +17,7 @@ import type {
 import { t } from "../ui/localization/translator";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
+import { listedCard } from "./card-details";
 import { consolidatePicks, productKey, type PickLine, type PickOrder } from "./pick-list";
 
 type Authority = Readonly<{ channel_fulfillment_record_id: string; tenant_id: string }>;
@@ -305,7 +306,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
       const { sku, refusedQuantity } = sale;
       if (line.productId === null) {
         // The channel's words are all that is known of it, so its printing and language are blank.
-        const card: PickedCard & PickDetails = {
+        const card: PickedCard & PickDetails & Readonly<{ itemTitle: string }> = {
           providerKey,
           sku,
           catalogItemId: null,
@@ -314,6 +315,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
           condition: line.listing.condition ?? "",
           printing: "",
           language: "",
+          ...listedCard(line),
         };
         return { card, line, refusedQuantity };
       }
@@ -388,8 +390,8 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
         break;
       }
       picks.push({
-        ...card,
         itemTitle,
+        ...card,
         storageLocationId,
         locationCode: location.ship_from_code,
         bin: location.name,
@@ -418,7 +420,9 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
       if (!resolved) return null;
       const { orders } = resolved;
       if (orders.length !== input.recordIds.length) return { error: "selection_unavailable" } as const;
-      return consolidatePicks(orders, input.counts ?? [], saved, exact) ?? ({ error: "invalid_counts" } as const);
+      return (
+        consolidatePicks(orders, input.counts ?? [], saved, exact, input.sort) ?? ({ error: "invalid_counts" } as const)
+      );
     },
   };
 }

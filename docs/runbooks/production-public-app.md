@@ -14,11 +14,11 @@ The `PRODUCTION_PUBLIC_APP` variable is no longer read. It stays set to `public-
 
 ## Rolling back
 
-To roll back, deploy an earlier release_ref. Use Platform Deploy with that `release_ref`, or follow [DOKS Platform Operations](./doks-platform-operations.md#rollback). There is no switch back to public-web.
+To roll back, revert the change on `main` and let the revert release. Platform Deploy does not deploy an earlier `release_ref`: unforced, an earlier commit has no changes since the `production` marker, so nothing is deployed, and with `force_deploy=true` the run is refused before staging is touched (see [Forced Deploys](./doks-platform-operations.md#forced-deploys)). If production cannot wait for a revert, follow [DOKS Emergency Helm Rollback](./doks-platform-operations.md#4-doks-emergency-helm-rollback) under its incident lock. There is no switch back to public-web.
 
 ## When Deploy Production refuses before Helm
 
 These refusals change nothing in production, and production keeps serving the last release, but they hold every later production release until someone acts.
 
 1. "corten-public-image is required on production": Deploy Staging deployed no Corten public image for this release, because the image was not built. Recover by fixing the Corten public image build and deploying again.
-2. "PROXIES is required on production": the ingress pod CIDRs could not be read, and the Corten public app would take every request as coming from the ingress. Recover by fixing the ingress pod CIDR discovery in the deploy step and deploying again.
+2. "PROXIES is required on production": the ingress pod CIDRs could not be read, and the Corten public app would take every request as coming from the ingress. The rest of the message names what `scripts/deploy-runtime-env.mjs` could not read. Recover by fixing that and deploying again.

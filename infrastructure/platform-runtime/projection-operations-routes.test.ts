@@ -382,6 +382,57 @@ describe("projection operations routes", () => {
     },
   );
 
+  it("reads wake status one control-pool query at a time", async () => {
+    let active = 0;
+    let peak = 0;
+    const order: string[] = [];
+    const read = <T>(name: string, value: T) =>
+      vi.fn(async () => {
+        order.push(name);
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active -= 1;
+        return value;
+      });
+    const history = await createControlPlane().readWorkerHeartbeatHistory();
+    const app = createRouteApp(platformActor, createRuntime(), {
+      workSignalStore: {
+        summarizeProjectionWakeIntents: read("intents", {
+          queuedCount: 0,
+          claimedCount: 0,
+          failedCount: 0,
+          expiredCount: 0,
+          staleClaimCount: 0,
+          oldestQueuedAt: null,
+          oldestClaimedAt: null,
+        }),
+        summarizeProjectionWakeIntentBreakdown: read("breakdown", []),
+        summarizeCheckpointSignals: read("checkpoints", {
+          readinessCount: 0,
+          expiredReadinessCount: 0,
+          latestReadyRecordedAt: null,
+          pendingWaiterCount: 0,
+          expiredPendingWaiterCount: 0,
+          satisfiedWaiterCount: 0,
+          oldestPendingWaiterAt: null,
+          pendingWaiterOrigins: [],
+        }),
+      },
+      controlPlane: createControlPlane({
+        listLeases: read("leases", []),
+        listProjectionWakeRelayCursors: read("cursors", []),
+        readWorkerHeartbeatHistory: read("heartbeats", history),
+      }),
+    });
+
+    const response = await app.request("/wake-status");
+
+    expect(response.status).toBe(200);
+    expect(order).toEqual(["intents", "breakdown", "checkpoints", "leases", "cursors", "heartbeats"]);
+    expect(peak).toBe(1);
+  });
+
   it.each([
     {
       name: "fresh",

@@ -154,6 +154,8 @@ class ImportBatchReadModelDb implements PgQueryable {
   }
 
   readonly statements: string[] = [];
+  readonly catalogItems: Record<string, unknown>[] = [];
+  readonly namedItemIds: unknown[] = [];
 
   public async query<Row = Record<string, unknown>>(
     sql: string,
@@ -162,6 +164,13 @@ class ImportBatchReadModelDb implements PgQueryable {
     this.statements.push(sql);
     if (sql.includes("COUNT(*)")) {
       return { rows: [{ count: String(this.batches.length) } as Row], rowCount: 1 };
+    }
+
+    if (sql.includes("FROM inventory_catalog_items")) {
+      const ids = values[0] as readonly unknown[];
+      this.namedItemIds.push(ids);
+      const items = this.catalogItems.filter((item) => ids.includes(item.catalog_item_id));
+      return { rows: items as Row[], rowCount: items.length };
     }
 
     // The batch read counts held rows in a subquery; the rows read selects them.
@@ -205,15 +214,28 @@ function censusRows(count: number): InventoryImportCommitCensusRow[] {
 
 function censusDb(
   acceptedRows: readonly InventoryImportCommitCensusRow[],
-  options: Readonly<{ missingRowId?: string; queuedCommittedRowId?: string }> = {},
+  options: Readonly<{
+    missingRowId?: string;
+    queuedCommittedRowId?: string;
+    refusedRowId?: string;
+    refusedOutcome?: Readonly<Record<string, unknown>>;
+  }> = {},
 ): PgQueryable & { pageSizes: number[] } {
   const pageSizes: number[] = [];
   const units = acceptedRows.map((row) => ({
     unit_id: row.row_id,
     unit_kind: "commit-row-v1",
-    state: options.queuedCommittedRowId === row.row_id ? "queued" : "completed",
+    state:
+      options.queuedCommittedRowId === row.row_id
+        ? "queued"
+        : options.refusedRowId === row.row_id
+          ? "skipped"
+          : "completed",
     payload: { rowNumber: row.row_number },
-    result: options.queuedCommittedRowId === row.row_id ? null : { rowId: row.row_id, status: "committed" },
+    result:
+      options.queuedCommittedRowId === row.row_id
+        ? null
+        : { rowId: row.row_id, status: options.refusedRowId === row.row_id ? "rejected" : "committed" },
     claim_owner_id: null,
     claim_token: null,
     claimed_until: null,
@@ -245,6 +267,9 @@ function censusDb(
                     status: "committed",
                     commit_generation: 1,
                     committed_at: "2026-10-31T00:00:00.000Z",
+                    ...(row.row_id === options.refusedRowId
+                      ? { status: "rejected", commit_generation: 0, committed_at: null, ...options.refusedOutcome }
+                      : {}),
                   },
           })) as Row[],
           rowCount: page.length,
@@ -346,6 +371,179 @@ describe("inventory import batch read model queries", () => {
       "acc_1",
     );
     expect(unknown?.rows.map((row) => row.held_reason)).toEqual([null]);
+  });
+
+  describe("the matched item's name", () => {
+    const schema = {
+      canonicalDimensionOrder: [
+        { dimensionId: "form", dimensionName: "Form" },
+        { dimensionId: "condition", dimensionName: "Condition" },
+      ],
+      dimensions: [
+        {
+          dimensionId: "form",
+          dimensionName: "Form",
+          required: true,
+          appliesWhen: [],
+          allowedOptions: [{ optionId: "raw", code: "raw", label: "Raw" }],
+        },
+        {
+          dimensionId: "condition",
+          dimensionName: "Condition",
+          required: true,
+          appliesWhen: [],
+          allowedOptions: [{ optionId: "nm", code: "near-mint", label: "Near Mint" }],
+        },
+      ],
+    };
+    const card = (overrides: Record<string, unknown> = {}) => ({
+      catalog_item_id: "cat_1",
+      language_code: "ja",
+      title: "Abra",
+      subtitle: "Twilight Masquerade #80",
+      card_variant: "Parallel Set - Reverse Foil",
+      product_schema: schema,
+      ...overrides,
+    });
+    const names = (row: Record<string, unknown> | undefined) => [
+      row?.item_title,
+      row?.item_language_code,
+      row?.item_subtitle,
+      row?.card_variant,
+      row?.product_summary,
+    ];
+    const unnamed = [null, null, null, null, null];
+    /** The stored rows, each changed by its position. */
+    const changed = (
+      stored: ImportBatchReadModelDb,
+      change: (row: Record<string, unknown>, index: number) => Record<string, unknown>,
+      copies = 1,
+    ): PgQueryable => ({
+      query: async <Row>(sql: string, values?: readonly unknown[]) => {
+        const result = await stored.query<Record<string, unknown>>(sql, values);
+        if (!result.rows[0]?.row_id) return result as PgQueryResult<Row>;
+        const rows = Array.from({ length: copies }, () => result.rows)
+          .flat()
+          .map(change);
+        return { rows: rows as Row[], rowCount: rows.length };
+      },
+    });
+
+    it("names each matched row with its printing and chosen options", async () => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(card());
+      const detail = await getImportBatch(
+        changed(db, (row) =>
+          row.row_id === "imr_mixed_accepted"
+            ? {
+                ...row,
+                selected_options: [
+                  { dimensionId: "condition", optionId: "nm" },
+                  { dimensionId: "form", optionId: "raw" },
+                ],
+              }
+            : row,
+        ),
+        "imb_mixed",
+        "acc_1",
+      );
+      expect(names(detail?.rows[0])).toEqual([
+        "Abra",
+        "ja",
+        "Twilight Masquerade #80",
+        "Parallel Set - Reverse Foil",
+        "Form: Raw | Condition: Near Mint",
+      ]);
+      // Matched to an item Inventory does not have: the row still reads, without a name.
+      expect(detail?.rows[1]).toMatchObject({ row_id: "imr_mixed_rejected", catalog_item_id: "cat_missing" });
+      expect(names(detail?.rows[1])).toEqual(unnamed);
+    });
+
+    it("leaves a row unnamed when its item has arrived without a title", async () => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(card({ title: " " }));
+      const detail = await getImportBatch(db, "imb_rejected", "acc_1");
+      expect(names(detail?.rows[0])).toEqual(unnamed);
+    });
+
+    it("says nothing about options that were not chosen", async () => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(card({ subtitle: null, card_variant: null, product_schema: null }));
+      const detail = await getImportBatch(db, "imb_rejected", "acc_1");
+      expect(names(detail?.rows[0])).toEqual(["Abra", "ja", null, null, null]);
+    });
+
+    it.each([
+      ["no order", { dimensions: schema.dimensions }],
+      ["no dimensions", { canonicalDimensionOrder: schema.canonicalDimensionOrder }],
+      [
+        "a dimension without options",
+        {
+          canonicalDimensionOrder: schema.canonicalDimensionOrder,
+          dimensions: [{ dimensionId: "form", dimensionName: "Form" }],
+        },
+      ],
+      ["not an object", "form"],
+    ])("leaves only the options out of a row whose item has a malformed schema: %s", async (_case, malformed) => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(
+        card({ product_schema: malformed }),
+        card({ catalog_item_id: "cat_missing", title: "Kadabra" }),
+      );
+      const detail = await getImportBatch(
+        changed(db, (row) => ({ ...row, selected_options: [{ dimensionId: "form", optionId: "raw" }] })),
+        "imb_mixed",
+        "acc_1",
+      );
+      expect(detail?.rows.map(names)).toEqual([
+        ["Abra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", null],
+        ["Kadabra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Form: Raw"],
+      ]);
+    });
+
+    it("still fails when the names cannot be read", async () => {
+      const db = new ImportBatchReadModelDb();
+      const failing: PgQueryable = {
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          if (sql.includes("FROM inventory_catalog_items")) throw new TypeError("connection lost");
+          return db.query<Row>(sql, values);
+        },
+      };
+      await expect(getImportBatch(failing, "imb_mixed", "acc_1")).rejects.toThrow("connection lost");
+    });
+
+    it("asks for each item once a page, and not at all when no row has one", async () => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(card());
+      const detail = await getImportBatch(
+        changed(db, (row) => row, 300),
+        "imb_mixed",
+        "acc_1",
+      );
+      expect(detail?.rows).toHaveLength(600);
+      expect(detail?.rows.filter((row) => row.item_title === "Abra")).toHaveLength(300);
+      expect(db.namedItemIds).toEqual([
+        ["cat_1", "cat_missing"],
+        ["cat_1", "cat_missing"],
+      ]);
+
+      const unmatched = new ImportBatchReadModelDb();
+      const rows = await getImportBatch(
+        changed(unmatched, (row) => ({ ...row, catalog_item_id: null })),
+        "imb_mixed",
+        "acc_1",
+      );
+      expect(rows?.rows.map(names)).toEqual([unnamed, unnamed]);
+      expect(unmatched.namedItemIds).toEqual([]);
+    });
+
+    it("skips the names for a command that shows no rows", async () => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(card());
+      const detail = await getImportBatch(db, "imb_mixed", "acc_1", undefined, { itemNames: false });
+      expect(names(detail?.rows[0])).toEqual(unnamed);
+      expect(db.namedItemIds).toEqual([]);
+    });
   });
 
   it("getImportBatch projects needs_seller", async () => {
@@ -493,6 +691,60 @@ describe("inventory import batch read model queries", () => {
         acceptedRows,
       }),
     ).resolves.toEqual({ total: 2, completed: 1, complete: false });
+  });
+
+  it("settles a row the commit refused, and only when the row says so too", async () => {
+    const acceptedRows = censusRows(3);
+    const census = (refusedOutcome?: Readonly<Record<string, unknown>>) =>
+      censusImportCommitParent(censusDb(acceptedRows, { refusedRowId: acceptedRows[1]!.row_id, refusedOutcome }), {
+        jobId: censusJobId,
+        inputId: "input",
+        batchId: censusBatchId,
+        accountId: "account",
+        acceptedRows,
+      });
+    await expect(census()).resolves.toEqual({ total: 3, completed: 3, complete: true });
+    for (const outcome of [
+      { status: "accepted" },
+      { status: "committed", commit_generation: 1, committed_at: "2026-10-31T00:00:00.000Z" },
+      { committed_at: "2026-10-31T00:00:00.000Z" },
+    ]) {
+      await expect(census(outcome)).rejects.toThrow("Import commit outcomes require reconciliation");
+    }
+  });
+
+  it("counts the rows of a marketplace file that change stock without a price", async () => {
+    const stored = new ImportBatchReadModelDb();
+    const detail = await getImportBatch(
+      {
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          const result = await stored.query<Record<string, unknown>>(sql, values);
+          if (!sql.includes("AS unpriced_count")) return result as PgQueryResult<Row>;
+          return { ...result, rows: result.rows.map((row) => ({ ...row, unpriced_count: "2" })) as Row[] };
+        },
+      },
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(detail).toMatchObject({ unpriced_count: 2 });
+    expect((await getImportBatch(new ImportBatchReadModelDb(), "imb_rejected", "acc_1"))?.unpriced_count).toBe(0);
+  });
+
+  it("doesn't count rows without a price for a read that asks for no rows", async () => {
+    const stored = new ImportBatchReadModelDb();
+    const statements: string[] = [];
+    const db = {
+      query: <Row>(sql: string, values?: readonly unknown[]) => {
+        statements.push(sql);
+        return stored.query<Row>(sql, values);
+      },
+    };
+    const progress = await getImportBatch(db, "imb_rejected", "acc_1", { limit: 0 });
+    expect(progress).not.toBeNull();
+    expect(progress).not.toHaveProperty("unpriced_count");
+    expect(statements.some((sql) => sql.includes("unpriced_row"))).toBe(false);
+    await getImportBatch(db, "imb_rejected", "acc_1", { limit: 1 });
+    expect(statements.some((sql) => sql.includes("unpriced_row"))).toBe(true);
   });
 
   it("keeps production census on validated rows and gates it after pending units", () => {

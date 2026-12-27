@@ -160,7 +160,7 @@ Happy-path acceptance for the primary workbench should prove provider source opt
 
 ## Downstream use
 
-- Grouped section navigation/submenus and the mobile translation are implemented against this group order, using [Catalog Control Plane Section Navigation](./catalog-control-plane-section-navigation.md) and the design-system [Section Navigation](../../../packages/design-system/SECTION_NAVIGATION.md) pattern.
+- Grouped section navigation/submenus and the mobile translation are implemented against this group order, using [Catalog Control Plane Section Navigation](./catalog-control-plane-section-navigation.md).
 - Dense-workbench primitives render the workspace responsibilities and evidence states.
 - Route, deep-link, and context preservation details build on this architecture.
 - The cohesive default import-to-promotion workbench is assembled from these workspace groups.

@@ -731,6 +731,14 @@ async fn write(
     execute(handler, DETAIL_UPSERT_SQL, &columns(&bound)).await
 }
 
+/// The display identity an item resolves to now, for a caller that compares the
+/// stored one with it.
+pub async fn resolve(handler: &Handler<'_>, item: &Item) -> Result<Identity, Error> {
+    let shared = Shared::load(handler, &direct_references(&item.fields)).await?;
+    let resolved = identities(handler, &shared, std::slice::from_ref(item)).await?;
+    resolved.into_iter().next().ok_or(Error::State)
+}
+
 /// `resolveCatalogItemDisplayIdentities`.
 async fn identities(
     handler: &Handler<'_>,

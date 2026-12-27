@@ -308,18 +308,18 @@ it.skipIf(!config)(
     try {
       const { native, control, inc, otherControl, passwords } = await setup(pools.admin, config.marker, config.major);
 
-      type Wallet = [available: string, pending?: string, currency?: string];
+      type Wallet = [available: string, pending?: string, currency?: string, prepaid?: string];
       type Payout = [net: string, status?: string, currency?: string];
       /** What both sides owe: each wallet's balances and each payout. */
       const owe = async (wallets: Wallet[], payouts: Payout[] = []) => {
         for (const db of [native, inc]) {
           await db.query("DELETE FROM settlement_wallet_pages");
           await db.query("DELETE FROM settlement_payout_pages");
-          for (const [i, [available, pending = "0", currency = "usd"]] of wallets.entries())
+          for (const [i, [available, pending = "0", currency = "usd", prepaid = "0"]] of wallets.entries())
             await db.query(
-              `INSERT INTO settlement_wallet_pages (account_id,currency_code,pending_balance_amount,available_balance_amount,total_credited_amount,total_debited_amount)
-                VALUES ($1,$2,$3,$4,0,0)`,
-              [`acc_${i}`, currency, pending, available],
+              `INSERT INTO settlement_wallet_pages (account_id,currency_code,pending_balance_amount,available_balance_amount,prepaid_balance_amount,total_credited_amount,total_debited_amount)
+                VALUES ($1,$2,$3,$4,$5,0,0)`,
+              [`acc_${i}`, currency, pending, available, prepaid],
             );
           for (const [i, [net, status = "requested", currency = "usd"]] of payouts.entries())
             await db.query(
@@ -416,9 +416,10 @@ it.skipIf(!config)(
         await parity();
         console.info("a: schedule");
 
-        // Both balances of every wallet, a debt against them, and only the payouts still on their way.
+        // Every balance of every wallet, money added by card among them, a debt
+        // against them, and only the payouts still on their way.
         await owe(
-          [["100.10", "20.05"], ["0.00", "30.00"], ["-15.15"], ["5000.00", "0", "cad"]],
+          [["100.10", "20.05", "usd", "12.34"], ["0.00", "30.00"], ["-15.15"], ["5000.00", "0", "cad", "70.00"]],
           [
             ["40.00"],
             ["25.50", "in-transit"],
@@ -429,7 +430,7 @@ it.skipIf(!config)(
           ],
         );
         // Several entries in one currency add up; another currency does not count.
-        holds(15_000, 5_051, [1_000_000, "cad"], -1);
+        holds(15_000, 5_051, 1_234, [1_000_000, "cad"], -1);
         await again("b-sums");
         // A later pass is its own record.
         await again("b-same");
@@ -552,8 +553,8 @@ const RECEIPTS = [
   "a-empty=ran 1 1 0 0.00 0.00 0.00 | processed 0 | 1 | 0.00+0.00=0.00 0.00 0.00 ok",
   "a-again=not due | processed 0 | 0 | ",
   "a-shorter=not due",
-  "b-sums=ran 1 1 0 200.50 200.50 0.00 | processed 0 | 1 | 135.00+65.50=200.50 200.50 0.00 ok",
-  "b-same=ran 1 1 0 200.50 200.50 0.00 | processed 0 | 1 | 135.00+65.50=200.50 200.50 0.00 ok",
+  "b-sums=ran 1 1 0 212.84 212.84 0.00 | processed 0 | 1 | 147.34+65.50=212.84 212.84 0.00 ok",
+  "b-same=ran 1 1 0 212.84 212.84 0.00 | processed 0 | 1 | 147.34+65.50=212.84 212.84 0.00 ok",
   "c-equal=ran 1 1 0 250.00 250.00 0.00 | processed 0 | 1 | 250.00+0.00=250.00 250.00 0.00 ok",
   "c-surplus=ran 1 1 0 250.00 99999.99 99749.99 | processed 0 | 1 | 250.00+0.00=250.00 99999.99 99749.99 ok",
   "c-within=ran 1 1 0 250.00 249.00 -1.00 | processed 0 | 1 | 250.00+0.00=250.00 249.00 -1.00 ok",

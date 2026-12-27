@@ -304,7 +304,6 @@
     "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED": "lorcanajson:lorcana:set:reference-data,lorcanajson:lorcana:single-card:reference-data,lorcast:lorcana:set:reference-data,lorcast:lorcana:single-card:reference-data,scrydex:lorcana:sealed-product:source-observation-import,scrydex:lorcana:set:reference-data,scrydex:lorcana:single-card:source-observation-import,tcgplayer:lorcana:sealed-product:source-observation-import,tcgplayer:lorcana:single-card:source-observation-import",
     "CATALOG_INTEGRATION_REAPPLY_DISABLED": "tcgdex,ygoprodeck,ygojson",
     "CHASE_SETS_PUBLIC_INDEXING": "true",
-    "EASYPOST_API_BASE_URL": "https://api.easypost.com",
     "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "true",
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "public-presence",
     "REALTIME_BACKGROUND_MAINTENANCE_ENABLED": "true",
@@ -458,7 +457,7 @@
     },
     "resources": {},
     "settings": {
-      "max_connections": 350,
+      "max_connections": 400,
       "reserved_connections": 0,
       "superuser_reserved_connections": 3
     }

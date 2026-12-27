@@ -567,6 +567,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         }
         return reported_content(&method, rest, &body);
     }
+    if let Some(account) =
+        uri.path().strip_prefix("/api/marketplace/operations/accounts/").and_then(|rest| rest.strip_suffix("/unshipped-orders"))
+    {
+        return unshipped_orders(account, cookie.contains("lagging"));
+    }
     if let Some(rest) = uri.path().strip_prefix("/api/identity/") {
         if rest == "access-hub/accounts/acc_1"
             && cookie.contains("lagging")
@@ -621,6 +626,22 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         (Method::POST, "/opp_seed/activate") => written(StatusCode::OK, "opp_seed"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What Fulfillment counts an account still has to ship: `acc_1` has orders on both channels and
+/// here, any other account none, and `down` answers that they cannot be counted.
+fn unshipped_orders(account: &str, down: bool) -> Response {
+    if down {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "unshipped_orders_unavailable", "Unavailable.");
+    }
+    let orders = match account {
+        "acc_1" => json!({
+            "channels": [{ "providerKey": "ebay", "orders": 1 }, { "providerKey": "tcgplayer", "orders": 12 }],
+            "shipments": 2,
+        }),
+        _ => json!({ "channels": [], "shipments": 0 }),
+    };
+    Json(orders).into_response()
 }
 
 /// An account with thousands of members, as Identity answers its workspace: the first page (a row
@@ -697,14 +718,23 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
         };
     }
     match rest {
-        "access-hub/accounts/acc_1" => {
+        "access-hub/accounts/acc_1" | "access-hub/accounts/acc_closed" | "access-hub/accounts/acc_closed_trusted" => {
+            let mut shown = account("acc_1", "active");
+            if rest.ends_with("acc_closed") {
+                shown = account("acc_closed", "closed");
+                shown["badges"] = json!(["founding-account", "manual-payout-review"]);
+            }
+            if rest.ends_with("acc_closed_trusted") {
+                shown = account("acc_closed_trusted", "closed");
+                shown["badges"] = json!(["trusted-seller"]);
+            }
             let mut user = user.clone();
             user["contact_methods"] =
                 json!([{ "contactMethodId": "ctm_1", "type": "email", "value": "dana@example.test", "verifiedAt": null }]);
             let mut key = key.clone();
             key["account_id"] = json!("acc_1");
             Json(json!({
-                "account": account("acc_1", "active"),
+                "account": shown,
                 "users": [user],
                 "memberships": [membership],
                 "invitations": [invitation],
@@ -749,7 +779,8 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
 }
 
 /// Auth's sessions: one of 120 in the list; `ses_1` active with two accounts, `ses_solo` active with
-/// only its own, `ses_old` revoked, and a switch to `acc_gone` refused.
+/// only its own, `ses_old` revoked, `ses_new` and `ses_odd` in a status the console does not know (a
+/// plain code, and one it must not repeat), and a switch to `acc_gone` refused.
 fn auth_sessions(method: &Method, rest: &str, body: &str) -> Response {
     let session = |id: &str, status: &str| {
         json!({
@@ -763,6 +794,8 @@ fn auth_sessions(method: &Method, rest: &str, body: &str) -> Response {
         (Method::GET, "") => Json(json!({ "items": [session("ses_1", "active")], "total": 120, "count": 1 })).into_response(),
         (Method::GET, "/ses_1") => Json(session("ses_1", "active")).into_response(),
         (Method::GET, "/ses_old") => Json(session("ses_old", "revoked")).into_response(),
+        (Method::GET, "/ses_new") => Json(session("ses_new", "paused-by-staff")).into_response(),
+        (Method::GET, "/ses_odd") => Json(session("ses_odd", "Paused_By token=abc")).into_response(),
         (Method::GET, "/ses_solo") => {
             let mut solo = session("ses_solo", "active");
             solo["available_account_ids"] = json!(["acc_1"]);
@@ -1032,22 +1065,54 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                     "responsibilityReasons": [{ "code": "product-damaged.seller-inadequate-packaging", "responsibility": "seller",
                         "operatorLabel": "Seller packaging was inadequate", "operatorSelectable": true }],
                 },
+                "return_shipping": { "return_shipment_id": "rsh_1", "label_status": "failed", "failure_reason": "provider-error" },
                 "flow": { "allowedResolutions": ["full-refund", "partial-refund", "support-reviewed"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             Json(detail).into_response()
         }
-        (Method::GET, "/ops/req_done") => {
+        (Method::GET, "/ops/req_done" | "/ops/req_unconfirmed") => {
             let mut detail = row("req_done", "SUP-1001", "resolved", "normal", None);
             let more = json!({
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
                 "resolution": { "summary": "Refunded five.", "refundAmount": "5.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
                 "closure_eligible": false, "closure_blocking_reasons": ["Refund still settling"],
+                "return_shipping": { "return_shipment_id": "rsh_2", "status": "cancelled", "label_status": "failed",
+                    "failure_reason": "unused-label-refund-refused" },
                 "flow": { "allowedResolutions": ["full-refund"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            if rest == "/ops/req_unconfirmed" {
+                detail["return_shipping"]["failure_reason"] = json!("label-purchase-unconfirmed");
+            }
             detail["remedy_offer"] =
                 remedy_offer(offered("req_done:platform-remedy-proposal"), Value::Null, Value::Null, json!([]));
+            Json(detail).into_response()
+        }
+        // A return that ended without the item: support's own next step, and what the buyer is told.
+        (Method::GET, "/ops/req_ended_propose" | "/ops/req_ended_newer" | "/ops/req_ended_closed") => {
+            let mut detail = row("req_ended", "SUP-1090", "resolved", "normal", None);
+            let (reason, action, next) = match rest {
+                "/ops/req_ended_propose" => ("label-failed", "propose-refund", json!({ "kind": "ask-support", "flowType": "refund-status" })),
+                "/ops/req_ended_newer" => (
+                    "no-label",
+                    "see-newer-request",
+                    json!({ "kind": "newer-request", "supportRequestId": "req_1", "displayReference": "SUP-1042" }),
+                ),
+                _ => (
+                    "not-shipped",
+                    "none",
+                    json!({ "kind": "report-again", "flowType": "product-damaged", "reportBy": "2026-06-05T00:00:00.000Z" }),
+                ),
+            };
+            let more = json!({
+                "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
+                "resolution": { "summary": "Return it.", "refundAmount": "5.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
+                "return_shipping": { "return_shipment_id": "rsh_9", "status": "expired", "label_status": "failed" },
+                "returnEnding": { "reason": reason, "shipByDeadlineAt": "2026-05-22 00:00:00+00", "nextStep": next, "supportAction": action },
+                "flow": { "allowedResolutions": ["full-refund"] },
+            });
+            detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             Json(detail).into_response()
         }
         (Method::GET, "/ops/req_remedy") => {
@@ -1055,6 +1120,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             let more = json!({
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
                 "resolution": { "summary": "Refunded twelve.", "refundAmount": "12.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
+                "return_shipping": { "failure_reason": "unused-label-account-changed" },
                 "flow": { "allowedResolutions": ["partial-refund"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -1289,17 +1355,18 @@ impl Pilot {
     }
 }
 
-async fn exercise_browser(scenario: &'static str) -> Calls {
+const WORKBENCH_SMOKE: &str = "../scripts/smoke-operator-workbench.mjs";
+
+async fn exercise_browser(script: &'static str, scenario: &'static str) -> Calls {
     let (config, calls) = Pilot::fixture().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
-    let status = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("node").args(["../scripts/smoke-operator-workbench.mjs", &origin, scenario]).status()
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    let status =
+        tokio::task::spawn_blocking(move || std::process::Command::new("node").args([script, &origin, scenario]).status())
+            .await
+            .unwrap()
+            .unwrap();
     server.abort();
     assert!(status.success(), "{scenario}: {status}");
     calls
@@ -1308,7 +1375,7 @@ async fn exercise_browser(scenario: &'static str) -> Calls {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for account preference changes"]
 async fn staff_appearance_interactions() {
-    let calls = exercise_browser("appearance").await;
+    let calls = exercise_browser(WORKBENCH_SMOKE, "appearance").await;
     let calls = calls.lock().unwrap();
     let writes: Vec<_> = calls.iter().filter(|call| call.method != Method::GET).collect();
     assert_eq!(writes.len(), 2, "one preference save per browser mode");
@@ -1322,17 +1389,44 @@ async fn staff_appearance_interactions() {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for operator workflow changes"]
 async fn operator_workbench() {
-    let calls = exercise_browser("review").await;
-    // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
-    for call in calls.lock().unwrap().iter() {
-        assert!(
-            call.method == Method::GET
-                || (call.method == Method::POST && call.path == "/api/catalog/source-observations/catalog-sync-scope/state"),
-            "review must not execute a command: {} {}",
-            call.method,
-            call.path
-        );
-    }
+    only_reads(&exercise_browser(WORKBENCH_SMOKE, "review").await, &[]);
+}
+
+/// Every admin page the review above does not open, drawn from fixtures: nothing scrolls sideways,
+/// a phone's controls can be tapped, and no control cuts its words.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for admin page changes"]
+async fn operator_pages() {
+    // Three pages are drawn from the answer to a POST: Auth reads the accounts to choose from that
+    // way, opening a magic link tries it (the fixture's is used, so nobody is signed in), and
+    // Catalog reads what a bulk change would do.
+    let opened = [
+        ("/api/auth/account-selection/resolve", json!({ "selectionToken": "sel_1" })),
+        ("/api/auth/magic-link/consume", json!({ "token": "used" })),
+        (
+            "/api/catalog/dimensions/bulk-lifecycle/preview",
+            json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
+        ),
+    ];
+    only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
+}
+
+/// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
+fn only_reads(calls: &Calls, opened: &[(&str, Value)]) {
+    let draws = |call: &Call| {
+        // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
+        call.path == "/api/catalog/source-observations/catalog-sync-scope/state"
+            || opened.iter().any(|(path, body)| {
+                call.path == *path && serde_json::from_str::<Value>(&call.body).is_ok_and(|sent| sent == *body)
+            })
+    };
+    let calls = calls.lock().unwrap();
+    let commands: Vec<_> = calls
+        .iter()
+        .filter(|call| call.method != Method::GET && !(call.method == Method::POST && draws(call)))
+        .map(|call| format!("{} {} {}", call.method, call.path, call.body))
+        .collect();
+    assert!(commands.is_empty(), "review must not execute a command: {commands:#?}");
 }
 
 #[tokio::test]
@@ -1401,12 +1495,12 @@ fn get(uri: &str, session: Option<&str>) -> Request<Body> {
     req.body(Body::empty()).unwrap()
 }
 
-/// Whether a link to `href` in `html` is marked the current page, whatever attributes sit between.
 /// A stacked table's cell as the kit draws it: its column's label (shown on a phone), then its value.
 fn labelled_cell(label: &str, value: &str) -> String {
     format!(r#"<td><span class="table__label" aria-hidden="true">{label}</span>{value}</td>"#)
 }
 
+/// Whether a link to `href` in `html` is marked the current page, whatever attributes sit between.
 fn marks_current(html: &str, href: &str) -> bool {
     let needle = format!(r#"href="{href}""#);
     html.match_indices(&needle).any(|(at, _)| {
@@ -1480,7 +1574,8 @@ async fn a_signed_out_visitor_signs_in_through_the_pilot() {
     assert!(pilot.policy_calls().is_empty(), "nothing is read for a visitor who is not signed in");
 }
 
-/// A form a browser posts without a session, with `cookie` when it has one.
+/// A form a browser posts without a session, with `cookie` when it has one and its address, as a
+/// connection gives one.
 fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     let mut req = Request::post(uri)
         .header(header::HOST, "localhost:7790")
@@ -1489,7 +1584,10 @@ fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     if let Some(cookie) = cookie {
         req = req.header(header::COOKIE, cookie);
     }
-    req.body(Body::from(body.to_owned())).unwrap()
+    let mut req = req.body(Body::from(body.to_owned())).unwrap();
+    let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    req.extensions_mut().insert(corten::PeerAddr(peer));
+    req
 }
 
 /// The cookies an answer sets.
@@ -1554,8 +1652,15 @@ async fn a_password_starts_the_session_and_goes_back_to_the_page() {
     let at = "/access/sign-in?returnTo=%2F%2Fevil.example";
     let (_, headers, _) = pilot.send(visitor_post(at, None, "intent=password&email=staff%40example.test&password=right")).await;
     assert!(!headers[header::LOCATION].to_str().unwrap().contains("evil"), "{headers:?}");
-    let sent = pilot.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/password-sign-in").count();
-    assert_eq!(sent, 3);
+    let addresses: Vec<String> = pilot
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.path == "/api/auth/password-sign-in")
+        .map(|c| c.headers["x-forwarded-for"].to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(addresses, ["203.0.113.7"; 3], "the browser's address, for the API's limit");
 
     let (status, headers, html) =
         pilot.send(visitor_post(at, None, "intent=password&email=staff%40example.test&password=wrong")).await;
@@ -1969,7 +2074,7 @@ async fn the_list_renders_for_staff_and_data_clients_get_the_screen() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<h1>Postage Policies</h1>"), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Postage Policies</h1>"#), "{html}");
     assert!(html.contains("Default postage policy"), "{html}");
     assert!(marks_current(&html, "/commerce/postage-policies"), "{html}");
 
@@ -2435,6 +2540,20 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             origin["external_catalog_item_references"] = json!([{ "providerKey": "admin-web", "externalKey": "k/1" }]);
             Json(origin).into_response()
         }
+        // Every part filled in, more than one where a part counts them.
+        (Method::GET, "/cat_full") => {
+            let mut full = item("cat_full", "active");
+            full["image_urls"] = json!(["https://cdn.example/front.jpg", "https://cdn.example/back.jpg"]);
+            full["image_fallback"] =
+                json!({ "url": "https://cdn.example/set.jpg", "alt": "Set logo", "usage": "loading-only", "variants": {} });
+            full["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
+            full["external_catalog_item_references"] =
+                json!([{ "providerKey": "tcgplayer", "externalKey": "k/1" }, { "providerKey": "pokemon", "externalKey": "k/2" }]);
+            Json(full).into_response()
+        }
+        (Method::DELETE, path) if path.starts_with("/cat_full/external-") => {
+            refusal(StatusCode::CONFLICT, "invalid_transition", "An import still uses this reference.")
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -2457,12 +2576,26 @@ fn contents_api(method: &Method, rest: &str, body: &str) -> Option<Response> {
         ),
         (&Method::GET, "/inclusion-policies") => list(json!([])),
         (&Method::GET, "/contained/cat_box" | "/contained/cat_race") => list(json!([])),
+        (&Method::GET, "/contained/cat_full") => list(json!([line("cat_case")])),
+        // One line matched to an item, and one the provider named that nothing here matches yet.
+        (&Method::GET, "/containers/cat_full/authoring") => {
+            let mut unmatched = line("cat_full");
+            unmatched["lineId"] = json!("pcl_2");
+            unmatched["containedCatalogItemId"] = Value::Null;
+            unmatched["resolutionStatus"] = json!("unresolved");
+            Json(json!({ "containerCatalogItemId": "cat_full", "containerSelectedOptions": null,
+                         "lines": [line("cat_full"), unmatched], "version": 4 }))
+            .into_response()
+        }
         (&Method::GET, "/containers/cat_box/authoring" | "/containers/cat_race/authoring") => {
             let container = &rest["/containers/".len()..rest.len() - "/authoring".len()];
             Json(json!({ "containerCatalogItemId": container, "containerSelectedOptions": null, "lines": [line(container)], "version": 4 }))
                 .into_response()
         }
         (&Method::PUT, "/containers/cat_race") => conflict(),
+        (&Method::PUT, "/containers/cat_full") => {
+            refusal(StatusCode::BAD_REQUEST, "invalid_request", "This line cannot be removed.")
+        }
         (&Method::PUT, "/containers/cat_box") => {
             let sent: Value = serde_json::from_str(body).unwrap();
             if sent["expectedVersion"] == json!(4) { written(StatusCode::OK, "cat_box") } else { conflict() }
@@ -2596,7 +2729,12 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         }))
         .into_response(),
         (Method::GET, "/source-observations/merge-candidate-bulk-jobs/failed") if query.contains("scp_paf") => Json(json!({
-            "items": [job("job_fail", "merge-candidate-promote", "failed", Value::Null, json!("The candidate moved."))]
+            "items": [
+                job("job_fail", "merge-candidate-promote", "failed", Value::Null, json!("The candidate moved.")),
+                { "jobId": "job_stopped", "kind": "merge-candidate-promote", "status": "cancelled",
+                  "progress": { "completed": 1, "total": 3 }, "cancellation": { "done": 1, "left": 2 },
+                  "result": null, "errorMessage": null }
+            ]
         }))
         .into_response(),
         (Method::GET, "/source-observations/bulk-jobs/active" | "/source-observations/merge-candidate-bulk-jobs/failed") => {
@@ -2610,6 +2748,10 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             written(StatusCode::OK, "map_1")
         }
         (Method::POST, "/reference-records/scp_paf/publish") => written(StatusCode::OK, "scp_paf"),
+        (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_run/cancel") => written(StatusCode::OK, "job_run"),
+        (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_done/cancel") => {
+            refusal(StatusCode::CONFLICT, "bulk_job_already_ended", "This job already ended, so there was nothing to cancel.")
+        }
         _ => return None,
     };
     Some(answer)
@@ -3063,35 +3205,50 @@ async fn a_stacked_rows_action_is_a_44px_touch_target_at_phone_width() {
     }
 }
 /// The admin's small buttons and button links take the theme's small control height (44px, the design
-/// system's) below the wide breakpoint, as admin-web's controls do at its default density; wider,
-/// their compact sizes stay.
+/// system's) below the wide breakpoint, as admin-web's controls do at its default density. The kit's
+/// small Button has it at every width, so a sheet that uses that Button sets no height of its own; the
+/// links and close buttons still drawn by a page keep their compact sizes on a wide screen.
 #[test]
 fn the_admins_small_buttons_are_44px_touch_targets_at_phone_width() {
+    let kit = include_str!("../../platform/src/ui/button.css");
+    let small = kit.lines().find(|line| line.starts_with(".sm {")).expect("the kit has a small Button");
+    assert!(small.contains("min-height: var(--control-height-sm);"), "{small}");
+    let sizes = kit.matches(".sm").count();
+    assert_eq!(sizes, 1, "no other rule, in a media query or not, changes the small Button");
+
+    let kits = [
+        ("projections/views/console_page.css", include_str!("projections/views/console_page.css")),
+        ("catalog/views/attention_panel.css", include_str!("catalog/views/attention_panel.css")),
+        ("growth/views/google_shopping_page.css", include_str!("growth/views/google_shopping_page.css")),
+        ("catalog/views/bulk_rows.css", include_str!("catalog/views/bulk_rows.css")),
+        ("providers/views/providers_page.css", include_str!("providers/views/providers_page.css")),
+        ("growth/views/promo_page.css", include_str!("growth/views/promo_page.css")),
+        ("policy_console/views/policy_console_page.css", include_str!("policy_console/views/policy_console_page.css")),
+        ("catalog/views/catalog_dialog.css", include_str!("catalog/views/catalog_dialog.css")),
+        ("catalog/views/detail_page.css", include_str!("catalog/views/detail_page.css")),
+        ("commerce/views/wallet_page.css", include_str!("commerce/views/wallet_page.css")),
+        ("catalog/views/item_form.css", include_str!("catalog/views/item_form.css")),
+        ("catalog/views/item_page.css", include_str!("catalog/views/item_page.css")),
+        ("catalog/views/preview_dialog.css", include_str!("catalog/views/preview_dialog.css")),
+        ("catalog/views/scope_page.css", include_str!("catalog/views/scope_page.css")),
+        ("catalog/views/sync_batch_page.css", include_str!("catalog/views/sync_batch_page.css")),
+    ];
+    for (file, css) in kits {
+        for rule in css.split('}') {
+            let Some((selector, body)) = rule.rsplit_once('{') else { continue };
+            let names_a_button = selector
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_'))
+                .any(|part| matches!(part, "button" | ".button" | ".small" | ".compact" | ".secondary" | ".small.button"));
+            assert!(!(names_a_button && body.contains("height:")), "{file}: {selector} sizes the kit's Button");
+        }
+    }
+
     let sheets = [
         ("operations/views/attention_page.css", include_str!("operations/views/attention_page.css"), ".open"),
         ("views/live_status.css", include_str!("views/live_status.css"), ".reload"),
         ("projections/views/detail_sheet.css", include_str!("projections/views/detail_sheet.css"), ".close"),
-        ("projections/views/console_page.css", include_str!("projections/views/console_page.css"), ".compact"),
         ("views/policy_sheet.css", include_str!("views/policy_sheet.css"), ".close"),
-        ("catalog/views/attention_panel.css", include_str!("catalog/views/attention_panel.css"), ".small"),
-        ("growth/views/google_shopping_page.css", include_str!("growth/views/google_shopping_page.css"), ".small.button"),
-        ("catalog/views/bulk_rows.css", include_str!("catalog/views/bulk_rows.css"), ".small"),
-        ("providers/views/providers_page.css", include_str!("providers/views/providers_page.css"), ".button"),
-        ("growth/views/promo_page.css", include_str!("growth/views/promo_page.css"), ".small"),
-        (
-            "policy_console/views/policy_console_page.css",
-            include_str!("policy_console/views/policy_console_page.css"),
-            ".table .button",
-        ),
-        ("catalog/views/catalog_dialog.css", include_str!("catalog/views/catalog_dialog.css"), ".small"),
-        ("catalog/views/detail_page.css", include_str!("catalog/views/detail_page.css"), ".small"),
-        ("commerce/views/wallet_page.css", include_str!("commerce/views/wallet_page.css"), ".small"),
-        ("catalog/views/item_form.css", include_str!("catalog/views/item_form.css"), ".small"),
         ("catalog/views/item_page.css", include_str!("catalog/views/item_page.css"), ".link"),
-        ("catalog/views/item_page.css", include_str!("catalog/views/item_page.css"), ".small"),
-        ("catalog/views/preview_dialog.css", include_str!("catalog/views/preview_dialog.css"), ".small"),
-        ("catalog/views/scope_page.css", include_str!("catalog/views/scope_page.css"), ".small"),
-        ("catalog/views/sync_batch_page.css", include_str!("catalog/views/sync_batch_page.css"), ".small"),
     ];
     for (file, css, selector) in sheets {
         let phone = css.split("@media").skip(1).any(|block| {
@@ -3231,13 +3388,13 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     // Catalog and Commerce, in admin-web's order, each a card whose Open is the pilot's section home.
     let (status, _, html) = pilot.send(get("/", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("<h1>Admin sections</h1>"), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Admin sections</h1>"#), "{html}");
     let main = &html[html.find("<main ").unwrap()..];
     let (catalog, commerce) = (main.find(r#"href="/catalog""#).unwrap(), main.find(r#"href="/commerce""#).unwrap());
     assert!(catalog < commerce, "{main}");
     assert!(
         main.contains(r#"aria-describedby="home-catalog""#)
-            && main.contains(r#"id="home-commerce" class="index-page__name">Commerce</h2>"#),
+            && main.contains(r#"id="home-commerce" class="page-title__part-title">Commerce</h2>"#),
         "{main}"
     );
     assert!(
@@ -3382,14 +3539,14 @@ async fn a_dimension_shows_its_options_and_the_changes_its_status_allows() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_seed", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<h1 class="detail-page__title">Condition</h1>"#), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title detail-page__apart">Condition</h1>"#), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-deprecate">Deprecate</button>"#), "{html}");
     assert!(
         html.contains(r#"id="catalog-lifecycle-deprecate" role="alertdialog""#),
         "the confirmation is an alertdialog: {html}"
     );
     assert!(!html.contains(r#"value="activate""#), "an active dimension is not activated: {html}");
-    assert!(html.contains("2 option(s)") && html.contains(">NM<") && html.contains(">2.5<"), "{html}");
+    assert!(html.contains("2 options") && html.contains(">NM<") && html.contains(">2.5<"), "{html}");
     assert!(html.contains(r#"name="action" value="deprecate">Deprecate</button>"#), "the active option: {html}");
     assert!(html.contains(r#"name="action" value="reactivate">Reactivate</button>"#), "the deprecated one: {html}");
     assert!(html.contains(r#"value="chc_a, chc_b""#), "the reorder form starts from the order: {html}");
@@ -3623,8 +3780,14 @@ async fn components_are_created_and_their_rules_added_and_removed() {
 
     // The page: each rule, with what it names, its options and when it applies.
     let (_, _, html) = pilot.send(get("/catalog/components/cmp_seed", Some("staff"))).await;
-    assert!(html.contains("<td>Language</td>") && html.contains("<td>Condition</td>"), "{html}");
-    assert!(html.contains("<td>nm</td>") && html.contains("<td>Finish = holo</td>"), "{html}");
+    assert!(
+        html.contains(&labelled_cell("Field", "Language")) && html.contains(&labelled_cell("Dimension", "Condition")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&labelled_cell("Allowed Options", "nm")) && html.contains(&labelled_cell("Applies When", "Finish = holo")),
+        "{html}"
+    );
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
@@ -3733,9 +3896,16 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     // which carry the page's receipt.
     let receipt = fresh_receipt();
     let (_, _, html) = pilot.send(get(&format!("/catalog/blueprints/bpr_seed?afterWrite={receipt}"), Some("staff"))).await;
-    assert!(html.contains("<td>Card face</td>") && html.contains("<td>Language</td>"), "{html}");
-    assert!(html.contains("<td>nm</td>") && html.contains("<td>Finish = holo</td>"), "{html}");
-    assert!(html.contains("1 field rules") && html.contains("<dd>Condition</dd>"), "{html}");
+    assert!(
+        html.contains(&labelled_cell("Component", "Card face")) && html.contains(&labelled_cell("Field", "Language")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&labelled_cell("Allowed Options", "nm")) && html.contains(&labelled_cell("Applies When", "Finish = holo")),
+        "{html}"
+    );
+    assert_eq!(folds(&html), ["1 field rule", "1 dimension rule"], "the order it resolves products in is in plain view: {html}");
+    assert!(html.contains("<dd>Condition</dd>"), "{html}");
     assert!(html.contains(r#"action="/catalog/blueprints/bpr_seed/components/cmp_seed/detach""#), "{html}");
     assert!(html.contains(r#"action="/catalog/blueprints/bpr_seed/field-rules" data-patch"#), "{html}");
     assert!(html.contains(r#"name="afterWrite" value=""#), "{html}");
@@ -4390,12 +4560,83 @@ async fn an_items_originating_imports_open_the_pilots_workbench_for_each_provide
     assert!(!html.contains(&format!("{origin}/catalog/integrations")), "nothing opens admin-web's workbench: {html}");
 }
 
+/// What each fold on a page is titled, with the note beside it, in order.
+fn folds(html: &str) -> Vec<String> {
+    html.split(r#"<span class="fold__name">"#)
+        .skip(1)
+        .map(|rest| {
+            let (name, rest) = rest.split_once("</span>").unwrap();
+            match rest.strip_prefix(r#"<span class="fold__note">"#) {
+                Some(note) => format!("{name}: {}", note.split_once("</span>").unwrap().0),
+                None => name.to_owned(),
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_items_page_folds_only_what_it_holds_and_counts_it() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/catalog-items/cat_full", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(
+        folds(&html),
+        [
+            "Contents: 1 line",
+            "Unresolved provider evidence: 1 line",
+            "Included In: 1 product",
+            "2 image URLs",
+            "2 references",
+            "1 reference"
+        ],
+        "{html}"
+    );
+    assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "what somebody has to match is open: {html}");
+
+    // With nothing in it, a part says so once and has nothing to open.
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
+    assert_eq!(folds(&html), ["Contents: 1 line"], "{html}");
+    for nothing in ["No containing products.", "No image URLs.", "No image fallback."] {
+        assert_eq!(html.matches(nothing).count(), 1, "{nothing}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_full";
+    for (at, body, fold, reason) in [
+        ("contents/pcl_1/remove", "expected_version=4", "Contents", "This line cannot be removed."),
+        (
+            "catalog-item-references/unlink",
+            "provider_key=tcgplayer&external_key=k%2F1",
+            "2 references",
+            "An import still uses this reference.",
+        ),
+        (
+            "product-references/unlink",
+            "provider_key=tcgplayer&external_key=p%2F1",
+            "1 reference",
+            "An import still uses this reference.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(post(&format!("{base}/{at}"), body, false)).await;
+        assert!(status.is_client_error() && html.contains("<html"), "{at}: {status} {html}");
+        assert_eq!(html.matches(reason).count(), 1, "{at}: {html}");
+        let before = &html[..html.find(reason).unwrap()];
+        let opened = before.rfind("<details").unwrap();
+        assert!(before[opened..].starts_with(r#"<details class="fold__fold" open>"#), "{at}: {html}");
+        assert!(before[opened..].contains(&format!(r#"<span class="fold__name">{fold}</span>"#)), "{at}: {html}");
+    }
+}
+
 #[tokio::test]
 async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="item-contents""#), "{html}");
+    assert!(html.contains("No containing products."), "{html}");
     assert_eq!(
         html.matches(r#"<input type="hidden" name="expected_version" value="4">"#).count(),
         2,
@@ -4500,7 +4741,7 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
         .await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Bulk Merge Tags Preview") && html.contains("1 ready, 0 need attention."), "{html}");
-    assert!(html.contains("<td>ctg_1</td>") && html.contains(">Apply Edit</button>"), "{html}");
+    assert!(html.contains(&labelled_cell("Category IDs", "ctg_1")) && html.contains(">Apply Edit</button>"), "{html}");
     assert!(
         html.contains(r#"<input type="hidden" name="tags" value="foil, featured, foil">"#),
         "the confirm carries the operation: {html}"
@@ -4564,7 +4805,7 @@ async fn a_confirm_starts_the_operations_job_and_the_dialog_shows_its_outcome() 
     assert!(
         html.contains("Bulk Merge Tags Result")
             && html.contains("1 updated, 0 skipped, 0 failed.")
-            && html.contains("<td>featured, foil</td>"),
+            && html.contains(&labelled_cell("Tags", "featured, foil")),
         "{html}"
     );
 
@@ -4656,7 +4897,7 @@ async fn the_items_page_counts_changes_and_a_reload_draws_the_rows_and_a_new_str
         "a stale stream's Reload keeps the filters: {html}"
     );
     assert!(
-        html.contains(r#"<span class="live-status__badge live-status__live"><span class="status-dot__dot status-dot__live status-dot__text" aria-hidden="true"></span>Live</span>"#),
+        html.contains(r#"<span class="badge__badge badge__info badge__soft live-status__live"><span class="status-dot__dot status-dot__live status-dot__text" aria-hidden="true"></span>Live</span>"#),
         "the Live badge's dot is the kit's LiveDot, in the badge's color: {html}"
     );
     assert!(
@@ -4680,7 +4921,7 @@ async fn the_scopes_list_asks_the_api_and_shows_each_scopes_promotion_and_sync()
         "{calls:?}"
     );
     assert!(html.contains("<strong>Paldean Fates</strong>") && html.contains(">PAF</span>"), "{html}");
-    assert!(html.contains(&labelled_cell("Domain", "pokemon · expansion")) && html.contains("2 edition(s): en, ja"), "{html}");
+    assert!(html.contains(&labelled_cell("Domain", "pokemon · expansion")) && html.contains("Editions (2): en, ja"), "{html}");
     assert!(html.contains(">Live</span>") && html.contains(">Fresh</span>"), "an active scope, changed lately: {html}");
     assert!(
         html.contains("No editions yet") && html.contains(">Unpublished</span>") && html.contains(">Stale sync</span>"),
@@ -4745,7 +4986,7 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let (queue, list) = (html.find("data-attention-queue").unwrap(), html.find("Paldean Fates").unwrap());
     assert!(queue < list, "the queue is above the list");
-    assert!(html.contains(">3 need you</span>") && html.contains("As of 2026-10-25T09:20:07.661Z"), "{html}");
+    assert!(html.contains(">3 need you</span>") && html.contains("As of Oct 25, 2026, 9:20 AM UTC"), "{html}");
     assert!(
         html.contains("Unblock TCGplayer Magic Single Cards on tcgplayer")
             && html.contains("Blocked by credential · provider-retired"),
@@ -4771,13 +5012,22 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
     );
     assert!(html.contains(r#"<dialog id="attention-sheet"></dialog>"#), "the sheet is drawn when opened: {html}");
     assert!(
-        html.contains(r#"value="h1"><button type="submit" class="attention-panel__small">Accept</button>"#),
+        html.contains(r#"value="h1"><button type="submit" class="button__button button__outline button__sm">Accept</button>"#),
         "a candidate with its target: {html}"
     );
     assert!(
-        html.contains(r#"value="h2"><button type="submit" class="attention-panel__small" disabled>Accept</button>"#)
-            && html.contains(r#"value="Reject"><button type="submit" class="attention-panel__small" disabled>Reject</button>"#),
+        html.contains(
+            r#"value="h2"><button type="submit" class="button__button button__outline button__sm" disabled>Accept</button>"#
+        ) && html.contains(
+            r#"value="Reject"><button type="submit" class="button__button button__outline button__sm" disabled>Reject</button>"#
+        ),
         "a candidate whose target is missing cannot be accepted or rejected: {html}"
+    );
+    let (_, orphan) = panel.split_once("Review alias Glurak").unwrap();
+    assert!(
+        orphan.contains(">Resolution unavailable: the target is missing or deleted.</span>")
+            && panel.matches("data-attention-missing").count() == 1,
+        "its row, and only its row, says why: {panel}"
     );
 
     let mut req = get("/catalog/scopes", Some("staff"));
@@ -4789,7 +5039,7 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
 
     let (_, _, html) = pilot.send(get("/catalog/scopes", Some("catalog-viewer"))).await;
     assert!(
-        html.contains(r#"<button type="submit" class="attention-panel__small" disabled>Accept</button>"#),
+        html.contains(r#"<button type="submit" class="button__button button__outline button__sm" disabled>Accept</button>"#),
         "a viewer may not act: {html}"
     );
 }
@@ -4916,10 +5166,22 @@ async fn an_items_review_draws_its_sheet_with_its_evidence_and_park_forms() {
     // A command resolves in its row: its sheet opens no page and says nothing is missing, unless the
     // API says its target is.
     let (_, _, html) = pilot.send(action_get("/catalog/scopes/attention/review?item=alias-candidate%3Ah1")).await;
-    assert!(html.contains("<dt>targetId</dt><dd>cat_charizard</dd>"), "its fields: {html}");
+    assert!(
+        html.contains("<dt>Target ID</dt><dd>cat_charizard</dd>")
+            && html.contains("<dt>Target kind</dt><dd>Catalog item</dd>")
+            && html.contains("<dt>Alias reference</dt><dd>h1</dd>")
+            && html.contains("<dt>First needed attention</dt><dd>Oct 24, 2026, 4:09 AM UTC</dd>"),
+        "its fields by name: {html}"
+    );
     assert!(!html.contains("data-attention-destination") && !html.contains("Resolution unavailable"), "{html}");
     let (_, _, html) = pilot.send(action_get("/catalog/scopes/attention/review?item=alias-candidate%3Ah2")).await;
     assert!(html.contains("Resolution unavailable: the target is missing or deleted."), "{html}");
+    assert!(html.contains("<dt>Target ID</dt><dd>None</dd>"), "a field without a value says so: {html}");
+    assert!(
+        html.contains(r#"<span class="attention-panel__label">Reason to dismiss</span>"#)
+            && html.contains(r#"<span class="attention-panel__label">Reason to defer</span>"#),
+        "the two reasons are told apart: {html}"
+    );
 
     let (status, _, html) = pilot.send(get(&format!("/catalog/scopes/attention/review?item={key}"), Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -5207,16 +5469,34 @@ async fn a_queue_the_api_cannot_read_is_its_banner_and_the_list_still_shows() {
 // The Operations Attention queue.
 
 /// The queue as the API answers it: `ops-empty` has nothing, `ops-down` fails, any other a
-/// critical, a warning and an info item, with one source unavailable.
+/// critical, a warning and an info item, with one source unavailable (`ops-reasons`: every source
+/// unavailable, for each reason the API gives and one the page does not know).
 fn operations_attention(cookie: &str) -> Response {
     if cookie.contains("chase_sets_session=ops-down") {
         return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed.");
+    }
+    if cookie.contains("chase_sets_session=ops-reasons") {
+        let source = |id: &str, reason: &str| json!({ "id": id, "status": "unavailable", "reason": reason });
+        return Json(json!({
+            "items": [],
+            "rollup": { "total": 0, "bySeverity": { "critical": 0, "warning": 0, "info": 0 }, "bySource": {} },
+            "sources": [
+                source("projection-poison-event", "source unavailable"),
+                source("wake-stalled-job", "wake status unavailable"),
+                source("support-request-deadline", "source returned a non-conforming item"),
+                source("platform-feedback-unreviewed", "not-mounted"),
+                source("reported-content-response", "relation reported_content does not exist"),
+            ],
+            "degraded": true,
+        }))
+        .into_response();
     }
     let sources = |wake: Value| {
         json!([
             { "id": "projection-poison-event", "status": "available", "itemCount": 1, "total": "unknown" },
             wake,
             { "id": "support-request-deadline", "status": "available", "itemCount": 1, "total": 1 },
+            { "id": "order-payment-overdue", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "platform-feedback-unreviewed", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "reported-content-response", "status": "available", "itemCount": 1, "total": 1 },
         ])
@@ -5258,6 +5538,16 @@ fn operations_attention(cookie: &str) -> Response {
                 "observedAt": "2026-10-24 08:00:00+00",
             },
             {
+                "id": "order-payment-overdue:ord_1",
+                "source": "order-payment-overdue",
+                "entity": "order",
+                "severity": "warning",
+                "summary": { "code": "orderPaymentOverdue", "params": { "reference": "ORD-A1B2C3D4" } },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup?reference=ord_1" },
+                "dueAt": "2026-10-26T13:00:00.000Z",
+                "observedAt": "2026-10-26T13:00:00.000Z",
+            },
+            {
                 "id": "reported-content-response:listing:lst_1",
                 "source": "reported-content-response",
                 "entity": "reported-content",
@@ -5278,11 +5568,11 @@ fn operations_attention(cookie: &str) -> Response {
             },
         ],
         "rollup": {
-            "total": 4,
-            "bySeverity": { "critical": 2, "warning": 1, "info": 1 },
+            "total": 5,
+            "bySeverity": { "critical": 2, "warning": 2, "info": 1 },
             "bySource": {
                 "projection-poison-event": 1, "support-request-deadline": 1, "platform-feedback-unreviewed": 1,
-                "reported-content-response": 1,
+                "reported-content-response": 1, "order-payment-overdue": 1,
             },
         },
         "sources": sources(json!({ "id": "wake-stalled-job", "status": "unavailable", "itemCount": 0, "total": "unknown", "reason": "wake status unavailable" })),
@@ -5297,24 +5587,28 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
     let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<title>Attention Queue | Chase Sets Admin</title>") && html.contains("<h1>What needs you</h1>"),
+        html.contains("<title>Attention Queue | Chase Sets Admin</title>")
+            && html.contains(r#"<h1 class="page-title__page-title">What needs you</h1>"#),
         "{html}"
     );
-    for (label, count) in [("Total", 4), ("Critical", 2), ("Warning", 1), ("Info", 1)] {
+    for (label, count) in [("Total", 5), ("Critical", 2), ("Warning", 2), ("Info", 1)] {
         assert!(html.contains(&format!("<dt>{label}</dt><dd class=\"stats__value\">{count}</dd>")), "{label}: {html}");
     }
     assert!(
-        html.contains("Some sources are unavailable") && html.contains("Wake work unavailable: wake status unavailable"),
+        html.contains("Some sources are unavailable")
+            && html.contains("Wake work unavailable: The API host did not return push-wake status."),
         "{html}"
     );
     let rows = [
         "Poison event OrderPlaced on ordering-orders (retried 3)",
         "Support case SR-1042 needs review",
+        "Order ORD-A1B2C3D4 is unpaid past its payment deadline.",
         "Reported Content: critical; accountable role: trust-and-safety",
-        "platformOperations.operationsAttention.summary.somethingNew",
+        r#"<td data-label="Needs you" id="attention-item-4" class="attention-page__words">Platform feedback</td>"#,
     ];
     let at: Vec<usize> = rows.iter().map(|row| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the API's order: {at:?}");
+    assert!(!html.contains("platformOperations."), "no message key: {html}");
     assert!(
         html.contains("Oct 25, 2026, 9:20 AM UTC") && html.contains("Oct 24, 2026, 8:00 AM UTC"),
         "an ISO and a Postgres time: {html}"
@@ -5325,6 +5619,10 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         "the pilot serves the projections console: {html}"
     );
     assert!(html.contains(r#"href="/support/requests?requestId=req_1">Open</a>"#), "the pilot serves a request's sheet: {html}");
+    assert!(
+        html.contains(r#"href="/support/reference-lookup?reference=ord_1">Open</a>"#) && html.contains("Unpaid order"),
+        "the pilot serves an order's lookup: {html}"
+    );
     assert!(html.contains(r#"href="/support/platform-feedback/pfb_1">Open</a>"#), "the pilot serves a feedback's page: {html}");
     assert!(
         html.contains(r#"href="/support/reported-content/listing/lst_1">Open</a>"#) && html.contains("Reported Content response"),
@@ -5365,6 +5663,32 @@ async fn the_attention_queue_is_for_staff_who_may_see_projection_operations() {
 }
 
 #[tokio::test]
+async fn a_source_that_cannot_be_read_says_why_in_words_and_keeps_a_reason_it_does_not_know() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops-reasons"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for words in [
+        "It could not be read. Reload to try again.",
+        "The API host did not return push-wake status.",
+        "The API refused what it sent, so none of its work is listed.",
+        "The API host isn't set up to read it",
+        "The API gave its own reason, below.",
+    ] {
+        assert!(html.replace("&#39;", "'").contains(words), "{words}: {html}");
+    }
+    for code in ["source unavailable", "non-conforming", "not-mounted", "wake status unavailable"] {
+        assert!(!html.contains(code), "{code}, which the page has words for: {html}");
+    }
+    assert!(
+        html.contains(
+            r#"<small class="attention-page__code">Reason from the API: relation reported_content does not exist</small>"#
+        ),
+        "an unknown reason keeps the API's text: {html}"
+    );
+    assert_eq!(html.matches("Reason from the API").count(), 1, "{html}");
+}
+
+#[tokio::test]
 async fn an_empty_queue_says_so_and_a_queue_the_api_cannot_read_is_an_error() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops-empty"))).await;
@@ -5373,7 +5697,10 @@ async fn an_empty_queue_says_so_and_a_queue_the_api_cannot_read_is_an_error() {
     assert!(!html.contains("Some sources are unavailable") && !html.contains("<table"), "{html}");
     let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops-empty-partial"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Some sources are unavailable") && html.contains("wake status unavailable"), "{html}");
+    assert!(
+        html.contains("Some sources are unavailable") && html.contains("The API host did not return push-wake status."),
+        "{html}"
+    );
     assert!(!html.contains("Nothing needs you") && !html.contains("The queue is clear"), "{html}");
     let (status, _, _) = pilot.send(get("/platform/operations-attention", Some("ops-down"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -5454,6 +5781,42 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf?jobs=c2", Some("staff"))).await;
     assert!(pilot.catalog_calls().iter().any(|c| c.path.ends_with("&status=completed&cursor=c2")));
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf">"#) && !html.contains("?jobs="), "first page, no next: {html}");
+}
+
+#[tokio::test]
+async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_what_it_left() {
+    let pilot = Pilot::new().await;
+    let action = |job: &str| format!("/catalog/scopes/scp_paf/review-jobs/{job}/cancel");
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
+    // Only the job still running offers Cancel.
+    assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
+    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
+    assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
+    assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
+
+    let (status, headers, _) = pilot.send(post(&action("job_run"), "", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(to.starts_with("/catalog/scopes/scp_paf?") && to.contains("done=cancelled"), "{to}");
+    let sent = pilot.catalog_writes();
+    assert!(
+        sent.iter().any(|c| c.path == "/api/catalog/source-observations/merge-candidate-bulk-jobs/job_run/cancel"),
+        "{:?}",
+        sent.iter().map(|c| &c.path).collect::<Vec<_>>()
+    );
+
+    // One that ended meanwhile: the page again, with the API's reason.
+    let (status, _, html) = pilot.send(post(&action("job_done"), "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("This job already ended, so there was nothing to cancel."), "{html}");
+
+    // A Catalog viewer sees the jobs without the command, and cannot send it.
+    let before = pilot.catalog_writes().len();
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("catalog-viewer"))).await;
+    assert!(html.contains(r#"data-candidate-review-job-id="job_run""#) && !html.contains("Cancel job"), "{html}");
+    let (status, _, _) = pilot.send(post_as("catalog-viewer", &action("job_run"), "", false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "catalog.manage is needed");
+    assert_eq!(pilot.catalog_writes().len(), before, "nothing was sent");
 }
 
 #[tokio::test]
@@ -5760,7 +6123,7 @@ async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
         html.contains("Paldean Fates") && html.contains("New canonical record") && html.contains("2 pending (1 high-confidence)")
     );
     assert!(html.contains(r#"href="/catalog/scope-coverage/scp_paf""#), "Review opens its coverage: {html}");
-    assert!(html.contains(r#"data-label="Pending proposals""#), "a row is a card on a phone: {html}");
+    assert!(html.contains(r#"aria-hidden="true">Pending proposals</span>"#), "a row is a card on a phone: {html}");
 
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage?product_domain=magic", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -6144,7 +6507,7 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     let (status, _, html) = pilot.send(get("/platform/projections", Some("projections-operator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<h1>Projection Operations</h1>")
+        html.contains(r#"<h1 class="page-title__page-title">Projection Operations</h1>"#)
             && html.contains("<title>Projection Operations | Chase Sets Admin</title>"),
         "{html}"
     );
@@ -6159,7 +6522,7 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     // The counts: three attention items, the source lag grouped, the API's worker counts.
     assert!(html.contains(r#"<dt>Attention</dt><dd class="stats__value">3</dd>"#), "{html}");
     assert!(html.contains("12,345"), "grouped as admin-web's formatDecimalCount: {html}");
-    assert!(html.contains("1 active · 0 stale"), "{html}");
+    assert!(html.contains(r#"<span class="numeric-value__words">1 active · 0 stale</span>"#), "{html}");
     assert!(html.contains("16 expired heartbeats in the last 7 days"), "{html}");
     // The API's repair queue in its order, and the operations most urgent first.
     let failed = html.find("rebuild-context").unwrap();
@@ -6332,7 +6695,7 @@ async fn the_reference_page_lists_groups_subscriptions_workers_wake_signals_and_
     let (status, _, html) = pilot.send(get("/platform/projections/reference", Some("ops"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<h1>Projection settings and reference</h1>")
+        html.contains(r#"<h1 class="page-title__page-title">Projection settings and reference</h1>"#)
             && html.contains("<title>Projection Settings and Reference | Chase Sets Admin</title>"),
         "{html}"
     );
@@ -6489,7 +6852,7 @@ async fn accesss_home_shows_each_attention_kind_and_searches_accounts() {
     assert!(!html.contains("localhost:7752/access/accounts"), "nothing opens admin-web's workspace: {html}");
     assert!(html.contains("39 accounts found") && html.contains(r#"value="acme""#), "{html}");
     let section = pilot.stylesheet(&html, "sections/access").await.unwrap();
-    assert!(section.contains(".access-page__table") && !section.contains(".list-page__"), "{section}");
+    assert!(section.contains(".access-page__filters") && !section.contains(".list-page__"), "{section}");
 
     let mut req = get("/access", Some("access-staff"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
@@ -6541,6 +6904,10 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert!(html.contains("Inventory sync") && html.contains(r#"value="rotate-api-key""#), "{html}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=audit", Some("access-admin"))).await;
     assert!(html.contains("acc_1 · usr_1"), "{html}");
+    assert!(
+        html.contains(r#"<div class="tab-strip__tab-strip">"#),
+        "the shared strip keeps every tab in view on a phone: {html}"
+    );
 
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team", Some("accounts-only"))).await;
     assert_eq!(status, StatusCode::OK, "accounts.view reads the workspace: {html}");
@@ -6553,6 +6920,114 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let writes = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).count();
     assert_eq!(writes, 0, "a refused or unknown form writes nothing");
+}
+
+/// Identity gives the founding account's badge itself and refuses to assign or remove the manual
+/// payout review one, which is a payout review hold in Settlement now. An account that has it
+/// still says so.
+#[tokio::test]
+async fn an_accounts_workspace_offers_only_the_badge_an_admin_can_change() {
+    let pilot = Pilot::new().await;
+    let offered = |html: &str| {
+        html.matches(r#"value="assign-account-badge""#).count() + html.matches(r#"value="remove-account-badge""#).count()
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    assert!(html.contains("Assign Trusted Seller badge"), "{html}");
+    assert_eq!(offered(&html), 1, "one badge to change: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
+    assert!(html.contains("Manual Payout Review"), "a badge from before is still named: {html}");
+    assert_eq!(offered(&html), 0, "a closed account can be given no badge: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
+    assert!(html.contains("Remove Trusted Seller badge"), "a closed account's badge can be taken away: {html}");
+    assert_eq!(offered(&html), 1, "{html}");
+    assert!(!html.contains(r#"value="assign-account-badge""#), "{html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-staff"))).await;
+    assert_eq!(offered(&html), 0, "only a platform admin changes badges: {html}");
+
+    for (intent, key) in [
+        ("assign-account-badge", "manual-payout-review"),
+        ("remove-account-badge", "manual-payout-review"),
+        ("remove-account-badge", "founding-account"),
+    ] {
+        let body = format!("intent={intent}&badgeKey={key}");
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let body = "intent=assign-account-badge&badgeKey=trusted-seller";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let writes: Vec<Call> = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).collect();
+    assert_eq!(writes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/api/identity/accounts/acc_1/badges"]);
+    assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(), json!({ "badgeKey": "trusted-seller" }));
+}
+
+/// Each action that takes something away is sent only from the dialog that asks first.
+#[tokio::test]
+async fn what_takes_access_away_is_only_sent_from_its_confirm_dialog() {
+    let pilot = Pilot::new().await;
+    for (place, intents) in [
+        ("", &["suspend", "close"][..]),
+        ("?tab=team&user=usr_2", &["suspend-user", "revoke-membership", "cancel-invitation"][..]),
+        ("?tab=api-access", &["revoke-api-key"][..]),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/access/accounts/acc_1{place}"), Some("access-admin"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        for intent in intents {
+            let sent = format!(r#"value="{intent}""#);
+            let opens = format!(r#"id="account-hub-{intent}-"#);
+            let asked: usize = html
+                .split("<dialog")
+                .skip(1)
+                .filter_map(|rest| rest.split("</dialog>").next())
+                .filter(|dialog| dialog.contains(&opens))
+                .map(|dialog| dialog.matches(&sent).count())
+                .sum();
+            assert!(asked > 0, "{intent} asks first: {html}");
+            assert_eq!(html.matches(&sent).count(), asked, "{intent} is sent from nowhere else: {html}");
+        }
+    }
+}
+
+/// Closing an account first says what it still has to ship, for a viewer who may close it. The
+/// count only warns: with orders, without any, or not read, the same form closes the account.
+#[tokio::test]
+async fn closing_an_account_says_what_it_still_has_to_ship() {
+    const COUNT: &str = "/api/marketplace/operations/accounts/";
+    let has_orders = "This account still has orders to ship:";
+    let unknown = "count the orders this account still has to ship.";
+    let none = "We found no orders waiting to ship.";
+    let pilot = Pilot::new().await;
+    let close_dialog = |html: &str| {
+        let dialog = &html[html.find(r#"id="account-hub-close-"#).expect("the close dialog")..];
+        dialog[..dialog.find("</dialog>").expect("the dialog's end")].to_owned()
+    };
+    for (account, session, says) in
+        [("acc_1", "access-admin", has_orders), ("acc_big", "access-admin", none), ("acc_1", "lagging-admin", unknown)]
+    {
+        let (status, _, html) = pilot.send(get(&format!("/access/accounts/{account}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let dialog = close_dialog(&html);
+        for words in [has_orders, none, unknown] {
+            assert_eq!(dialog.contains(words), words == says, "{account} {session} {words}: {dialog}");
+        }
+        assert!(dialog.contains(r#"value="close""#) && dialog.contains("Confirm closure"), "it can still be closed: {dialog}");
+        assert_eq!(html.matches(says).count(), 1, "only the close dialog says it: {html}");
+        if says == has_orders {
+            for words in ["eBay: 1 order<", "TCGplayer: 12 orders<", "Chase Sets: 2 shipments<", "are no longer available here"] {
+                assert!(dialog.contains(words), "{words}: {dialog}");
+            }
+        }
+    }
+    let (status, _, _) = pilot.send(post_as("lagging-admin", "/access/accounts/acc_1", "intent=close", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "an account whose orders cannot be counted still closes");
+    let writes: Vec<String> =
+        pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method == Method::POST).map(|c| c.path).collect();
+    assert_eq!(writes, ["/api/identity/accounts/acc_1/close"]);
+
+    let counted = pilot.calls_to(COUNT).len();
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-only"))).await;
+    assert!(!html.contains(has_orders) && !html.contains(unknown), "{html}");
+    assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
 }
 
 /// An address that names a user or a membership (as an access record's page and the access lists
@@ -6783,7 +7258,23 @@ async fn sessions_list_and_page_read_auth_as_admin_web_does() {
     assert!(html.contains(r#"value="revoke""#), "{html}");
     let (_, _, html) = pilot.send(get("/access/sessions/ses_old", Some("access-staff"))).await;
     assert!(!html.contains(r#"value="revoke""#), "a revoked session has no forms: {html}");
+    let (_, _, html) = pilot.send(get("/access/sessions/ses_new", Some("access-staff"))).await;
+    assert!(html.contains("Unrecognized Session status: Paused By Staff"), "a status it does not know is readable: {html}");
+    let (_, _, html) = pilot.send(get("/access/sessions/ses_odd", Some("access-staff"))).await;
+    assert!(html.contains("Unrecognized Session status<") && !html.contains("token=abc"), "and never repeated raw: {html}");
     assert_eq!(pilot.send(get("/access/sessions/ses_none", Some("access-staff"))).await.0, StatusCode::NOT_FOUND);
+
+    let (status, _, html) = pilot.send(get("/access/sessions?status=bogus", Some("access-staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let asked = pilot.calls_to("/api/auth/sessions").pop().unwrap().path;
+    assert_eq!(asked, "/api/auth/sessions?limit=50&offset=0", "a status it does not list filters nothing");
+}
+
+/// A code is made readable up to 40 characters: a longer one is not a code anybody would read.
+#[test]
+fn a_code_too_long_to_read_is_not_made_readable() {
+    assert_eq!(crate::access::humanized(&"a".repeat(40)).map(|words| words.len()), Some(40));
+    assert_eq!(crate::access::humanized(&"a".repeat(41)), None);
 }
 
 #[tokio::test]
@@ -7097,7 +7588,7 @@ async fn the_csat_dashboard_reads_customer_feedback_with_the_filters_admin_web_o
         "what admin-web does not offer is left out"
     );
     for text in [
-        r#"<dd class="stats__value">Insufficient sample</dd>"#,
+        r#"<dd class="stats__value"><span class="numeric-value__words">Insufficient sample</span></dd>"#,
         r#"<dd class="stats__value">86%</dd>"#,
         r#"<dd class="stats__value">25%</dd>"#,
         r#"<dd class="stats__value">7</dd>"#,
@@ -7369,6 +7860,7 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
         "one photo, twice (trail and position), each an image and a link: {html}"
     );
     assert!(html.contains(r#"value="cancel""#) && !html.contains(r#"value="close""#), "an open request: {html}");
+    assert!(!html.contains("<dt>Return label</dt>"), "only an unused label's refused refund is told here: {html}");
 
     let (status, headers, _) = pilot.send(get("/support/requests/req_1?status=open", Some("support-agent"))).await;
     assert_eq!(
@@ -7379,6 +7871,11 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     let (status, _, html) = pilot.send(get("/support/requests?requestId=req_done", Some("support-agent"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Refunded five.") && html.contains("Refund still settling"), "{html}");
+    assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
+    let (_, _, other) = pilot.send(get("/support/requests?requestId=req_remedy", Some("support-agent"))).await;
+    assert!(other.contains("Check in that account whether it was refunded, and request the refund if it"), "{other}");
+    let (_, _, other) = pilot.send(get("/support/requests?requestId=req_unconfirmed", Some("support-agent"))).await;
+    assert!(other.contains("Check in the account that was used then."), "{other}");
     assert!(html.contains(r#"value="close""#) && !html.contains(r#"value="cancel""#), "a resolved request: {html}");
     let origin = crate::app::admin_web_origin();
     assert!(html.contains(r#"value="preview-remedy""#), "a refund decision offers a remedy: {html}");
@@ -7387,6 +7884,47 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     let (status, _, html) = pilot.send(get("/support/requests?requestId=req_none", Some("support-agent"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!page_body(&html).contains("<dialog") && html.contains(r#"role="alert""#), "{html}");
+}
+
+#[tokio::test]
+async fn an_ended_return_tells_support_why_what_to_do_and_what_the_buyer_reads() {
+    let pilot = Pilot::new().await;
+    let cases: [(&str, [&str; 3]); 3] = [
+        (
+            "req_ended_propose",
+            [
+                "The return label couldn&#39;t be created, and this return can&#39;t get another one.",
+                "To refund the buyer without a return, propose one under Remedy lifecycle before this case closes.",
+                "The buyer is told to ask support about the refund.",
+            ],
+        ),
+        (
+            "req_ended_newer",
+            [
+                "The return ended before it had a label.",
+                r#"href="/support/requests?requestId=req_1""#,
+                "The buyer is told to follow the newer request.",
+            ],
+        ),
+        (
+            "req_ended_closed",
+            [
+                "The carrier didn&#39;t scan the package by 5/22/2026",
+                "No refund has been sent, and one can&#39;t be started from this case.",
+                "The buyer is told they can report the problem again until 6/5/2026",
+            ],
+        ),
+    ];
+    for (id, words) in cases {
+        let (status, _, html) = pilot.send(get(&format!("/support/requests?requestId={id}"), Some("support-agent"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains("<dt>Return ended</dt>"), "{id}: {html}");
+        for text in words {
+            assert!(html.contains(text), "{id}: {text}: {html}");
+        }
+    }
+    let (_, _, html) = pilot.send(get("/support/requests?requestId=req_done", Some("support-agent"))).await;
+    assert!(!html.contains("Return ended"), "only a return the refund waited for: {html}");
 }
 
 #[tokio::test]
@@ -7914,6 +8452,7 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("1 completed · 1 failed · 1 running · 0 queued"), "{html}");
     assert!(html.contains(r#"name="intent" value="cancel""#) && html.contains("Cancel batch"), "{html}");
+    assert!(html.contains("It does not stop a candidate promotion"), "{html}");
     assert!(html.contains("New work is paused for: scrydex."), "{html}");
     assert!(
         html.contains(r#"name="scopeRecordId" value="scp_sv1""#) && !html.contains(r#"name="scopeRecordId" value="scp_paf""#),
@@ -8039,10 +8578,12 @@ async fn batch_commands_go_to_the_batch_and_count_commands_carry_the_browsers_or
     let quote = "intent=count-quote&selectionMode=ids&scopeRecordIds=scp_paf&countCap=5";
     let mut req = post_as("staff", "/catalog/scopes/sync-batches", quote, false);
     req.headers_mut().insert(header::ORIGIN, "http://localhost:7790".parse().unwrap());
+    req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent = pilot.sync_calls().pop().unwrap();
     assert_eq!(sent.headers[header::ORIGIN], "http://localhost:7790");
+    assert_eq!(sent.headers["sec-fetch-site"], "same-origin");
     assert_eq!(
         serde_json::from_str::<Value>(&sent.body).unwrap(),
         json!({ "selection": { "mode": "ids", "scopeRecordIds": ["scp_paf"] }, "cap": 5 })
@@ -8053,6 +8594,18 @@ async fn batch_commands_go_to_the_batch_and_count_commands_carry_the_browsers_or
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", quote, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{html}");
     assert!(html.contains("Batch command blocked"), "{html}");
+    // Approve, the command that spends credits: the quote it names, with the same two headers.
+    let acquire = format!("intent=count-acquire&quoteId={QUOTE_ID}&countFingerprint=fp_1");
+    let mut req = post_as("staff", "/catalog/scopes/sync-batches", &acquire, false);
+    req.headers_mut().insert(header::ORIGIN, "http://localhost:7790".parse().unwrap());
+    req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
+    let (status, _, html) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let sent = pilot.sync_calls().pop().unwrap();
+    assert_eq!(sent.path, "/api/catalog/scope-sync-batches/counts/acquire");
+    assert_eq!(serde_json::from_str::<Value>(&sent.body).unwrap(), json!({ "quoteId": QUOTE_ID, "fingerprint": "fp_1" }));
+    assert_eq!(sent.headers[header::ORIGIN], "http://localhost:7790");
+    assert_eq!(sent.headers["sec-fetch-site"], "same-origin");
     // The retained quote's address reads it.
     let (status, _, html) = pilot.send(get(&format!("/catalog/scopes/sync-batches?quoteId={QUOTE_ID}"), Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -8711,10 +9264,10 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
         "Standard seller terms",
         "5% + $0.00",
         "$25.00",
-        "2026-07-03",
-        "Effective 2099-01-01",
-        "Override expires 2099-06-01",
-        "Effective since 2026-01-01",
+        "Jul 3, 2026, 12:00 AM UTC",
+        "Effective Jan 1, 2099, 12:00 AM UTC",
+        "Override expires Jun 1, 2099, 12:00 AM UTC",
+        "Effective since Jan 1, 2026, 12:00 AM UTC",
         "Schedule for business accounts",
         "Card Vault (Vault)",
         "4.25% + $0.05",
@@ -9562,6 +10115,28 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
     };
     let observation = link("obs", "Observation obs_1", "/catalog/source-observations/obs_1", "audit-event");
     let provider = link("provider", "Provider tcgplayer", "/catalog/providers/tcgplayer", "proof");
+    // Without the overview there are no controls to read, which is not the same as none in force.
+    let open = json!({ "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
+        "providerKeys": [], "unitKeys": [], "nextAction": "None." });
+    let controls = if down || location.contains("providerKey=scoped") {
+        json!([])
+    } else if location.contains("providerKey=clear") {
+        json!([open])
+    } else {
+        json!([
+                    { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
+                        "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
+                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
+                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
+                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
+                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
+                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
+                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
+                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
+                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
+                    open])
+    };
+    let stops = controls.as_array().unwrap().iter().filter(|control| control["status"] == "blocked").count();
     Json(json!({
         "readModelFailures": if down { json!(["control-plane-overview"]) } else { json!([]) },
         "catalogSyncScope": null,
@@ -9575,7 +10150,7 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                 "freshness": "fresh", "generatedAt": "2026-11-04T12:00:00.000Z",
                 "returnToPrimaryHref": "/catalog/integrations?providerKey=tcgplayer",
                 "summary": { "readyUnits": 1, "totalUnits": 2, "blockedUnits": 1, "degradedProviders": 1, "activeJobs": 2,
-                    "rolloutStops": 1, "auditEntries": 1 },
+                    "rolloutStops": stops, "auditEntries": 1 },
                 "readModels": [{ "queryKey": "provider-health", "freshness": "stale", "generatedAt": "2026-11-04T11:00:00.000Z",
                     "statusMessage": "Provider adapter transport readiness is derived separately.", "ownerMetricKey": "catalog_provider_health" }],
                 "units": [{ "unitKey": "tcgplayer:pokemon:card", "providerKey": "tcgplayer", "displayName": "Pokemon singles",
@@ -9597,11 +10172,7 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                         "debitedAt": "2026-11-04T10:00:00.000Z", "observedAt": "2026-11-04T10:05:00.000Z", "expiresAt": null }],
                     "diagnosticCodes": [], "latestDiagnosticText": null, "ownerMetricKey": "catalog_provider_option_queries",
                     "nextAction": "Refresh provider option queries." }],
-                "rolloutControls": [
-                    { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
-                        "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
-                    { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
-                        "providerKeys": [], "unitKeys": [], "nextAction": "None." }],
+                "rolloutControls": controls,
                 "recentJobs": [{ "jobId": "job_9", "providerKey": "tcgplayer", "unitKey": null, "operatorStatus": "Failed",
                     "phase": "failed", "progressLabel": "3/10 work units", "summary": "Pull stopped at page 3.",
                     "ownerMetricKey": "catalog_import_jobs", "nextAction": "Open the durable job evidence." }],
@@ -10968,14 +11539,14 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
     let (title, triage) = (wrapped.find("Audit timeline"), wrapped.find("Integration health triage"));
     assert!(title.is_some() && title < triage, "around the audit timeline, not the triage: {html}");
     assert!(html.contains(">1/2<") && html.contains("Pokemon singles") && html.contains("tcgplayer / pokemon/card"), "{html}");
-    assert!(html.contains("2 error(s), 1 warning(s), 0 info") && html.contains("12 Source Observation fact(s)"), "{html}");
+    assert!(html.contains("Errors: 2. Warnings: 1. Info: 0.") && html.contains("Source Observation facts: 12"), "{html}");
     assert!(html.contains(">Preview promotion<"), "the unit's primary action: {html}");
     assert!(
         html.contains("40 of 100 credits") && html.contains("Usage is older than its window."),
         "a stale budget's reason: {html}"
     );
     assert!(html.contains("Beyond the provider") && html.contains("12 / one set"), "{html}");
-    assert!(html.contains("cards: 1 / complete / 2026-11-04T10:05:00.000Z / -"), "the count spend: {html}");
+    assert!(html.contains("cards: 1 / complete / Nov 4, 2026, 10:05 AM UTC / -"), "the count spend: {html}");
     assert!(
         html.contains("Imports are stopped.") && !html.contains(">promotion<"),
         "only the rollout stops that are not open: {html}"
@@ -10984,6 +11555,24 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
     assert!(html.contains(r#"href="/catalog/source-observations/obs_1""#), "the pilot's observation page: {html}");
     assert!(html.contains(r#"href="/catalog/providers/tcgplayer""#), "the pilot's provider page: {html}");
     assert!(html.contains(r#"aria-hidden="true">Ingestion unit</span>"#), "a stacked row names its cells: {html}");
+    let stop = "<strong>Imports are stopped.</strong><p class=\"integrations-page__words\">The work it covers is stopped or \
+                limited until someone clears it. Metric: catalog_import_kill_switch. Clear the stop.</p>";
+    assert!(html.contains(stop), "a stop says what it means and what to do, in words that wrap: {html}");
+    assert!(html.contains(">import-kill-switch</small>") && !html.contains("failing closed"), "its id is kept, small: {html}");
+    // Only a blocked control stops work: a degraded one, or a status this page does not know, warns.
+    let words = html.replace("&#39;", "'");
+    for (message, metric, next) in [
+        ("Workers are lane-limited.", "catalog.integration.rollout.worker_lane_limited", "Check the lanes."),
+        ("A control this page does not know.", "later", "Look into it."),
+    ] {
+        let warning =
+            format!("This control isn't fully open, so the work it covers may be limited. Metric: {metric}. {next}</p>");
+        let at = words.find(&format!("<strong>{message}</strong>")).unwrap_or_else(|| panic!("{message}: {words}"));
+        let after = &words[at..];
+        let end = after.find("</small>").expect("its id");
+        assert!(after[..end].contains(&warning) && !after[..end].contains("stopped"), "{message}: {}", &after[..end]);
+    }
+    assert_eq!(words.matches("stopped or limited until someone clears it").count(), 2, "the two blocked ones: {words}");
 }
 
 #[tokio::test]
@@ -11097,6 +11686,17 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
     let (status, _, html) = pilot.send(get("/catalog/integrations/health?providerKey=down", Some("catalog-reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Health read model is unavailable") && html.contains("Audit projection is unavailable"), "{html}");
+    assert!(!html.contains("Rollout controls are open"), "controls nobody could read are not called open: {html}");
+    // One scope's facts come without the controls, and that is not the same as every control being open.
+    for (provider, open) in [("scoped", false), ("clear", true)] {
+        let path = format!("/catalog/integrations/health?providerKey={provider}");
+        let (status, _, html) = pilot.send(get(&path, Some("catalog-reader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(html.contains("Rollout controls are open"), open, "{provider}: {html}");
+        // Nor is there a count to give: a 0 would say that none is in force.
+        let stops = html.split("Rollout stops</dt>").nth(1).and_then(|rest| rest.split_once('>')).unwrap().1;
+        assert!(stops.starts_with(if open { "0<" } else { "Unavailable<" }), "{provider}: {html}");
+    }
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);
     let (status, _, _) = pilot.send(get("/catalog/integrations/health", Some("reader"))).await;
@@ -11336,7 +11936,7 @@ async fn preview_promotion_sends_the_reads_selection_and_confirmation_and_the_co
     assert!(last_daily_read(&pilot).contains("promotionPreviewId=tok_1"), "the read previews the held token");
     assert!(html.contains(r#"data-catalog-promotion-preview="fresh""#), "{html}");
     assert!(html.contains("Validated every eligible observation (1) before any Catalog write."), "{html}");
-    assert!(html.contains("I confirm this will promote 1 eligible observation(s) from Scarlet &amp; Violet."), "{html}");
+    assert!(html.contains("I confirm this will promote the eligible observations from Scarlet &amp; Violet (1)."), "{html}");
     assert!(html.contains(r#"value="execute">"#), "the commit is not disabled: {html}");
     assert!(html.contains(r#"href="/catalog/catalog-items?source=tcgplayer""#), "the Catalog Items handoff: {html}");
 
@@ -11377,7 +11977,7 @@ async fn preview_promotion_sends_the_reads_selection_and_confirmation_and_the_co
     // An identity the preview cannot resolve blocks the commit.
     let (_, _, html) =
         pilot.send(get(&stale.replace("/promotion?", "?").replace("tok_stale", "tok_blocked"), Some("staff"))).await;
-    assert!(html.contains(r#"value="execute" disabled"#) && html.contains("1 observation(s) blocked"), "{html}");
+    assert!(html.contains(r#"value="execute" disabled"#) && html.contains("identity can&#39;t be resolved: 1."), "{html}");
 
     // The create stage's Preview: the working set's selection with the draft choice, or the scope.
     let (status, headers, _) = pilot.send(post(&held, "phase=preview&draft=true", false)).await;
@@ -11386,7 +11986,7 @@ async fn preview_promotion_sends_the_reads_selection_and_confirmation_and_the_co
     assert!(to.ends_with("&selectedObservationIds=obs_1&promotionPreviewId=tok_draft&promoteAsDraft=true"), "{to}");
     assert_eq!(last_write(&pilot, "/bulk-promote/preview")["observationIds"], json!(["obs_1"]));
     let (_, _, html) = pilot.send(get(&to, Some("staff"))).await;
-    assert!(html.contains("1 observation(s) will be written as draft"), "{html}");
+    assert!(html.contains("unresolved display identity: 1."), "{html}");
     let (status, headers, _) = pilot
         .send(post(
             &to.replace("/catalog/integrations?", "/catalog/integrations/promotion?"),
@@ -11788,7 +12388,7 @@ async fn the_jobs_stage_draws_a_loading_line_and_its_import_preflight_comes_once
         r#"data-catalog-import-preview-unit="tcgplayer:pokemon:card""#,
         r#"data-catalog-import-preview-scope="en:sv1""#,
         r#"data-catalog-import-preview-strategy="bulk-first""#,
-        "2 target(s)",
+        "Targets: 2",
         "Bulk first strategy",
         "Checked usage check",
         "<dd>150</dd>",
@@ -11824,7 +12424,7 @@ async fn without_javascript_the_import_preflights_link_is_the_page_with_the_pref
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("<title>Catalog Integrations") && html.contains(r#"name="wb-stage""#), "the daily page: {html}");
     assert!(
-        html.contains(r#"data-catalog-import-preview="ready""#) && html.contains("2 target(s)") && html.contains("<dd>150</dd>"),
+        html.contains(r#"data-catalog-import-preview="ready""#) && html.contains("Targets: 2") && html.contains("<dd>150</dd>"),
         "the preflight, drawn in the page: {html}"
     );
     assert!(!html.contains("/catalog/integrations/import-preview?") && !html.contains("Loading import preflight"), "{html}");
@@ -12242,7 +12842,7 @@ async fn a_candidates_evidence_is_its_detail_sheet_from_the_row_the_read_gave() 
         "tcgplayer:111",
         "name: Sprigatito",
         "Rarity differs between sources.",
-        "Split: catalog-merge-candidate-split from 2 source(s), 0 Product reference(s)",
+        "Split: catalog-merge-candidate-split. Sources: 2. Product references: 0.",
     ] {
         assert!(sheet.contains(text), "{text}: {sheet}");
     }
@@ -12518,7 +13118,7 @@ async fn a_refused_command_is_the_page_again_with_the_apis_reason() {
     );
     assert_eq!(html.matches("A reason is required to reject observations.").count(), 1, "the refusal is said once: {html}");
     assert!(
-        html.contains(r#"<div class="alert__alert alert__destructive alert__outline" role="alert"><p>A reason is required to reject observations.</p></div>"#),
+        html.contains(r#"<div class="alert__alert alert__destructive alert__soft" role="alert"><p>A reason is required to reject observations.</p></div>"#),
         "in the kit's alert, its one live region: {html}"
     );
 
@@ -13135,6 +13735,8 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{WALLET_PAGE}?accountName=Card%20Vault"), Some("wallet-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    // Someone who only adjusts wallets has no section or other Commerce page to open: no empty rail or row.
+    assert!(!html.contains(r#"aria-label="Commerce pages""#) && !html.contains(r#"aria-label="Admin sections""#), "{html}");
     for text in [
         "<title>Wallet Workbench | Settlement Admin</title>",
         "Wallet for Card Vault",

@@ -9,10 +9,6 @@
   display: grid;
   gap: var(--space-3);
 }
-.header h1 {
-  margin: 0;
-  font: 600 1.75rem/1.25 var(--font-display);
-}
 .eyebrow {
   margin: 0;
   font-size: 0.8125rem;
@@ -39,74 +35,6 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-}
-.heading {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
-.alert {
-  margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-md);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-}
-.tag {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th,
-.table td {
-  padding: var(--space-3);
-  text-align: start;
-  vertical-align: top;
-  border-bottom: 1px solid var(--color-border);
-}
-.table th {
-  font-weight: 600;
-  white-space: nowrap;
-}
-.table tr:last-child td {
-  border-bottom: 0;
 }
 .panels {
   display: grid;
@@ -183,9 +111,6 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8125rem;
 }
-.table td {
-  white-space: nowrap;
-}
 @media (min-width: 40rem) {
   .fields {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -197,15 +122,7 @@
   }
 }
 
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells, and a
-   row header wraps as its cells do. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
+.page > a,
+.form > button {
+  justify-self: start;
 }

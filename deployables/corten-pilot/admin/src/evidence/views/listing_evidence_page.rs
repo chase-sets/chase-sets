@@ -16,7 +16,12 @@ use super::{NONE, ids, kind, lifecycle, view_set, when};
 use crate::{
     evidence::{Choice, EvidenceScreen, KINDS, Posted, Row, Selectors, VIEW_SETS, url},
     text::{Ops, Pilot},
-    views::Here,
+    views::{Here, small, toned_by_name},
+};
+use platform::callout::Callout;
+use platform::{
+    buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
 };
 
 /// The selector kinds whose values the API lists; a kind with no values listed is typed.
@@ -40,7 +45,7 @@ fn VersionWrite<'a>(intent: &'a str, policy_id: &'a str, words: &'a str) -> impl
         <form method="post" action={url::Evidence::default()} data-patch>
             <input type="hidden" name={f.intent} value={intent}>
             <input type="hidden" name={f.policy_id} value={policy_id}>
-            <button class={(Button, Small, Secondary)} type="submit">{words}</button>
+            <button class={small::outline()} type="submit">{words}</button>
         </form>
     }
 }
@@ -125,7 +130,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                     }
                 </div>
                 <button
-                    class={(Button, Small, Secondary)}
+                    class={small::outline()}
                     type="submit"
                     name={f.rerow}
                     value="refresh"
@@ -177,7 +182,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                 </label>
             </fieldset>
             if removable {
-                <button class={(Button, Small, Danger)} type="submit" name={f.rerow} value={index} formnovalidate>
+                <button class={small::outline()} type="submit" name={f.rerow} value={index} formnovalidate>
                     {o.lep_remove_rule()}
                 </button>
             }
@@ -196,15 +201,15 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.lep_eyebrow()}</p>
-                <h1>{o.lep_title()}</h1>
+                <h1 class={PageTitle {}}>{o.lep_title()}</h1>
                 <p class={Muted}>{o.lep_description()}</p>
             </header>
             if let Some(refusal) = &screen.refusal {
-                <p class={Alert} role="alert">{refusal}</p>
+                <p class={Callout::DANGER} role="alert">{refusal}</p>
             }
             <div class={Panels}>
                 <section class={Card} aria-labelledby="lep-current">
-                    <h2 class={Heading} id="lep-current">{o.lep_current_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-current">{o.lep_current_title()}</h2>
                     <dl class={Pairs}>
                         <Pair
                             term={o.lep_policy_id()}
@@ -218,13 +223,13 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                     <p class={Muted}>{o.lep_rule_count(current.value.rules.len()).to_string()}</p>
                 </section>
                 <section class={Card} aria-labelledby="lep-versions">
-                    <h2 class={Heading} id="lep-versions">{o.lep_lifecycle_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-versions">{o.lep_lifecycle_title()}</h2>
                     <ul class={Versions}>
                         for document in &screen.overview.documents {
                             let (words, tone) = lifecycle(o, &document.lifecycle);
                             <li class={Version}>
                                 <div class={Line}>
-                                    <span class={Tag} data-tone={tone}>{words}</span>
+                                    <span class={toned_by_name(tone)} data-tone={tone}>{words}</span>
                                     <span class={Words}>{format!("{} v{}", document.policy_id, document.version)}</span>
                                 </div>
                                 <p class={(Muted, Words)}>{&document.hash}</p>
@@ -254,17 +259,19 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
             </div>
             if let Some(validation) = &screen.validation {
                 <section class={Card} aria-labelledby="lep-impact">
-                    <h2 class={Heading} id="lep-impact">{o.lep_impact_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-impact">{o.lep_impact_title()}</h2>
                     <p>{o.lep_impact_count(validation.impact_preview.impacted_listing_count).to_string()}</p>
                     <p class={Words}>
                         {o.lep_diff(crate::text::ops::LepDiff { added: &ids(&validation.semantic_diff.added_rule_ids), changed: &ids(&validation.semantic_diff.changed_rule_ids), removed: &ids(&validation.semantic_diff.removed_rule_ids) }).to_string()}
                     </p>
                     if !validation.diagnostics.is_empty() {
-                        <ul class={(Alert, Diagnostics)} role="alert">
-                            for diagnostic in &validation.diagnostics {
-                                <li class={Words}>{format!("{}: {}", diagnostic.path, diagnostic.message)}</li>
-                            }
-                        </ul>
+                        <div class={Callout::DANGER} role="alert">
+                            <ul>
+                                for diagnostic in &validation.diagnostics {
+                                    <li class={Words}>{format!("{}: {}", diagnostic.path, diagnostic.message)}</li>
+                                }
+                            </ul>
+                        </div>
                     }
                     if validation.valid && screen.can_activate {
                         <form class={Form} method="post" action={url::Evidence::default()} data-patch>
@@ -292,14 +299,14 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                                 <input type="checkbox" name={f.impact_acknowledged} value="yes" required>
                                 {o.lep_impact_acknowledge()}
                             </label>
-                            <button class={Button} type="submit">{o.lep_activate()}</button>
+                            <button class={primary()} type="submit">{o.lep_activate()}</button>
                         </form>
                     }
                 </section>
             }
             if screen.can_draft {
                 <section class={Card} aria-labelledby="lep-draft">
-                    <h2 class={Heading} id="lep-draft">{o.lep_draft_title()}</h2>
+                    <h2 class={PartTitle {}} id="lep-draft">{o.lep_draft_title()}</h2>
                     <form class={Form} method="post" action={url::Evidence::default()} data-patch>
                         <button class={Default} type="submit" tabindex="-1" aria-hidden="true">{o.lep_create_draft()}</button>
                         <input type="hidden" name={f.intent} value="create-draft">
@@ -311,10 +318,10 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                             <RuleFields o={o} p={p} index={index} row={row} selectors={&screen.selectors} removable={removable} />
                         }
                         <div class={Line}>
-                            <button class={(Button, Secondary)} type="submit" name={f.rerow} value="add" formnovalidate>
+                            <button class={outline()} type="submit" name={f.rerow} value="add" formnovalidate>
                                 {o.lep_add_rule()}
                             </button>
-                            <button class={Button} type="submit">{o.lep_create_draft()}</button>
+                            <button class={primary()} type="submit">{o.lep_create_draft()}</button>
                         </div>
                     </form>
                 </section>

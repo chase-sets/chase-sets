@@ -19,8 +19,10 @@ they share a crate because both decide over the order.
   confirmed also starts the order's wait for payment, with its deadline.
 - A rejected reservation is recorded and cancels the order.
 - A released reservation is recorded, on a cancelled order too.
-- A started payment gives each of its orders that awaits one a deadline for its
-  payment method.
+- A started payment gives each of its orders that awaits one a deadline: the
+  order's own for its payment method, or ten minutes from the payment's start
+  when that is later. That never reaches past six days from when the order began
+  to wait.
 - A captured payment is stored, and each of its orders that is not cancelled is
   marked ready for fulfillment, one after another.
 - A failed or cancelled payment gives its orders the short deadline that
@@ -82,8 +84,13 @@ positions, the checkpoints and the quarantine through:
 - a stream that moves under the second order of a payment, and a ledger write
   that fails after the appends: both take the first order's events back too
 - a value this port does not evaluate, and a fact that is no object
-- a card payment started over a page time with microseconds, a confirmation told
-  after its release, and a payment that names one order twice
+- a card payment started over page times with microseconds, for one order whose
+  own deadline is the same as ten minutes from the start and one whose is a
+  millisecond earlier
+- a card payment started after its order's own deadline, one started after a bank
+  payment failed, two started about six days or more after an order began to
+  wait, and one without a start whose order awaits no payment
+- a confirmation told after its release, and a payment that names one order twice
 - each of the refusals, retries that are still blocked, and retries that append
   once the order is placed or awaits payment
 

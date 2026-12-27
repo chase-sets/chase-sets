@@ -20,10 +20,6 @@
   background: var(--color-background);
   box-shadow: var(--shadow-overlay);
 }
-.heading {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
 .strong {
   margin: 0;
   font-weight: 600;
@@ -60,116 +56,18 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  overflow-wrap: anywhere;
-}
-.banner p {
-  margin: 0;
-}
-.banner.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.banner.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.banner.info {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-}
-.banner .button {
-  justify-self: start;
-}
 .fields {
   margin: 0;
   padding-inline-start: var(--space-4);
 }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.pill.good {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.pill.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-.pill.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.pill.info {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.pill.neutral {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.button.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.button.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-}
-.button.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-.small {
-  min-height: 2.25rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.buttons,
-.filters {
+.buttons {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* A status keeps its words on one line; the column widens instead. */
+.whole {
+  white-space: nowrap;
 }
 .steps {
   display: grid;
@@ -199,7 +97,7 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.current .number {
+.step[aria-current="step"] .number {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--color-primary-foreground);
@@ -214,7 +112,7 @@
   gap: var(--space-4);
   margin: 0;
 }
-.form > .button {
+.form > button {
   justify-self: start;
 }
 .tinted {
@@ -303,37 +201,14 @@
   border-radius: var(--radius-lg);
   text-align: center;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th,
 .table td {
-  padding: var(--space-3) var(--space-4);
-  text-align: start;
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: top;
+  min-inline-size: 5rem;
 }
-.table th {
-  font-weight: 600;
-  white-space: nowrap;
+/* Eight columns share the page: headings wrap, and Approve and Reject keep one line. */
+.table .actions {
+  min-inline-size: 12.5rem;
 }
-.table td {
-  min-inline-size: 7rem;
-}
-.table tr:last-child td {
-  border-bottom: 0;
-}
-.actions {
-  min-inline-size: 14rem;
-}
+
 .actions > * + * {
   margin-block-start: var(--space-2);
 }
@@ -353,10 +228,6 @@
   display: grid;
   gap: var(--space-3);
 }
-.confirm h3 {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .confirm .buttons {
   justify-content: flex-end;
 }
@@ -369,24 +240,5 @@
 @media (min-width: 64rem) {
   .figures {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }

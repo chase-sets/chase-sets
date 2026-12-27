@@ -215,6 +215,7 @@ pub mod url {
     pub use account_home::AccountHome;
     pub use account_select::AccountSelect;
     pub use accounts::{Account, AccountLive, AccountReviewReport};
+    pub use add_funds::{AddFunds, AddedFunds, AddedFundsStatus};
     pub use addresses::{AddressArchive, AddressDefault, AddressUpdate, ShippingAddresses};
     pub use agent_consent::AgentConsent;
     pub use agents::{AgentMandate, AgentPage, AgentRevoke, AgentWebhookDisable, Agents};
@@ -261,7 +262,7 @@ pub mod url {
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
-        PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
+        PostageDocuments, PostageLabels, PostageSettings, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -281,6 +282,7 @@ pub mod url {
     pub use team::Team;
     pub use turnaround::Turnaround;
     pub use unlisted_stock::UnlistedStock;
+    pub use withdraw::Withdraw;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -463,9 +465,12 @@ pub mod url {
 
         /// The account's parts on each change to it (`<corten-live>`); `id` is the account's id,
         /// which names its realtime topic and which the account's read takes as well as its slug.
+        /// The query is the page the parts are drawn on.
         #[route("/accounts/{id}/live", get = crate::accounts::live)]
         pub struct AccountLive<'a> {
             pub id: &'a str,
+            #[route(query)]
+            pub query: crate::accounts::AccountLiveQuery,
         }
 
         /// Report a review, from the page with its role and page.
@@ -794,9 +799,8 @@ pub mod url {
         }
     }
 
-    /// The account's notification center (Notifications' `routes/account-notifications.tsx`): the
-    /// feed, the delivery settings and the account's Product alerts. Every handler takes a `Member`
-    /// (`accounts.view`).
+    /// The account's notification center: the feed, the delivery settings and the account's Product
+    /// alerts. Every handler takes a `Member` (`accounts.view`).
     #[corten::routes(state = crate::app::Shared, area = Notifications, caller = crate::auth::Member)]
     pub mod notifications {
         /// The feed, or the settings (`view=settings`, at `section`), read after the write whose
@@ -1191,6 +1195,46 @@ pub mod url {
             #[route(query)]
             pub place: crate::money::Place,
         }
+    }
+
+    /// Add funds: a card payment into the prepaid balance (see `add_funds`), with Stripe's fields on
+    /// the payment's page. Every handler takes a `Funder`.
+    #[corten::routes(state = crate::app::Shared, area = AddFunds, caller = crate::auth::Funder)]
+    pub mod add_funds {
+        /// The amount, then its fee and total; Continue posts to it and starts the payment.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/desk/money/add", get = crate::add_funds::page, post = crate::add_funds::start)]
+        pub struct AddFunds {
+            #[route(query)]
+            pub place: crate::add_funds::Place,
+        }
+
+        /// The payment: Stripe's fields while it can be paid, then what became of it.
+        #[derive(Clone, Debug)]
+        #[route("/account/desk/money/add/{id}", get = crate::add_funds::funding)]
+        pub struct AddedFunds<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub place: crate::add_funds::Return,
+        }
+
+        /// The payment's status part, read again while it settles (`ReadAgain::from`), so its `get`
+        /// answers the runtime with a patch.
+        #[derive(Clone, Debug)]
+        #[route("/account/desk/money/add/{id}/status", get = crate::add_funds::status, patches)]
+        pub struct AddedFundsStatus<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub watch: crate::add_funds::Watch,
+        }
+    }
+
+    /// Withdraw to card: refunds of the unspent prepaid balance (see `withdraw`). Every handler takes a
+    /// `Funder`.
+    #[corten::routes(state = crate::app::Shared, area = Withdraw, caller = crate::auth::Funder)]
+    pub mod withdraw {
+        #[route("/account/desk/money/withdraw", get = crate::withdraw::page, post = crate::withdraw::ask)]
+        pub struct Withdraw;
     }
 
     /// Discovery's `account-product-alerts`: the notification center's Product alerts, and its action
@@ -1761,7 +1805,7 @@ pub mod url {
 
         /// What the seller's sales earned after fees, postage and cost.
         #[derive(Clone, Debug, Default)]
-        #[route("/account/sales/earnings", get = crate::sale_earnings::page)]
+        #[route("/account/sales/earnings", get = crate::sale_earnings::page, post = crate::sale_earnings::save)]
         pub struct SaleEarnings {
             #[route(query)]
             pub place: crate::sale_earnings::Place,
@@ -1824,6 +1868,16 @@ pub mod url {
         #[route("/account/sales/shipments/postage", get = crate::postage::page, post = crate::postage::act)]
         pub struct Postage<'a> {
             pub batch: Option<&'a str>,
+        }
+
+        /// How the seller packs and sends every channel order (`saved` once a save returns here).
+        #[route(
+            "/account/sales/shipments/postage/settings",
+            get = crate::postage_settings::page,
+            post = crate::postage_settings::save
+        )]
+        pub struct PostageSettings<'a> {
+            pub saved: Option<&'a str>,
         }
 
         /// A label batch's labels and packing slips in package order, to print (`batch` names it,
@@ -2160,9 +2214,9 @@ const NETWORK_ONLY: [&str; 10] = [
     "/orders",
 ];
 
-/// marketplace-web's web app manifest (`routes/manifest.ts`), and its service worker as Corten's
-/// (`corten::pwa`): pages from the network, the offline page when there is none, and the static
-/// files from the cache. The description is in English, as marketplace's is.
+/// The web app manifest, and the service worker as Corten's (`corten::pwa`): pages from the
+/// network, the offline page when there is none, and the static files from the cache. The
+/// description is in English.
 fn pwa() -> corten::pwa::Pwa {
     use corten::{
         i18n::Messages as _,
@@ -2272,6 +2326,8 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
             url::sell_list::area(area, shared.clone()).components(views::SELL_LIST).deadline(crate::listing_new::DEADLINE)
         })
         .area(|area| url::money::area(area, shared.clone()).components(views::MONEY))
+        .area(|area| url::add_funds::area(area, shared.clone()).components(views::ADD_FUNDS).policy(stripe))
+        .area(|area| url::withdraw::area(area, shared.clone()).components(views::WITHDRAW).deadline(crate::withdraw::DEADLINE))
         .area(|area| url::payout::area(area, shared.clone()).components(views::PAYOUT))
         // Stripe's Connect sign-in reports back through a popup, which `same-origin` cuts off
         // (todd-skelton/corten#318); the rest of the app keeps `same-origin`.
@@ -2280,8 +2336,8 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .components(views::PAYOUT_SETUP)
                 .policy(|p| stripe_connect(p).allow_cross_origin_opener())
         })
-        // Stripe.js and its fields are allowed on the checkout page (above), the payment pages and the
-        // saved payment methods only (todd-skelton/corten#275).
+        // Stripe.js and its fields are allowed on the checkout page and Add funds (above), the payment
+        // pages and the saved payment methods only (todd-skelton/corten#275).
         .area(|area| url::payments::area(area, shared.clone()).components(views::PAYMENT).policy(stripe))
         .area(|area| url::guest_payments::area(area, shared.clone()).components(views::GUEST_PAYMENT).policy(stripe))
         .area(|area| url::guest_claims::area(area, shared.clone()).components(views::GUEST_CLAIM))

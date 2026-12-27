@@ -1,0 +1,426 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{CONTEXT, items};
+use chase_sets_api_mounts::{Access, Refusals, Waits};
+use chase_sets_discovery_category_list::detail::category_detail_response;
+use http::Method;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+const API: &str = include_str!("../../../../../api.ts");
+const ITEM_MOUNT: &str = include_str!("../../../../../support/item-support/route.ts");
+const ITEM_ROUTES: &str = include_str!("../../route.ts");
+const ITEM_QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const ITEM_VIEWS: &str = include_str!("../../../read-model/item-page-reader-views.ts");
+const ITEM_RELATIONS: &str = include_str!("item_page_relations.sql");
+const ITEM_MARKET: &str = include_str!("../../../domain/item-detail-market.ts");
+const SEARCH_ROUTES: &str = include_str!("../../../../search/api/route.ts");
+const SET_ROUTES: &str = include_str!("../../../../browse/api/route.ts");
+const SHOPPING_ROUTES: &str = include_str!("../../../../google-shopping-operations/api/route.ts");
+const CATEGORY_ROUTES: &str = include_str!("../../../../categories/api/route.ts");
+const CATEGORY_QUERIES: &str = include_str!("../../../../categories/read-model/queries.ts");
+const ALERT_ROUTES: &str = include_str!("../../../../product-alerts/api/route.ts");
+const ALERT_QUERIES: &str = include_str!("../../../../product-alerts/read-model/queries.ts");
+const RECENT_ROUTES: &str = include_str!("../../../../saved-list-addition/api/route.ts");
+const RECENT_QUERIES: &str = include_str!("../../../../saved-list-addition/read-model/queries.ts");
+const MARKET_ROUTES: &str = include_str!("../../../../../support/market-support/route.ts");
+const MARKET_QUERIES: &str = include_str!("../../../../../support/market-support/queries.ts");
+const PUBLIC_LISTING: &str =
+    include_str!("../../../../../support/market-support/public-listing.ts");
+const VISIBILITY: &str =
+    include_str!("../../../../../support/market-support/listing-visibility.ts");
+const WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/discovery.ts");
+const LIST_WORDS: &str = include_str!("../../../../../../../contracts/localization/locales/en.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            ITEM_ROUTES,
+            "app.get(\"/:id/seller-overlay\"",
+            "\n  return app;",
+            0x86bf_b5cd_71e5_c357,
+        ),
+        (
+            ITEM_QUERIES,
+            "const ITEM_DETAIL_PUBLIC_MARKET_ROW_LIMIT",
+            "\n/**\n * The catalog facts",
+            0x7992_7bd0_7fff_e06d,
+        ),
+        (
+            ITEM_QUERIES,
+            "export async function getDiscoveryItemDetail(",
+            "",
+            0xa119_6e2f_f4da_762b,
+        ),
+        (
+            ITEM_MARKET,
+            "function toPriceNumber(",
+            "\nexport function buildProductOptionSummaries(",
+            0x23f9_787d_db99_22aa,
+        ),
+        (
+            CATEGORY_ROUTES,
+            "app.get(\"/\"",
+            "\n  return app;",
+            0x952e_8824_3576_a6f4,
+        ),
+        (
+            CATEGORY_QUERIES,
+            "export async function listDiscoveryCategories(",
+            "",
+            0x513c_bbef_1dcb_2386,
+        ),
+        (
+            ALERT_ROUTES,
+            "function requireProductAlertAccess(",
+            "\n}\n",
+            0xf517_4ef6_def4_6670,
+        ),
+        (
+            ALERT_ROUTES,
+            "app.get(\"/product-alerts\"",
+            "\n  app.post(",
+            0x421a_e0ac_11b8_7a06,
+        ),
+        (
+            ALERT_QUERIES,
+            "export async function listProductAlerts(",
+            "\n}\n",
+            0x6cf2_8813_3653_ab7a,
+        ),
+        (
+            ALERT_QUERIES,
+            "function rowToProductAlert(",
+            "",
+            0xf11b_421c_9ef8_b144,
+        ),
+        (
+            RECENT_ROUTES,
+            "app.get(\"/recent\"",
+            "\n  return app;",
+            0x1d1e_0b18_f798_1b19,
+        ),
+        (
+            RECENT_QUERIES,
+            "export async function listDiscoveryRecentSavedLists(",
+            "",
+            0xfecb_da19_3dcd_b44a,
+        ),
+        (
+            MARKET_ROUTES,
+            "function isDiscoverySitemapEntityKind(",
+            "",
+            0x08fd_10ae_72fb_8cdb,
+        ),
+        (
+            MARKET_QUERIES,
+            "function reviewRoleToAuthorRole(",
+            "\nexport async function getDiscoveryPublicListingById(",
+            0xc844_825d_6853_499f,
+        ),
+        (
+            MARKET_QUERIES,
+            "export const DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE",
+            "",
+            0xf719_8696_4d04_b895,
+        ),
+        (
+            PUBLIC_LISTING,
+            "export const DISCOVERY_PUBLIC_LISTING_FIELDS",
+            "",
+            0xb013_0564_2d40_603c,
+        ),
+        (
+            VISIBILITY,
+            "export function buyerVisibleListingQuantitySql(",
+            "",
+            0x3a7c_d45b_02c2_a1a7,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// The item page reads what its reader views would show, from the tables behind them.
+#[test]
+fn the_item_page_reads_what_the_reader_views_show() {
+    let views = part(
+        ITEM_VIEWS,
+        "CREATE OR REPLACE VIEW public.discovery_item_page_reader_pages",
+        "`;",
+    );
+    let shown: Vec<String> = views
+        .split(";\n\n")
+        .map(|view| {
+            let (name, body) = view.split_once("\nWITH (").unwrap();
+            let (_, body) = body.split_once(") AS\n").unwrap();
+            let name = name.strip_prefix("CREATE OR REPLACE VIEW public.discovery_item_page_");
+            format!("{} AS NOT MATERIALIZED (\n{body}\n)", name.unwrap())
+        })
+        .collect();
+    let told = ITEM_RELATIONS.replace('\r', "");
+    assert_eq!(told, format!("WITH {}\n", shown.join(",\n")));
+}
+
+const BASE: &str = "/api/marketplace";
+
+/// The function that registers the routes of each feature, and the file that has it.
+const FEATURES: [(&str, &str); 9] = [
+    ("createProductAlertRoutes", ALERT_ROUTES),
+    ("createSavedListPickerRoutes", RECENT_ROUTES),
+    ("createGuestProductAlertRoutes", ALERT_ROUTES),
+    ("discoveryCategoryRoutes", CATEGORY_ROUTES),
+    ("discoveryBrowseRoutes", SET_ROUTES),
+    ("createGoogleShoppingSyncRoutes", SHOPPING_ROUTES),
+    ("discoveryMarketRoutes", MARKET_ROUTES),
+    ("discoveryItemSearchRoutes", SEARCH_ROUTES),
+    ("discoveryItemDetailRoutes", ITEM_ROUTES),
+];
+
+/// The reads that stay with the TypeScript API. README.md says why.
+const LEFT: [&str; 10] = [
+    "/google-shopping/diagnostics/snapshot",
+    "/google-shopping/feed-rows",
+    "/google-shopping/maintenance/preview",
+    "/google-shopping/sync-jobs/{jobId}",
+    "/google-shopping/sync-jobs/{jobId}/events",
+    "/items",
+    "/items/bulk-cart-preview",
+    "/items/suggest",
+    "/items/{id}/similar",
+    "/sets/{slug}",
+];
+
+/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
+fn reads(code: &str, mount: &str) -> Vec<String> {
+    let registered = code.split("app.get(\"").skip(1);
+    registered
+        .map(|rest| {
+            let (path, _) = rest.split_once('"').unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            format!("{mount}{}", path.trim_end_matches('/'))
+        })
+        .collect()
+}
+
+/// Every read of the routes a function mounts, with those it registers itself.
+fn mounted(code: &str, base: &str) -> Vec<String> {
+    let mut offered = reads(code, base);
+    for route in code.split("app.route(\"").skip(1) {
+        let (mount, rest) = route.split_once("\", ").unwrap();
+        let (function, _) = rest.split_once('(').unwrap();
+        let mount = format!("{base}{}", mount.trim_end_matches('/'));
+        let source = match function {
+            "discoveryItemRoutes" => ITEM_MOUNT,
+            _ => {
+                let mut features = FEATURES.iter();
+                features
+                    .find(|(name, _)| *name == function)
+                    .unwrap_or_else(|| panic!("{function} is not known here"))
+                    .1
+            }
+        };
+        let code = part(source, &format!("export function {function}("), "\n}\n");
+        offered.extend(mounted(&code, &mount));
+    }
+    offered
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_is_left_to_typescript() {
+    let api = part(API, "export function buildDiscoveryApi(", "\n}\n");
+    let mut offered = mounted(&api, "");
+    let here = CONTEXT.mount.rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path.strip_prefix(BASE).unwrap().to_owned()
+    });
+    let mut told: Vec<String> = here.chain(LEFT.map(String::from)).collect();
+    told.sort_unstable();
+    offered.sort_unstable();
+    assert_eq!(told, offered);
+}
+
+/// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
+fn takes(pattern: &str, path: &str) -> bool {
+    let (wanted, given) = (pattern.split('/'), path.split('/'));
+    wanted.clone().count() == given.clone().count()
+        && wanted
+            .zip(given)
+            .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
+}
+
+/// The host relays what no rule matches. What a rule would take must be relayed by name.
+#[test]
+fn a_read_left_to_typescript_is_not_answered_by_another_rule() {
+    let left = LEFT.map(|path| format!("{BASE}{path}"));
+    let rules = CONTEXT.mount.rules;
+    let taken: Vec<&str> = left
+        .iter()
+        .filter(|path| rules.iter().any(|rule| takes(rule.path, path)))
+        .map(String::as_str)
+        .collect();
+    let relayed = CONTEXT.mount.relayed.iter().map(|one| {
+        assert_eq!(one.method, Method::GET);
+        one.path
+    });
+    assert_eq!(relayed.collect::<Vec<_>>(), taken);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context. None of it is applied inside a
+/// request, which this host could not do.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let run: BTreeSet<[&str; 4]> = list(&graph["runners"])
+        .iter()
+        .map(|runner| {
+            assert_eq!(runner["handlerKind"], "projection");
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: BTreeSet<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// A read waits for the tables `context.json` names for its path, and one it does not name waits
+/// for every projection.
+#[test]
+fn a_read_waits_for_the_tables_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let filled_by = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    let [mount] = list(&context["apiMounts"]) else {
+        panic!("one mount");
+    };
+    assert_eq!(mount["mountPath"], BASE);
+    let named = list(&mount["readFreshnessRoutes"]);
+    // `/items/suggest` is the fourth.
+    assert_eq!(named.len(), 4);
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let projections: BTreeSet<&str> = named
+            .iter()
+            .filter(|route| takes(route["routePath"].as_str().unwrap(), path))
+            .flat_map(|route| list(&route["dependencies"]))
+            .map(|table| filled_by(&table["readModelTable"]))
+            .collect();
+        let waits: BTreeSet<&str> = match rule.waits {
+            Waits::None => panic!("{path} waits for nothing"),
+            Waits::On(projections) => projections.iter().copied().collect(),
+            Waits::All => BTreeSet::new(),
+        };
+        assert_eq!(waits, projections, "{path}");
+    }
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let said = |words: &str, key: &str, told: &str| {
+        // A long line has its words on the next one.
+        let words = words.replace('\r', "").replace("\":\n    \"", "\": \"");
+        let line = format!("  \"{key}\": \"{told}\",\n");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    };
+    for rule in CONTEXT.mount.rules {
+        let Refusals {
+            signed_out,
+            forbidden,
+        } = rule.refusals;
+        let (words, required, refused) = match rule.path.strip_prefix(BASE).unwrap() {
+            "/account/saved-lists/recent" => (
+                LIST_WORDS,
+                "collections.features.savedLists.api.route.sign.in.required",
+                "collections.features.savedLists.api.route.account.forbidden",
+            ),
+            "/account/product-alerts" => (
+                WORDS,
+                "discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts",
+                "discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts",
+            ),
+            path => {
+                assert!(
+                    matches!(rule.access, Access::Open | Access::Optional),
+                    "{path}"
+                );
+                assert_eq!((signed_out, forbidden), (None, None), "{path}");
+                continue;
+            }
+        };
+        said(words, required, signed_out.unwrap());
+        said(words, refused, forbidden.unwrap());
+    }
+    for (key, told) in items::WORDS {
+        said(WORDS, key, told);
+    }
+    let (_, missing) = category_detail_response(None).into_parts();
+    said(
+        WORDS,
+        "discovery.features.categories.api.route.category.not.found",
+        missing["error"]["message"].as_str().unwrap(),
+    );
+}

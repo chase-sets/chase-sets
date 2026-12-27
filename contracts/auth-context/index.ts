@@ -851,25 +851,23 @@ export type AuthBootstrapServices = Readonly<{
   }>;
 }>;
 
+/** Parses a Cookie header. A cookie whose value cannot be decoded is left out; the others are kept. */
 export function parseCookieHeader(cookieHeader: string | null): Map<string, string> {
-  if (!cookieHeader) {
-    return new Map<string, string>();
+  const cookies = new Map<string, string>();
+  for (const part of (cookieHeader ?? "").split(";").map((value) => value.trim())) {
+    if (!part) continue;
+    const separatorIndex = part.indexOf("=");
+    if (separatorIndex < 0) {
+      cookies.set(part, "");
+      continue;
+    }
+    try {
+      cookies.set(part.slice(0, separatorIndex), decodeURIComponent(part.slice(separatorIndex + 1)));
+    } catch {
+      // decodeURIComponent throws on a malformed escape.
+    }
   }
-
-  return new Map(
-    cookieHeader
-      .split(";")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const separatorIndex = part.indexOf("=");
-        if (separatorIndex < 0) {
-          return [part, ""] as const;
-        }
-
-        return [part.slice(0, separatorIndex), decodeURIComponent(part.slice(separatorIndex + 1))] as const;
-      }),
-  );
+  return cookies;
 }
 
 export function readAuthSessionToken(request: Request): string | null {

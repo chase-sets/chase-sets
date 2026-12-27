@@ -3,8 +3,13 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
-import type { PaymentProcessorGateway, PaymentProcessorWebhookEvent } from "@chase-sets/payment-processing";
+import type {
+  PaymentProcessorGateway,
+  PaymentProcessorWebhookEvent,
+  ProcessorPaymentReconciliationResult,
+} from "@chase-sets/payment-processing";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { buildPaymentsApi } from "../../../api";
@@ -65,6 +70,33 @@ function refundWebhook(patch: Partial<PaymentProcessorWebhookEvent> = {}): Payme
   };
 }
 
+const confirmation = {
+  processorName: "stripe" as const,
+  processorPaymentKind: "payment-intent" as const,
+  processorPaymentReference: "pi_synthetic",
+  processorClientSecret: "synthetic-client-secret",
+  processorRedirectUrl: null,
+  processorStatus: "requires_payment_method",
+};
+/** What the processor says of the 10.00 funding every test here pays for: 10.61 with its fee. */
+function providerResult(
+  outcome: ProcessorPaymentReconciliationResult["outcome"],
+  processorStatus: string,
+  patch: Partial<ProcessorPaymentReconciliationResult> = {},
+): ProcessorPaymentReconciliationResult {
+  return {
+    processorName: "stripe",
+    processorPaymentKind: "payment-intent",
+    processorPaymentReference: "pi_synthetic",
+    processorStatus,
+    outcome,
+    amount: "10.61",
+    currencyCode: "usd",
+    occurredAt: at,
+    ...patch,
+  };
+}
+
 function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
   const store = options.eventStore ?? createInMemoryEventStore().eventStore;
   const reservations = new Map<string, PrepaidRefundReservation>();
@@ -90,6 +122,10 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
       calls.push("release");
       releases.add(input.refundId);
       return { outcome: "released" };
+    }),
+    credit: vi.fn<PrepaidRefundAuthority["credit"]>(async () => {
+      calls.push("credit");
+      return { outcome: "credited" };
     }),
   };
   const query: PgQueryFunction = async <Row>(sql: string) => {
@@ -124,6 +160,7 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
     now: () => new Date(at),
     environment: { DEPLOYMENT_ENVIRONMENT: "test" },
     walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
+    prepaidBalanceSwitch: { acceptsFunding: () => true },
     // Funding quotes against the same stated value as `quote` below unless a test wires its own
     // resolver; a test of the unwired case passes the resolver as `undefined`.
     checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(quotedCheckoutProcessingFeePolicyValue),
@@ -182,11 +219,14 @@ describe("wallet-funding-fee-gross-up", () => {
   it("uses the unchanged checkout fingerprint and charges requested plus fee", async () => {
     const h = harness();
     const quoted = await h.runtime.create(createInput, context);
-    expect(quoted.quote.quote_fingerprint).toBe(h.quote.quote_fingerprint);
-    expect(quoted.quote).toMatchObject({
-      marketplace_checkout_fee_amount: "0.61",
-      processor_amount: "10.61",
-      quote_fingerprint: "marketplace-checkout-fee-v1|card|10.00|0.00|10.00|0.61|10.61|10.61",
+    expect(h.quote.quote_fingerprint).toBe("marketplace-checkout-fee-v1|card|10.00|0.00|10.00|0.61|10.61|10.61");
+    expect(quoted).toMatchObject({
+      outcome: "quoted",
+      quote: {
+        marketplace_checkout_fee_amount: "0.61",
+        processor_amount: "10.61",
+        quote_fingerprint: h.quote.quote_fingerprint,
+      },
     });
     expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
     await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
@@ -313,6 +353,320 @@ describe("wallet-funding-eligibility", () => {
       { ...defaultWalletFundingLimits, rollingWindowDays: "30" },
     ])
       expect(() => decodeWalletFundingLimits(value)).toThrow("funding_limits_invalid");
+  });
+});
+
+describe("wallet-funding-prepaid-balance-switch", () => {
+  const confirmed = { ...createInput, quoteFingerprint: harness().quote.quote_fingerprint };
+  it.each([
+    ["off", { acceptsFunding: () => false }],
+    ["not bound", undefined],
+  ] as const)("refuses to quote or charge while Settlement's setting is %s", async (_name, prepaidBalanceSwitch) => {
+    const h = harness({ prepaidBalanceSwitch });
+    for (const input of [createInput, confirmed])
+      await expect(h.runtime.create(input, context)).rejects.toMatchObject({ code: "funding_prepaid_balance_off" });
+    expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
+    expect(await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` })).toEqual([]);
+    expect(await h.runtime.availability(identity.accountId)).toEqual({
+      available: false,
+      reason: "funding_prepaid_balance_off",
+    });
+  });
+  it("hands out no card secret for a funding started before the setting was turned off", async () => {
+    let on = true;
+    const h = harness({ prepaidBalanceSwitch: { acceptsFunding: () => on } });
+    await h.runtime.create(confirmed, context);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "requires_payment_method"));
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => confirmation);
+    expect((await h.runtime.check(identity.accountId, fundingId, context))?.confirmation).toEqual({
+      processorClientSecret: "synthetic-client-secret",
+      publishableKey: "pk_seed_offline",
+    });
+    on = false;
+    expect(await h.runtime.create(confirmed, context)).toMatchObject({
+      outcome: "created",
+      processorClientSecret: null,
+    });
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "unavailable",
+      confirmation: null,
+    });
+    expect(h.gateway.retrieveWalletFundingConfirmation).toHaveBeenCalledOnce();
+  });
+  it("cancels an unpaid funding at the next reconciliation once the setting is off, and keeps a paid one", async () => {
+    let on = true;
+    const h = harness({ prepaidBalanceSwitch: { acceptsFunding: () => on } });
+    await h.runtime.create(confirmed, context);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "requires_payment_method"));
+    h.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled"));
+    await h.runtime.reconcile(context);
+    expect(h.gateway.cancelPayment).not.toHaveBeenCalled();
+    on = false;
+    await h.runtime.reconcile(context);
+    expect(h.gateway.cancelPayment).toHaveBeenCalledOnce();
+    expect((await h.runtime.stateFor(fundingId)).status).toBe("failed");
+
+    const paid = harness({ prepaidBalanceSwitch: { acceptsFunding: () => false } });
+    await paid.captured();
+    paid.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled"));
+    await paid.runtime.reconcile(context);
+    expect(paid.gateway.cancelPayment).not.toHaveBeenCalled();
+    expect((await paid.runtime.stateFor(fundingId)).status).toBe("captured");
+  });
+  it("leaves unpaid fundings alone in a process that was never given the setting", async () => {
+    const h = harness();
+    await h.runtime.create(confirmed, context);
+    const unbound = harness({ eventStore: h.store, prepaidBalanceSwitch: undefined });
+    unbound.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "requires_payment_method"));
+    unbound.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled"));
+    await unbound.runtime.reconcile(context);
+    expect(unbound.gateway.cancelPayment).not.toHaveBeenCalled();
+  });
+});
+
+describe("wallet-funding-started-already", () => {
+  const confirmed = { ...createInput, quoteFingerprint: harness().quote.quote_fingerprint };
+  async function paid() {
+    const h = harness();
+    await h.runtime.create(confirmed, context);
+    await h.runtime.command(
+      fundingId,
+      { type: "ObserveFunding", outcome: "captured", processorPaymentReference: "pi_synthetic", at },
+      context,
+    );
+    return h;
+  }
+  it.each<[string, Partial<WalletFundingRuntimeDeps>]>([
+    ["the setting was turned off", { prepaidBalanceSwitch: { acceptsFunding: () => false } }],
+    ["the fee changed", { checkoutProcessingFeePolicyResolver: undefined }],
+    [
+      "the limits were lowered",
+      { resolveLimits: async () => ({ ...defaultWalletFundingLimits, maximumAmount: "5.00" }) },
+    ],
+    [
+      "the account left good standing",
+      {
+        walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: false, paymentsTerms: "accepted" }) },
+      },
+    ],
+  ])("answers with the paid payment when it is sent again after %s", async (_name, change) => {
+    const later = harness({ eventStore: (await paid()).store, ...change });
+    for (const input of [confirmed, createInput])
+      expect(await later.runtime.create(input, context)).toMatchObject({
+        outcome: "created",
+        funding: { capturedAt: at, status: "captured" },
+        processorClientSecret: null,
+      });
+    expect(later.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+  it("answers with a payment whose creation answer was lost, and creates no other", async () => {
+    const h = harness();
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("synthetic timeout"));
+    await h.runtime.create(confirmed, context);
+    const later = harness({ eventStore: h.store, prepaidBalanceSwitch: { acceptsFunding: () => false } });
+    expect(await later.runtime.create(confirmed, context)).toMatchObject({
+      outcome: "reconciliation-required",
+      processorClientSecret: null,
+    });
+    expect(later.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+  it("still answers with the payment when its card secret cannot be read", async () => {
+    const h = harness();
+    await h.runtime.create(confirmed, context);
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => {
+      throw new Error("synthetic outage");
+    });
+    expect(await h.runtime.create(confirmed, context)).toMatchObject({
+      outcome: "created",
+      processorClientSecret: null,
+    });
+  });
+  it.each([
+    ["another account", { accountId: "acc_other" as const }],
+    ["another amount", { requestedAmount: "11.00" }],
+    ["another saved card", { savedInstrumentId: "sci_other" }],
+    ["another quote", { quoteFingerprint: "synthetic-other" }],
+  ])("refuses the same id for %s without provider work", async (_name, patch) => {
+    const h = await paid();
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => confirmation);
+    await expect(h.runtime.create({ ...confirmed, ...patch }, context)).rejects.toMatchObject({
+      code: "funding_identity_conflict",
+    });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+    expect(h.gateway.retrieveWalletFundingConfirmation).not.toHaveBeenCalled();
+  });
+  it("checks a funding that was quoted and never started like a new one", async () => {
+    const h = harness();
+    await h.runtime.command(
+      fundingId,
+      {
+        type: "Quote",
+        quote: {
+          fundingId,
+          accountId: identity.accountId,
+          requestedAmount: "10.00",
+          feeAmount: h.quote.marketplace_checkout_fee_amount,
+          grossAmount: h.quote.processor_amount,
+          currencyCode: "usd",
+          quoteFingerprint: h.quote.quote_fingerprint,
+          quotedAt: at,
+          savedInstrumentId: null,
+        },
+      },
+      context,
+    );
+    const off = harness({ eventStore: h.store, prepaidBalanceSwitch: { acceptsFunding: () => false } });
+    await expect(off.runtime.create(confirmed, context)).rejects.toMatchObject({ code: "funding_prepaid_balance_off" });
+  });
+});
+
+describe("wallet-funding-availability", () => {
+  const spent = (amount: string): PgTransactionalPool => {
+    const query: PgQueryFunction = async <Row>(sql: string) => ({
+      rows: (sql.includes("COALESCE(sum") ? [{ amount }] : []) as Row[],
+    });
+    return { query, connect: async () => ({ query, release: () => {} }) };
+  };
+  it("states the smallest and largest amount this account can add now", async () => {
+    expect(await harness().runtime.availability(identity.accountId)).toEqual({
+      available: true,
+      currencyCode: "usd",
+      minimumAmount: "5.00",
+      maximumAmount: "500.00",
+      rollingRemainingAmount: "2000.00",
+    });
+    expect(await harness({ pool: spent("1900.00") }).runtime.availability(identity.accountId)).toMatchObject({
+      available: true,
+      maximumAmount: "100.00",
+      rollingRemainingAmount: "100.00",
+    });
+    expect(await harness({ pool: spent("1995.01") }).runtime.availability(identity.accountId)).toEqual({
+      available: false,
+      reason: "funding_rolling_limit_exceeded",
+    });
+  });
+  it("refuses a quote the thirty-day limit would refuse later", async () => {
+    await expect(harness({ pool: spent("1990.01") }).runtime.create(createInput, context)).rejects.toMatchObject({
+      code: "funding_rolling_limit_exceeded",
+    });
+  });
+  it.each([
+    ["not-active", "funding_payments_terms_not_active"],
+    ["unaccepted", "funding_payments_terms_required"],
+    ["accepted", null],
+  ] as const)("in production, answers %s Payments Terms with %s", async (paymentsTerms, reason) => {
+    const h = harness({
+      environment: {
+        DEPLOYMENT_ENVIRONMENT: "production",
+        PRODUCTION_WALLET_FUNDING_APPROVED: "true",
+        PRODUCTION_WALLET_FUNDING_REFERENCE: "synthetic",
+      },
+      walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms }) },
+    });
+    expect(await h.runtime.availability(identity.accountId)).toMatchObject(
+      reason ? { available: false, reason } : { available: true },
+    );
+    if (reason) await expect(h.runtime.create(createInput, context)).rejects.toMatchObject({ code: reason });
+  });
+});
+
+describe("wallet-funding-check", () => {
+  async function created() {
+    const h = harness();
+    await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => confirmation);
+    return h;
+  }
+  it.each([
+    ["pending", "requires_payment_method", "ready", true],
+    ["pending", "requires_action", "ready", true],
+    ["failed", "requires_payment_method", "declined", true],
+    ["pending", "processing", "processing", false],
+    ["authorized", "requires_capture", "processing", false],
+    ["captured", "succeeded", "captured", false],
+    ["cancelled", "canceled", "closed", false],
+    ["unknown", "synthetic-new-status", "unknown", false],
+  ] as const)("reports provider outcome %s (%s) as %s", async (outcome, processorStatus, paymentState, payable) => {
+    const h = await created();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult(outcome, processorStatus));
+    const checked = await h.runtime.check(identity.accountId, fundingId, context);
+    expect(checked).toMatchObject({ paymentState });
+    expect(Boolean(checked?.confirmation)).toBe(payable);
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+  });
+  it("says a retry after a decline is processing, not declined", async () => {
+    const h = await created();
+    h.gateway.retrievePaymentResult = vi
+      .fn()
+      .mockResolvedValueOnce(providerResult("failed", "requires_payment_method"))
+      .mockResolvedValue(providerResult("pending", "processing"));
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({ paymentState: "declined" });
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({ paymentState: "processing" });
+  });
+  it("records a capture the webhook has not delivered yet, once", async () => {
+    const h = await created();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("captured", "succeeded"));
+    await Promise.all([1, 2].map(() => h.runtime.check(identity.accountId, fundingId, context)));
+    await h.runtime.check(identity.accountId, fundingId, context);
+    const events = await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` });
+    expect(events.filter((event) => event.eventType === "payments.wallet-funding-captured")).toHaveLength(1);
+  });
+  it.each([
+    ["another amount", { amount: "0.01" }],
+    ["money that already went back", { returnedMoney: "all" }],
+  ] as const)("answers unknown for a capture of %s, and records none", async (_case, patch) => {
+    const h = await created();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("captured", "succeeded", patch));
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "unknown",
+      confirmation: null,
+    });
+    expect((await h.runtime.stateFor(fundingId)).capturedAt).toBeNull();
+  });
+  it("answers unknown when the provider cannot be reached, keeps the recorded state and logs why without secrets", async () => {
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = await created();
+      h.gateway.retrievePaymentResult = vi.fn(async () => {
+        throw new ProviderAdapterError("provider_unavailable", "synthetic outage sk_live_synthetic_secret", 503);
+      });
+      expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+        status: "pending-confirmation",
+        paymentState: "unknown",
+        confirmation: null,
+      });
+      expect(logged).toHaveBeenCalledExactlyOnceWith(
+        "[payments] a wallet funding could not be checked",
+        expect.objectContaining({ fundingId, error: "ProviderAdapterError", providerStatus: 503 }),
+      );
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("synthetic_secret");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+  it("finds a payment whose creation answer was lost, without creating another", async () => {
+    const h = harness();
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("synthetic timeout"));
+    const input = { ...createInput, quoteFingerprint: h.quote.quote_fingerprint };
+    expect((await h.runtime.create(input, context)).outcome).toBe("reconciliation-required");
+    h.gateway.retrievePaymentResultByPaymentId = vi.fn(async () => null);
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({ paymentState: "unknown" });
+    h.gateway.retrievePaymentResultByPaymentId = vi.fn(async () =>
+      providerResult("pending", "requires_payment_method"),
+    );
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => confirmation);
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "ready",
+      confirmation: { processorClientSecret: "synthetic-client-secret" },
+    });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+  });
+  it("shows another account nothing", async () => {
+    const h = await created();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("captured", "succeeded"));
+    expect(await h.runtime.get("acc_other", fundingId)).toBeNull();
+    expect(await h.runtime.check("acc_other", fundingId, context)).toBeNull();
+    expect(h.gateway.retrievePaymentResult).not.toHaveBeenCalled();
   });
 });
 
@@ -570,6 +924,7 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
         },
         commit: async () => ({ outcome: "committed" }),
         release: async () => ({ outcome: "released" }),
+        credit: async () => ({ outcome: "credited" }),
       };
       const h = harness({ prepaidRefundAuthority: mode === "default" ? undefined : synthetic });
       await h.captured();
@@ -625,13 +980,16 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
     await h.runtime.refund(identity, context);
     h.gateway.retrieveWalletFundingRefund = vi.fn<NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>>(
       async () => ({
-        fundingId,
-        refundId: identity.refundId,
-        processorPaymentReference: "pi_synthetic",
-        processorRefundReference: "re_synthetic",
-        amount: "2.00",
-        currencyCode: "usd",
-        status: "succeeded",
+        outcome: "found",
+        refund: {
+          fundingId,
+          refundId: identity.refundId,
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_synthetic",
+          amount: "2.00",
+          currencyCode: "usd",
+          status: "succeeded",
+        },
       }),
     );
     await h.runtime.reconcile(context);
@@ -681,12 +1039,16 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
           context,
         ),
       ).resolves.toMatchObject({
+        // The processor reports a refund as paid before it reports it failed, so a success for the
+        // same reference that arrives after the failure is only late. It moves nothing.
         state: {
           refundedAmount: "0.00",
           refunds: { [identity.refundId]: { status: "released" } },
-          refundAttention: [{ reason: "refund_terminal_outcome_conflict" }],
+          refundAttention: [],
         },
       });
+      expect(h.releases.size).toBe(1);
+      expect(h.commits.size).toBe(0);
     },
   );
   it("late pending cannot downgrade committed success", async () => {
@@ -742,13 +1104,16 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
       h.gateway.retrieveWalletFundingRefund = vi.fn<
         NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>
       >(async () => ({
-        fundingId,
-        refundId: identity.refundId,
-        processorPaymentReference: "pi_synthetic",
-        processorRefundReference: "re_synthetic",
-        amount: "2.00",
-        currencyCode: "usd",
-        status: "succeeded",
+        outcome: "found",
+        refund: {
+          fundingId,
+          refundId: identity.refundId,
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_synthetic",
+          amount: "2.00",
+          currencyCode: "usd",
+          status: "succeeded",
+        },
       }));
       const restarted = harness({
         eventStore: store,
@@ -794,15 +1159,19 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
     await h.runtime.command(fundingId, { type: "ClaimRefundSubmission", refundId: identity.refundId, at }, context);
     h.gateway.retrieveWalletFundingRefund = vi
       .fn<NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>>()
-      .mockResolvedValueOnce(null)
+      // A complete list without the refund frees nothing here: no refusal is on record.
+      .mockResolvedValueOnce({ outcome: "absent", evidenceId: "req_synthetic", refunds: [] })
       .mockResolvedValueOnce({
-        fundingId,
-        refundId: "wfr_wrong",
-        processorPaymentReference: "pi_synthetic",
-        processorRefundReference: "re_wrong",
-        amount: identity.amount,
-        currencyCode: "usd",
-        status: "succeeded",
+        outcome: "found",
+        refund: {
+          fundingId,
+          refundId: "wfr_wrong",
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_wrong",
+          amount: identity.amount,
+          currencyCode: "usd",
+          status: "succeeded",
+        },
       });
     for (let attempt = 0; attempt < 2; attempt++) {
       const recovery = await h.runtime.reconcile(context);
@@ -863,7 +1232,6 @@ describe("wallet-funding contradictory observations remain visible without money
   });
 
   it.each([
-    [{ processorStatus: "failed" }, "refund_terminal_outcome_conflict"],
     [{ processorStatus: "succeeded", amount: "9.00" }, "refund_observation_conflict"],
     [{ processorStatus: "succeeded", processorRefundReference: "re_other" }, "refund_provider_reference_conflict"],
     [{ refundId: "wfr_unknown", processorStatus: "succeeded" }, "unknown-refund-identity"],
@@ -938,7 +1306,7 @@ describe("wallet-funding contradictory observations remain visible without money
       ).toHaveLength(1);
     },
   );
-  it("does not commit or release an awaiting-success reservation on contradictory failure", async () => {
+  it("commits and then credits an awaiting-success reservation when its failure arrives, and never releases it", async () => {
     const h = harness();
     await h.captured();
     vi.mocked(h.authority.commit).mockRejectedValueOnce(new Error("synthetic outage"));
@@ -946,8 +1314,11 @@ describe("wallet-funding contradictory observations remain visible without money
     const before = (await h.runtime.stateFor(fundingId)).refunds[identity.refundId];
     expect(before.status).toBe("success-awaiting-commit");
     await h.runtime.processWebhook(refundWebhook(), context);
-    expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId]).toEqual(before);
-    expect(h.authority.commit).toHaveBeenCalledOnce();
+    const after = await h.runtime.stateFor(fundingId);
+    expect(after.refunds[identity.refundId]).toMatchObject({ status: "credited", processorStatus: "failed" });
+    expect([after.refundedAmount, after.refundAttention]).toEqual(["0.00", []]);
+    expect(h.calls).toEqual(["reserve", "provider", "commit", "credit"]);
+    expect(h.authority.commit).toHaveBeenCalledTimes(2);
     expect(h.authority.release).not.toHaveBeenCalled();
   });
   it("correlates an unknown refund through the funding provider reference, not an adopted refund identity", async () => {
@@ -984,13 +1355,18 @@ describe("wallet-funding-route-isolation", () => {
       { method: "ALL", path: "/account/wallet-fundings" },
       { method: "ALL", path: "/account/wallet-fundings/*" },
       { method: "GET", path: "/account/wallet-fundings" },
+      { method: "GET", path: "/account/wallet-fundings/availability" },
+      { method: "GET", path: "/account/wallet-fundings/:fundingId" },
       { method: "POST", path: "/account/wallet-fundings" },
+      { method: "POST", path: "/account/wallet-fundings/:fundingId/check" },
       { method: "POST", path: "/account/wallet-fundings/:fundingId/refunds" },
     ]);
+    // The one operator action on refunds mounts between the two, under its own prefix.
+    const operator = [{ method: "POST", path: "/admin/refunds/:refundId/resume" }];
     const finalRoutes = routes(buildPaymentsApi(services));
-    expect(finalRoutes).toEqual([...delta, ...routes(inherited)]);
-    expect(finalRoutes.slice(1)).not.toEqual([...delta, ...routes(inherited)]);
-    expect([...delta, ...routes(inherited).reverse()]).not.toEqual(finalRoutes);
+    expect(finalRoutes).toEqual([...delta, ...operator, ...routes(inherited)]);
+    expect(finalRoutes.slice(1)).not.toEqual([...delta, ...operator, ...routes(inherited)]);
+    expect([...delta, ...operator, ...routes(inherited).reverse()]).not.toEqual(finalRoutes);
   });
   it("does not expose a funding through order Payment detail and leaves checkout routes mounted", async () => {
     const h = harness();
@@ -1041,6 +1417,124 @@ describe("wallet-funding-route-isolation", () => {
       "refund_identity_conflict",
     );
     expect(h.gateway.createRefund).not.toHaveBeenCalled();
+  });
+});
+
+describe("wallet-funding-route-answers", () => {
+  const agentGrant = {
+    grantId: "lpa_synthetic",
+    platformProfileUrl: "https://agent.example/.well-known/ucp",
+    scopes: ["dev.ucp.shopping.checkout:manage"] as const,
+    rolePermissions: ["orders.view", "orders.manage"],
+  };
+  const id = "wfp_01ARZ3NDEKTSV4RRFFQ69G5FAV" as const;
+  const refundId = "wfr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const input = { fundingId: id, requestedAmount: "10.00", currencyCode: "usd", paymentMethodCategory: "card" };
+  const confirmed = { ...input, quoteFingerprint: harness().quote.quote_fingerprint };
+  function app(h: ReturnType<typeof harness>, agent = false) {
+    const hono = new Hono<AuthenticatedApiEnv>();
+    hono.use("*", async (c, next) => {
+      c.set("actor", {
+        tenantId: "tnt_synthetic",
+        accountId: "acc_synthetic",
+        userId: "usr_synthetic",
+        sessionId: "synthetic-session",
+        membershipId: "synthetic-membership",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+        ...(agent ? { agentGrant } : {}),
+      });
+      c.set("context", context);
+      await next();
+    });
+    hono.route("/account", createWalletFundingRoutes(h.runtime));
+    return {
+      get: (path = "") => hono.request(`/account/wallet-fundings${path}`),
+      post: (path: string, body: unknown) =>
+        hono.request(`/account/wallet-fundings${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }),
+    };
+  }
+
+  it("refuses an agent every write before any provider work, and lets it read", async () => {
+    const h = harness();
+    expect((await app(h).post("", confirmed)).status).toBe(201);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("captured", "succeeded"));
+    const before = await h.store.readStream({ streamId: `payments.wallet-funding-${id}` });
+    const agent = app(h, true);
+    for (const [path, body] of [
+      ["", input],
+      ["", { ...confirmed, fundingId: "wfp_01ARZ3NDEKTSV4RRFFQ69G5FAW", savedInstrumentId: "sci_synthetic_card" }],
+      [`/${id}/check`, {}],
+      [`/${id}/refunds`, { refundId, amount: "1.00" }],
+    ] as const) {
+      const response = await agent.post(path, body);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: { code: "funding_agent_forbidden" } });
+    }
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+    expect(h.gateway.retrievePaymentResult).not.toHaveBeenCalled();
+    expect(h.gateway.createRefund).not.toHaveBeenCalled();
+    expect(await h.store.readStream({ streamId: `payments.wallet-funding-${id}` })).toEqual(before);
+    for (const path of ["", "/availability", `/${id}`]) expect((await agent.get(path)).status).toBe(200);
+  });
+
+  it("answers an unexpected failure as its own, never as a refusal, and logs it without its message", async () => {
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = harness({
+        walletFundingEligibilityResolver: {
+          resolve: async () => {
+            throw Object.assign(new Error("synthetic secret"), { code: "concurrency_conflict" });
+          },
+        },
+      });
+      const response = await app(h).post("", confirmed);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: { code: "funding_request_failed" } });
+      const refund = harness();
+      vi.spyOn(refund.runtime, "refund").mockRejectedValue(new Error("synthetic secret"));
+      const refunded = await app(refund).post(`/${id}/refunds`, { refundId, amount: "1.00" });
+      expect(refunded.status).toBe(500);
+      expect(await refunded.json()).toEqual({ error: { code: "refund_request_failed" } });
+      expect(logged).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("secret");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([
+    ["", "{", "funding_input_invalid"],
+    ["", "null", "funding_input_invalid"],
+    ["", { ...confirmed, fundingId: "wfp_1" }, "funding_input_invalid"],
+    [`/${id}/refunds`, "{", "refund_input_invalid"],
+    [`/${id}/refunds`, { refundId: "wfr_1", amount: "1.00" }, "refund_input_invalid"],
+    ["/wfp_1/refunds", { refundId, amount: "1.00" }, "refund_input_invalid"],
+  ])("answers what it cannot read as invalid input: %s %j", async (path, body, code) => {
+    const response = await app(harness()).post(path, body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { code } });
+  });
+
+  it("says a payment was started even when its creation answer was lost", async () => {
+    const h = harness();
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("synthetic timeout"));
+    await app(h).post("", confirmed);
+    expect(await (await app(h).get(`/${id}`)).json()).toMatchObject({ status: "quoted", paymentStarted: true });
+  });
+
+  it("answers a payment sent again after the setting was turned off with that payment", async () => {
+    let on = true;
+    const h = harness({ prepaidBalanceSwitch: { acceptsFunding: () => on } });
+    await app(h).post("", confirmed);
+    on = false;
+    const response = await app(h).post("", confirmed);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ fundingId: id, outcome: "created", processorClientSecret: null });
   });
 });
 
@@ -1100,6 +1594,49 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
       [fundingId],
     );
     expect(h.authority.release).not.toHaveBeenCalled();
+  });
+  it.each(["read", "cancellation"] as const)("credits a capture only for the amount asked for (%s)", async (source) => {
+    const h = harness();
+    await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
+    let amount = "0.01";
+    const result = {
+      processorName: "stripe" as const,
+      processorPaymentKind: "payment-intent" as const,
+      processorPaymentReference: "pi_synthetic",
+      processorStatus: "succeeded",
+      currencyCode: "usd",
+      occurredAt: at,
+    };
+    let returnedMoney: "all" | null = null;
+    const captured = async () => ({ ...result, amount, returnedMoney, outcome: "captured" as const });
+    // The cancellation's own answer decides, not the read before it.
+    h.gateway.retrievePaymentResult = vi.fn(
+      source === "read"
+        ? captured
+        : async () => ({ ...result, amount: h.quote.processor_amount, outcome: "pending" as const }),
+    );
+    h.gateway.cancelPayment = vi.fn(captured);
+    const later = harness({
+      eventStore: h.store,
+      pool: h.pool,
+      processorGateway: h.gateway,
+      now: () => new Date("2026-09-29T00:00:00Z"),
+    });
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-amount-mismatch" }],
+    });
+    amount = h.quote.processor_amount;
+    returnedMoney = "all";
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-money-returned" }],
+    });
+    const webhook = { ...result, eventId: "evt_captured", kind: "payment-captured", internalPaymentId: fundingId };
+    await expect(later.runtime.processWebhook({ ...webhook, returnedMoney } as never, context)).resolves.toBe(true);
+    expect((await later.runtime.stateFor(fundingId)).capturedAt).toBeNull();
+
+    returnedMoney = null;
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({ attention: [] });
+    expect((await later.runtime.stateFor(fundingId)).capturedAt).not.toBeNull();
   });
   it("refunding all requested principal reaches refunded without returning the fee", async () => {
     const h = harness();

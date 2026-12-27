@@ -16,10 +16,8 @@
   color: var(--color-text-secondary);
 }
 /* A draft's title is its id, one long word: it wraps rather than scrolls the page sideways. */
-.title {
-  margin: 0 0 var(--space-4);
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
+.apart {
+  margin-block-end: var(--space-4);
 }
 .action-bar {
   display: flex;
@@ -37,6 +35,11 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
+}
+/* Its part, or the page, already spaces what comes after. */
+.key-values:last-child,
+.part > .action-bar {
+  margin-block-end: 0;
 }
 /* A value sits under its label even when a neighbour in its row wraps to more lines. */
 .pair {
@@ -57,9 +60,8 @@
   display: grid;
   gap: var(--space-3);
 }
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
+.part + .part {
+  margin-block-start: var(--space-6);
 }
 .muted {
   margin: 0;
@@ -96,7 +98,6 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .confirm p {
   margin: 0 0 var(--space-4);
@@ -106,31 +107,4 @@
   display: flex;
   gap: var(--space-2);
   justify-content: flex-end;
-}
-.small {
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-@media (hover: hover) {
-  .danger:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
-  }
 }

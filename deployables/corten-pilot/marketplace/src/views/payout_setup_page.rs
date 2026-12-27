@@ -5,26 +5,26 @@
 //! Stripe's components (`ConnectSurface`, `connect_surface.js`) say they are loading, then show
 //! Stripe's form, or why it could not load; its messages load without a word and say only when they
 //! could not. One column at every width, as wide as Stripe's form reads well.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use std::time::SystemTime;
+
+use corten::prelude::*;
 use platform::ui::{
     alert::{Alert, AlertEmphasis, AlertVariant},
     badge::{Badge, BadgeEmphasis, BadgeTone},
     button::{Button, ButtonSize, ButtonVariant},
 };
+use platform::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+};
 
 use crate::{
     api::{ConnectSession, RequirementGroup, SetupStep},
     app::url,
-    payout_setup::{Mode, Place, REFRESH, SetupForm, SetupScreen, Which},
+    clock::Clock,
+    payout_setup::{Mode, Place, REFRESH, SetupForm, SetupScreen, Which, deadline},
     text::{MoneyMsg, Pilot},
 };
-
-fn date_time(t: MoneyMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
 
 /// What the page's one status says, and the link that goes with it.
 struct Standing {
@@ -113,7 +113,7 @@ fn step(p: Pilot, step: &SetupStep) -> (String, &'static str, BadgeTone) {
 
 /// The page.
 #[component(css)]
-pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> impl Render {
+pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a SetupScreen) -> impl Render {
     let readiness = &screen.readiness;
     let standing = standing(p, screen);
     let started = !matches!(readiness.status.as_str(), "ready" | "not-started");
@@ -128,13 +128,13 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
     };
     let (checked, check) = readiness.updated_at.as_deref().map_or_else(
         || (p.payout_account_never_checked().to_owned(), p.payout_account_check_now()),
-        |at| (p.payout_account_last_checked(&date_time(t, at)).to_string(), p.payout_account_check_again()),
+        |at| (p.payout_account_last_checked(&clock.moment(at)).to_string(), p.payout_account_check_again()),
     );
     let f = SetupForm::FIELDS;
     html! {
         <header class={Header}>
             <div class={Tight}>
-                <h1 class={Title}>{p.payout_account_title()}</h1>
+                <h1 class={PageTitle {}}>{p.payout_account_title()}</h1>
                 <p class={Muted}>{p.payout_account_description()}</p>
             </div>
             <p class={Row}>
@@ -161,7 +161,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                 </div>
             }
             <div class={Part} data-payout-standing={&readiness.next_step}>
-                <Alert variant={standing.variant} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout { variant: standing.variant }} role={Callout::role(standing.variant)}>
                     <strong>{standing.title}</strong>
                     <p>{standing.note}</p>
                     match standing.next {
@@ -187,7 +187,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                         }
                         Next::Nothing => {}
                     }
-                </Alert>
+                </div>
                 <div class={Row}>
                     <p class={Muted}>
                         if screen.refreshed {
@@ -227,16 +227,23 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
             </div>
             if !needed.is_empty() {
                 <section class={Part} aria-labelledby="payout-needed-title">
-                    <h2 id="payout-needed-title" class={PartTitle}>{p.payout_account_needed_title()}</h2>
-                    if let Some(deadline) = &readiness.requirements_deadline {
-                        <p class={Strong}>{p.payout_account_needed_deadline(&date_time(t, deadline))}</p>
+                    <h2 id="payout-needed-title" class={PartTitle {}}>{p.payout_account_needed_title()}</h2>
+                    if let Some((at, passed)) = deadline(readiness, SystemTime::now()) {
+                        let at = clock.moment(at);
+                        <p class={Strong}>
+                            if passed {
+                                {p.payout_account_needed_deadline_passed(&at)}
+                            } else {
+                                {p.payout_account_needed_deadline(&at)}
+                            }
+                        </p>
                     }
                     <Groups p={p} groups={needed} />
                 </section>
             }
             if screen.offers_provider {
                 <section class={Part} aria-labelledby="payout-provider-title">
-                    <h2 id="payout-provider-title" class={PartTitle}>{form}</h2>
+                    <h2 id="payout-provider-title" class={PartTitle {}}>{form}</h2>
                     <ConnectSurface
                         p={p}
                         which={Which::of(screen.mode.session())}
@@ -248,14 +255,14 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
             }
             if !later.is_empty() {
                 <section class={Part} aria-labelledby="payout-later-title">
-                    <h2 id="payout-later-title" class={PartTitle}>{p.payout_account_needed_later()}</h2>
+                    <h2 id="payout-later-title" class={PartTitle {}}>{p.payout_account_needed_later()}</h2>
                     <p class={Muted}>{p.payout_account_needed_later_note()}</p>
                     <Groups p={p} groups={later} />
                 </section>
             }
             if progress {
                 <section class={Part} aria-labelledby="payout-steps-title">
-                    <h2 id="payout-steps-title" class={PartTitle}>{p.payout_account_steps_title()}</h2>
+                    <h2 id="payout-steps-title" class={PartTitle {}}>{p.payout_account_steps_title()}</h2>
                     <ol class={List}>
                         for s in steps {
                             let (label, words, tone) = step(p, s);
@@ -355,7 +362,7 @@ fn Trouble<'a, C: Render>(
     html! {
         match retry {
             Some(retry) => {
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
                     {children}
                     <p class={Row}>
@@ -375,7 +382,7 @@ fn Trouble<'a, C: Render>(
                             </a>
                         }
                     </p>
-                </Alert>
+                </div>
             }
             None => {
                 <p class={Muted}>{p.payout_account_messages_failed()}</p>
@@ -391,7 +398,7 @@ pub fn PayoutSetupAccessRequired<'a>(p: Pilot, back: &'a str) -> impl Render {
     let sign_in = url::SignIn { ask: crate::sign_in::Ask::back_to(back) };
     html! {
         <header class={Tight}>
-            <h1 class={Title}>{p.payout_account_access_title()}</h1>
+            <h1 class={PageTitle {}}>{p.payout_account_access_title()}</h1>
             <p class={Muted}>{p.payout_account_access_note()}</p>
         </header>
         <p class={(Row, Ways)}>

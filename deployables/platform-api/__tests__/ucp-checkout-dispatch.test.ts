@@ -157,6 +157,7 @@ function fixture(
     createBuyNow,
     resolveEntryAttempt: vi.fn(async () => null),
     firstPreviewShippingAddress: vi.fn(async () => null),
+    describeCatalogLine: vi.fn(async () => ({ itemTitle: "Synthetic card", itemSubtitle: null, productSummary: null })),
     recordFulfillmentPreview,
     recordOrdersCreated,
     recordPaymentStarted,
@@ -505,7 +506,7 @@ describe("mounted UCP product capabilities", () => {
     const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async (_id, accountId) =>
       accountId === buyer.accountId ? routeOrder : null,
     );
-    const getSale = vi.fn<OrderingOrderServices["getSale"]>(async () => routeOrder);
+    const getSale = vi.fn<OrderingOrderServices["getSale"]>(async () => routeSale);
     const orders = { getPurchase, getSale };
     const callOptions = { id: routeOrder.order_id };
     const purchase = await expectTransportParity("get_order", callOptions, { ordering: { orders } });
@@ -625,6 +626,7 @@ describe("mounted Checkout session capabilities", () => {
     ["get_checkout", "getLastRecordedQuote", "malformed"],
     ["create_checkout", "resolveEntryAttempt", "missing"],
     ["create_checkout", "firstPreviewShippingAddress", "malformed"],
+    ["create_checkout", "describeCatalogLine", "missing"],
     ["create_checkout", "createBuyNow", "missing"],
     ["cancel_checkout", "readSessionForCancellation", "missing"],
     ["cancel_checkout", "cancelSession", "malformed"],
@@ -670,6 +672,7 @@ describe("mounted Checkout session capabilities", () => {
       checkoutService: ({
         resolveEntryAttempt: _resolve,
         firstPreviewShippingAddress: _address,
+        describeCatalogLine: _words,
         createBuyNow: _create,
         ...sessions
       }) => ({ sessions }),
@@ -708,6 +711,7 @@ describe("mounted Checkout session capabilities", () => {
     for (const method of [
       "resolveEntryAttempt",
       "firstPreviewShippingAddress",
+      "describeCatalogLine",
       "createBuyNow",
       "getSession",
       "getLastRecordedQuote",
@@ -1183,10 +1187,8 @@ const routeOrder = {
   item_subtotal_amount: "20.00",
   shipping_base_amount: "5.00",
   shipping_discount_amount: "0.00",
-  shipping_allowance_amount: "0.00",
   shipping_overage_amount: "0.00",
   protection_amount: "0.00",
-  protection_allowance_amount: "0.00",
   protection_overage_amount: "0.00",
   shipping_charge_amount: "5.00",
   sales_tax_amount: "2.00",
@@ -1198,14 +1200,6 @@ const routeOrder = {
   tax_provider_quote_reference: "quote_1",
   tax_quoted_at: "2026-10-16T00:00:00Z",
   total_amount: "27.00",
-  marketplace_sales_fee_amount: "0.00",
-  seller_net_amount: "20.00",
-  seller_item_net_amount: "20.00",
-  seller_payout_amount: "20.00",
-  shipping_allowance_percentage_bps: 0,
-  terms_schedule_id: null,
-  terms_agreement_id: null,
-  terms_resolved_at: "2026-10-16T00:00:00Z",
   shipping_destination_snapshot: {
     name: "Buyer",
     line1: "1 Main St",
@@ -1213,15 +1207,6 @@ const routeOrder = {
     city: "Chicago",
     state: "IL",
     postalCode: "60601",
-    country: "US",
-  },
-  shipping_origin_snapshot: {
-    name: "Seller",
-    line1: "2 Main St",
-    line2: null,
-    city: "Chicago",
-    state: "IL",
-    postalCode: "60602",
     country: "US",
   },
   status: "pending-payment",
@@ -1242,7 +1227,6 @@ const routeOrder = {
     {
       line_id: "line_1",
       listing_id: "lst_1",
-      inventory_item_id: "inv_1",
       catalog_catalog_item_id: "cat_1",
       product_id: "prod_1",
       item_title: "Synthetic card",
@@ -1252,18 +1236,47 @@ const routeOrder = {
       unit_price_amount: "20.00",
       quantity: 1,
       line_total_amount: "20.00",
-      marketplace_sales_fee_percentage_bps: 0,
-      marketplace_sales_fee_fixed_amount: "0.00",
-      marketplace_sales_fee_cap_amount: null,
-      marketplace_sales_fee_unit_amount: "0.00",
-      marketplace_sales_fee_total_amount: "0.00",
-      seller_net_unit_amount: "20.00",
-      seller_net_total_amount: "20.00",
       listing_evidence_gallery: [],
     },
   ],
-  inventory_holds: [],
   money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },
+  payment_id: null,
+} satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getPurchase"]>>>;
+
+/** The same order as its seller reads it, with the fees, terms, stock and origin a buyer is not answered. */
+const routeSale = {
+  ...routeOrder,
+  shipping_allowance_amount: "0.00",
+  shipping_allowance_percentage_bps: 0,
+  protection_allowance_amount: "0.00",
+  marketplace_sales_fee_amount: "0.00",
+  seller_net_amount: "20.00",
+  seller_item_net_amount: "20.00",
+  seller_payout_amount: "20.00",
+  terms_schedule_id: null,
+  terms_agreement_id: null,
+  terms_resolved_at: "2026-10-16T00:00:00Z",
+  shipping_origin_snapshot: {
+    name: "Seller",
+    line1: "2 Main St",
+    line2: null,
+    city: "Chicago",
+    state: "IL",
+    postalCode: "60602",
+    country: "US",
+  },
+  lines: routeOrder.lines.map((line) => ({
+    ...line,
+    inventory_item_id: "inv_1",
+    marketplace_sales_fee_percentage_bps: 0,
+    marketplace_sales_fee_fixed_amount: "0.00",
+    marketplace_sales_fee_cap_amount: null,
+    marketplace_sales_fee_unit_amount: "0.00",
+    marketplace_sales_fee_total_amount: "0.00",
+    seller_net_unit_amount: "20.00",
+    seller_net_total_amount: "20.00",
+  })),
+  inventory_holds: [],
 } satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getSale"]>>>;
 
 function stateFixtureOptions(title: (typeof STATE_TITLES)[number]): FixtureOptions {

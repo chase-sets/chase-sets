@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryApiEnv } from "../../../api";
 import type { InventoryHoldServices } from "../../holds/api/runtime";
+import { InventoryOfflineSaleUnconfirmedError } from "../../hold-collisions/api/offline-sale-outcome";
 import type { InventoryHoldCollisionServices } from "../../hold-collisions/api/runtime";
 import { inventoryItemRoutes } from "./route";
 import type { InventoryItemServices } from "./runtime";
@@ -110,6 +111,26 @@ function createHoldServices(): InventoryHoldServices {
 }
 
 describe("inventory item routes", () => {
+  it("passes a trimmed search to the account's items and nothing at all without one", async () => {
+    const listItems = vi.fn<InventoryItemServices["listItems"]>(async () => ({ items: [], total: 3 }));
+    const app = buildApp(createItemServices({ listItems }));
+
+    const response = await app.request("/items?limit=25&offset=50&search=%20base%20set%20");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], total: 3, count: 0, limit: 25, offset: 50 });
+    expect(listItems).toHaveBeenLastCalledWith({
+      accountId: "acc_inventory",
+      limit: 25,
+      offset: 50,
+      search: "base set",
+    });
+
+    for (const path of ["/items", "/items?search=", "/items?search=%20%20"]) {
+      await app.request(path);
+      expect(listItems).toHaveBeenLastCalledWith({ accountId: "acc_inventory", limit: 50, offset: 0 });
+    }
+  });
+
   it("allows seller-selected market estimates and cost-only corrections, never costs on reductions", async () => {
     const adjustItem = vi.fn<InventoryItemServices["adjustItem"]>(async () => ({ itemId: "itm_1", version: 2 }));
     const app = buildApp(createItemServices({ adjustItem }));
@@ -566,6 +587,42 @@ describe("inventory item routes", () => {
     );
   });
 
+  it.each([
+    ["unknown", "We couldn't confirm this sale", "If it isn't there, open the item again and enter the sale."],
+    [
+      "other-details",
+      "You already sent this form with different details",
+      "If it isn't there, or this is another sale",
+    ],
+    ["stock-changing", "The item's stock was still changing", "If you keep seeing this, contact support."],
+  ] as const)(
+    "answers an offline sale that may be recorded with a retryable 503 (%s)",
+    async (reason, says, advises) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const reduceItem = vi.fn<InventoryHoldCollisionServices["reduceItem"]>(async () => {
+        throw new InventoryOfflineSaleUnconfirmedError("Synthetic internal cause", { reason });
+      });
+      const app = buildApp(createItemServices(), { holdCollisions: { reduceItem, projectors: [] } });
+      try {
+        const response = await app.request("/items/inv_1/offline-sales", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quantity: 1, channel: "card-show", idempotencyKey: "sale-1" }),
+        });
+        expect(response.status).toBe(503);
+        const body = await response.json();
+        expect(body).toEqual({ error: { code: "offline_sale_unconfirmed", message: expect.stringContaining(says) } });
+        expect(body.error.message).toContain(advises);
+        // Whatever the reason, a sale is only entered anew once an earlier copy can no longer record it.
+        expect(body.error.message).toMatch(/wait 10 minutes after your last try/iu);
+        expect(JSON.stringify(body)).not.toContain("Synthetic internal cause");
+        expect(logged).toHaveBeenCalledOnce();
+      } finally {
+        logged.mockRestore();
+      }
+    },
+  );
+
   it.each(["125", "abc", "-1.00", "1e5", "", "99999999999.00"])(
     "rejects malformed canonical money %j before offline-sale reduction",
     async (salePriceAmount) => {
@@ -625,6 +682,8 @@ describe("inventory item routes", () => {
     ["fractional quantity", { quantity: 1.5, channel: "in-store", idempotencyKey: "sale-1" }],
     ["unknown channel", { quantity: 1, channel: "other-marketplace", idempotencyKey: "sale-1" }],
     ["blank key", { quantity: 1, channel: "other", idempotencyKey: " " }],
+    ["key over 200 characters", { quantity: 1, channel: "other", idempotencyKey: "k".repeat(201) }],
+    ["key that cannot be stored", { quantity: 1, channel: "other", idempotencyKey: "sale\u0000-1" }],
     ["caller sold time", { quantity: 1, channel: "other", idempotencyKey: "sale-1", soldAt: "2026-01-01" }],
     ["caller recorded time", { quantity: 1, channel: "other", idempotencyKey: "sale-1", recordedAt: "2026-01-01" }],
     ["currency", { quantity: 1, channel: "other", idempotencyKey: "sale-1", currencyCode: "USD" }],
@@ -640,6 +699,31 @@ describe("inventory item routes", () => {
 
     expect(response.status).toBe(400);
     expect(reduceItem).not.toHaveBeenCalled();
+  });
+
+  it("records an offline sale whose key is exactly at the limit", async () => {
+    const reduceItem = vi.fn<InventoryHoldCollisionServices["reduceItem"]>(async (params) => ({
+      itemId: params.itemId,
+      version: 2,
+      requestedQuantity: params.requestedQuantity,
+      appliedQuantity: params.requestedQuantity,
+      refusedQuantity: 0,
+      collision: null,
+    }));
+    const app = buildApp(createItemServices(), { holdCollisions: { reduceItem, projectors: [] } });
+    const idempotencyKey = "k".repeat(200);
+
+    const response = await app.request("/items/inv_1/offline-sales", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity: 1, channel: "in-store", idempotencyKey }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(reduceItem).toHaveBeenCalledWith(
+      expect.objectContaining({ offlineSale: expect.objectContaining({ idempotencyKey }) }),
+      context,
+    );
   });
 
   it("retains role and explicit confirmation checks for honor-offline sales", async () => {

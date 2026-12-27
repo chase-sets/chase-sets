@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/payment-instrument-runner",
+  "holds": "Binds Marketplace's payment instrument mirror and authorization check to the shared runner, which appends what they record.",
+  "manifest": "fdfebd71e92e4050b22de4b45713bb056b7ff8399717af4b62a094fce92fda65",
+  "consumers": {
+    "examples/marketplace_payment_instrument_runner_parity.rs": "9fcba77a79ee92a4ef1d0aa30ca4d108953fc84ba4bda85793859c2896263cd6",
+    "src/check.rs": "0e8276b49396dc9f6a3c0e67d8725373eedf4eacf3f372ef494fbd5c5bf048a0",
+    "src/lib.rs": "75c03fac180387fc8e9d62c891c1bdbf2195f1fda1ed7867ed617c1ef3a46afc",
+    "src/mirror.rs": "35533654874fb5a015ef9304cb704f1aefea5f343958189452b6eb0b005ea745",
+    "src/postgres.rs": "2f3d57ac36117ab33be8e6cb6f3b6ffe034f00904b98d4e49612b0210c56a4bb",
+    "src/tests.rs": "49a7d4ec734af0bf78ad34ad2d2c49fcf14b167eab62c42d727d1a9b469d3a59"
+  }
+}

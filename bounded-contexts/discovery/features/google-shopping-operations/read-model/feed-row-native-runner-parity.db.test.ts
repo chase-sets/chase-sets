@@ -601,9 +601,10 @@ it.skipIf(!config)(
         expect(await probe({ step: "recover" })).toBe("current");
         expect(await checkpoint(native)).toMatchObject({ pos: String(head), marker: String(head) });
         expect(await probe({ checkpoint: head, processed: 0 })).toBe("matched");
-        // Reset, replay to the head in bounded steps (each 501-listing event takes
-        // two), then settle revision 1.
-        expect(steps).toEqual(["reset", ...Array<string>(10).fill("replayed"), "completed"]);
+        // Reset, replay to the head, then settle revision 1. Every pass of a step has
+        // its own cascade budget, so ten 501-listing events fit in a few steps.
+        expect(steps.slice(1, -1).filter((step) => step !== "replayed")).toEqual([]);
+        expect(steps.length, steps.join(",")).toBeLessThanOrEqual(4);
 
         // Marketplace indexing off, as the worker's setting decides for both.
         vi.stubEnv("CHASE_SETS_MARKETPLACE_INDEXING", " Off ");

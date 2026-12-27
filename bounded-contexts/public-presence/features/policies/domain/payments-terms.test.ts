@@ -74,8 +74,8 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-payments/index.ts:2068-2088",
+          "infrastructure/stripe-connect/index.ts:1100-1156",
         ]),
       );
     }
@@ -220,7 +220,7 @@ describe("payments terms artifact", () => {
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
     expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts:2663-2708");
+    expect(refs).toContain("runtime.ts:2979-3024");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {
@@ -241,7 +241,7 @@ describe("payments terms artifact", () => {
       /charges your selected payment method when you complete|immediately confirming|before the purchase is recorded|no repository evidence shows|statement will carry|Chase Sets does not control/i,
     );
     expect(section.reviewManifest.productTruthRefs).toContain(
-      "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476",
+      "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519",
     );
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/statement.*display/i);
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/network.*control/i);
@@ -369,8 +369,8 @@ describe("payments terms artifact", () => {
     expect(section.reviewManifest.productTruthRefs).toEqual([
       "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
       "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:42-46",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:102-131",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:60-64",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:120-149",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
       assertion: rolloutStatement,

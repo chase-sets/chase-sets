@@ -8,6 +8,7 @@ publish = false
 native-postgres = [
   "chase-sets-projection-runner/native-postgres",
   "chase-sets-settlement-fulfillment-source-runner/native-postgres",
+  "dep:chase-sets-settlement-support-hold-runner",
   "dep:tokio",
   "dep:url",
 ]
@@ -16,6 +17,7 @@ native-postgres = [
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-settlement-clearance-window = { path = "../../read-model/clearance-window-backend" }
 chase-sets-settlement-fulfillment-source-runner = { path = "../../integrations/fulfillment-source/fulfillment-source-runner" }
+chase-sets-settlement-support-hold-runner = { path = "../../integrations/support-source/support-hold-runner", optional = true }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }

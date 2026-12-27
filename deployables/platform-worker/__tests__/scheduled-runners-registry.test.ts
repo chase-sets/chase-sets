@@ -37,6 +37,11 @@ const supportReturnLabelRunner = {
   lease: "job:fulfillment.support-return-labels",
   intervalMs: 5_000,
 };
+const channelLabelPurchaseRunner = {
+  name: "fulfillment.channel-label-purchase-reconciliation",
+  lease: "job:fulfillment.channel-label-purchase-reconciliation",
+  intervalMs: 300_000,
+};
 const pricingMaintenanceRunners = [
   "pricing.market-estimates-closer",
   "pricing.demand-curve-closer",
@@ -44,6 +49,16 @@ const pricingMaintenanceRunners = [
   "pricing.repricing-activity-digest",
   "pricing.forecast-grading",
 ].map((name) => ({ name, lease: `job:${name}`, intervalMs: 43_210 }));
+const displayIdentityRunner = {
+  name: "catalog.display-identity-recompute",
+  lease: "job:catalog.display-identity-recompute",
+  intervalMs: 60_000,
+};
+const checkoutHoldExpiryRunner = {
+  name: "inventory.checkout-hold-expiry",
+  lease: "job:inventory.checkout-hold-expiry",
+  intervalMs: 60_000,
+};
 // The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
 const retiredRunners = new Set([
   "inventory.import-product-resolution-maintenance.enqueue",
@@ -84,12 +99,20 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       ({ name }) => name === "fulfillment.return-label-purchase-reconciliation",
     );
     expected.scheduled.splice(labelsPredecessor + 1, 0, supportReturnLabelRunner);
+    const voidsPredecessor = expected.scheduled.findIndex(
+      ({ name }) => name === "fulfillment.postage-label-void-reconciliation",
+    );
+    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
       const next = expected.scheduled.findIndex(({ name }) => name === "fulfillment.postage-operation-reconciliation");
       expected.scheduled.splice(next, 0, recoveryRunner);
     }
+    const afterScopeRefresh = expected.scheduled.findIndex(({ name }) => name === "catalog.provider-scope-refresh") + 1;
+    if (enabled) expected.scheduled.splice(afterScopeRefresh, 0, displayIdentityRunner);
+    const embedding = expected.scheduled.findIndex(({ name }) => name === "discovery.search-embedding-enrichment");
+    expected.scheduled.splice(embedding, 0, checkoutHoldExpiryRunner);
   }
   return expected;
 }
@@ -104,6 +127,9 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(sellerSetupRunner.name);
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
+  expectedIntervals.add(channelLabelPurchaseRunner.name);
+  expectedIntervals.add(displayIdentityRunner.name);
+  expectedIntervals.add(checkoutHoldExpiryRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
@@ -147,10 +173,23 @@ describe("static worker job registry", () => {
     const reconcileOrderPaymentBeforeDeadline = vi.fn();
     const result = {
       checked: 3,
+      notReached: 0,
       progressed: 1,
       cancelled: 0,
       deferred: 2,
-      deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 1 },
+      deferredByReason: {
+        "payment-unverified": 1,
+        "processor-unreachable": 0,
+        "payment-open": 0,
+        "capture-not-recorded": 1,
+        "capture-not-received": 0,
+        "capture-not-applied": 0,
+        "cancel-failed": 0,
+      },
+      deferredOrders: [
+        { orderId: "ord_1", reason: "payment-unverified" },
+        { orderId: "ord_2", reason: "capture-not-recorded" },
+      ],
       failed: 0,
     };
     const sweepBreachedPaymentDeadlines = vi.fn(async () => result);

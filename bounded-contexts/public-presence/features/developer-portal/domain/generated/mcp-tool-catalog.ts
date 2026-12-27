@@ -44,7 +44,7 @@ export const mcpToolCatalog = [
     name: "channels.get-sale-earnings",
     title: "Get Sale Earnings",
     description:
-      "Read what imported TCGplayer sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+      "Read what TCGplayer, eBay and Chase Sets sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
     availability: "available",
     serviceId: "channels",
     risk: "read",
@@ -84,6 +84,8 @@ export const mcpToolCatalog = [
         "cost",
         "earned",
         "estimated",
+        "stampCost",
+        "stampCount",
         "items",
         "next",
         "previous",
@@ -113,15 +115,19 @@ export const mcpToolCatalog = [
           type: "object",
           description: "How many of the sales left out of the totals lack each part. One sale can lack several.",
           additionalProperties: false,
-          required: ["total", "fees", "postage", "cost"],
+          required: ["total", "refund", "fees", "postage", "cost"],
           properties: {
             total: {
               type: "integer",
               description: "Sales whose order total is not known.",
             },
+            refund: {
+              type: "integer",
+              description: "Sales whose refunds are not known.",
+            },
             fees: {
               type: "integer",
-              description: "Sales whose marketplace fees are not known.",
+              description: "Sales whose fees are not known.",
             },
             postage: {
               type: "integer",
@@ -135,7 +141,8 @@ export const mcpToolCatalog = [
         },
         gross: {
           type: "string",
-          description: "What buyers paid for the complete sales, in US dollars.",
+          description:
+            "Order totals of the complete sales before refunds, in US dollars. eBay's and Chase Sets' leave out sales tax.",
         },
         refund: {
           type: "string",
@@ -143,11 +150,13 @@ export const mcpToolCatalog = [
         },
         fees: {
           type: "string",
-          description: "Marketplace fees on the complete sales, in US dollars.",
+          description:
+            "Fees on the complete sales, in US dollars: what TCGplayer and eBay reported, and the Chase Sets sales fee with the seller's part of Order Protection.",
         },
         postage: {
           type: "string",
-          description: "Postage bought for the complete sales, in US dollars.",
+          description:
+            "Postage for the complete sales, in US dollars: labels bought in Chase Sets, and stamped letters at stampCost.",
         },
         cost: {
           type: "string",
@@ -159,7 +168,17 @@ export const mcpToolCatalog = [
         },
         estimated: {
           type: "boolean",
-          description: "True when a total includes an estimated cost or a refund whose fees may change.",
+          description:
+            "True when a total includes an estimated cost, a stamped letter at stampCost, or a refund, after which fees or cards may have come back.",
+        },
+        stampCost: {
+          type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "What the seller says one stamped letter costs, in US dollars, or null when they have not said.",
+        },
+        stampCount: {
+          type: "integer",
+          description:
+            "Shipped sales in the period with no label bought in Chase Sets that fit in one letter. They count at stampCost, and lack postage while it is null.",
         },
         items: {
           type: "array",
@@ -169,6 +188,7 @@ export const mcpToolCatalog = [
             description: "What one sale earned. An amount is null when it is not known, never zero.",
             additionalProperties: false,
             required: [
+              "channel",
               "orderNumber",
               "soldAt",
               "quantity",
@@ -176,6 +196,7 @@ export const mcpToolCatalog = [
               "refund",
               "fees",
               "postage",
+              "stamped",
               "cost",
               "earned",
               "missing",
@@ -183,13 +204,18 @@ export const mcpToolCatalog = [
               "uncostedItemId",
             ],
             properties: {
+              channel: {
+                type: "string",
+                description: "Where the order was sold.",
+                enum: ["tcgplayer", "ebay", "chase-sets"],
+              },
               orderNumber: {
                 type: "string",
                 description: "The channel's order number.",
               },
               soldAt: {
                 type: "string",
-                description: "When the order was placed.",
+                description: "When the order was placed, or paid for on Chase Sets.",
               },
               quantity: {
                 type: "integer",
@@ -197,19 +223,25 @@ export const mcpToolCatalog = [
               },
               gross: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "What the buyer paid, in US dollars.",
+                description:
+                  "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects. For Chase Sets, items and the shipping paid to the seller.",
               },
               refund: {
-                type: "string",
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "What was refunded, in US dollars.",
               },
               fees: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "Marketplace fees, in US dollars.",
+                description:
+                  "The fees TCGplayer or eBay reported on the order, or the Chase Sets sales fee and the seller's part of Order Protection, in US dollars.",
               },
               postage: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "Postage bought, in US dollars.",
+                description: "What postage cost, in US dollars.",
+              },
+              stamped: {
+                type: "boolean",
+                description: "True when the postage is stampCost, the seller's own figure, not a label's price.",
               },
               cost: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -226,12 +258,12 @@ export const mcpToolCatalog = [
                 items: {
                   type: "string",
                   description: "Part.",
-                  enum: ["total", "fees", "postage", "cost"],
+                  enum: ["total", "refund", "fees", "postage", "cost"],
                 },
               },
               estimated: {
                 type: "boolean",
-                description: "True when the cost is an estimate or the sale has a refund.",
+                description: "True when the cost or postage is an estimate or the sale has a refund.",
               },
               uncostedItemId: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -283,15 +315,7 @@ export const mcpToolCatalog = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: [
-        "accountId",
-        "catalogItemId",
-        "productId",
-        "itemTitle",
-        "quantity",
-        "idempotencyKey",
-        "confirmationText",
-      ],
+      required: ["accountId", "catalogItemId", "productId", "quantity", "idempotencyKey", "confirmationText"],
       properties: {
         accountId: {
           type: "string",
@@ -307,15 +331,15 @@ export const mcpToolCatalog = [
         },
         itemTitle: {
           type: "string",
-          description: "Buyer-visible item title snapshot.",
+          description: "Ignored. The cart shows the catalog's item title.",
         },
         itemSubtitle: {
           type: "string",
-          description: "Optional buyer-visible item subtitle snapshot.",
+          description: "Ignored. The cart shows the catalog's item subtitle.",
         },
         itemImageUrl: {
           type: "string",
-          description: "Optional buyer-visible item image URL snapshot.",
+          description: "Ignored. The cart shows the catalog's picture.",
         },
         selectedOptions: {
           type: "array",
@@ -339,7 +363,7 @@ export const mcpToolCatalog = [
         },
         productSummary: {
           type: "string",
-          description: "Optional buyer-visible product summary.",
+          description: "Ignored. The cart shows the catalog's names for the selected options.",
         },
         quantity: {
           type: "integer",
@@ -2030,6 +2054,187 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use only after the shipment state confirms its label is attached."],
   },
   {
+    name: "fulfillment.get-channel-shipping-preferences",
+    title: "Get Channel Shipping Preferences",
+    description:
+      "Read how a seller packs and sends channel orders: cards per letter, packing weights and the service for expedited orders, with the limits that always apply.",
+    availability: "available",
+    serviceId: "fulfillment",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "saved", "version", "preferences", "standard", "limits"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated seller account.",
+        },
+        saved: {
+          type: "boolean",
+          description: "Whether the seller saved their own preferences. Until then the standard ones apply.",
+        },
+        version: {
+          type: "integer",
+          description: "Version to send back with an update.",
+        },
+        preferences: {
+          type: "object",
+          description: "The preferences in use now.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The most cards sent in one letter.",
+            },
+            envelopeWeightOunces: {
+              type: "number",
+              description: "What a letter weighs without its cards, in ounces, to a tenth.",
+            },
+            parcelPackingWeightOunces: {
+              type: "number",
+              description: "What a parcel weighs without its contents, in ounces, to a tenth.",
+            },
+            expeditedService: {
+              type: "string",
+              description: "USPS service for orders whose buyer chose expedited shipping.",
+              enum: ["Priority", "GroundAdvantage"],
+            },
+          },
+          required: ["maxLetterCards", "envelopeWeightOunces", "parcelPackingWeightOunces", "expeditedService"],
+        },
+        standard: {
+          type: "object",
+          description: "The preferences used by a seller who saved none.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The most cards sent in one letter.",
+            },
+            envelopeWeightOunces: {
+              type: "number",
+              description: "What a letter weighs without its cards, in ounces, to a tenth.",
+            },
+            parcelPackingWeightOunces: {
+              type: "number",
+              description: "What a parcel weighs without its contents, in ounces, to a tenth.",
+            },
+            expeditedService: {
+              type: "string",
+              description: "USPS service for orders whose buyer chose expedited shipping.",
+              enum: ["Priority", "GroundAdvantage"],
+            },
+          },
+          required: ["maxLetterCards", "envelopeWeightOunces", "parcelPackingWeightOunces", "expeditedService"],
+        },
+        limits: {
+          type: "object",
+          description: "What can be chosen, and the carrier and value rules that no preference changes.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The highest letter card count that can be chosen.",
+            },
+            envelopeWeightOunces: {
+              type: "object",
+              description: "Allowed envelope weight in ounces.",
+              additionalProperties: false,
+              properties: {
+                min: {
+                  type: "number",
+                  description: "Lowest allowed.",
+                },
+                max: {
+                  type: "number",
+                  description: "Highest allowed.",
+                },
+              },
+              required: ["min", "max"],
+            },
+            parcelPackingWeightOunces: {
+              type: "object",
+              description: "Allowed parcel packing weight in ounces.",
+              additionalProperties: false,
+              properties: {
+                min: {
+                  type: "number",
+                  description: "Lowest allowed.",
+                },
+                max: {
+                  type: "number",
+                  description: "Highest allowed.",
+                },
+              },
+              required: ["min", "max"],
+            },
+            letterWeightOunces: {
+              type: "number",
+              description: "A heavier package ships as a parcel.",
+            },
+            letterThicknessInches: {
+              type: "number",
+              description: "A thicker package ships as a parcel.",
+            },
+            trackedFromAmount: {
+              type: "number",
+              description: "Orders of this many US dollars or more ship tracked.",
+            },
+            signatureFromAmount: {
+              type: ["number", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "Orders of this many US dollars or more need a signature, or null when none do.",
+            },
+            insuranceFromAmount: {
+              type: ["number", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "Orders of this many US dollars or more are insured, or null when none are.",
+            },
+          },
+          required: [
+            "maxLetterCards",
+            "envelopeWeightOunces",
+            "parcelPackingWeightOunces",
+            "letterWeightOunces",
+            "letterThicknessInches",
+            "trackedFromAmount",
+            "signatureFromAmount",
+            "insuranceFromAmount",
+          ],
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["fulfillment.view"],
+      requiredScopes: ["fulfillment:read"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: false,
+      },
+      idempotencyKey: "not-applicable",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Return only account-scoped data that the actor can already view."],
+    },
+    expectedUsage: [
+      "Use before changing the preferences, or to explain why a channel order ships as a letter or a parcel.",
+    ],
+  },
+  {
     name: "fulfillment.get-tracking",
     title: "Get Tracking",
     description: "Read tracking and delivery status for a purchase or sale shipment.",
@@ -2106,10 +2311,11 @@ export const mcpToolCatalog = [
         },
         providerEvents: {
           type: "array",
-          description: "Provider tracking events.",
+          description: "Carrier scans for a purchase, or postage provider events for a sale.",
           items: {
             type: "object",
-            description: "Postage provider event.",
+            description:
+              "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
             additionalProperties: true,
             properties: {},
           },
@@ -2530,6 +2736,229 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use when the seller cannot complete the normal next action and needs to surface a blocker."],
   },
   {
+    name: "fulfillment.update-channel-shipping-preferences",
+    title: "Update Channel Shipping Preferences",
+    description:
+      "Save how a seller packs and sends channel orders. It applies to postage reviewed from now on, never to labels already bought.",
+    availability: "available",
+    serviceId: "fulfillment",
+    risk: "sensitive",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "version", "preferences", "idempotencyKey", "confirmationText"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        version: {
+          type: "integer",
+          description: "Version from fulfillment.get-channel-shipping-preferences.",
+        },
+        preferences: {
+          type: "object",
+          description: "The whole set of preferences to save.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The most cards sent in one letter.",
+            },
+            envelopeWeightOunces: {
+              type: "number",
+              description: "What a letter weighs without its cards, in ounces, to a tenth.",
+            },
+            parcelPackingWeightOunces: {
+              type: "number",
+              description: "What a parcel weighs without its contents, in ounces, to a tenth.",
+            },
+            expeditedService: {
+              type: "string",
+              description: "USPS service for orders whose buyer chose expedited shipping.",
+              enum: ["Priority", "GroundAdvantage"],
+            },
+          },
+          required: ["maxLetterCards", "envelopeWeightOunces", "parcelPackingWeightOunces", "expeditedService"],
+        },
+        idempotencyKey: {
+          type: "string",
+          description:
+            "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
+        },
+        confirmationText: {
+          type: "string",
+          description: "Exact user or policy confirmation text.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "saved", "version", "preferences", "standard", "limits"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated seller account.",
+        },
+        saved: {
+          type: "boolean",
+          description: "Whether the seller saved their own preferences. Until then the standard ones apply.",
+        },
+        version: {
+          type: "integer",
+          description: "Version to send back with an update.",
+        },
+        preferences: {
+          type: "object",
+          description: "The preferences in use now.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The most cards sent in one letter.",
+            },
+            envelopeWeightOunces: {
+              type: "number",
+              description: "What a letter weighs without its cards, in ounces, to a tenth.",
+            },
+            parcelPackingWeightOunces: {
+              type: "number",
+              description: "What a parcel weighs without its contents, in ounces, to a tenth.",
+            },
+            expeditedService: {
+              type: "string",
+              description: "USPS service for orders whose buyer chose expedited shipping.",
+              enum: ["Priority", "GroundAdvantage"],
+            },
+          },
+          required: ["maxLetterCards", "envelopeWeightOunces", "parcelPackingWeightOunces", "expeditedService"],
+        },
+        standard: {
+          type: "object",
+          description: "The preferences used by a seller who saved none.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The most cards sent in one letter.",
+            },
+            envelopeWeightOunces: {
+              type: "number",
+              description: "What a letter weighs without its cards, in ounces, to a tenth.",
+            },
+            parcelPackingWeightOunces: {
+              type: "number",
+              description: "What a parcel weighs without its contents, in ounces, to a tenth.",
+            },
+            expeditedService: {
+              type: "string",
+              description: "USPS service for orders whose buyer chose expedited shipping.",
+              enum: ["Priority", "GroundAdvantage"],
+            },
+          },
+          required: ["maxLetterCards", "envelopeWeightOunces", "parcelPackingWeightOunces", "expeditedService"],
+        },
+        limits: {
+          type: "object",
+          description: "What can be chosen, and the carrier and value rules that no preference changes.",
+          additionalProperties: false,
+          properties: {
+            maxLetterCards: {
+              type: "integer",
+              description: "The highest letter card count that can be chosen.",
+            },
+            envelopeWeightOunces: {
+              type: "object",
+              description: "Allowed envelope weight in ounces.",
+              additionalProperties: false,
+              properties: {
+                min: {
+                  type: "number",
+                  description: "Lowest allowed.",
+                },
+                max: {
+                  type: "number",
+                  description: "Highest allowed.",
+                },
+              },
+              required: ["min", "max"],
+            },
+            parcelPackingWeightOunces: {
+              type: "object",
+              description: "Allowed parcel packing weight in ounces.",
+              additionalProperties: false,
+              properties: {
+                min: {
+                  type: "number",
+                  description: "Lowest allowed.",
+                },
+                max: {
+                  type: "number",
+                  description: "Highest allowed.",
+                },
+              },
+              required: ["min", "max"],
+            },
+            letterWeightOunces: {
+              type: "number",
+              description: "A heavier package ships as a parcel.",
+            },
+            letterThicknessInches: {
+              type: "number",
+              description: "A thicker package ships as a parcel.",
+            },
+            trackedFromAmount: {
+              type: "number",
+              description: "Orders of this many US dollars or more ship tracked.",
+            },
+            signatureFromAmount: {
+              type: ["number", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "Orders of this many US dollars or more need a signature, or null when none do.",
+            },
+            insuranceFromAmount: {
+              type: ["number", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "Orders of this many US dollars or more are insured, or null when none are.",
+            },
+          },
+          required: [
+            "maxLetterCards",
+            "envelopeWeightOunces",
+            "parcelPackingWeightOunces",
+            "letterWeightOunces",
+            "letterThicknessInches",
+            "trackedFromAmount",
+            "signatureFromAmount",
+            "insuranceFromAmount",
+          ],
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["fulfillment.manage"],
+      requiredScopes: ["fulfillment:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: true,
+        prompt: "Confirm the exact business action before invoking this tool.",
+        matchInputField: "confirmationText",
+      },
+      idempotencyKey: "required",
+      idempotencyAuthority: "owner",
+      dryRunSupported: false,
+      notes: ["Write through the owning bounded context and emit normal domain events."],
+    },
+    expectedUsage: ["Use after reading the current preferences and confirming the change with the seller."],
+  },
+  {
     name: "fulfillment.void-label",
     title: "Void Label",
     description: "Void an unused postage label.",
@@ -2686,6 +3115,11 @@ export const mcpToolCatalog = [
                 type: "integer",
                 description: "Copies to add, from 1 to 10,000.",
               },
+              marketUnitAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description:
+                  "With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost.",
+              },
             },
           },
         },
@@ -2696,6 +3130,37 @@ export const mcpToolCatalog = [
         acquisitionCostCurrencyCode: {
           type: "string",
           description: "Three-letter ISO-4217 currency code.",
+        },
+        cost: {
+          type: "object",
+          description: "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+          additionalProperties: false,
+          required: ["kind"],
+          properties: {
+            kind: {
+              type: "string",
+              description:
+                "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+              enum: ["actual", "estimated", "market-rate-v2"],
+            },
+            totalAmount: {
+              type: "string",
+              description:
+                "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.",
+            },
+            currencyCode: {
+              type: "string",
+              description: "With totalAmount: three-letter ISO-4217 currency code.",
+            },
+            rateBps: {
+              type: "integer",
+              description: "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.",
+            },
+            deductionCents: {
+              type: "integer",
+              description: "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.",
+            },
+          },
         },
         idempotencyKey: {
           type: "string",
@@ -3212,6 +3677,26 @@ export const mcpToolCatalog = [
                 description: "Catalog resolution status.",
                 enum: ["native", "resolved", "unresolved"],
               },
+              item_title: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Name of the matched item. Null until the row is matched and its item has arrived.",
+              },
+              item_language_code: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Language of that item, such as en. An English and a Japanese printing can share a title.",
+              },
+              item_subtitle: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Set and number, or other detail, of that item.",
+              },
+              card_variant: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Printing of that item, such as Reverse Foil. Two printings of a card can share a title.",
+              },
+              product_summary: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Chosen options in words, such as a condition or a grade.",
+              },
               validation_errors: {
                 type: "array",
                 description: "Validation errors for the row.",
@@ -3703,6 +4188,190 @@ export const mcpToolCatalog = [
       notes: ["Return only account-scoped data that the actor can already view."],
     },
     expectedUsage: ["Use before creating or updating listings, pricing recommendations, or stock holds."],
+  },
+  {
+    name: "inventory.preview-stock-cost",
+    title: "Preview Stock Cost",
+    description:
+      "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+    availability: "available",
+    serviceId: "inventory",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "lines", "cost"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        lines: {
+          type: "array",
+          description: "1 to 100 cards, as inventory.add-stock takes them.",
+          items: {
+            type: "object",
+            description: "One card and how many copies there are.",
+            additionalProperties: false,
+            required: ["catalogItemId", "selectedOptions", "quantity"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              selectedOptions: {
+                type: "array",
+                description: "Options from inventory.list-intake-cards.",
+                items: {
+                  type: "object",
+                  description: "One chosen option.",
+                  additionalProperties: false,
+                  required: ["dimensionId", "optionId"],
+                  properties: {
+                    dimensionId: {
+                      type: "string",
+                      description: "Catalog dimension, such as condition.",
+                    },
+                    optionId: {
+                      type: "string",
+                      description: "Chosen option of that dimension.",
+                    },
+                  },
+                },
+              },
+              quantity: {
+                type: "integer",
+                description: "Copies, from 1 to 10,000.",
+              },
+            },
+          },
+        },
+        cost: {
+          type: "object",
+          description: "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+          additionalProperties: false,
+          required: ["kind"],
+          properties: {
+            kind: {
+              type: "string",
+              description:
+                "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+              enum: ["actual", "estimated", "market-rate-v2"],
+            },
+            totalAmount: {
+              type: "string",
+              description:
+                "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.",
+            },
+            currencyCode: {
+              type: "string",
+              description: "With totalAmount: three-letter ISO-4217 currency code.",
+            },
+            rateBps: {
+              type: "integer",
+              description: "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.",
+            },
+            deductionCents: {
+              type: "integer",
+              description: "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.",
+            },
+          },
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "splitBy", "currencyCode", "lines"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        splitBy: {
+          type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+          description:
+            "How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value.",
+        },
+        currencyCode: {
+          type: "string",
+          description: "Currency of every cost.",
+        },
+        lines: {
+          type: "array",
+          description: "What each line costs, in the order sent.",
+          items: {
+            type: "object",
+            description: "One line.",
+            additionalProperties: false,
+            required: ["catalogItemId", "quantity", "marketUnitAmount", "status", "totalAmount", "units"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              quantity: {
+                type: "integer",
+                description: "Copies.",
+              },
+              marketUnitAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description:
+                  "Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock.",
+              },
+              status: {
+                type: "string",
+                description: "Whether the cost was paid, is an estimate, or is not known.",
+                enum: ["actual", "estimated", "unknown"],
+              },
+              totalAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Cost of the whole line.",
+              },
+              units: {
+                type: "array",
+                description: "Cost of each copy. Copies differ by a cent when the total does not divide evenly.",
+                items: {
+                  type: "object",
+                  description: "Copies that cost the same.",
+                  additionalProperties: false,
+                  required: ["quantity", "amount"],
+                  properties: {
+                    quantity: {
+                      type: "integer",
+                      description: "Copies.",
+                    },
+                    amount: {
+                      type: "string",
+                      description: "Cost of each.",
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["inventory.manage"],
+      requiredScopes: ["inventory:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: false,
+      },
+      idempotencyKey: "not-applicable",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Return only account-scoped data that the actor can already view."],
+    },
+    expectedUsage: [
+      "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on.",
+    ],
   },
   {
     name: "marketplace.accept-offer",
@@ -4600,7 +5269,8 @@ export const mcpToolCatalog = [
   {
     name: "marketplace.get-seller-attention-queue",
     title: "Get Seller Attention Queue",
-    description: "Read the same aggregated, work-ordered attention queue used by the Seller Desk home.",
+    description:
+      "Read the seller's attention queue in the Seller Desk's order. Work the caller has no permission to view is left out, and its source is reported as unavailable.",
     availability: "available",
     serviceId: "marketplace",
     risk: "read",
@@ -4622,7 +5292,7 @@ export const mcpToolCatalog = [
       properties: {
         items: {
           type: "array",
-          description: "Seller Desk work ordered by the canonical attention policy.",
+          description: "Seller Desk work ordered by the canonical attention policy. At most the first 100 items.",
           items: {
             type: "object",
             description: "One account-owned item that needs seller attention.",
@@ -4688,7 +5358,8 @@ export const mcpToolCatalog = [
         },
         rollup: {
           type: "object",
-          description: "Counts derived from the returned items.",
+          description:
+            "Counts of the work that could be read, including items past the first 100. An unavailable source counts as 0.",
           additionalProperties: true,
           required: ["total", "bySeverity", "bySource"],
           properties: {
@@ -4728,7 +5399,17 @@ export const mcpToolCatalog = [
               },
               itemCount: {
                 type: "integer",
-                description: "Items contributed by the source.",
+                description: "Items the source has.",
+              },
+              reason: {
+                type: "string",
+                description: "Why the source is unavailable.",
+              },
+              reasonCode: {
+                type: "string",
+                description:
+                  "Present when the source is unavailable: the caller has no permission to view it, or reading it failed and can be tried again.",
+                enum: ["permission-required", "read-failed"],
               },
             },
           },
@@ -4804,7 +5485,10 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: ["Use before repricing, listing maintenance, or seller workflow recommendations."],
+    expectedUsage: [
+      "Use before repricing, listing maintenance, or seller workflow recommendations.",
+      "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
+    ],
   },
   {
     name: "marketplace.get-unlisted-stock-review",
@@ -5139,7 +5823,10 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: ["Use before listing price or publication changes."],
+    expectedUsage: [
+      "Use before listing price or publication changes.",
+      "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
+    ],
   },
   {
     name: "marketplace.list-offers",
@@ -7579,6 +8266,11 @@ export const mcpToolCatalog = [
               type: "string",
               description: "Available balance amount.",
             },
+            prepaid_balance_amount: {
+              type: "string",
+              description:
+                "Money added by card and not yet spent. It pays for purchases and labels before available balance, is never paid out to a bank, and can only go back to the card it came from.",
+            },
           },
         },
       },
@@ -7671,7 +8363,12 @@ export const mcpToolCatalog = [
               },
               funds_status: {
                 type: "string",
-                description: "Funds status.",
+                description:
+                  "Funds status: pending, available, or prepaid for an entry that moved only money added by card.",
+              },
+              prepaid_amount: {
+                type: "string",
+                description: "The part of the amount that moved money added by card.",
               },
             },
           },
@@ -7896,7 +8593,7 @@ export const mcpToolCatalog = [
           type: "object",
           description: "Settlement payout availability.",
           additionalProperties: false,
-          required: ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+          required: ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
           properties: {
             can_request: {
               type: "boolean",
@@ -7929,6 +8626,10 @@ export const mcpToolCatalog = [
                   },
                 },
               },
+            },
+            paused_until: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When the pause after a failed payout ends, or null.",
             },
           },
         },

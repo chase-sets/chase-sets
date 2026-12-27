@@ -1,0 +1,134 @@
+//! The TypeScript this host follows. When one of these parts changes, carry the change over, or see that nothing
+//! here depends on it, and then take the hash the failure names.
+
+use crate::wakes::ACTIVE;
+
+const APP: &str = include_str!("../../src/app.ts");
+const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
+const WAKES: &str =
+    include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
+
+/// Each context with its entry in the wake registry.
+macro_rules! entries {
+    ($($context:literal)*) => {
+        [$((
+            $context,
+            include_str!(concat!(
+                "../../../../infrastructure/platform-runtime/source-context-wake-registry/",
+                $context,
+                ".ts"
+            )),
+        )),*]
+    };
+}
+
+/// From the one place where a source says `from` to where it next says `to`.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = rest.find(to).unwrap_or_else(|| panic!("no end of {from}"));
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            part(
+                APP,
+                "  app.onError(errorHandler);",
+                "\n  const connectorChannels",
+            ),
+            0x56cc_57f4_9440_1922,
+        ),
+        (
+            part(
+                APP,
+                "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
+                "\n  assertApiRouteTableHasNoCollisions(",
+            ),
+            0x9047_0fcb_8c6c_1a70,
+        ),
+        (
+            part(AUTH_CONTEXT, "function isAnonymousAllowed(", "\n}\n"),
+            0xe11e_3527_2d66_bab1,
+        ),
+        (
+            part(
+                AUTH_CONTEXT,
+                "function createPlatformActorMiddleware(",
+                "\n}\n",
+            ),
+            0xc0cf_53e3_1c04_7c9b,
+        ),
+        (
+            part(
+                WAKES,
+                "export const PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED_ENV",
+                "\n\n",
+            ),
+            0x29f8_72f5_4a30_758b,
+        ),
+        (
+            part(
+                WAKES,
+                "export function isEventStoreWakeNotificationEmissionEnabled(",
+                "\n}\n",
+            ),
+            0xe8be_e216_2107_f10a,
+        ),
+        (
+            part(
+                WAKES,
+                "export function isProjectionWakeSourceContextEnabled(",
+                "\n}\n",
+            ),
+            0x87e0_e82b_3994_3952,
+        ),
+        (
+            part(
+                WAKES,
+                "export function createEventStoreWakeNotificationConfigForSourceContext(",
+                "\n}\n",
+            ),
+            0x1b1c_8a43_71b3_34af,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter(|(text, pin)| hash(text) != *pin)
+        .map(|(text, _)| format!("{:#018x} {}", hash(text), text.lines().next().unwrap()))
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
+fn the_contexts_the_registry_turns_on_are_the_ones_announced() {
+    let entries = entries!(
+        "auth" "authenticity" "catalog" "channels" "checkout" "collections" "commercial-terms"
+        "customer-feedback" "discovery" "fulfillment" "identity" "inventory" "marketplace"
+        "notifications" "ordering" "payments" "platform-operations" "pricing" "public-presence"
+        "settlement"
+    );
+    let listed = WAKES
+        .matches("from \"./source-context-wake-registry/")
+        .count();
+    assert_eq!(entries.len(), listed, "a context came or went");
+    let on: Vec<&str> = entries
+        .iter()
+        .filter(|(context, entry)| {
+            assert!(entry.contains(&format!("sourceContextName: \"{context}\"")));
+            entry.contains("eventStoreWakeNotifications: true")
+        })
+        .map(|(context, _)| *context)
+        .collect();
+    assert_eq!(on, ACTIVE);
+}

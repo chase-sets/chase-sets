@@ -24,6 +24,7 @@ use crate::{
     app::url,
     auth::{Session, Viewer},
     cart::CartScreen,
+    clock::Clock,
     form::LocationInput,
     locations::Screen,
     recovery::{Check, Status},
@@ -34,6 +35,7 @@ use crate::{
 mod account_frame;
 mod account_home_page;
 mod account_page;
+mod add_funds_page;
 mod address_page;
 mod agents_page;
 mod batch_documents_page;
@@ -47,13 +49,13 @@ mod command_center_page;
 mod consents_page;
 mod decision_card;
 mod desk_page;
-mod fold;
 mod form_fields;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
 mod inventory_page;
 mod item_detail;
+mod item_tile;
 mod listing_differences_page;
 mod listing_evidence;
 mod listing_new_page;
@@ -71,6 +73,7 @@ mod order_review_page;
 mod packing_page;
 mod packing_slips_page;
 mod page_actions;
+mod pager;
 mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
@@ -86,6 +89,7 @@ mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod review_card;
 mod reviews_page;
 mod save_dialog;
 mod search_page;
@@ -109,10 +113,12 @@ mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
+mod withdraw_page;
 
-pub use account_frame::AccountHeader;
+pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
-pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use account_page::{AccountListingsId, AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use add_funds_page::{AddFundsPage, FundingContent, FundingPage};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
 pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
@@ -134,7 +140,6 @@ pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
-pub use fold::Fold;
 pub use form_fields::FormFields;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
@@ -151,7 +156,7 @@ pub use listing_page::{
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
 pub use location_card::{ArchiveForm, CreateForm, LocationCard, UpdateForm};
-pub use market_following::MarketFollowing;
+pub use market_following::{AutomaticPricesId, MarketFollowing};
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
 pub use notification_page::{AlertsSection, FeedSection, NotificationPage, PreferenceSwitch, ProductAlertsId};
@@ -163,13 +168,14 @@ pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending
 pub use packing_slips_page::PackingSlipsPage;
 pub use page_actions::PageActions;
 pub use payment_methods_page::PaymentMethodsPage;
-pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
+pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use place_lines::PlaceLines;
-pub use postage_page::PostagePage;
+pub use platform::fold::Fold;
+pub use postage_page::{PostagePage, dollars, trim_ounces};
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use record_card::{RecordCard, RecordList};
@@ -178,6 +184,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
 pub use search_page::{LoadMore, ResultCard, ResultMarket, ResultRows, ResultsId, SearchPage};
@@ -191,9 +198,9 @@ pub use sessions_page::{SessionPage, SessionsPage};
 pub use set_page::SetPage;
 pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
-pub use sign_in_page::{AccountSelectPage, InvitePage, MagicLinkFailed, RegisterPage, SignInPage};
+pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage};
 pub use sku_review_page::SkuReviewPage;
-pub use stock_intake_page::StockIntakePage;
+pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
@@ -201,6 +208,7 @@ pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
+pub use withdraw_page::WithdrawPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
@@ -216,6 +224,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
+    platform::heading::PageTitle,
     platform::ink_foil::FoilPanel,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
@@ -224,14 +233,17 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::missing_picture::MissingPicture,
     Button,
     Badge,
+    platform::ui::chip::Chip,
     platform::ui::card::Card,
     platform::ui::alert::Alert,
+    platform::callout::Callout,
     platform::ui::field::Field,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    platform::unit_box::UnitBox,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,
@@ -305,8 +317,8 @@ pub const ITEM: &[Component] = &[
     CheckoutStartPage,
 ];
 
-/// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
-/// stylesheet, the script that applies a filter as it changes, the analytics a result's click
+/// Search's components (the home page, `/search`, `/categories`, and `/sets` for its tiles): its
+/// stylesheet and the tile every item is offered as (the item page's More like this too), the script that applies a filter as it changes, the analytics a result's click
 /// sends, the kit's `VisuallyHidden` (search's hidden heading and legends, and the item page's
 /// chart summary), Add to List's dialog and Add matching products to Buy Cart's sheet with
 /// corten-ui's handler that makes each modal. In
@@ -315,6 +327,7 @@ pub const ITEM: &[Component] = &[
 /// (`POST /items/{slug}`).
 pub const SEARCH: &[Component] = &[
     platform::ui::motion::gesture::COMPONENT,
+    item_tile::ItemTile,
     SearchPage,
     search_page::handlers::COMPONENT,
     item_detail::analytics::COMPONENT,
@@ -324,12 +337,23 @@ pub const SEARCH: &[Component] = &[
     corten_ui::dialog::COMPONENT,
 ];
 
-/// A set's page (`/sets`). Its cards are search's (`ItemCards`), in `App::components`.
+/// A set's page (`/sets`). Its items are search's tiles (`ItemCards`), in `App::components`.
 pub const SET: &[Component] = &[SetPage];
 
-/// An account's public page (`/accounts`): its stylesheet, and corten-ui's handler that makes a
-/// refused Report review's dialog modal.
-pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, platform::ui::meter::Meter];
+/// An account's public page (`/accounts`): its stylesheet, what its reviews are drawn with, and
+/// corten-ui's handler that makes a refused Report review's dialog modal.
+pub const ACCOUNT: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::meter::Meter,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::dialog::Dialog,
+    corten_ui::dialog::COMPONENT,
+    EmptyState,
+    review_card::ReviewCard,
+    pager::Pager,
+    AccountPage,
+];
 
 /// The account's own page (`/account`). Its prefix holds every other `/account/..` area, and a page
 /// under nested areas links each one's stylesheet, so an area of its own would put this on every
@@ -337,7 +361,8 @@ pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, p
 pub const ACCOUNT_HOME: &[Component] = &[FormFields, AccountHeader, AccountHomePage];
 
 /// The notification center (`/account/notifications`).
-pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
+pub const NOTIFICATIONS: &[Component] =
+    &[platform::ui::segmented::Segmented, platform::ui::dialog::Dialog, EmptyState, RecordCard, NotificationPage];
 
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
@@ -362,17 +387,28 @@ pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dia
 /// The user's agreements (`/account/consents`), a card each.
 pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, EmptyState, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
-/// their stylesheet.
-pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
+/// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
+/// review's dialog modal.
+pub const REVIEWS: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::meter::Meter,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::dialog::Dialog,
+    corten_ui::dialog::COMPONENT,
+    EmptyState,
+    review_card::ReviewCard,
+    ReviewsPage,
+];
 
 /// The account's connected agents (`/account/agents` and a grant's page) and an agent's consent:
-/// their stylesheet and corten-ui's Copy for the connector URL and a new signing secret. Revoke
+/// their stylesheet, the fold over how to connect one, and corten-ui's Copy for the connector URL and a new signing secret. Revoke
 /// access's dialog opens with `command="show-modal"`, which needs no script.
-pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
+pub const AGENTS: &[Component] = &[AgentsPage, Fold, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
 pub const SESSIONS: &[Component] =
-    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, SessionsPage];
+    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, pager::Pager, SessionsPage];
 
 /// Create listing's page and its script.
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
@@ -390,6 +426,7 @@ pub const SELLER_LISTING: &[Component] = &[
     ListingRecoveryNotice,
     Fold,
     platform::ui::dialog::Dialog,
+    platform::ui::radio_group::RadioGroup,
     platform::ui::select::Select,
     NewListingPage,
 ];
@@ -406,11 +443,17 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
-pub const TURNAROUND: &[Component] = &[TurnaroundPage];
+pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
 pub const MONEY: &[Component] = &[MoneyPage, EmptyState, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
+/// Add funds (`/account/desk/money/add`), drawn with the money page's stylesheet, and its payment's page
+/// with the payment page's, Stripe's step and the Stripe.js loader it imports.
+pub const ADD_FUNDS: &[Component] =
+    &[MoneyPage, PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+/// Withdraw to card (`/account/desk/money/withdraw`), drawn with the money page's stylesheet.
+pub const WITHDRAW: &[Component] = &[MoneyPage];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
 pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
@@ -437,8 +480,15 @@ pub const GUEST_CLAIM: &[Component] = &[PaymentPage, platform::auth::passkey::CO
 
 /// The account's saved payment methods (`/account/payment-methods`), with Add's secure step and the
 /// Stripe.js loader it imports.
-pub const PAYMENT_METHODS: &[Component] =
-    &[PaymentMethodsPage, payment_methods_page::PaymentSetup, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+pub const PAYMENT_METHODS: &[Component] = &[
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    PaymentMethodsPage,
+    payment_methods_page::PaymentSetup,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+];
 
 /// The account's support (`/account/support`) and a Support Request's participant page
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and
@@ -468,21 +518,37 @@ pub const PRICING_HEALTH: &[Component] = &[
     platform::ui::stats::Stats,
     platform::ui::table::Table,
 ];
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
+/// The channel screens (`/account/channels`), with the folds their forms and explanations are in and
+/// the kit's Steps for a manual sync's.
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState, Fold, platform::ui::steps::Steps];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
 /// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
 /// notices, figures and empty list.
 pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::stats::Stats, EmptyState];
-/// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
-/// Checkbox for its choices.
-pub const SUBMITTED_OFFERS: &[Component] =
-    &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
+/// The buyer's offers (`/account/offers/submitted`) and one offer's page, a card each, with their
+/// automatic prices. Each dialog opens with `command="show-modal"`, which needs no script.
+pub const SUBMITTED_OFFERS: &[Component] = &[
+    platform::ui::checkbox::Checkbox,
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    Fold,
+    SubmittedOffersPage,
+    submitted_offers_page::handlers::COMPONENT,
+    MarketFollowing,
+];
 
 /// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
 /// dialog that asks before one is cancelled, and what the sales earned.
 pub const ORDERS: &[Component] = &[
+    EmptyState,
+    Fold,
+    platform::ui::checkbox::Checkbox,
+    platform::ui::textarea::Textarea,
+    review_card::ReviewCard,
+    pager::Pager,
     OrderPage,
     OrderReviewPage,
     order_review_page::draft::COMPONENT,
@@ -506,7 +572,9 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
     PostagePage,
+    crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
+    Fold,
     platform::ui::table::Table,
     ShipmentPage,
     platform::ui::accordion::Accordion,
@@ -524,15 +592,16 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+    &[ListingPage, listing_evidence::ListingEvidence, Fold, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
-pub const SIGN_IN: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT];
+pub const SIGN_IN: &[Component] = &[platform::ui::segmented::Segmented, SignInPage, platform::auth::passkey::COMPONENT];
 
 /// Creating an account (`/register`) and accepting an invitation (`/invite`): the sign-in page's
 /// stylesheet, which they share, the passkey step's script, and the registration's analytics.
-pub const REGISTER: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT, sign_in_page::analytics::COMPONENT];
+pub const REGISTER: &[Component] =
+    &[platform::ui::segmented::Segmented, SignInPage, platform::auth::passkey::COMPONENT, sign_in_page::analytics::COMPONENT];
 
 /// A form's values and what is wrong with them.
 #[derive(Clone, Debug)]
@@ -777,6 +846,12 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
             </Layout>
         });
     }
+    // A support case nobody can show them (none with that number, or one that is another account's)
+    // is said as that, with the way back to their own cases. The status stays Not found.
+    let case = failure.status() == StatusCode::NOT_FOUND
+        && req.path().starts_with("/account/support/")
+        && viewer.is_some_and(|viewer| viewer.actor.can(crate::app::SUPPORT_VIEW));
+    let (title, text) = if case { (p.error_case_not_found_title(), p.error_case_not_found()) } else { (title, text) };
     // Who is asking is unknown when the session could not be read: no shell, not a visitor's.
     let shell = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
@@ -786,7 +861,11 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
     req.page(html! {
         <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
             <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
-                if shell {
+                if case {
+                    <a class={Button { variant, size: ButtonSize::Md }} href={url::SupportList::default()}>
+                        {p.error_case_back()}
+                    </a>
+                } else if shell {
                     <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
                 }
             </RecoveryState>
@@ -901,7 +980,9 @@ pub struct Posted {
 }
 
 /// The restock decisions page: what the last write did, and every pending decision.
+#[allow(clippy::too_many_arguments)]
 pub fn restock_page<'a>(
+    clock: Clock,
     t: Restock,
     m: Msg,
     p: Pilot,
@@ -947,6 +1028,7 @@ pub fn restock_page<'a>(
                     for (decision, restock, write_off) in &cards {
                         <DecisionCard
                             t={t}
+                            clock={clock}
                             m={m}
                             viewer={viewer}
                             decision={decision}
@@ -986,6 +1068,7 @@ pub fn RefusedDecision<'a>(
 pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Option<&'a crate::cart::Notice>) -> impl Render + 'a {
     use crate::cart::Notice as Said;
     let paused = matches!(notice, Some(Said::Attempt(a)) if a.pauses());
+    let unsaved = matches!(notice, Some(Said::Attempt(_)));
     let readiness = screen.readiness.as_ref();
     let money = |m: Option<&crate::api::Money>| match m {
         Some(m) => cart_item::money(t, &m.amount, &m.currency),
@@ -1011,7 +1094,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
     let search = cart_item::link("/search");
     html! {
         if screen.pending || screen.lines.is_empty() {
-            <PageHeader eyebrow={t.page_buy_cart()} title={t.page_your_cart()} description={t.page_simple_cart_description()} />
+            <PageHeader eyebrow="" title={t.page_your_cart()} description={t.page_simple_cart_description()} />
         } else {
             <CartHeading t={t} search={&search} />
         }
@@ -1053,7 +1136,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                     }
                     <CartList>
                         for line in &screen.lines {
-                            <CartItem t={t} p={p} line={line} paused={paused} />
+                            <CartItem t={t} p={p} line={line} paused={paused} unsaved={unsaved} />
                         }
                     </CartList>
                 </cart_item::CartReview>

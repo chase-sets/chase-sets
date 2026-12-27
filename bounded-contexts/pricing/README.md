@@ -51,10 +51,28 @@ that file's header.
 Product-scoped Repricing Runs. Worker lanes evaluate every assigned policy listing against one captured input
 snapshot, then send only beyond-tolerance targets through Marketplace's existing chunked price-update command
 path. The same evaluator powers dry-run preview; live execution adds daily-budget admission and publishes
-`RepricingPolicyEvaluated` facts.
+`RepricingPolicyEvaluated` facts. A policy with more listings of one product than one event can hold is
+published as several facts in one append: each listing is in exactly one of them, each has its own evaluation id and
+counts its own listings, and all share the policy, trigger and evaluation instant.
+
+Before a round writes a price or pauses a listing, it reads that listing from Marketplace. While the listing's
+status and pause reason, and for a price also its price and currency, are still what the round planned on, the command
+carries the listing's own version; Pricing's stored version lags behind changes it does not read, such as photos and
+accepted offers. A listing that did change gets a version it has moved past, so Marketplace refuses the command and the
+listing is recorded as `manual-edit-conflict`, unless it already has the target price or an earlier run of the same
+round already made the write. A listing that cannot be read gets Pricing's stored version. The same version guards
+putting a listing back on sale, so a round never replaces or lifts a pause the seller made while it ran. A pause that
+fails for another reason is recorded as `command-error` and logged, and a later round tries again. Neither ends the round
+for the product's other listings.
+
+A round reserves a seller's daily changes before it asks Marketplace, and its job records which listings they are for.
+When a worker stops partway and the job is claimed again on the same day, the round reuses that reservation for the same
+policy revision, so a change does not count twice. Changes a run reserved and did not use go back in the same transaction
+that records the round. What an earlier run reserved stays used, because that run may have made the change, and a round
+that fails before it is recorded gives nothing back.
 
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
-The page loader captures listings, competing asks, estimates, and last sold in four set-based queries,
+The page loader captures listings, competing asks, estimates, and recent sales in four set-based queries,
 then plans in memory. Each nonempty page has at most 500 Product keys and seven base statements: keyset,
 four inputs, one idempotent trace insert, and a cursor/claim-generation-fenced advance. Goals and guardrails
 can additionally read Demand Curves, Economics and one page-wide basket query. Live admission,
@@ -137,7 +155,7 @@ return `409 dry_run_required`, while foreign or absent runs return 404.
 | --- | --- |
 | Repricing Halt | One audited account aggregate, released (steady) to engaged and back. Repeats emit nothing. Engaged excludes assignments before selection and fails the post-plan policy precondition. Release re-includes the account on the next signal or daily drift sweep without resuming individually paused policies. |
 | Scope Preview | Uses the dry-run candidate assignment SQL to report matching and governed listings, plus counts shadowed by existing policies and taken from them. |
-| Categories | Catalog category events maintain names, status and account-scoped listing counts; subscription version 7 replays historical names and revisions. |
+| Categories | Catalog category events maintain names, status and account-scoped listing counts; subscription version 7 replays historical names and revisions. Each category also has the `path` of names above it, its game first, and a `label` no other category in the list has. Both come from Catalog's category tree through the `catalogCategoryAncestry` host port. If that read fails or takes over two seconds, the list still answers: `path` is null, `label` is the bare name, and the editor asks the seller to reload before choosing between names that repeat. |
 
 The dry-run migration creates new, empty tables, so their initial indexes are built with those tables.
 The listing-inputs index also has a concurrent ledgered migration for an already-populated source table.
@@ -212,6 +230,9 @@ Compaction takes listing row locks first and recomputes in a second statement of
 
 `GET /account/repricing-policies/:policyId/activity` uses account-owned policy resolution, listing-ID
 keyset paging (at most 50 rows), and returns `rows`, `next` and `filterCounts`.
+Each row's `listing` is `found` with the item's title, subtitle and option summary, `missing` when Marketplace has no
+such listing of the seller's, or `unavailable` when it could not be asked. Marketplace names a whole page in one read
+through the `sellerListingNames` host port; Pricing stores no listing names.
 `GET /account/repricing-policies/attention-summary` is self-scoped to the authenticated account.
 Foreign and absent activity policies return the same 404. Freeze counts never read the live breaker.
 
@@ -246,9 +267,8 @@ body a preset's controls compile to (`compilePresetBody`), with its authoring in
 answers `validation_failed` for an unknown preset, a knob or age outside its range, or a floor or
 scope of no known kind. Amounts, the currency and the scope's members are checked when the body is
 previewed or saved, so a half-written policy still compiles. It reads and writes nothing.
-Marketplace-web's editor still compiles in the browser through the same domain function
-(`compileRepricingPreset` in `ui/presets.ts`), so both clients write the same body; the endpoint
-serves clients that do not load the domain module, such as the Corten pilot.
+The marketplace's editor compiles through this endpoint, because the page does not load the domain
+module.
 
 Intentional domain assertion messages reach the editor through `validation_failed` error details.
 `details[].message` is untranslated server text; a future additional locale must account for this

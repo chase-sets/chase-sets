@@ -1,4 +1,4 @@
-/* Mobile first: one column; a match's facts beside it from 64rem. Every control is at least
+/* Mobile first: one column; from 64rem a match is one row, its facts in columns the rows share. Every control is at least
    --control-height tall, and nothing is wider than the screen. */
 .header {
   display: flex;
@@ -21,15 +21,6 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -74,19 +65,8 @@
   margin: 0;
 }
 .row form {
-  margin: 0;
-}
-.banner {
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-}
-.banner p {
   margin: 0;
-  overflow-wrap: anywhere;
 }
 .card {
   display: grid;
@@ -139,7 +119,7 @@
 .lines > div {
   display: grid;
   gap: var(--space-1);
-  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+  grid-template-columns: 7.5rem minmax(0, 1fr);
 }
 .lines dt {
   color: var(--color-text-secondary);
@@ -160,8 +140,22 @@
 }
 @media (min-width: 64rem) {
   .match {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 5fr) 10.5rem;
     align-items: start;
+  }
+  .lines {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .lines > div {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+  /* A match from inventory has no price to compare, so its last two facts keep their columns. */
+  .lines > :nth-last-child(2) {
+    grid-column: 4;
+  }
+  .lines > :last-child {
+    grid-column: 5;
   }
   .row {
     flex-direction: column;
@@ -175,10 +169,6 @@
 }
 .notes:empty {
   display: none;
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 .overview {
   display: grid;
@@ -224,7 +214,12 @@
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: 0 -0.25rem 1rem rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-md);
+}
+/* While the keyboard is on the offer's own links it stays below them, so it covers no focused control. */
+.header:has(:focus-visible) ~ .section > .bar,
+.section:has(:focus-visible:not(.bar *)) > .bar {
+  position: static;
 }
 .total {
   display: flex;

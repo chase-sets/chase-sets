@@ -269,6 +269,7 @@ export interface IconProps extends Omit<HTMLAttributes<HTMLSpanElement>, "classN
   label?: string;
 }
 
+/** Glyph from the shared icon set, chosen by name; it is decorative unless it has a `label`. */
 export function Icon({ name, size = "md", tone = "primary", label, ...rest }: IconProps) {
   const Glyph = iconMap[name];
   const decorative = !label;

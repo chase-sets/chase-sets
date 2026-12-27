@@ -174,7 +174,7 @@ export const catalogSourceObservationsControlPlaneEnglishTranslations = {
   "catalog.features.sourceObservations.ui.governanceControls.observability.description":
     "Operational signals show option query latency, job failure rate, projection freshness, quarantine counts, conflict spikes, and alert/runbook links.",
   "catalog.features.sourceObservations.ui.governanceControls.observability.emptyDescription":
-    "Missing observability data fails closed as unavailable evidence.",
+    "No observability data came back, so nothing here shows the pipeline is healthy. Treat its state as unknown.",
   "catalog.features.sourceObservations.ui.governanceControls.observability.emptyTitle": "No observability signals",
   "catalog.features.sourceObservations.ui.governanceControls.observability.title": "Operational observability",
   "catalog.features.sourceObservations.ui.governanceControls.openEvidence": "Open evidence",
@@ -213,7 +213,7 @@ export const catalogSourceObservationsControlPlaneEnglishTranslations = {
   "catalog.features.sourceObservations.ui.governanceControls.readModel.worker.paused":
     "Worker claims are paused while rollout or emergency-stop controls are blocked.",
   "catalog.features.sourceObservations.ui.governanceControls.readModel.worker.running":
-    "Workers are accepting import, reapply, and replay work; {count} active job(s) are in scope.",
+    "Workers are accepting import, reapply, and replay work. Active jobs in scope: {count}.",
   "catalog.features.sourceObservations.ui.governanceControls.removal.bannerDescription":
     "Retired behavior is deletion evidence only. No hidden flag, support route, or fallback branch preserves it.",
   "catalog.features.sourceObservations.ui.governanceControls.removal.bannerTitle": "Retired behavior is fully removed",
@@ -238,7 +238,7 @@ export const catalogSourceObservationsControlPlaneEnglishTranslations = {
     "The audit timeline cannot be assembled. Resolve the named projection issue before reviewing.",
   "catalog.features.sourceObservations.ui.auditEvidence.banner.blocked.title": "Audit timeline is blocked",
   "catalog.features.sourceObservations.ui.auditEvidence.banner.partial.description":
-    "The audit timeline is reviewable, with {count} partial projection signal(s) called out.",
+    "You can review the audit timeline. Partial projection signals: {count}.",
   "catalog.features.sourceObservations.ui.auditEvidence.banner.partial.title": "Audit projection is partial",
   "catalog.features.sourceObservations.ui.auditEvidence.banner.ready.title": "Audit timeline is ready",
   "catalog.features.sourceObservations.ui.auditEvidence.banner.unavailable.title": "Audit projection is unavailable",
@@ -283,7 +283,7 @@ export const catalogSourceObservationsControlPlaneEnglishTranslations = {
   "catalog.features.sourceObservations.ui.auditEvidence.readModel.projection.unavailable":
     "Audit evidence timeline projection is unavailable.",
   "catalog.features.sourceObservations.ui.auditEvidence.readModel.promotion.summary":
-    "{eligible} eligible promotion target(s), {blocked} blocked target(s)",
+    "Promotion targets: {eligible} eligible, {blocked} blocked",
   "catalog.features.sourceObservations.ui.auditEvidence.readModel.redaction.entry": "{label}: {value}",
   "catalog.features.sourceObservations.ui.auditEvidence.readModel.redaction.summary":
     "Normal review uses redacted summaries and links; source payload bodies and profile snapshots are not required.",

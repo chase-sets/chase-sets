@@ -1,0 +1,235 @@
+//! The statements, limits and stored texts this job has its own copy of.
+use super::{SENDING_TS, flat, nothing_found};
+use crate::{
+    matching::Scope,
+    postgres::{
+        ListingChecks,
+        check::{self, EXTEND, INTERRUPT, MOVED, MOVING, READ, READ_TO_MOVE, SAVE, SETTLE, SPEND},
+        context,
+        listings::{
+            self, CHECK, DROP, FACTS, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE, REMEMBER, STARTED,
+            backoff,
+        },
+        sales::{self, END, READS, SETTLED},
+        state::{HEAD, LINK_VERSION, fence, places},
+        stock::STOCK,
+    },
+};
+use chase_sets_channels_ebay::CALLING;
+use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, time::Duration};
+
+const CHECKS_TS: &str = include_str!("../../../../read-model/listing-checks.ts");
+const BUDGET_TS: &str = include_str!("../../../../read-model/listing-census-budget.ts");
+const MATCHES_TS: &str = include_str!("../../../../read-model/listing-matches.ts");
+const CHECKING_TS: &str = include_str!("../../../listing-matches.ts");
+const LISTINGS_TS: &str =
+    include_str!("../../../../../ebay-publication/read-model/new-listings.ts");
+const ORDERS_TS: &str = include_str!("../../../../../ebay-orders/read-model/store.ts");
+const JOBS_TS: &str = include_str!("../../../../../../support/runtime-support/worker-jobs.ts");
+
+fn found(source: &str, texts: &[&str]) {
+    let source = flat(source);
+    for text in texts {
+        let text = flat(text);
+        assert!(source.contains(&text), "{text}");
+    }
+}
+
+#[test]
+fn a_check_is_kept_with_the_incumbents_statements() {
+    let lease = |sql: &str| sql.replace("$2::text::uuid", "$2");
+    let claim = check::CLAIM
+        .replace("lease_id=gen_random_uuid()", "lease_id=$1")
+        .replace("lease_id::text AS lease", "lease_id AS lease")
+        .replace("census_reservation::text", "census_reservation");
+    let finish = lease(check::FINISH)
+        .replace("$3::text::jsonb", "$3")
+        .replace("$5::text::jsonb", "$5::jsonb");
+    let interrupt = lease(INTERRUPT).replace("$3::text='incomplete'", "$3='incomplete'");
+    found(
+        CHECKS_TS,
+        &[&claim, &lease(SAVE), &lease(EXTEND), &finish, &interrupt],
+    );
+    let reservation = |sql: &str| sql.replace("$1::text::uuid", "$1");
+    found(BUDGET_TS, &[&reservation(SPEND), &reservation(SETTLE)]);
+}
+
+#[test]
+fn stock_scans_and_links_are_read_with_the_incumbents_statements() {
+    let stock = STOCK
+        .replace("$3::text::jsonb", "$3::jsonb")
+        .replace(r"'\s'", r"'\\s'");
+    found(MATCHES_TS, &[&stock, HEAD, LINK_VERSION]);
+}
+
+#[test]
+fn new_listings_are_kept_with_the_incumbents_statements() {
+    // The lease is made in the statement here, and is no parameter of it.
+    let claim = flat(listings::CLAIM)
+        .replace("claim AS (SELECT gen_random_uuid() AS lease), ", "")
+        .replace("$3", "$4")
+        .replace("$2", "$3")
+        .replace("$1", "$2")
+        .replace(",claim.lease::text AS lease", "")
+        .replace("lease_id=claim.lease", "lease_id=$1")
+        .replace("FROM due,claim", "FROM due");
+    let lease = |sql: &str| sql.replace("$3::text::uuid", "$3");
+    found(
+        LISTINGS_TS,
+        &[
+            &claim,
+            &lease(listings::START),
+            &lease(REFUSE),
+            &lease(POSTPONE),
+            &POSTPONE_ALL.replace("$2::text::uuid", "$2"),
+            &lease(DROP),
+            CHECK,
+            &REMEMBER.replace("$2::text::jsonb", "$2::jsonb"),
+            FACTS,
+        ],
+    );
+    found(ORDERS_TS, &[READS, sales::START, SETTLED, END]);
+}
+
+#[test]
+fn the_limits_are_the_incumbents() {
+    found(
+        CHECKING_TS,
+        &[
+            "if (job.restarts >= 3) throw new EbaySetupError(\"inventory-changing\");",
+            "if (job.remainingMs <= 0) throw new EbaySetupError(\"check-timeout\");",
+            "if (job.attempts > 3) throw new EbaySetupError(\"incomplete\");",
+            "AbortSignal.timeout(Math.min(60000, job.remainingMs))",
+            "AbortSignal.timeout(30000)",
+            "streamId: \"channels.ebay-listing-check-\" + job.lease,",
+            "\"channels.ebay-listing-scan-\" + binding.binding_id",
+        ],
+    );
+    found(
+        SENDING_TS,
+        &[
+            "const maximumAttempts = 12;",
+            "const parallelListings = 5;",
+            "const startForMs = 45_000;",
+            "{ rows: 100, leaseSeconds: 300 }",
+            "Math.min(30 * 2 ** row.attempts, 1800)",
+            "postponeConnection(deps.db, claim, 120)",
+        ],
+    );
+    found(
+        JOBS_TS,
+        &["workflowName: \"channels.ebay-listing-checks\", laneCount: 1,"],
+    );
+    assert_eq!([1, 5, 6, 12].map(backoff), [60.0, 960.0, 1800.0, 1800.0]);
+    let schedule = ListingChecks::SCHEDULE;
+    assert!(schedule.valid());
+}
+
+#[test]
+fn what_ebay_is_asked_ends_with_time_left_to_record_it() {
+    let pass = ListingChecks::SCHEDULE.pass_timeout;
+    let recording = Duration::from_secs(5);
+    // The host ends any pass at 75 seconds.
+    assert!(pass <= Duration::from_secs(70));
+    assert!(READ + recording <= pass);
+    // eBay has as long to move listings as in the incumbent.
+    assert!(READ_TO_MOVE + MOVING <= MOVED);
+    assert!(MOVED + recording <= pass);
+    // What eBay has of a listing's SKU, its item and its offer, and then its sale.
+    assert!(STARTED + 3 * CALLING + recording <= pass);
+    assert!(PUBLISHED + CALLING + recording <= pass);
+}
+
+#[test]
+fn what_a_check_stands_on_is_stored_as_the_incumbent_writes_it() {
+    found(
+        CHECKING_TS,
+        &["JSON.stringify([scope, rowId, current.version, version])"],
+    );
+    let scope = Scope {
+        connection_id: "conn".into(),
+        binding_id: "seller".into(),
+        generation: 3,
+        setup_generation: 2,
+        writable: true,
+    };
+    let stored = |scan: &str| {
+        let scope = r#"{"connectionId":"conn","bindingId":"seller","generation":3,"setupGeneration":2,"writable":true}"#;
+        Ok(format!(r#"[{scope},"row","7",{scan}]"#))
+    };
+    assert_eq!(fence(&scope, "row", 7, Some(12)), stored("\"12\""));
+    // An array has null where the incumbent's version is undefined.
+    assert_eq!(fence(&scope, "row", 7, None), stored("null"));
+}
+
+#[test]
+fn a_scan_is_committed_with_the_incumbents_members() {
+    let names = |scan: Value| -> Vec<String> {
+        let mut names: Vec<_> = scan.as_object().unwrap().keys().cloned().collect();
+        names.sort_unstable();
+        names
+    };
+    let mut scan = nothing_found();
+    let known = [
+        "assigned",
+        "bindingId",
+        "connectionId",
+        "dismissed",
+        "heldItems",
+        "heldProducts",
+        "legacy",
+        "proof",
+        "setupGeneration",
+        "unidentified",
+    ];
+    assert_eq!(names(serde_json::to_value(&scan).unwrap()), known);
+    scan.adopted.push("123".into());
+    assert_eq!(names(serde_json::to_value(&scan).unwrap())[0], "adopted");
+}
+
+#[test]
+fn a_request_is_done_in_the_name_it_was_stored_with() {
+    let stored = json!({
+        "tenantId": "tnt",
+        "audit": { "performedByUserId": "usr", "forAccountId": "acc" },
+    });
+    let read = context(&stored).unwrap();
+    let audit = &read.audit;
+    let said = [
+        &audit.tenant_id,
+        &audit.performed_by_user_id,
+        &audit.for_account_id,
+    ];
+    assert_eq!(said, ["tnt", "usr", "acc"]);
+    for unreadable in [
+        json!(null),
+        json!({ "tenantId": "tnt" }),
+        json!({ "tenantId": "tnt", "audit": { "performedByUserId": "usr" } }),
+        json!({ "tenantId": 7, "audit": stored["audit"] }),
+    ] {
+        assert!(context(&unreadable).is_none(), "{unreadable}");
+    }
+}
+
+#[test]
+fn a_sellers_places_name_both_locations() {
+    let place = |storage: &str, id: &str| Pair {
+        storage: storage.into(),
+        location: Chosen {
+            id: id.into(),
+            fingerprint: "secret".into(),
+        },
+    };
+    let setup = Selection {
+        connection: "conn".into(),
+        generation: 1,
+        policies: BTreeMap::new(),
+        locations: vec![place("storage-1", "store"), place("storage-2", "store")],
+    };
+    let read: Value = serde_json::from_str(&places(&setup)).unwrap();
+    let pair =
+        |storage: &str| json!({ "merchantLocationKey": "store", "storageLocationId": storage });
+    assert_eq!(read, json!([pair("storage-1"), pair("storage-2")]));
+}

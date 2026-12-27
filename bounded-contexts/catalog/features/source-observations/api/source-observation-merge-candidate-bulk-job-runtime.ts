@@ -40,6 +40,7 @@ import { catalogMergeCandidateReviewActor } from "./source-observation-stream-id
 import {
   catalogMergeCandidateBulkJobKinds,
   catalogMergeCandidatePromotionApplicationVersion,
+  OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
   type BulkSourceObservationProgress,
   type CatalogProviderIntegrationProfileVersionReader,
   type CatalogMergeCandidateBulkJob,
@@ -51,6 +52,7 @@ import {
   type CatalogMergeCandidateBulkJobStore,
   type CatalogMergeCandidateBulkUnitResult,
   type CatalogMergeCandidateBulkWorkUnitStore,
+  type SourceObservationBulkJobStatus,
 } from "./source-observation-runtime-contracts";
 
 export const catalogMergeCandidateBulkJobPageSize = 50;
@@ -233,20 +235,18 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       throwIfJobRunCancelled(input);
 
       const terminalState = unitTerminalState(outcome);
-      await requireSourceObservationJobClaim(
-        workUnitStore.recordTerminal({
-          jobId: job.jobId,
-          unitId: claim.unit.unitId,
-          claimOwnerId: claim.claimOwnerId,
-          claimToken: claim.claimToken,
-          state: terminalState,
-          unitResult: outcome,
-          errorMessage: outcome.status === "failed" ? outcome.reason : null,
-          parentProgress: job.progress,
-          parentResult: job.result,
-          resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
-        }),
-      );
+      await recordUnitTerminal(job, {
+        jobId: job.jobId,
+        unitId: claim.unit.unitId,
+        claimOwnerId: claim.claimOwnerId,
+        claimToken: claim.claimToken,
+        state: terminalState,
+        unitResult: outcome,
+        errorMessage: outcome.status === "failed" ? outcome.reason : null,
+        parentProgress: job.progress,
+        parentResult: job.result,
+        resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
+      });
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, terminalState);
       return 1;
     } catch (error) {
@@ -285,23 +285,74 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
               ...(displayIdentity === undefined ? {} : { displayIdentity }),
             }
           : { candidateId, status: "failed", catalogItemId: null, reason };
-      await requireSourceObservationJobClaim(
-        workUnitStore.recordTerminal({
-          jobId: job.jobId,
-          unitId: claim.unit.unitId,
-          claimOwnerId: claim.claimOwnerId,
-          claimToken: claim.claimToken,
-          state: "failed",
-          unitResult: outcome,
-          errorMessage: outcome.reason,
-          parentProgress: { ...job.progress, phase: "processing" },
-          parentResult: job.result,
-          resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
-        }),
-      );
+      await recordUnitTerminal(job, {
+        jobId: job.jobId,
+        unitId: claim.unit.unitId,
+        claimOwnerId: claim.claimOwnerId,
+        claimToken: claim.claimToken,
+        state: "failed",
+        unitResult: outcome,
+        errorMessage: outcome.reason,
+        parentProgress: { ...job.progress, phase: "processing" },
+        parentResult: job.result,
+        resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
+      });
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, "failed");
       return 1;
     }
+  }
+
+  async function recordUnitTerminal(
+    job: CatalogMergeCandidateBulkJob,
+    input: Parameters<CatalogMergeCandidateBulkWorkUnitStore["recordTerminal"]>[0],
+  ): Promise<void> {
+    const recorded = await workUnitStore.recordTerminal(input);
+    await requireSourceObservationJobClaim(recorded);
+    // The job ended while this candidate was being worked on. If an operator
+    // cancelled it, the candidate still counts as done.
+    if (recorded === "parent-already-terminal") {
+      await countFinishedUnitsOfCancelledJob(job);
+    }
+  }
+
+  async function cancelCatalogMergeCandidateBulkJob(
+    input: Parameters<CatalogMergeCandidateBulkJobServices["cancelCatalogMergeCandidateBulkJob"]>[0],
+  ): Promise<CatalogMergeCandidateBulkJob | null> {
+    const job = await getCatalogMergeCandidateBulkJob(input.jobId, input.context);
+    if (!job || job.status === "completed" || job.status === "failed") {
+      return job;
+    }
+    if (job.status !== "cancelled") {
+      // Only a queued or running row changes, so a job that completes first stays completed.
+      await jobStore.cancel({
+        jobId: job.jobId,
+        progress: { ...job.progress, phase: "cancelled" },
+        errorMessage: OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
+      });
+    }
+    await countFinishedUnitsOfCancelledJob(job);
+    return getCatalogMergeCandidateBulkJob(input.jobId, input.context);
+  }
+
+  // A finished work unit never reopens, so a higher count is always the newer
+  // one and writers need no lock between them.
+  async function countFinishedUnitsOfCancelledJob(job: CatalogMergeCandidateBulkJob): Promise<void> {
+    const { parentProgress, parentResult } = await parentUpdateFromWorkUnits(deps.db, job);
+    await deps.db.query(
+      `UPDATE catalog_source_observation_bulk_review_jobs
+       SET progress = $2::jsonb, result = $3::jsonb, updated_at = now()
+       WHERE job_id = $1
+         AND status = 'failed'
+         AND error_message = $4
+         AND (progress->>'completed')::integer < $5::integer`,
+      [
+        job.jobId,
+        JSON.stringify({ ...parentProgress, phase: "cancelled" }),
+        JSON.stringify(parentResult),
+        OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
+        parentProgress.completed,
+      ],
+    );
   }
 
   // One candidate, re-checked against its aggregate when the unit runs.
@@ -481,7 +532,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
 
   async function listMatchingCatalogMergeCandidateBulkJobs(
     input: Parameters<CatalogMergeCandidateBulkJobServices["listActiveCatalogMergeCandidateBulkJobs"]>[0],
-    statuses: readonly CatalogMergeCandidateBulkJob["status"][],
+    statuses: readonly CandidateJobRow["status"][],
   ): Promise<readonly CatalogMergeCandidateBulkJob[]> {
     const order = statuses[0] === "failed" ? "DESC" : "ASC";
     const result = await deps.db.query<CandidateJobRow>(
@@ -564,6 +615,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
   }
 
   const services: CatalogMergeCandidateBulkJobServices = {
+    cancelCatalogMergeCandidateBulkJob,
     enqueueCatalogMergeCandidateBulkJob,
     getCatalogMergeCandidateBulkJob,
     listActiveCatalogMergeCandidateBulkJobs,
@@ -582,7 +634,7 @@ export type SourceObservationMergeCandidateBulkJobRuntime = ReturnType<
 type CandidateJobRow = Readonly<{
   job_id: string;
   job_kind: string;
-  status: CatalogMergeCandidateBulkJob["status"];
+  status: SourceObservationBulkJobStatus;
   payload: unknown;
   progress: unknown;
   result: unknown;
@@ -603,15 +655,17 @@ export function toCatalogMergeCandidateBulkJob(
   >,
 ): CatalogMergeCandidateBulkJob {
   const discriminator = readCatalogMergeCandidateBulkJobDiscriminator(job.jobId, job.jobKind, job.payload);
+  const cancellation = operatorCancellation(job.status, job.errorMessage, job.progress);
   return {
     jobId: job.jobId,
     ...discriminator,
     scopeRecordId: job.payload.scopeRecordId,
     reason: job.payload.reason,
-    status: job.status,
+    status: cancellation ? "cancelled" : job.status,
     progress: job.progress,
     result: requireCatalogMergeCandidateBulkJobResult(job.jobId, discriminator.promotionApplicationVersion, job.result),
-    errorMessage: job.errorMessage,
+    errorMessage: cancellation ? null : job.errorMessage,
+    ...(cancellation ? { cancellation } : {}),
     createdAt: job.createdAt,
     startedAt: job.startedAt,
     completedAt: job.completedAt,
@@ -627,7 +681,17 @@ export function toCatalogMergeCandidateBulkJobEventSnapshot(
   >,
 ): CatalogMergeCandidateBulkJob {
   const snapshot = toCatalogMergeCandidateBulkJob(job);
-  return snapshot.status === "completed" || snapshot.status === "failed" ? snapshot : { ...snapshot, result: null };
+  return snapshot.status === "queued" || snapshot.status === "running" ? { ...snapshot, result: null } : snapshot;
+}
+
+function operatorCancellation(
+  status: SourceObservationBulkJobStatus,
+  errorMessage: string | null,
+  progress: BulkSourceObservationProgress,
+): CatalogMergeCandidateBulkJob["cancellation"] {
+  return status === "failed" && errorMessage === OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE
+    ? { done: progress.completed, left: Math.max(0, progress.total - progress.completed) }
+    : undefined;
 }
 
 export function summarizeCatalogMergeCandidateBulkOutcomes(
@@ -647,19 +711,22 @@ export function summarizeCatalogMergeCandidateBulkOutcomes(
 export function candidateJobRowToCatalogMergeCandidateBulkJob(row: CandidateJobRow): CatalogMergeCandidateBulkJob {
   const payload = parseJsonField<CatalogMergeCandidateBulkJobPayload>(row.payload, "payload");
   const discriminator = readCatalogMergeCandidateBulkJobDiscriminator(row.job_id, row.job_kind, payload);
+  const progress = parseJsonField<BulkSourceObservationProgress>(row.progress, "progress");
+  const cancellation = operatorCancellation(row.status, row.error_message, progress);
   return {
     jobId: row.job_id,
     ...discriminator,
     scopeRecordId: payload.scopeRecordId,
     reason: payload.reason,
-    status: row.status,
-    progress: parseJsonField<BulkSourceObservationProgress>(row.progress, "progress"),
+    status: cancellation ? "cancelled" : row.status,
+    progress,
     result: requireCatalogMergeCandidateBulkJobResult(
       row.job_id,
       discriminator.promotionApplicationVersion,
       row.result == null ? null : parseJsonField<CatalogMergeCandidateBulkJobResult>(row.result, "result"),
     ),
-    errorMessage: row.error_message,
+    errorMessage: cancellation ? null : row.error_message,
+    ...(cancellation ? { cancellation } : {}),
     createdAt: formatDateLike(row.created_at),
     startedAt: row.started_at == null ? null : formatDateLike(row.started_at),
     completedAt: row.completed_at == null ? null : formatDateLike(row.completed_at),

@@ -17,6 +17,7 @@ import {
   parseArgs,
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
+import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -48,8 +49,9 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      // Then for EasyPost's versioned API address (#13668), which production overrides for now.
-      "values.yaml": "e7598de8055a89eecb55b46f0b3c32cccd21a00f2f0731f0a00a0dab3d576d1e",
+      // Then for EasyPost's versioned API address (#13668).
+      // Then for more preview database connections, which the API's native host needs.
+      "values.yaml": "6a30840821792f877d6e1ca459a76e6c472cfc81a28ab840a03254dfc5c585a1",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -63,7 +65,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
       // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
       // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
-      "values.production.yaml": "5a82604f7cc813a1f93565968ad130eeff67bdd5ef076f94596f830cc0e40d53",
+      // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
+      "values.production.yaml": "2d8af2d7db84ed07e21161f2db8883dc43f984e1fe8d6334c1fe5071eaed42fa",
     })) {
       expect(
         createHash("sha256")
@@ -231,9 +234,7 @@ describe("Corten marketplace staging, first slice", () => {
     expect(deploy.env.CORTEN_MARKETPLACE_IMAGE).toBe(
       "${{ needs.build-corten-pilot-images.outputs.corten_marketplace_image }}",
     );
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")\nelse\n',
-    );
+    expect(deploy.run).toContain('  --corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE" \\\n');
     // Production takes only the image Deploy Staging deployed (corten-marketplace-production.test.mjs), never the build's.
     expect(JSON.stringify(workflow.jobs["deploy-production"])).not.toContain("build-corten-pilot-images");
   });
@@ -289,19 +290,26 @@ describe("Corten marketplace staging, first slice", () => {
     expect(job.outputs).not.toHaveProperty("marketplace_app");
     const wait = job.steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = job.steps.find(({ name }) => name === "Smoke check");
-    for (const step of [wait, smoke]) {
+    // live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain("https://marketplace-corten.staging.chasesets.com/health/ready");
+    for (const [step, mode] of [
+      [wait, "wait"],
+      [smoke, "smoke"],
+    ]) {
       expect(step.env).not.toHaveProperty("MARKETPLACE_APP");
-      expect(step.run).toContain("https://marketplace-corten.staging.chasesets.com/health/ready");
+      expect(step.run).toContain(`node scripts/live-hosts.mjs staging ${mode} "$GITHUB_WORKSPACE"`);
       expect(step.run).not.toContain('"$MARKETPLACE_APP"');
     }
     expect(smoke.env.SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN).toBe("true");
     expect(smoke.env.PLATFORM_ADMIN_EMAIL).toBe("${{ secrets.PLATFORM_ADMIN_EMAIL }}");
-    expect(smoke.run).toContain('"https://${marketplace_domain}"');
     const platformSmoke = read("scripts/platform-smoke.mjs");
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN", false)');
     expect(platformSmoke).toContain("`${marketplaceOrigin}/account`");
     const runbook = read("docs/runbooks/staging-marketplace-app.md");
-    expect(runbook).toContain("Rollback is reverting to an earlier release");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier `release_ref` through Platform Deploy");
     expect(runbook).not.toContain("gh variable");
   });
 });

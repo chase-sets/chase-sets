@@ -1,4 +1,8 @@
-export type { WalletFundingServices, WalletFundingEligibilityResolver } from "./features/wallet-funding/api/runtime";
+export type {
+  PrepaidBalanceSwitch,
+  WalletFundingServices,
+  WalletFundingEligibilityResolver,
+} from "./features/wallet-funding/api/runtime";
 export { createPaymentProcessorGateway } from "./support/runtime-support/provider-binding";
 export { walletFundingLimitsPolicy } from "./features/wallet-funding/api/limits-policy";
 export { cardAuthenticationPolicy } from "./features/payments/domain/card-authentication-policy";
@@ -16,7 +20,6 @@ export { normalizeRequestedBalanceCreditAmount } from "./features/payments/api/b
 export type { PaymentServices } from "./features/payments/api/runtime";
 export type { PaymentsCheckoutStatus } from "./features/payments/api/contracts";
 export type { PaymentsPaymentDetail } from "./features/payments/api/contracts";
-export type { PaymentElementDefaultValues } from "./features/payments/ui/account-payment/account-payment-contracts";
 export {
   marketplaceCheckoutFeePaymentMethodCategories,
   normalizeMarketplaceCheckoutFeePaymentMethodCategory,
@@ -26,7 +29,6 @@ export type {
   MarketplaceCheckoutFeePaymentMethodCategory,
   MarketplaceCheckoutFeeQuote,
 } from "./features/payments/api/marketplace-checkout-fee-policy";
-export type { PaymentsSavedCheckoutInstrument } from "./client";
 export type { PaymentsServices } from "./support/runtime-support/services";
 export type {
   PaymentProcessorGateway,
@@ -46,5 +48,4 @@ export {
   createOrderPaymentDeadlineWorkerPorts,
   createPaymentsWalletFundingReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
-export { readGuestPaymentClaimability } from "./support/request-support/guest-payment-claimability";
 export { createPaymentsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

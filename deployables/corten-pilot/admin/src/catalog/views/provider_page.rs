@@ -8,6 +8,7 @@
 //! row a block of labelled lines.
 use corten::prelude::*;
 use platform::{
+    heading::SubTitle,
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -52,7 +53,7 @@ pub struct ProviderRefusalId;
 pub fn ProviderRefusal<'a>(errors: &'a Errors) -> impl Patch {
     html! {
         <div class={Notice} id={ProviderRefusalId}>
-            <FormAlert errors={errors} emphasis={AlertEmphasis::Outline} />
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
         </div>
     }
 }
@@ -337,8 +338,8 @@ fn Head<'a>(t: Cat, p: Pilot, model: &'a Model, key: &'a str) -> impl Render {
     }
 }
 
-/// The source-option refresh schedule (`ProviderRefreshSchedulePanel`): its cadence, its last and
-/// next run, and Pause or Resume and Run now for a manager.
+/// The source-option refresh schedule: its cadence, its last and next run, and Pause or Resume
+/// and Run now for a manager.
 #[component(css = ProviderPage)]
 fn SchedulePanel<'a>(
     t: Cat,
@@ -352,7 +353,7 @@ fn SchedulePanel<'a>(
     let _ = req;
     html! {
         <section class={Panel} aria-labelledby="pd-schedule" data-catalog-provider-refresh-schedule="panel">
-            <h2 id="pd-schedule" class={PanelTitle}>{t.schedule_title()}</h2>
+            <h2 id="pd-schedule" class={SubTitle {}}>{t.schedule_title()}</h2>
             <p class={Muted}>{t.schedule_description()}</p>
             if schedules.is_empty() {
                 <Empty title={t.schedule_empty()} description="" />
@@ -406,7 +407,7 @@ fn SchedulePanel<'a>(
                                 <button
                                     type="submit"
                                     class={Button {
-                                        variant: if s.paused { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+                                        variant: ButtonVariant::Outline,
                                         size: ButtonSize::Sm,
                                     }}
                                     name={RefreshInput::FIELDS.command}
@@ -523,7 +524,7 @@ fn Evidence<'a>(
     html! {
         <section class={Panel} aria-labelledby={id}>
             <div class={Row}>
-                <h2 id={id} class={PanelTitle}>{title}</h2>
+                <h2 id={id} class={SubTitle {}}>{title}</h2>
                 <Pill text={status} tone={tone} />
             </div>
             <p class={Muted}>{description}</p>
@@ -579,7 +580,7 @@ fn DraftModule<'a>(t: Cat, model: &'a Model, key: &'a str, context: &'a str, man
                     <div>
                         <button
                             type="submit"
-                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                             disabled={!open}
                         >
                             {t.wb_profile_draft_submit()}
@@ -631,62 +632,64 @@ fn History<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, c
                     description={t.recovery_profile_candidates_empty_description()}
                 />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={VisuallyHidden {}}>{t.recovery_profile_candidates_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.recovery_table_profile()}</th>
-                                <th scope="col">{t.recovery_table_lifecycle()}</th>
-                                <th scope="col">{t.recovery_table_references()}</th>
-                                <th scope="col">{t.recovery_table_action()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for v in &r.profiles {
-                                let lifecycle = state_label(&v.lifecycle);
-                                let detail = format!("{}@{}", v.profile_key, v.profile_version);
-                                let inspect = link_to(req, &v.href);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={VisuallyHidden {}}>{t.recovery_profile_candidates_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.recovery_table_profile()}</CellLabel>
-                                        <Cell title={&v.display_name} description={Some(detail.as_str())} detail={None} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.recovery_table_lifecycle()}</CellLabel>
-                                        <span class={Badges}>
-                                            <Pill
-                                                text={&lifecycle}
-                                                tone={if v.active { "success" } else { lifecycle_tone(&v.lifecycle) }}
-                                            />
-                                            if v.active {
-                                                <Pill text={t.recovery_badge_active()} tone="accent" />
-                                            }
-                                            if v.provider_key == key {
-                                                <Pill text={t.recovery_badge_selected_provider()} tone="neutral" />
-                                            }
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.recovery_table_references()}</CellLabel>
-                                        {v.reference_count.to_string()}
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.recovery_table_action()}</CellLabel>
-                                        if let Some(inspect) = &inspect {
-                                            <a
-                                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                                                href={inspect}
-                                            >
-                                                {t.recovery_table_inspect()}
-                                            </a>
-                                        }
-                                    </td>
+                                    <th scope="col">{t.recovery_table_profile()}</th>
+                                    <th scope="col">{t.recovery_table_lifecycle()}</th>
+                                    <th scope="col">{t.recovery_table_references()}</th>
+                                    <th scope="col">{t.recovery_table_action()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for v in &r.profiles {
+                                    let lifecycle = state_label(&v.lifecycle);
+                                    let detail = format!("{}@{}", v.profile_key, v.profile_version);
+                                    let inspect = link_to(req, &v.href);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.recovery_table_profile()}</CellLabel>
+                                            <Cell title={&v.display_name} description={Some(detail.as_str())} detail={None} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.recovery_table_lifecycle()}</CellLabel>
+                                            <span class={Badges}>
+                                                <Pill
+                                                    text={&lifecycle}
+                                                    tone={if v.active { "success" } else { lifecycle_tone(&v.lifecycle) }}
+                                                />
+                                                if v.active {
+                                                    <Pill text={t.recovery_badge_active()} tone="accent" />
+                                                }
+                                                if v.provider_key == key {
+                                                    <Pill text={t.recovery_badge_selected_provider()} tone="neutral" />
+                                                }
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.recovery_table_references()}</CellLabel>
+                                            {v.reference_count.to_string()}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.recovery_table_action()}</CellLabel>
+                                            if let Some(inspect) = &inspect {
+                                                <a
+                                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                                    href={inspect}
+                                                >
+                                                    {t.recovery_table_inspect()}
+                                                </a>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
             <div class={Columns}>
                 for op in &operations {
@@ -695,7 +698,7 @@ fn History<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, c
             </div>
             <section class={Panel} aria-labelledby="pd-retirement">
                 <div class={Row}>
-                    <h3 id="pd-retirement" class={PanelTitle}>{t.recovery_strict_retirement_title()}</h3>
+                    <h3 id="pd-retirement" class={SubTitle {}}>{t.recovery_strict_retirement_title()}</h3>
                     <Pill text={t.recovery_strict_retirement_badge()} tone="danger" />
                 </div>
                 <p class={Muted}>{t.recovery_strict_retirement_description()}</p>
@@ -705,7 +708,7 @@ fn History<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, c
                 <Empty title={t.recovery_audit_empty_title()} description={t.recovery_audit_empty_description()} />
             } else {
                 <section class={Panel} aria-labelledby="pd-audit-events">
-                    <h3 id="pd-audit-events" class={PanelTitle}>{t.recovery_audit_title()}</h3>
+                    <h3 id="pd-audit-events" class={SubTitle {}}>{t.recovery_audit_title()}</h3>
                     <ul class={List}>
                         for event in &r.recent_audit_events {
                             <li class={Words}>{format!("{}: {}", event.event_name, event.summary)}</li>
@@ -743,7 +746,7 @@ fn OperationPanel<'a>(t: Cat, p: Pilot, op: &'a Operation, key: &'a str, action:
     html! {
         <section class={Panel} aria-labelledby={&id} data-catalog-lifecycle-command={&op.operation}>
             <div class={Row}>
-                <h3 id={&id} class={PanelTitle}>{&op.label}</h3>
+                <h3 id={&id} class={SubTitle {}}>{&op.label}</h3>
                 <Pill text={&status} tone={action_tone(&op.state)} />
             </div>
             <p class={Muted}>{&op.description}</p>
@@ -775,7 +778,11 @@ fn OperationPanel<'a>(t: Cat, p: Pilot, op: &'a Operation, key: &'a str, action:
                     <button
                         type="submit"
                         class={Button {
-                            variant: if op.operation == "retire" { ButtonVariant::Destructive } else { ButtonVariant::Primary },
+                            variant: match op.operation.as_str() {
+                                    "retire" => ButtonVariant::Destructive,
+                                    "activate" => ButtonVariant::Primary,
+                                    _ => ButtonVariant::Outline,
+                                },
                             size: ButtonSize::Md,
                         }}
                         disabled={!open}
@@ -879,82 +886,88 @@ fn Jobs<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, cont
             if jobs.is_empty() {
                 <Empty title={t.pd_jobs_empty_title()} description={t.pd_jobs_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-provider-recent-jobs="true">
-                        <caption class={VisuallyHidden {}}>{t.pd_jobs_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_health_table_job()}</th>
-                                <th scope="col">{t.wb_health_table_status()}</th>
-                                <th scope="col">{t.health_facts_progress()}</th>
-                                <th scope="col">{t.pd_jobs_scope()}</th>
-                                <th scope="col">{t.wb_health_table_generated()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for job in &jobs {
-                                let status = state_label(&job.operator_status);
-                                let scope = job.import_scope.clone().unwrap_or_else(|| t.wb_not_selected().to_owned());
-                                let created = when(t, &job.created_at);
-                                let chosen = Some(job.job_id.as_str()) == selected;
-                                let health = triage.recent_jobs.iter().find(|h| h.job_id == job.job_id);
-                                let commands = at(&provider::url::Job { key, id: &job.job_id }.href().to_string(), context);
-                                <tr data-provider-job-selected={chosen.then_some("true")}>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_job()}</CellLabel>
-                                        if inspectable {
-                                            <details
-                                                class={(Accordion {}, JobBox)}
-                                                open={chosen}
-                                                data-catalog-provider-job-disclosure={&job.job_id}
-                                            >
-                                                <summary>
-                                                    <Cell
-                                                        title={&job.job_id}
-                                                        description={Some(job.summary.as_str())}
-                                                        detail={None}
-                                                    />
-                                                </summary>
-                                                <div class={(KitStack { gap: Gap::App }, gap_4(), Stack)}>
-                                                    <Outcome t={t} job={job} />
-                                                    if manage && (job.retry_available || job.resume_available || job.cancel_available) {
-                                                        <JobActions t={t} p={p} job={job} action={&commands} />
-                                                    }
-                                                </div>
-                                            </details>
-                                        } else {
-                                            <Cell title={&job.job_id} description={Some(job.summary.as_str())} detail={None} />
-                                        }
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_status()}</CellLabel>
-                                        <Pill text={&status} tone={job_tone(&job.state)} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.health_facts_progress()}</CellLabel>
-                                        <span class={(Lines, Words)}>
-                                            <span>{job.unit_key.as_deref().unwrap_or_default()}</span>
-                                            <span>{health.map_or(job.state.as_str(), |h| h.phase.as_str())}</span>
-                                            if let Some(health) = health {
-                                                <span>{&health.progress_label}</span>
-                                                <span class={Muted}>{&health.owner_metric_key}</span>
-                                                <span>{&health.next_action}</span>
-                                            }
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.pd_jobs_scope()}</CellLabel>
-                                        <span class={Words}>{scope}</span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_generated()}</CellLabel>
-                                        {created}
-                                    </td>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-provider-recent-jobs="true">
+                            <caption class={VisuallyHidden {}}>{t.pd_jobs_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_health_table_job()}</th>
+                                    <th scope="col">{t.wb_health_table_status()}</th>
+                                    <th scope="col">{t.health_facts_progress()}</th>
+                                    <th scope="col">{t.pd_jobs_scope()}</th>
+                                    <th scope="col">{t.wb_health_table_generated()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for job in &jobs {
+                                    let status = state_label(&job.operator_status);
+                                    let scope = job.import_scope.clone().unwrap_or_else(|| t.wb_not_selected().to_owned());
+                                    let created = when(t, &job.created_at);
+                                    let chosen = Some(job.job_id.as_str()) == selected;
+                                    let health = triage.recent_jobs.iter().find(|h| h.job_id == job.job_id);
+                                    let commands = at(&provider::url::Job { key, id: &job.job_id }.href().to_string(), context);
+                                    <tr data-provider-job-selected={chosen.then_some("true")}>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_job()}</CellLabel>
+                                            if inspectable {
+                                                <details
+                                                    class={(Accordion {}, JobBox)}
+                                                    open={chosen}
+                                                    data-catalog-provider-job-disclosure={&job.job_id}
+                                                >
+                                                    <summary>
+                                                        <Cell
+                                                            title={&job.job_id}
+                                                            description={Some(job.summary.as_str())}
+                                                            detail={None}
+                                                        />
+                                                    </summary>
+                                                    <div class={(KitStack { gap: Gap::App }, gap_4(), Stack)}>
+                                                        <Outcome t={t} job={job} />
+                                                        if manage && (job.retry_available || job.resume_available || job.cancel_available) {
+                                                            <JobActions t={t} p={p} job={job} action={&commands} />
+                                                        }
+                                                    </div>
+                                                </details>
+                                            } else {
+                                                <Cell
+                                                    title={&job.job_id}
+                                                    description={Some(job.summary.as_str())}
+                                                    detail={None}
+                                                />
+                                            }
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_status()}</CellLabel>
+                                            <Pill text={&status} tone={job_tone(&job.state)} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.health_facts_progress()}</CellLabel>
+                                            <span class={(Lines, Words)}>
+                                                <span>{job.unit_key.as_deref().unwrap_or_default()}</span>
+                                                <span>{health.map_or(job.state.as_str(), |h| h.phase.as_str())}</span>
+                                                if let Some(health) = health {
+                                                    <span>{&health.progress_label}</span>
+                                                    <span class={Muted}>{&health.owner_metric_key}</span>
+                                                    <span>{&health.next_action}</span>
+                                                }
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.pd_jobs_scope()}</CellLabel>
+                                            <span class={Words}>{scope}</span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_generated()}</CellLabel>
+                                            {created}
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
             if missing {
                 <p class={Muted}>{t.attention_resolution_unavailable()}</p>

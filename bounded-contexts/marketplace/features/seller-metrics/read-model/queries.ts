@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { computeSellerBehavioralMetrics, type ResolvePolicy } from "./projection";
 
 export type SellerBehavioralMetricsSummaryRow = Readonly<{
   seller_account_id: string;
@@ -20,12 +21,22 @@ export type SellerBehavioralMetricsSummaryRow = Readonly<{
   updated_at: string;
 }>;
 
-/** Full detail for the seller's own dashboard -- no display gating; a seller may always see their own raw counts. */
+/**
+ * Full detail for the seller's own dashboard -- no display gating; a seller may always see their own raw counts.
+ *
+ * The stored summary only changes when the seller gets a new event. Once it is
+ * older than its own window it describes none of the window ending at `now`,
+ * so the metrics are counted again instead. Counting, rather than assuming no
+ * activity, stays right after a replay, which can leave the summary computed
+ * at an event older than the seller's latest one.
+ */
 export async function getSellerBehavioralMetricsSummary(
   db: PgQueryable,
   sellerAccountId: string,
+  now: string,
+  resolvePolicy?: ResolvePolicy,
 ): Promise<SellerBehavioralMetricsSummaryRow | null> {
-  const result = await db.query<SellerBehavioralMetricsSummaryRow>(
+  const result = await db.query<SellerBehavioralMetricsSummaryRow & { window_has_passed: boolean }>(
     `SELECT
        seller_account_id,
        window_days,
@@ -40,13 +51,20 @@ export async function getSellerBehavioralMetricsSummary(
        dispute_rate::text AS dispute_rate,
        missing_responsibility_count,
        computed_at::text AS computed_at,
-       updated_at::text AS updated_at
+       updated_at::text AS updated_at,
+       computed_at < $2::timestamptz - make_interval(days => window_days) AS window_has_passed
      FROM marketplace_seller_metrics_summary_pages
      WHERE seller_account_id = $1`,
-    [sellerAccountId],
+    [sellerAccountId, now],
   );
 
-  return result.rows[0] ?? null;
+  const row = result.rows[0];
+  if (!row) return null;
+  const { window_has_passed: windowHasPassed, ...summary } = row;
+  if (!windowHasPassed) return summary;
+
+  const metrics = await computeSellerBehavioralMetrics(db, sellerAccountId, now, resolvePolicy);
+  return { ...metrics, computed_at: now, updated_at: summary.updated_at };
 }
 
 export type SellerMetricsResponsibilityHealthRow = Readonly<{
@@ -105,8 +123,10 @@ export async function getSellerBehavioralMetricsChips(
   db: PgQueryable,
   sellerAccountId: string,
   minDisplayOrderCount: number,
+  now: string,
+  resolvePolicy?: ResolvePolicy,
 ): Promise<SellerBehavioralMetricsChips> {
-  const summary = await getSellerBehavioralMetricsSummary(db, sellerAccountId);
+  const summary = await getSellerBehavioralMetricsSummary(db, sellerAccountId, now, resolvePolicy);
   if (!summary) {
     return { sellerAccountId, shipsOnTime: null, lowCancellationRate: null, lowDisputeRate: null };
   }

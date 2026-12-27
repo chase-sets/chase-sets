@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/auth/support/auth-support/request-actor",
+  "holds": "The native platform API's caller reads sessions, grants, users and memberships.",
+  "manifest": "338d9221b53fe2bdc22f1da263d39aa7bf7b764f79f05f05e5b0d69fda8dcce1",
+  "through": ["chase-sets-auth-identity-membership-runner", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/credentials.rs": "781168294552497decb2d64dde5669115eb2d484421d677cf90f591bc1aae742",
+    "src/incumbent_tests.rs": "8b249bc1b3cc9a8aa9e57382a5c8ba67bbd2bfdfd72406db1f8fc4b6cd0deb84",
+    "src/lib.rs": "4513b789d1c53bcdb8cad2149a76314e6be4c7327b4969a1c03b7999b3c51340",
+    "src/permissions.rs": "49adc9cae4932a47bf11da652aead480c2b15d9a568339fb19c6fd179f1a8aba",
+    "src/session.rs": "875f0e665da458b5a02652cb78f677638b190e6532f19dc2aa0ac12248ad4827"
+  }
+}

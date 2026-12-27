@@ -154,8 +154,8 @@ export function createInventoryMutationRuntime(
       if (!client) return pool.connect();
       const savepoint = `inventory_nested_${++sequence}`;
       return {
-        query: <Row>(sql: string, values?: readonly unknown[]) =>
-          client.query<Row>(
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          const result = await client.query<Row>(
             sql === "BEGIN"
               ? `SAVEPOINT ${savepoint}`
               : sql === "COMMIT"
@@ -164,7 +164,10 @@ export function createInventoryMutationRuntime(
                   ? `ROLLBACK TO SAVEPOINT ${savepoint}`
                   : sql,
             values,
-          ),
+          );
+          // A savepoint that was released is a COMMIT answered with COMMIT; a refused release has already thrown.
+          return sql === "COMMIT" ? { ...result, command: "COMMIT" } : result;
+        },
         release: () => undefined,
       };
     },

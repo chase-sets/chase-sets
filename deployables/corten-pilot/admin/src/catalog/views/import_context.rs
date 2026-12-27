@@ -166,7 +166,7 @@ pub fn ImportContext<'a>(
                             <span class={Label}>{t.wb_ctx_profile_version()}</span>
                             <input class={Input {}} name="profileVersion" value={&profile}>
                         </label>
-                        <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}>
+                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}>
                             {t.wb_ctx_apply()}
                         </button>
                     </div>

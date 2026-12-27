@@ -4,7 +4,7 @@
 
 The projection wake relay is the worker-owned bridge between source event-store wake hints and durable projection work. It keeps `pg_notify` cheap and non-durable while ensuring accepted projection work is represented in the control-plane work-signal store before ordinary workers or API waiters depend on it.
 
-This document describes the relay fan-out core and the active relay runtime shipped for Milestone #19. The deployable listener URL wiring (`WORKER_LISTENER_DATABASE_URL_<CONTEXT>` via Terraform), the plan-time DigitalOcean connection-budget checks, and staging enablement for the wave-1 source contexts are live. The production gates from #1243/#1237 (topology parity, least-privilege listener credentials, connection budget, SLO ratification) are delivered; flipping production source-context enablement remains a deliberate operator decision through the [rollout-controls runbook](../runbooks/push-wake-rollout-controls.md) with the parity-inspection and SLO evidence recorded per the registry's production evidence gates.
+This document describes the relay fan-out core and the active relay runtime shipped for Milestone #19. The deployable listener URL wiring (`WORKER_LISTENER_DATABASE_URL_<CONTEXT>` via Terraform), the connection-budget checks, and staging enablement for the wave-1 source contexts are live. The production gates from #1243/#1237 (topology parity, least-privilege listener credentials, connection budget, SLO ratification) are delivered; flipping production source-context enablement remains a deliberate operator decision through the [rollout-controls runbook](../runbooks/push-wake-rollout-controls.md) with the parity-inspection and SLO evidence recorded per the registry's production evidence gates.
 
 ## Fan-Out Core
 
@@ -66,7 +66,7 @@ The platform worker hosts the relay as a long-lived supervised session beside it
 
 ## Listener URL Topology
 
-`LISTEN` requires direct or session-compatible connections. Terraform provides the active relay with per-context direct cluster URLs for the wave-1 source contexts (`checkout`, `marketplace`, `ordering`, `payments`). Staging and production build those URLs from the same expression using dedicated least-privilege `cs_<env>_<context>_wake_listener` database users (#1243). Preview environments intentionally omit listener URLs because push rollout never targets previews. Only the active relay holds listener connections; ordinary DOKS workers and API processes keep pooled query URLs. The per-environment connection ledger and the plan-time Terraform checks that keep this topology within DigitalOcean backend limits are documented in the [push-wake connection budget](./push-wake-connection-budget.md).
+`LISTEN` requires direct or session-compatible connections. Terraform provides the active relay with per-context direct cluster URLs for the wave-1 source contexts (`checkout`, `marketplace`, `ordering`, `payments`). Staging and production build those URLs from the same expression using dedicated least-privilege `cs_<env>_<context>_wake_listener` database users (#1243). Preview environments intentionally omit listener URLs because push rollout never targets previews. Only the active relay holds listener connections; ordinary DOKS workers and API processes keep pooled query URLs. The per-environment connection ledger and the script checks that keep this topology within DigitalOcean backend limits are documented in the [push-wake connection budget](./push-wake-connection-budget.md).
 
 ## Rollout Gate
 

@@ -11,10 +11,6 @@
   align-content: start;
   overflow-wrap: anywhere;
 }
-.title {
-  margin: 0;
-  font: 600 1.75rem/1.2 var(--font-display);
-}
 .screen p {
   margin: 0;
 }
@@ -28,10 +24,6 @@
   border-radius: var(--radius-lg);
   padding: var(--space-4);
   background: var(--color-surface);
-}
-.panel h2 {
-  margin: 0;
-  font: 600 1.15rem/1.4 var(--font-display);
 }
 .test {
   margin: 0;
@@ -58,8 +50,14 @@
   align-items: center;
   justify-content: space-between;
   min-height: 2.75rem;
+  padding-block-end: var(--space-2);
   border-bottom: 1px solid var(--color-border);
   scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
+}
+/* The package's name takes the room, so its link and its button sit together at the end. */
+.labels li > span:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 .note,
 .void {
@@ -68,24 +66,16 @@
 .note {
   padding-block-end: var(--space-2);
 }
-.void form {
-  padding-block: var(--space-3);
+.void {
+  padding-block-end: var(--space-2);
 }
-.each summary {
-  cursor: pointer;
-  display: list-item;
-  min-height: 2.75rem;
-  line-height: 2.75rem;
-  font-weight: 600;
-}
-.void summary {
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
-  font-weight: 400;
+.void-body {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
 }
 .screen a,
-.screen button,
-.print {
+.screen button {
   min-height: 2.75rem;
 }
 .screen a {
@@ -179,6 +169,9 @@
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+.details {
+  color: var(--color-text-secondary);
+}
 .qty {
   width: 3rem;
   text-align: right;
@@ -200,19 +193,6 @@
   gap: var(--space-2);
   flex-basis: 100%;
 }
-.warning {
-  display: grid;
-  gap: var(--space-2);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  background: var(--color-warning-soft);
-}
-.warning ul {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding-inline-start: 1.25rem;
-}
 .ship {
   scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
 }
@@ -221,15 +201,11 @@
   gap: var(--space-3);
   justify-items: start;
 }
-.ship-form .each {
+.chosen {
   width: 100%;
 }
-.labels :is(a, button, summary),
-.ship-form button,
-.choice input {
-  scroll-margin-block-end: calc(
-    var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-3)
-  );
+.choice:last-child {
+  border-bottom: 0;
 }
 .choice {
   display: flex;
@@ -296,7 +272,20 @@
     border: 0;
     page: batch-documents-page-letter;
     width: 8.5in;
-    height: 11in;
+    min-height: 11in;
+    /* A slip with more lines than one page holds goes on, with the paper's margins on every page. */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .sheet :is(tr, header, .addresses) {
+    break-inside: avoid;
+  }
+  .sheet .section-title {
+    break-after: avoid;
+  }
+  /* A thermal printer has no gray. */
+  .sheet .details {
+    color: inherit;
   }
   .sheets[data-format] .sheet {
     aspect-ratio: auto;
@@ -308,6 +297,6 @@
   .sheets[data-format="thermal-4x6"] .sheet {
     page: batch-documents-page-thermal;
     width: 4in;
-    height: 6in;
+    min-height: 6in;
   }
 }

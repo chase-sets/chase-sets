@@ -1,8 +1,9 @@
 import { trySignedMoneyToCents } from "@chase-sets/primitives/money";
 import type { SettlementPayoutReadinessRow } from "../../payout-readiness/read-model/queries";
 import type { SettlementWalletRow } from "../../wallets/read-model/queries";
-import type { SettlementPayoutRow } from "./queries";
+import type { SettlementPayoutRiskSummaryRow, SettlementPayoutRow } from "./queries";
 import { payoutUnavailableReasonLabel } from "../domain/reason-codes";
+import { sellerPayoutFailureReason } from "../domain/seller-failure";
 
 export const PAYOUT_SUMMARY_HARD_CAP = 250;
 
@@ -14,6 +15,8 @@ export type PayoutAvailability = Readonly<{
   can_request: boolean;
   unavailable_reasons: readonly string[];
   unavailable_reason_details: readonly Readonly<{ code: string; message: string }>[];
+  /** When the pause after a failed payout ends. Null unless `recent-payout-failure` is among the reasons. */
+  paused_until: string | null;
 }>;
 
 export type PayoutSummaryNextPayout = Readonly<{
@@ -87,8 +90,21 @@ export function selectNextPayoutSummary(payouts: readonly SettlementPayoutRow[])
     : null;
 }
 
+/** The `block_reason` of a failed payout that nothing gives a reason for. */
+export const unexplainedPayoutFailure = "recent-payout-failure";
+
 function failedReason(row: SettlementPayoutRow) {
-  return row.failure_reason ?? row.provider_failure_code ?? "recent-payout-failure";
+  return sellerPayoutFailureReason(row) ?? unexplainedPayoutFailure;
+}
+
+/**
+ * A failed payout has nothing left for the seller once its money is back in the wallet and the pause it put on new
+ * requests is over. One read without those facts stays listed.
+ */
+function failedPayoutIsSettledForSeller(payout: SettlementPayoutRow, now: string) {
+  if (payout.money_returned !== true) return false;
+  const pauseEndsAt = Date.parse(payout.request_pause_ends_at ?? "");
+  return Number.isFinite(pauseEndsAt) && Date.parse(now) >= pauseEndsAt;
 }
 
 export function selectBlockedPayoutSummaryRows(
@@ -97,6 +113,7 @@ export function selectBlockedPayoutSummaryRows(
 ): readonly PayoutSummaryBlockedPayout[] {
   return payouts.flatMap((payout): readonly PayoutSummaryBlockedPayout[] => {
     if (payout.status === "failed") {
+      if (failedPayoutIsSettledForSeller(payout, now)) return [];
       return [
         {
           payout_id: payout.payout_id,
@@ -149,6 +166,8 @@ export function buildPayoutAvailability(input: {
   freshness?: "page" | "account-status";
   includeNegativeBalance?: boolean;
   requireProviderReference?: boolean;
+  /** The account's payout risk summary; a failed payout it counts pauses new requests until its end time. */
+  risk?: Pick<SettlementPayoutRiskSummaryRow, "failed_payout_count" | "recent_failure_pause_ends_at">;
 }): PayoutAvailability {
   const reasons: string[] = [];
   const ready =
@@ -177,6 +196,8 @@ export function buildPayoutAvailability(input: {
   ) {
     reasons.push("negative-balance-active");
   }
+  const paused = (input.risk?.failed_payout_count ?? 0) > 0;
+  if (paused) reasons.push("recent-payout-failure");
   if (!input.canRequestPayouts) reasons.push("payout-request-permission-required");
 
   const unavailable_reasons = [...new Set(reasons)];
@@ -187,6 +208,7 @@ export function buildPayoutAvailability(input: {
       code,
       message: payoutUnavailableReasonLabel(code),
     })),
+    paused_until: paused ? (input.risk?.recent_failure_pause_ends_at ?? null) : null,
   };
 }
 

@@ -7,7 +7,11 @@ use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
-use tokio_postgres::{Client, Row, Statement, error::SqlState, types::ToSql};
+use tokio_postgres::{
+    Client, Row, Statement,
+    error::SqlState,
+    types::{ToSql, Type},
+};
 
 // Same cursor protocol as bounded-context-runtime/subscription-store.ts.
 // Runtime ledger completion clears all sites on this same transaction.
@@ -379,6 +383,36 @@ impl<'a> Handler<'a> {
         }
     }
 
+    /// `query` for SQL put together from constants, each parameter with the type
+    /// it is sent as: a text the statement casts itself goes as text, as the
+    /// incumbent's driver sends it.
+    pub(super) async fn query_typed(
+        &self,
+        sql: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<Vec<Row>, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .query_typed(sql, params)
+            .await
+            .map_err(rejection)
+    }
+
+    /// `query_typed` for how many rows the statement changed.
+    pub(super) async fn execute_typed(
+        &self,
+        sql: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<u64, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .execute_typed(sql, params)
+            .await
+            .map_err(rejection)
+    }
+
     /// A text-bound write an incumbent handler makes outside its transaction
     /// just before it throws, so that it outlives the rollback. It runs only if
     /// this handler returns `Error::Handler` and the rejection quarantines the
@@ -560,6 +594,19 @@ impl<'a> Handler<'a> {
             .map_err(|_| Error::Source)??;
         self.guard()?;
         Ok(history)
+    }
+
+    /// The stored audit and tenant of each event `source_prefix` returns, in
+    /// its order, read as `source_audit` reads. The two share no snapshot, so a
+    /// caller that pairs them must check that it has as many of each.
+    pub async fn source_audits(&self) -> Result<Vec<Audit>, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let audits = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audits(fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(audits)
     }
 
     /// Caps the fan-out items this handler may refresh, never above its budget.

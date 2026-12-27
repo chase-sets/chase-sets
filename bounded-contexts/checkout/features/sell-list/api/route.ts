@@ -166,7 +166,7 @@ function parseSellListLineBody(body: Record<string, unknown>) {
     selectedOptions: parseVersionSelection(body.selectedOptions),
     productSummary:
       body.productSummary === null || body.productSummary === undefined ? null : String(body.productSummary),
-    quantity: Number(body.quantity ?? 0),
+    quantity: body.quantity === null || body.quantity === undefined ? null : Number(body.quantity),
     fallbackMode: body.fallbackMode === "create-listing" ? ("create-listing" as const) : ("none" as const),
     minimumListingPriceAmount:
       body.minimumListingPriceAmount === null || body.minimumListingPriceAmount === undefined

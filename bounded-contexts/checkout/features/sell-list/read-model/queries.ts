@@ -729,18 +729,44 @@ export async function listSellListLines(db: PgQueryable, sellerAccountId: string
        item_subtitle,
        selected_options,
        product_summary,
-       quantity,
+       COALESCE(offer_terms.quantity_requested, quantity) AS quantity,
        fallback_mode,
        minimum_listing_price_amount,
        created_at,
        updated_at
      FROM checkout_sell_list_line_pages
+     -- Older selected-offer lines stored the quantity their request sent. The Offer's
+     -- applies whatever its status, so an acceptance does not change a prepared line.
+     LEFT JOIN LATERAL (
+       SELECT selected_offer.quantity_requested
+       FROM checkout_sell_offer_pages AS selected_offer
+       WHERE checkout_sell_list_line_pages.line_type = 'selected-offer'
+         AND selected_offer.offer_id = checkout_sell_list_line_pages.offer_id
+     ) AS offer_terms ON true
      WHERE seller_account_id = $1
      ORDER BY updated_at DESC, line_id ASC`,
     [sellerAccountId],
   );
 
   return result.rows.map(mapSellListLine);
+}
+
+/**
+ * The quantities selected-offer lines were stored with, by line id. Only for comparing the
+ * projection with its stream: `listSellListLines` returns the Offer's quantity instead.
+ */
+export async function listStoredSelectedOfferQuantities(
+  db: PgQueryable,
+  sellerAccountId: string,
+): Promise<ReadonlyMap<string, number>> {
+  const result = await db.query<{ line_id: string; quantity: number }>(
+    `SELECT line_id, quantity
+     FROM checkout_sell_list_line_pages
+     WHERE seller_account_id = $1
+       AND line_type = 'selected-offer'`,
+    [sellerAccountId],
+  );
+  return new Map(result.rows.map((row) => [row.line_id, row.quantity]));
 }
 
 export async function getLatestSellListConfirmation(
@@ -994,10 +1020,13 @@ export async function listCheckoutSellOfferMatches(
   return result.rows.map(mapOfferMatch);
 }
 
+/** The seller's available stock of the given products, most recently updated first. */
 export async function listCheckoutSellListInventoryItems(
   db: PgQueryable,
   sellerAccountId: string,
+  productIds: readonly string[],
 ): Promise<CheckoutSellListInventoryItemOption[]> {
+  if (productIds.length === 0) return [];
   const result = await db.query<SellInventoryItemRow>(
     `SELECT
        item.item_id,
@@ -1021,19 +1050,19 @@ export async function listCheckoutSellListInventoryItems(
       AND location.is_archived = false
      LEFT JOIN checkout_catalog_items AS catalog
        ON catalog.catalog_item_id = item.catalog_catalog_item_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM checkout_supply_holds
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity
+       FROM checkout_supply_holds AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      WHERE item.account_id = $1
+       AND item.product_id = ANY($2::text[])
        AND item.catalog_catalog_item_id IS NOT NULL
-       AND item.product_id IS NOT NULL
        AND GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0) > 0
      ORDER BY item.updated_at DESC, item.item_id ASC`,
-    [sellerAccountId],
+    [sellerAccountId, [...new Set(productIds)]],
   );
 
   return result.rows.map(mapInventoryItem);
@@ -1183,7 +1212,11 @@ export async function loadCheckoutSellListRawReview(
   return {
     offerReviews,
     productOfferReviews,
-    inventoryItems: productLines.length > 0 ? await listCheckoutSellListInventoryItems(db, params.sellerAccountId) : [],
+    inventoryItems: await listCheckoutSellListInventoryItems(
+      db,
+      params.sellerAccountId,
+      productLines.map((line) => line.product_id),
+    ),
   };
 }
 

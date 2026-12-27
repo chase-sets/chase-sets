@@ -85,8 +85,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "Connected Account Agreement, without naming the selected agreement type or its mechanics.",
         decisionRefs: [5685, 5924, 5923],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-payments/index.ts:2068-2088",
+          "infrastructure/stripe-connect/index.ts:1100-1156",
           "infrastructure/stripe-connect/index.ts:879-917 (embedded Account Session onboarding surface)",
           "infrastructure/stripe-connect/index.ts:991-1010 (hosted Account Link onboarding surface)",
           "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:56-102",
@@ -124,7 +124,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           ...paymentChargeTimingAndCaptureProductTruthRefs,
-          "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476",
+          "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519",
         ],
         openQuestions: [
           "What, if anything, may the policy say about the descriptor a card or bank statement will display? Sending a suffix does not establish issuer display.",
@@ -143,7 +143,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Checkout creates and records Orders before requesting Payment; neither Order creation nor Payment creation proves nonzero capture.",
             evidenceRef:
-              "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476; bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
+              "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519; bounded-contexts/payments/features/payments/domain/domain.ts:1608-1622",
           },
         ],
         canonicalClaims: [
@@ -176,7 +176,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         productTruthRefs: [
           "bounded-contexts/settlement/GLOSSARY.md:125-133",
           "bounded-contexts/settlement/features/payouts/domain/reason-codes.ts",
-          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
         ],
         openQuestions: [agreementSpecificGateOpenQuestion],
         assumptions: [
@@ -185,7 +185,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Chase Sets already models a payout-readiness status distinguishing account clearance, " +
               "outstanding provider requirements, and active holds, without publishing a numeric clearance SLA.",
-            evidenceRef: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+            evidenceRef: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
           },
         ],
       },
@@ -212,8 +212,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [7818, 7819],
         productTruthRefs: [
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee; quotePayoutFee)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:883-918 (Settlement net payout and Payout Fee Ledger Entry posting)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:302-354 (commitPayoutRequest monthly fee determination)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:943-976 (Settlement net payout and Payout Fee Ledger Entry posting)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:334-394 (commitPayoutRequest monthly fee determination)",
           "bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx (fee preview before confirmation)",
         ],
         openQuestions: [
@@ -344,7 +344,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           "infrastructure/stripe-connect/index.ts:390-425",
-          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
         ],
         openQuestions: [],
         assumptions: [
@@ -521,8 +521,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         productTruthRefs: [
           "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
           "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:42-46",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:102-131",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:60-64",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:120-149",
         ],
         openQuestions: [
           "Bank withdrawal of older unspent Prepaid Balance is parked: it stays gated behind a written Stripe " +

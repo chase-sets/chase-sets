@@ -7,6 +7,7 @@
 //! without JavaScript. Each table stacks on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use corten::{Href, Local};
+use platform::callout::Callout;
 use platform::{
     glyphs,
     ink_foil::{Density, FoilPanel},
@@ -16,6 +17,7 @@ use platform::{
         alert::{AlertEmphasis, FormAlert},
         button::{Button, ButtonSize, ButtonVariant},
         checkbox::Checkbox,
+        chip::{Chip, Chips},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
         icon::Icon,
         input::Input,
@@ -66,7 +68,7 @@ struct WorkflowId;
 pub fn DailyRefusal<'a>(errors: &'a Errors) -> impl Patch {
     html! {
         <div class={Notice} id={DailyRefusalId}>
-            <FormAlert errors={errors} emphasis={AlertEmphasis::Outline} />
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
         </div>
     }
 }
@@ -312,7 +314,7 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
             <Steps label={t.wb_stage_flow_title()} layout={StepsLayout::Row} steps={&steps} />
         </div>
         if !blocker_names.is_empty() {
-            <section class={Blocked} aria-labelledby="wb-blockers">
+            <section class={Callout::WARNING} aria-labelledby="wb-blockers">
                 <h2 id="wb-blockers">{t.wb_stage_blockers_title()}</h2>
                 <p>{t.wb_stage_blockers_summary(blocker_names.len()).to_string()}</p>
                 <Blockers t={t} blockers={&blocker_names} />
@@ -433,23 +435,25 @@ fn WorksetModule<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Daily, context: 
                     tone={workset_tone(&workset.status)}
                 >
                     <Pairs items={&items} />
-                    <Table layout={TableLayout::Stack}>
-                        <table>
-                            <caption class={VisuallyHidden {}}>{p.integrations_workset_caption()}</caption>
-                            <thead>
-                                <tr>
-                                    <th scope="col">{t.wb_workset_unit()}</th>
-                                    <th scope="col">{t.wb_workset_state()}</th>
-                                    <th scope="col">{t.wb_workset_actions()}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                for unit in &workset.units {
-                                    <WorksetRow t={t} p={p} req={req} unit={unit} context={context} manage={manage} />
-                                }
-                            </tbody>
-                        </table>
-                    </Table>
+                    <div class={crate::views::TableSheet::PLAIN}>
+                        <Table layout={TableLayout::Stack}>
+                            <table>
+                                <caption class={VisuallyHidden {}}>{p.integrations_workset_caption()}</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{t.wb_workset_unit()}</th>
+                                        <th scope="col">{t.wb_workset_state()}</th>
+                                        <th scope="col">{t.wb_workset_actions()}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    for unit in &workset.units {
+                                        <WorksetRow t={t} p={p} req={req} unit={unit} context={context} manage={manage} />
+                                    }
+                                </tbody>
+                            </table>
+                        </Table>
+                    </div>
                 </Module>
             </div>
         }
@@ -673,69 +677,71 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                 if sync.preview.units.is_empty() {
                     <Empty title={t.wb_sync_empty_title()} description={t.wb_sync_empty_description()} />
                 } else {
-                    <Table layout={TableLayout::Stack}>
-                        <table>
-                            <caption class={VisuallyHidden {}}>{t.wb_sync_title()}</caption>
-                            <thead>
-                                <tr>
-                                    <th scope="col">{t.wb_sync_table_sync()}</th>
-                                    <th scope="col">{t.wb_sync_table_provider_unit()}</th>
-                                    <th scope="col">{t.wb_sync_table_readiness()}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                for unit in &sync.preview.units {
-                                    let detail = match (unit.blockers.first(), &unit.profile_version) {
-                                        (Some(b), _) => b.message.clone(),
-                                        (None, Some(v)) => p.integrations_sync_profile(v).to_string(),
-                                        (None, None) => p.integrations_sync_no_profile().to_owned(),
-                                    };
-                                    let key = unit.unit_key.as_deref().unwrap_or_default();
-                                    let eligible = unit.eligibility == "eligible" && !key.is_empty();
-                                    let include = p.integrations_sync_include(&unit.display_name).to_string();
-                                    let eligibility = state_label(&unit.eligibility);
-                                    let role = state_label(&unit.role);
-                                    let requirement = state_label(&unit.requirement);
-                                    <tr data-catalog-sync-participation-row="true" data-catalog-sync-participation-unit={key}>
-                                        <td>
-                                            <CellLabel>{t.wb_sync_table_sync()}</CellLabel>
-                                            if !key.is_empty() {
-                                                <input type="hidden" name={f.units} value={key}>
-                                            }
-                                            <Checkbox label={&include}>
-                                                <input
-                                                    type="checkbox"
-                                                    name={f.selected}
-                                                    value={key}
-                                                    checked={unit.selected && eligible}
-                                                    disabled={!eligible || !start}
-                                                >
-                                            </Checkbox>
-                                        </td>
-                                        <td>
-                                            <CellLabel>{t.wb_sync_table_provider_unit()}</CellLabel>
-                                            <Cell
-                                                title={&unit.display_name}
-                                                description={Some(unit.unit_key.as_deref().unwrap_or(p.integrations_sync_no_unit()))}
-                                                detail={Some(detail.as_str())}
-                                            />
-                                        </td>
-                                        <td>
-                                            <CellLabel>{t.wb_sync_table_readiness()}</CellLabel>
-                                            <span class={Badges}>
-                                                <Pill
-                                                    text={&eligibility}
-                                                    tone={if unit.eligibility == "eligible" { "success" } else { "danger" }}
-                                                />
-                                                <Pill text={&role} tone="neutral" />
-                                                <Pill text={&requirement} tone="neutral" />
-                                            </span>
-                                        </td>
+                    <div class={crate::views::TableSheet::PLAIN}>
+                        <Table layout={TableLayout::Stack}>
+                            <table>
+                                <caption class={VisuallyHidden {}}>{t.wb_sync_title()}</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">{t.wb_sync_table_sync()}</th>
+                                        <th scope="col">{t.wb_sync_table_provider_unit()}</th>
+                                        <th scope="col">{t.wb_sync_table_readiness()}</th>
                                     </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </Table>
+                                </thead>
+                                <tbody>
+                                    for unit in &sync.preview.units {
+                                        let detail = match (unit.blockers.first(), &unit.profile_version) {
+                                            (Some(b), _) => b.message.clone(),
+                                            (None, Some(v)) => p.integrations_sync_profile(v).to_string(),
+                                            (None, None) => p.integrations_sync_no_profile().to_owned(),
+                                        };
+                                        let key = unit.unit_key.as_deref().unwrap_or_default();
+                                        let eligible = unit.eligibility == "eligible" && !key.is_empty();
+                                        let include = p.integrations_sync_include(&unit.display_name).to_string();
+                                        let eligibility = state_label(&unit.eligibility);
+                                        let role = state_label(&unit.role);
+                                        let requirement = state_label(&unit.requirement);
+                                        <tr data-catalog-sync-participation-row="true" data-catalog-sync-participation-unit={key}>
+                                            <td>
+                                                <CellLabel>{t.wb_sync_table_sync()}</CellLabel>
+                                                if !key.is_empty() {
+                                                    <input type="hidden" name={f.units} value={key}>
+                                                }
+                                                <Checkbox label={&include}>
+                                                    <input
+                                                        type="checkbox"
+                                                        name={f.selected}
+                                                        value={key}
+                                                        checked={unit.selected && eligible}
+                                                        disabled={!eligible || !start}
+                                                    >
+                                                </Checkbox>
+                                            </td>
+                                            <td>
+                                                <CellLabel>{t.wb_sync_table_provider_unit()}</CellLabel>
+                                                <Cell
+                                                    title={&unit.display_name}
+                                                    description={Some(unit.unit_key.as_deref().unwrap_or(p.integrations_sync_no_unit()))}
+                                                    detail={Some(detail.as_str())}
+                                                />
+                                            </td>
+                                            <td>
+                                                <CellLabel>{t.wb_sync_table_readiness()}</CellLabel>
+                                                <span class={Badges}>
+                                                    <Pill
+                                                        text={&eligibility}
+                                                        tone={if unit.eligibility == "eligible" { "success" } else { "danger" }}
+                                                    />
+                                                    <Pill text={&role} tone="neutral" />
+                                                    <Pill text={&requirement} tone="neutral" />
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </Table>
+                    </div>
                 }
                 <div class={Row}>
                     <button
@@ -781,39 +787,41 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
                 <Pill text={&status} tone={run_tone(&run.status)} />
             </div>
             <Pairs items={&pairs} />
-            <Table layout={TableLayout::Stack}>
-                <table>
-                    <caption class={VisuallyHidden {}}>{p.integrations_sync_run_caption()}</caption>
-                    <thead>
-                        <tr>
-                            <th scope="col">{t.wb_sync_progress_provider_child()}</th>
-                            <th scope="col">{t.wb_sync_progress_status()}</th>
-                            <th scope="col">{t.wb_sync_progress_link()}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        for child in &run.child_jobs {
-                            let state = state_label(&child.status);
-                            let link = state_label(&child.sync_run_link_state);
-                            let job = child.child_job_id.as_deref().unwrap_or(p.integrations_sync_run_no_child());
-                            <tr data-catalog-sync-run-child={&child.unit_key}>
-                                <td>
-                                    <CellLabel>{t.wb_sync_progress_provider_child()}</CellLabel>
-                                    <Cell title={&child.display_name} description={Some(job)} detail={None} />
-                                </td>
-                                <td>
-                                    <CellLabel>{t.wb_sync_progress_status()}</CellLabel>
-                                    <Pill text={&state} tone={run_tone(&child.status)} />
-                                </td>
-                                <td>
-                                    <CellLabel>{t.wb_sync_progress_link()}</CellLabel>
-                                    <small>{link}</small>
-                                </td>
+            <div class={crate::views::TableSheet::PLAIN}>
+                <Table layout={TableLayout::Stack}>
+                    <table>
+                        <caption class={VisuallyHidden {}}>{p.integrations_sync_run_caption()}</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">{t.wb_sync_progress_provider_child()}</th>
+                                <th scope="col">{t.wb_sync_progress_status()}</th>
+                                <th scope="col">{t.wb_sync_progress_link()}</th>
                             </tr>
-                        }
-                    </tbody>
-                </table>
-            </Table>
+                        </thead>
+                        <tbody>
+                            for child in &run.child_jobs {
+                                let state = state_label(&child.status);
+                                let link = state_label(&child.sync_run_link_state);
+                                let job = child.child_job_id.as_deref().unwrap_or(p.integrations_sync_run_no_child());
+                                <tr data-catalog-sync-run-child={&child.unit_key}>
+                                    <td>
+                                        <CellLabel>{t.wb_sync_progress_provider_child()}</CellLabel>
+                                        <Cell title={&child.display_name} description={Some(job)} detail={None} />
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.wb_sync_progress_status()}</CellLabel>
+                                        <Pill text={&state} tone={run_tone(&child.status)} />
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.wb_sync_progress_link()}</CellLabel>
+                                        <small>{link}</small>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </Table>
+            </div>
         </div>
     }
 }
@@ -845,82 +853,88 @@ fn UnitStates<'a>(t: Cat, units: &'a [UnitState], context: &'a str, manage: bool
         <div class={Panel} data-catalog-scope-sync-state="ready">
             <p class={Strong}>{t.wb_sync_state_title()}</p>
             <p class={Muted}>{t.wb_sync_state_description()}</p>
-            <Table layout={TableLayout::Stack}>
-                <table>
-                    <caption class={VisuallyHidden {}}>{t.wb_sync_state_title()}</caption>
-                    <thead>
-                        <tr>
-                            <th scope="col">{t.wb_sync_table_provider_unit()}</th>
-                            <th scope="col">{t.wb_sync_state_column_state()}</th>
-                            <th scope="col">{t.wb_sync_state_column_counts()}</th>
-                            <th scope="col">{t.wb_sync_state_column_last_run()}</th>
-                            <th scope="col">{t.wb_table_action()}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        for unit in units {
-                            let state = state_label(&unit.state);
-                            let count = |n: Option<u64>| n.map_or_else(|| t.wb_not_selected().to_owned(), |n| n.to_string());
-                            let observed = format!("{}: {}", t.wb_import_operations_observed(), count(unit.observed_count));
-                            let changed = format!("{}: {}", t.wb_import_operations_changed(), count(unit.changed_count));
-                            let run = t.wb_sync_progress_parent_run(unit.last_sync_run_id.as_deref().unwrap_or(t.wb_none())).to_string();
-                            let completed = unit
-                                .last_completed_at
-                                .as_deref()
-                                .map_or_else(|| t.wb_sync_state_never_completed().to_owned(), |at| when(t, at));
-                            <tr
-                                data-catalog-scope-sync-state-row="true"
-                                data-catalog-scope-sync-state-unit={&unit.unit_key}
-                                data-catalog-scope-sync-state-value={&unit.state}
-                            >
-                                <td>
-                                    <CellLabel>{t.wb_sync_table_provider_unit()}</CellLabel>
-                                    <Cell title={&unit.display_name} description={Some(unit.unit_key.as_str())} detail={None} />
-                                </td>
-                                <td>
-                                    <CellLabel>{t.wb_sync_state_column_state()}</CellLabel>
-                                    <Pill text={&state} tone={unit_tone(&unit.state)} />
-                                </td>
-                                <td>
-                                    <CellLabel>{t.wb_sync_state_column_counts()}</CellLabel>
-                                    <span class={CellBlock}>
-                                        <small>{observed}</small>
-                                        <small>{changed}</small>
-                                    </span>
-                                </td>
-                                <td>
-                                    <CellLabel>{t.wb_sync_state_column_last_run()}</CellLabel>
-                                    <span class={CellBlock}>
-                                        <small>{run}</small>
-                                        <small>{completed}</small>
-                                    </span>
-                                </td>
-                                <td>
-                                    <CellLabel>{t.wb_table_action()}</CellLabel>
-                                    if let Some(job) = unit.retry().filter(|_| manage) {
-                                        let action = at(&daily::url::Job { id: job }.href(), context);
-                                        <form
-                                            method="post"
-                                            action={&action}
-                                            data-patch
-                                            data-catalog-scope-sync-state-retry-unit={&unit.unit_key}
-                                        >
-                                            <button
-                                                type="submit"
-                                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                                                name={JobInput::FIELDS.command}
-                                                value="retry"
-                                            >
-                                                {t.wb_sync_state_retry()}
-                                            </button>
-                                        </form>
-                                    }
-                                </td>
+            <div class={crate::views::TableSheet::PLAIN}>
+                <Table layout={TableLayout::Stack}>
+                    <table>
+                        <caption class={VisuallyHidden {}}>{t.wb_sync_state_title()}</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">{t.wb_sync_table_provider_unit()}</th>
+                                <th scope="col">{t.wb_sync_state_column_state()}</th>
+                                <th scope="col">{t.wb_sync_state_column_counts()}</th>
+                                <th scope="col">{t.wb_sync_state_column_last_run()}</th>
+                                <th scope="col">{t.wb_table_action()}</th>
                             </tr>
-                        }
-                    </tbody>
-                </table>
-            </Table>
+                        </thead>
+                        <tbody>
+                            for unit in units {
+                                let state = state_label(&unit.state);
+                                let count = |n: Option<u64>| n.map_or_else(|| t.wb_not_selected().to_owned(), |n| n.to_string());
+                                let observed = format!("{}: {}", t.wb_import_operations_observed(), count(unit.observed_count));
+                                let changed = format!("{}: {}", t.wb_import_operations_changed(), count(unit.changed_count));
+                                let run = t.wb_sync_progress_parent_run(unit.last_sync_run_id.as_deref().unwrap_or(t.wb_none())).to_string();
+                                let completed = unit
+                                    .last_completed_at
+                                    .as_deref()
+                                    .map_or_else(|| t.wb_sync_state_never_completed().to_owned(), |at| when(t, at));
+                                <tr
+                                    data-catalog-scope-sync-state-row="true"
+                                    data-catalog-scope-sync-state-unit={&unit.unit_key}
+                                    data-catalog-scope-sync-state-value={&unit.state}
+                                >
+                                    <td>
+                                        <CellLabel>{t.wb_sync_table_provider_unit()}</CellLabel>
+                                        <Cell
+                                            title={&unit.display_name}
+                                            description={Some(unit.unit_key.as_str())}
+                                            detail={None}
+                                        />
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.wb_sync_state_column_state()}</CellLabel>
+                                        <Pill text={&state} tone={unit_tone(&unit.state)} />
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.wb_sync_state_column_counts()}</CellLabel>
+                                        <span class={CellBlock}>
+                                            <small>{observed}</small>
+                                            <small>{changed}</small>
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.wb_sync_state_column_last_run()}</CellLabel>
+                                        <span class={CellBlock}>
+                                            <small>{run}</small>
+                                            <small>{completed}</small>
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.wb_table_action()}</CellLabel>
+                                        if let Some(job) = unit.retry().filter(|_| manage) {
+                                            let action = at(&daily::url::Job { id: job }.href(), context);
+                                            <form
+                                                method="post"
+                                                action={&action}
+                                                data-patch
+                                                data-catalog-scope-sync-state-retry-unit={&unit.unit_key}
+                                            >
+                                                <button
+                                                    type="submit"
+                                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                                    name={JobInput::FIELDS.command}
+                                                    value="retry"
+                                                >
+                                                    {t.wb_sync_state_retry()}
+                                                </button>
+                                            </form>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </Table>
+            </div>
         </div>
     }
 }
@@ -1012,143 +1026,145 @@ fn JobsModule<'a>(
                 <Empty title={t.wb_jobs_empty_title()} description={t.wb_jobs_empty_description()} />
             } else {
                 let table = html! {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={VisuallyHidden {}}>{t.wb_stage_supporting_jobs()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_jobs_table_job()}</th>
-                                <th scope="col">{t.wb_jobs_table_progress()}</th>
-                                <th scope="col">{t.wb_jobs_table_failures()}</th>
-                                <th scope="col">{t.wb_jobs_table_usage()}</th>
-                                <th scope="col">{t.wb_table_action()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for job in &jobs.jobs {
-                                let profile = t.wb_jobs_table_profile(&profile_label(t, job)).to_string();
-                                let unit = t.wb_jobs_context_unit(job.unit_key.as_deref().unwrap_or(t.wb_not_selected())).to_string();
-                                let scope = t.wb_jobs_context_scope(job.import_scope.as_deref().unwrap_or(t.wb_not_selected())).to_string();
-                                let (route, route_tone) = job_scope(t, job);
-                                let state = state_label(&job.state);
-                                let operator = t.wb_jobs_operator_status(&state_label(&job.operator_status)).to_string();
-                                let progress = t.wb_jobs_progress_value(crate::text::cat::WbJobsProgressValue { completed: job.completed, total: job.total, percent: job.progress_percent }).to_string();
-                                let created = t.wb_jobs_created(&when(t, &job.created_at)).to_string();
-                                let started = t.wb_jobs_started(&job.started_at.as_deref().map_or_else(|| t.wb_jobs_not_started().to_owned(), |at| when(t, at))).to_string();
-                                let lines = usage(t, job);
-                                let action = at(&daily::url::Job { id: &job.job_id }.href(), context);
-                                let review = link_to(req, &job.source_observation_review_href);
-                                <tr
-                                    data-catalog-import-job-row="true"
-                                    data-catalog-import-job-id={&job.job_id}
-                                    data-catalog-import-job-state={&job.state}
-                                    data-catalog-import-job-operator-status={&job.operator_status}
-                                >
-                                    <td>
-                                        <CellLabel>{t.wb_jobs_table_job()}</CellLabel>
-                                        <span class={CellBlock}>
-                                            <Cell
-                                                title={&job.summary}
-                                                description={Some(profile.as_str())}
-                                                detail={Some(unit.as_str())}
-                                            />
-                                            <span class={Badges}>
-                                                <Pill text={route} tone={route_tone} />
-                                                <Pill text={&scope} tone="neutral" />
-                                            </span>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_jobs_table_progress()}</CellLabel>
-                                        <span class={CellBlock}>
-                                            <Pill text={&state} tone={job_tone(&job.state)} />
-                                            <small>{operator}</small>
-                                            if job.total > 0 {
-                                                <progress class={Meter} max="100" value={job.progress_percent} aria-label={&progress}></progress>
-                                            }
-                                            <small>{progress}</small>
-                                            <small>{created}</small>
-                                            <small>{started}</small>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_jobs_table_failures()}</CellLabel>
-                                        if job.failure_groups.is_empty() && job.blockers.is_empty() {
-                                            <Pill text={none} tone="neutral" />
-                                        } else {
-                                            <JobReasons t={t} job={job} />
-                                        }
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_jobs_table_usage()}</CellLabel>
-                                        if lines.is_empty() {
-                                            <Pill text={none} tone="neutral" />
-                                        } else {
-                                            <span class={CellBlock}>
-                                                for line in &lines {
-                                                    <small>{line}</small>
-                                                }
-                                            </span>
-                                        }
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_table_action()}</CellLabel>
-                                        <span class={CellBlock}>
-                                            if manage && (job.retry_available || job.resume_available || job.cancel_available) {
-                                                <form
-                                                    method="post"
-                                                    action={&action}
-                                                    class={Row}
-                                                    data-patch
-                                                    data-catalog-primary-workbench-command="job"
-                                                >
-                                                    if job.retry_available {
-                                                        <button
-                                                            type="submit"
-                                                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                                                            name={JobInput::FIELDS.command}
-                                                            value="retry"
-                                                        >
-                                                            {t.wb_jobs_retry()}
-                                                        </button>
-                                                    }
-                                                    if job.resume_available {
-                                                        <button
-                                                            type="submit"
-                                                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                                                            name={JobInput::FIELDS.command}
-                                                            value="resume"
-                                                        >
-                                                            {t.wb_jobs_resume()}
-                                                        </button>
-                                                    }
-                                                    if job.cancel_available {
-                                                        <button
-                                                            type="submit"
-                                                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                                                            name={JobInput::FIELDS.command}
-                                                            value="cancel"
-                                                        >
-                                                            {t.wb_jobs_cancel()}
-                                                        </button>
-                                                    }
-                                                </form>
-                                            }
-                                            if let Some(review) = &review {
-                                                <a class={Words} href={review}>{t.wb_jobs_review_link()}</a>
-                                            }
-                                            <Evidence
-                                                req={req}
-                                                href={&job.audit_evidence_url}
-                                                label={t.wb_jobs_evidence_link()}
-                                            />
-                                        </span>
-                                    </td>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={VisuallyHidden {}}>{t.wb_stage_supporting_jobs()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_jobs_table_job()}</th>
+                                    <th scope="col">{t.wb_jobs_table_progress()}</th>
+                                    <th scope="col">{t.wb_jobs_table_failures()}</th>
+                                    <th scope="col">{t.wb_jobs_table_usage()}</th>
+                                    <th scope="col">{t.wb_table_action()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for job in &jobs.jobs {
+                                    let profile = t.wb_jobs_table_profile(&profile_label(t, job)).to_string();
+                                    let unit = t.wb_jobs_context_unit(job.unit_key.as_deref().unwrap_or(t.wb_not_selected())).to_string();
+                                    let scope = t.wb_jobs_context_scope(job.import_scope.as_deref().unwrap_or(t.wb_not_selected())).to_string();
+                                    let (route, route_tone) = job_scope(t, job);
+                                    let state = state_label(&job.state);
+                                    let operator = t.wb_jobs_operator_status(&state_label(&job.operator_status)).to_string();
+                                    let progress = t.wb_jobs_progress_value(crate::text::cat::WbJobsProgressValue { completed: job.completed, total: job.total, percent: job.progress_percent }).to_string();
+                                    let created = t.wb_jobs_created(&when(t, &job.created_at)).to_string();
+                                    let started = t.wb_jobs_started(&job.started_at.as_deref().map_or_else(|| t.wb_jobs_not_started().to_owned(), |at| when(t, at))).to_string();
+                                    let lines = usage(t, job);
+                                    let action = at(&daily::url::Job { id: &job.job_id }.href(), context);
+                                    let review = link_to(req, &job.source_observation_review_href);
+                                    <tr
+                                        data-catalog-import-job-row="true"
+                                        data-catalog-import-job-id={&job.job_id}
+                                        data-catalog-import-job-state={&job.state}
+                                        data-catalog-import-job-operator-status={&job.operator_status}
+                                    >
+                                        <td>
+                                            <CellLabel>{t.wb_jobs_table_job()}</CellLabel>
+                                            <span class={CellBlock}>
+                                                <Cell
+                                                    title={&job.summary}
+                                                    description={Some(profile.as_str())}
+                                                    detail={Some(unit.as_str())}
+                                                />
+                                                <span class={Badges}>
+                                                    <Pill text={route} tone={route_tone} />
+                                                    <Pill text={&scope} tone="neutral" />
+                                                </span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_jobs_table_progress()}</CellLabel>
+                                            <span class={CellBlock}>
+                                                <Pill text={&state} tone={job_tone(&job.state)} />
+                                                <small>{operator}</small>
+                                                if job.total > 0 {
+                                                    <progress class={Meter} max="100" value={job.progress_percent} aria-label={&progress}></progress>
+                                                }
+                                                <small>{progress}</small>
+                                                <small>{created}</small>
+                                                <small>{started}</small>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_jobs_table_failures()}</CellLabel>
+                                            if job.failure_groups.is_empty() && job.blockers.is_empty() {
+                                                <Pill text={none} tone="neutral" />
+                                            } else {
+                                                <JobReasons t={t} job={job} />
+                                            }
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_jobs_table_usage()}</CellLabel>
+                                            if lines.is_empty() {
+                                                <Pill text={none} tone="neutral" />
+                                            } else {
+                                                <span class={CellBlock}>
+                                                    for line in &lines {
+                                                        <small>{line}</small>
+                                                    }
+                                                </span>
+                                            }
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_table_action()}</CellLabel>
+                                            <span class={CellBlock}>
+                                                if manage && (job.retry_available || job.resume_available || job.cancel_available) {
+                                                    <form
+                                                        method="post"
+                                                        action={&action}
+                                                        class={Row}
+                                                        data-patch
+                                                        data-catalog-primary-workbench-command="job"
+                                                    >
+                                                        if job.retry_available {
+                                                            <button
+                                                                type="submit"
+                                                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                                                name={JobInput::FIELDS.command}
+                                                                value="retry"
+                                                            >
+                                                                {t.wb_jobs_retry()}
+                                                            </button>
+                                                        }
+                                                        if job.resume_available {
+                                                            <button
+                                                                type="submit"
+                                                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                                                name={JobInput::FIELDS.command}
+                                                                value="resume"
+                                                            >
+                                                                {t.wb_jobs_resume()}
+                                                            </button>
+                                                        }
+                                                        if job.cancel_available {
+                                                            <button
+                                                                type="submit"
+                                                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                                                name={JobInput::FIELDS.command}
+                                                                value="cancel"
+                                                            >
+                                                                {t.wb_jobs_cancel()}
+                                                            </button>
+                                                        }
+                                                    </form>
+                                                }
+                                                if let Some(review) = &review {
+                                                    <a class={Words} href={review}>{t.wb_jobs_review_link()}</a>
+                                                }
+                                                <Evidence
+                                                    req={req}
+                                                    href={&job.audit_evidence_url}
+                                                    label={t.wb_jobs_evidence_link()}
+                                                />
+                                            </span>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
                 };
                 // admin-web filters the jobs by status for TCGplayer only.
                 if route.provider_key.as_deref() == Some("tcgplayer") {
@@ -1344,7 +1360,7 @@ fn ScopeReviewModule<'a>(t: Cat, model: &'a Daily, context: &'a str, manage: boo
                     <input type="hidden" name={f.scope_record_id} value={scope}>
                     <button
                         type="submit"
-                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         disabled={!open}
                     >
                         {t.wb_merge_bulk_promote_all()}
@@ -1394,31 +1410,33 @@ fn CandidatesModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, ma
             if merge.rows.is_empty() {
                 <Empty title={t.wb_merge_empty_title()} description={t.wb_merge_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={VisuallyHidden {}}>{t.wb_merge_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_merge_table_identity()}</th>
-                                <th scope="col">{t.wb_merge_table_sources()}</th>
-                                <th scope="col">{t.wb_merge_table_status()}</th>
-                                <th scope="col">{t.wb_merge_table_readiness()}</th>
-                                <th scope="col">{t.wb_table_action()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &merge.rows {
-                                <CandidateRow
-                                    t={t}
-                                    p={p}
-                                    row={row}
-                                    context={context}
-                                    manage={manage}
-                                />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={VisuallyHidden {}}>{t.wb_merge_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_merge_table_identity()}</th>
+                                    <th scope="col">{t.wb_merge_table_sources()}</th>
+                                    <th scope="col">{t.wb_merge_table_status()}</th>
+                                    <th scope="col">{t.wb_merge_table_readiness()}</th>
+                                    <th scope="col">{t.wb_table_action()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for row in &merge.rows {
+                                    <CandidateRow
+                                        t={t}
+                                        p={p}
+                                        row={row}
+                                        context={context}
+                                        manage={manage}
+                                    />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -1499,7 +1517,7 @@ fn CandidateRow<'a>(t: Cat, p: Pilot, row: &'a Candidate, context: &'a str, mana
             </td>
             <td>
                 <CellLabel>{t.wb_table_action()}</CellLabel>
-                <span class={CellBlock}>
+                <span class={CellActions}>
                     <button
                         type="button"
                         class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
@@ -1675,7 +1693,7 @@ fn CandidateDetail<'a>(t: Cat, dialog: CandidateDetailId<'a>, row: &'a Candidate
                 <h2 id={&heading} class={Words}>{title}</h2>
                 <button
                     type="button"
-                    class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                    class={(Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }, SheetClose)}
                     command="close"
                     commandfor={dialog}
                 >
@@ -2001,13 +2019,9 @@ fn ReviewModule<'a>(
                     }
                 </div>
             }
-            <nav class={Choices} aria-label={t.wb_review_filter_status()}>
+            <nav class={Chips {}} aria-label={t.wb_review_filter_status()}>
                 for (href, text, chosen) in &choices {
-                    if *chosen {
-                        <a class={Chosen} href={href} aria-current="true">{text}</a>
-                    } else {
-                        <a href={href}>{text}</a>
-                    }
+                    <a class={Chip {}} href={href} aria-current={chosen.then_some("true")}>{text}</a>
                 }
             </nav>
             <AliasReviewPart t={t} p={p} action={&alias_action} review={aliases} failed={false} manage={manage} evidence={None} />
@@ -2033,26 +2047,30 @@ fn ReviewModule<'a>(
                         <Empty title={t.wb_review_empty_title()} description={t.wb_review_empty_description()} />
                     }
                 } else {
-                    <Table layout={TableLayout::Stack}>
-                        <table>
-                            <caption class={VisuallyHidden {}}>{t.wb_review_title()}</caption>
-                            <thead>
-                                <tr>
-                                    <th scope="col"><span class={VisuallyHidden {}}>{p.integrations_review_select()}</span></th>
-                                    <th scope="col">{t.wb_review_table_observation()}</th>
-                                    <th scope="col">{t.wb_review_table_status()}</th>
-                                    <th scope="col">{t.wb_review_table_evidence()}</th>
-                                    <th scope="col">{t.wb_review_table_readiness()}</th>
-                                    <th scope="col">{t.wb_table_action()}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                for row in &review.rows {
-                                    <ReviewRowView t={t} p={p} req={req} row={row} actions={&model.actions} manage={manage} />
-                                }
-                            </tbody>
-                        </table>
-                    </Table>
+                    <div class={crate::views::TableSheet::PLAIN}>
+                        <Table layout={TableLayout::Stack}>
+                            <table>
+                                <caption class={VisuallyHidden {}}>{t.wb_review_title()}</caption>
+                                <thead>
+                                    <tr>
+                                        <th scope="col">
+                                            <span class={VisuallyHidden {}}>{p.integrations_review_select()}</span>
+                                        </th>
+                                        <th scope="col">{t.wb_review_table_observation()}</th>
+                                        <th scope="col">{t.wb_review_table_status()}</th>
+                                        <th scope="col">{t.wb_review_table_evidence()}</th>
+                                        <th scope="col">{t.wb_review_table_readiness()}</th>
+                                        <th scope="col">{t.wb_table_action()}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    for row in &review.rows {
+                                        <ReviewRowView t={t} p={p} req={req} row={row} actions={&model.actions} manage={manage} />
+                                    }
+                                </tbody>
+                            </table>
+                        </Table>
+                    </div>
                 }
                 if pagination.total > limit {
                     <div class={Pager}>
@@ -2078,7 +2096,7 @@ fn ReviewModule<'a>(
                             if offered {
                                 <button
                                     type="submit"
-                                    class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                     formaction={&promotion}
                                     name={PromotionInput::FIELDS.phase}
                                     value="preview-checked"
@@ -2153,7 +2171,7 @@ pub fn EvidenceSheet<'a>(t: Cat, p: Pilot, evidence: Option<&'a ObservationEvide
                         <h2 id={&heading} class={Words}>{title}</h2>
                         <button
                             type="button"
-                            class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                            class={(Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }, SheetClose)}
                             command="close"
                             commandfor={EvidenceSheetId}
                         >
@@ -2194,7 +2212,7 @@ pub fn EvidenceSheet<'a>(t: Cat, p: Pilot, evidence: Option<&'a ObservationEvide
                         } else {
                             <button
                                 type="button"
-                                class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                 disabled
                             >
                                 {t.wb_blocked()}
@@ -2216,8 +2234,8 @@ fn EvidenceBody<'a>(t: Cat, detail: &'a EvidenceDetail) -> impl Render {
         (t.wb_review_key_external(), detail.external_key.clone()),
         (t.wb_review_key_source_url(), detail.source_url.clone()),
         (t.wb_review_key_hash(), detail.source_record_hash.clone()),
-        (t.wb_review_key_observed(), detail.observed_at.clone()),
-        (t.wb_review_key_changed(), detail.source_updated_at.clone().unwrap_or_else(|| detail.changed_at.clone())),
+        (t.wb_review_key_observed(), when(t, &detail.observed_at)),
+        (t.wb_review_key_changed(), when(t, detail.source_updated_at.as_deref().unwrap_or(&detail.changed_at))),
         (t.wb_key_profile(), detail.source_profile_version.clone()),
         (
             t.wb_review_key_promotion_profile(),

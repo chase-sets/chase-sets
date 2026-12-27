@@ -123,20 +123,21 @@ if (pendingRegistrationLockRefusal) {
     reason: pendingRegistrationLockRefusal,
   });
 }
-// Every step before listening runs inside this boundary: a failure ends the pools before it propagates.
-await runPlatformApiStartup(runtimePools, async () => {
+// Every step until the server listens runs inside this boundary: a failure ends the pools before it propagates.
+await runPlatformApiStartup(runtimePools, logger, async () => {
   await bootstrapPlatformControlPlane(pools.control);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
   const controlPlane = createPostgresPlatformControlPlane(pools.control, {
     lifecycle: runtimeLifecycle,
     notificationWaiterPool: pools.workSignal,
   });
-  const workSignalStore = createPostgresWorkSignalStore(pools.workSignal, {
+  const workSignalStore = createPostgresWorkSignalStore(pools.control, {
     ...(config.readConsistency?.wakeBeforeWaitEnabled || config.readConsistency?.readinessNotificationsEnabled
       ? {
           readConsistencyGateway: {
             observer: { wakeEnqueueCompleted: recordProjectionFreshnessWakeEnqueue },
             waitForReadinessNotifications: config.readConsistency?.readinessNotificationsEnabled,
+            readinessListenerPool: pools.workSignal,
           },
         }
       : {}),
@@ -190,7 +191,9 @@ await runPlatformApiStartup(runtimePools, async () => {
       }
     },
   };
-  const postageLabelProvider = createPostageLabelProvider(config.postage);
+  const postageLabelProvider = createPostageLabelProvider(config.postage, {
+    liveChannelLabels: config.liveChannelLabelsEnabled,
+  });
   const postageWebhookGateway =
     config.postage.kind === "easypost"
       ? createEasyPostPostageWebhookGateway({
@@ -852,7 +855,7 @@ await runPlatformApiStartup(runtimePools, async () => {
     void maintainer.maintain();
   }
 
-  startGracefulHttpServer({
+  const server = startGracefulHttpServer({
     name: "platform-api",
     port: config.port,
     serve,
@@ -889,6 +892,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       async () => observability.shutdown(),
     ],
   });
+  await server.listening;
 });
 
 async function createPlatformRealtimeStreamLimiter(): Promise<

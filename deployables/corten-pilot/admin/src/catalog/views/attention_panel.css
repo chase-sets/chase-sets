@@ -8,13 +8,7 @@
   padding: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(
-      ellipse 90% 22rem at 100% 0,
-      color-mix(in srgb, var(--color-primary) 13%, transparent),
-      transparent 72%
-    ),
-    var(--color-surface);
+  background: var(--color-surface);
   font-variant-numeric: tabular-nums;
   box-shadow: var(--shadow-sm);
 }
@@ -29,9 +23,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  letter-spacing: -0.025em;
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
 }
 .title svg {
   width: 1.25rem;
@@ -77,7 +68,8 @@
   margin: 0;
 }
 .value {
-  font: 600 1.625rem/1.3 var(--font-display);
+  font: 600 1.625rem/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .trend {
@@ -189,6 +181,10 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+.missing {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
 .badges {
   display: flex;
   flex-wrap: wrap;
@@ -203,56 +199,13 @@
 .actions form {
   display: contents;
 }
-.actions form button {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border-strong);
-}
-.small {
+.actions button,
+.park button,
+.banner button {
   scroll-margin-block: 6rem;
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  border-color: var(--color-primary);
-}
-.banner {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  margin-block-end: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid;
-  border-radius: var(--radius-lg);
-}
-.banner p,
-.unavailable p {
-  margin: 0;
 }
 .banner-title {
   font-weight: 600;
-}
-.done {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.failed,
-.unavailable {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.unavailable {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
 }
 .sheet {
   display: grid;
@@ -289,6 +242,13 @@
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--color-text-secondary);
+}
+
+/* A row's commands stay on one line: the item's words wrap instead. */
+@media (width >= 62rem) {
+  .actions {
+    flex-wrap: nowrap;
+  }
 }
 
 /* A single scroll surface on touch screens; a desktop queue has its own sticky header. */
@@ -346,10 +306,10 @@
     justify-content: flex-start;
     margin-top: var(--space-1);
   }
-  .actions .small {
+  .actions button {
     flex: 1 1 auto;
   }
-  .actions .secondary {
+  .actions > button {
     flex-basis: 100%;
   }
 }
@@ -382,12 +342,5 @@
   .coverage-kind dt,
   .kind-row {
     font-size: 0.8125rem;
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }

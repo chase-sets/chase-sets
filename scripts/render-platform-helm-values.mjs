@@ -115,9 +115,9 @@ const secretEnvFallbacks = new Set([
 
 const databasePoolMaxByComponent = {
   "platform-api": "6",
-  // Must cover every worker runner group summed by the runtime capacity guard
-  // and the Terraform worker_runner_capacity check: 1 projection + 1 operations
-  // + 1 job + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
+  // Must cover every worker runner group summed by the worker's startup
+  // capacity assertion: 1 projection + 1 operations + 1 job
+  // + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
   "platform-worker": "8",
   "platform-bootstrap": "4",
 };
@@ -495,6 +495,53 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
   };
 }
 
+// The contexts the API's native host answers, each with the other contexts whose databases it reads
+// (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+export const nativeApiContexts = { notifications: [] };
+
+/** The TypeScript API's settings the native host needs too, by name. */
+function nativeApiSettings(contexts) {
+  // Sessions, permissions and rate limits, whichever context answers.
+  const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
+  return [
+    "DEPLOYMENT_ENVIRONMENT",
+    "NODE_ENV",
+    "OBSERVABILITY_ENABLED",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+    "OTEL_RESOURCE_ATTRIBUTES",
+    "DATABASE_POOL_CONNECTION_TIMEOUT_MS",
+    "DATABASE_POOL_IDLE_TIMEOUT_MS",
+    "DATABASE_POOL_MAX",
+    "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
+    "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
+  ];
+}
+
+// The API's native host (deployables/platform-api/native) in front of the TypeScript API, in the same
+// pod. It relays what the contexts above do not own. Taking this away hands the port back to the
+// TypeScript API.
+//
+// On a rollout the host stops taking requests after 5 s, once the Service has let go of the pod, and
+// the TypeScript API begins its own drain of up to 30 s 5 s later. Its command is `start:production`
+// with node in place of the container shell, as the worker's is: a shell or pnpm as the first process
+// never forwards SIGTERM, so the API would go on until it is killed.
+export const nativeApiHost = {
+  command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js",
+  nativeHost: {
+    enabled: true,
+    command: "/usr/local/bin/chase-sets-platform-api",
+    upstreamPort: 8081,
+    drainDelaySeconds: 5,
+    upstreamDrainDelaySeconds: 10,
+    resources: { requests: { cpu: "25m", memory: "32Mi" }, limits: { cpu: "1", memory: "128Mi" } },
+    env: { PLATFORM_API_NATIVE_CONTEXTS: Object.keys(nativeApiContexts).join(",") },
+    componentEnv: nativeApiSettings(nativeApiContexts),
+  },
+  terminationGracePeriodSeconds: 60,
+};
+
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
@@ -530,6 +577,7 @@ export const doksStagingApiOverrides = {
     },
   },
   rollout: rolloutValues(true, true, "/health/ready"),
+  ...nativeApiHost,
 };
 
 // Staging workers had no request, so KEDA's extra pods landed on the small node
@@ -994,7 +1042,11 @@ export function buildPlatformHelmPreviewValues(options = {}) {
         .filter((name) => name !== "previewPostgres")
         .map((name) => [
           name,
-          { resources: previewResources(name), ...(name === "platform-worker" ? previewWorker : {}) },
+          {
+            resources: previewResources(name),
+            ...(name === "platform-api" ? nativeApiHost : {}),
+            ...(name === "platform-worker" ? previewWorker : {}),
+          },
         ]),
     ),
     previewPostgres: {

@@ -47,13 +47,12 @@ const reviewedSites = {
   ".github/workflows/platform-preview-cleanup.yml": 4,
   // Both calls read the literal main ref; the production workflow cannot create issues.
   ".github/workflows/platform-production-cluster-addons.yml": 2,
-  ".github/workflows/platform-production-marker-recovery-receipt.yml": 1,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 3,
-  ".github/workflows/platform-registry-cleanup.yml": 1,
+  ".github/workflows/platform-production.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
-  ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
+  // Reads the production ref and the kept picture artifacts; its token cannot write.
+  ".github/workflows/release-route-pictures.yml": 2,
   "scripts/catalog-staging-count-lifecycle.mjs": 1,
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
@@ -70,6 +69,8 @@ const reviewedSites = {
   "scripts/project-status-sync.mjs": 1,
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
   "scripts/provider-webhook-lifecycle.mjs": 3,
+  // Lists workflow runs only.
+  "scripts/registry-cleanup-workflow.mjs": 1,
   // Includes the read-only DbDurationCompletionBounds GraphQL POST.
   "scripts/release-health-db-duration-drift.mjs": 5,
   "scripts/release-health-delivery-health.mjs": 3,
@@ -77,8 +78,8 @@ const reviewedSites = {
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
   "scripts/release-lock-monitor.mjs": 2,
   "scripts/review-cadence-digest.mjs": 1,
-  "scripts/roadmap-authority-probe.mjs": 2,
-  "scripts/roadmap-status.mjs": 1,
+  // Registers an uninvited address on the marketplace, which must refuse it; it never calls GitHub.
+  "scripts/served-marketplace-smoke.mjs": 1,
   "scripts/staging-evidence-authority.mjs": 1,
   "scripts/staging-evidence-window.mjs": 3,
   "scripts/staging-projection-operations.mjs": 2,
@@ -93,29 +94,26 @@ const reviewedSiteContexts = {
     "5595752c7d1460851b2dbc0fb881dbd62538bb35e4e3508eba1f1220574e0c6c",
   ".github/workflows/platform-delivery-health.yml": "31189e010456a8a37a26f81304b5980e9f466d49ad313d691cf056310c74bf9c",
   ".github/workflows/platform-ephemeral-verification.yml":
-    "7f1144d23dcd3cf55046c2541219a6bfcfcca1cfa84d09814c496f710776c9a0",
+    "ef73a8d0bc0f8a9cc72bd2726fcd78c82440d797578b5a011641c28eac7982a8",
   ".github/workflows/platform-merge-gate-verification.yml":
     "6fa344fe648338f5869c1b251a63634c4abd5ce96f206df921e87364b267090d",
   ".github/workflows/platform-merge-qualification-observer.yml":
     "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "9ce6c77f35a433aa655481a0a6c442b411428a6a772a822243c1ebc2facc98ed",
+  ".github/workflows/platform-pr.yml": "f450bb50711a09ea64eb9750d8564849b979dd874f2c684e869a82f74872a4a6",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
   ".github/workflows/platform-production-cluster-addons.yml":
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
-  ".github/workflows/platform-production-marker-recovery-receipt.yml":
-    "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
-    "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
-  ".github/workflows/platform-production.yml": "d40d01011a7dbf17a393b5681a7d1edf783aaeb9d737da0851dc971846ec4762",
-  ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
+    "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
+  ".github/workflows/platform-production.yml": "954bab9b413d65fc1932a00ec573b65d50a676ee250327dc03b908fee6eb7a66",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
-  ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
+  ".github/workflows/release-route-pictures.yml": "6a20472415d9f6ff1ea6f291615cf00f8879b00cc53e2a745c39760a0c863c3f",
   "scripts/catalog-staging-count-lifecycle.mjs": "743f308bf2b21cff783674ab9f69601a0ec04959d034253a3fe1d269257663bd",
   "scripts/catalog-staging-count-preparation.mjs": "441a612dbf19637932fb8436258593d7b521ab1da6c2606b557e3c240cd46f0a",
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs":
@@ -123,10 +121,10 @@ const reviewedSiteContexts = {
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
-  "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
+  "scripts/file-incident.sh": "032a906cf5847025e52dc0f338538d29f140dd3fdcc23bb8ec37b7c8152bee52",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
-  "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
+  "scripts/label-registry.mjs": "46c313eb294da7b9b35da564bff14ec0a94987b53c8c15a6b297cdf265ddf23c",
   "scripts/lib/synthetic-account-invitations.mjs": "39497c2c3996892252430b8a4eafd95bb35a48cb7a172fc1247c06e7def35069",
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
@@ -136,15 +134,15 @@ const reviewedSiteContexts = {
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
+  "scripts/registry-cleanup-workflow.mjs": "e2bb24b2f7104f538a37cdfad6e20e7888ecbfccb68e2f8eeb481ad5ba4ec167",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
-  "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
-  "scripts/release-health-flake-digest.mjs": "6186f4bb6c01332fb62dce076a3dcb25e1fd51f341a83dbf49d67bf3401b4629",
+  "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
+  "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
-    "d0645a144ff25e89bf0236f25ad6d1482acad28292a9d4f7de2f96648bb86b59",
+    "2f693946381c20c605a2683dbfa9b0d79b693845131c74c8191198da0eeca0ea",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
   "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
-  "scripts/roadmap-authority-probe.mjs": "0788fe241a83e2fde60540d0d6727d95d3fcf9cf72cb125aba7083182844412c",
-  "scripts/roadmap-status.mjs": "39641ce5a8455bd4fe932b71f42f91781ee770faf818c9ef880a63f377bbbe37",
+  "scripts/served-marketplace-smoke.mjs": "e38a01c10745303740db6c043d394dc2b0279e90f4b6734bc7053c56528b5f06",
   "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",
   "scripts/staging-evidence-window.mjs": "7dce45794b45e8378c1b25e2f5165d061e0777f10fd7b3c11185e53d7a5df816",
   "scripts/staging-projection-operations.mjs": "ab2d69296083f225b19579adce4156c0155bbd77d8959222321fb77cc6074d74",
@@ -182,10 +180,12 @@ const sharedCallers = [
 const incidentScript = "scripts/file-incident.sh";
 const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update advisory evidence incident"],
-  [".github/workflows/platform-production.yml", "Create, update, or resolve incident issue"],
+  [".github/workflows/platform-production.yml", "Create or update incident issue"],
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
   [".github/workflows/platform-staging-advisory-evidence.yml", "Create, update, or resolve advisory evidence incident"],
 ];
+// Only this step closes incidents without filing one.
+const closingStep = [".github/workflows/platform-production.yml", "Close resolved deploy incidents"];
 const bash =
   process.platform === "win32"
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
@@ -219,7 +219,6 @@ function shellProbe(path, name, type, { script = read(incidentScript), openIssue
         GITHUB_REPOSITORY: "synthetic/synthetic",
         RELEASE_COMMIT: "a".repeat(40),
         ADVISORY_RESULT: "failure",
-        DEPLOY_INCIDENT_ACTION: "create",
         ROOT_CAUSE_SIGNATURE: "synthetic",
         SYNTHETIC_RETURNED_TYPE: type?.is_enabled === true ? type.name : "",
         SYNTHETIC_OPEN_ISSUE: openIssue,
@@ -372,9 +371,14 @@ function assertCreatorCallers(workflow, path, readSource = read) {
       // No caller may normalize the command's error.
       expect(run, boundary).not.toMatch(/\|\|\s*(?:true|:|exit\s+0)|set\s+\+e/);
       // An incident step's close-only branch may return 0 before it files, so filing must be its last command.
-      if (run.includes(incidentScript))
-        expect(run.trimEnd().split("\n").at(-1), boundary).toBe(`bash ./${incidentScript} file "$title" "$body"`);
-      else expect(run, boundary).not.toMatch(/exit\s+0/);
+      if (run.includes(incidentScript)) {
+        const closes = path === closingStep[0] && step.name === closingStep[1];
+        expect(run.trimEnd().split("\n").at(-1), boundary).toBe(
+          closes
+            ? `bash ./${incidentScript} resolve-all "Incident: Platform Deploy" "$close_comment"`
+            : `bash ./${incidentScript} file "$title" "$body"`,
+        );
+      } else expect(run, boundary).not.toMatch(/exit\s+0/);
     }
     return count;
   }
@@ -659,7 +663,7 @@ describe("issue creation type contract", () => {
   });
 
   it("checks the repository out before every incident step that runs the script", () => {
-    for (const [path, name] of incidentSteps) {
+    for (const [path, name] of [...incidentSteps, closingStep]) {
       const { steps } = Object.values(parse(read(path)).jobs).find((job) =>
         job.steps?.some((step) => step.name === name),
       );
@@ -680,19 +684,84 @@ describe("issue creation type contract", () => {
     expect(absent.trace).not.toMatch(/issue\n(?:close|comment)\n|type=Bug/);
   });
 
-  it.each([[], ["file"], ["file", "title"], ["file", "", "body"], ["close", "title", "body"]])(
-    "refuses incident script arguments %j before reading GitHub",
-    (...args) => {
-      const result = spawnSync(
-        bash,
-        ["-c", `gh() { echo called; }; export -f gh; bash ./${incidentScript} "$@"`, "probe", ...args],
-        { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "synthetic/synthetic" } },
-      );
-      expect(result.status).toBe(2);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("Usage: file-incident.sh");
-    },
-  );
+  it.each([
+    [],
+    ["file"],
+    ["file", "title"],
+    ["file", "", "body"],
+    ["resolve-all", "", "body"],
+    ["resolve-all", "title"],
+    ["close", "title", "body"],
+  ])("refuses incident script arguments %j before reading GitHub", (...args) => {
+    const result = spawnSync(
+      bash,
+      ["-c", `gh() { echo called; }; export -f gh; bash ./${incidentScript} "$@"`, "probe", ...args],
+      { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "synthetic/synthetic" } },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Usage: file-incident.sh");
+  });
+
+  it("closes every open deploy incident after a release, and no other issue", () => {
+    const step = parse(read(closingStep[0])).jobs["close-resolved-deploy-incidents"].steps.find(
+      ({ name }) => name === closingStep[1],
+    );
+    // The stand-in applies the script's own filter to the issues a title search could return.
+    const stubs = `
+      gh() {
+        if [[ "$1 $2" == "issue list" ]]; then
+          printf 'list %s\\n' "$*" >&2
+          while [[ "$1" != --jq ]]; do shift; done
+          printf '%s' "$SYNTHETIC_ISSUES" | jq -r "$2" | tr -d '\\r'
+        else
+          printf 'call %s\\n' "$*" >&2
+          return "$SYNTHETIC_CLOSE_EXIT"
+        fi
+      }
+      export -f gh
+    `;
+    const run = (issues, closeExit = 0) =>
+      spawnSync(bash, ["-c", `${stubs}\n${step.run}`], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: "synthetic/synthetic",
+          RUN_URL: "https://synthetic.invalid/runs/1",
+          RELEASE_COMMIT: "a".repeat(40),
+          SYNTHETIC_ISSUES: JSON.stringify(issues),
+          SYNTHETIC_CLOSE_EXIT: String(closeExit),
+        },
+      });
+    const incidents = [
+      { number: 1, title: "Incident: Platform Deploy unknown [c55a9ae95746]" },
+      { number: 2, title: "Incident: Platform Deploy rollback failed for aaaaaaaaaaaa" },
+    ];
+    const others = [
+      { number: 3, title: 'Explain "Incident: Platform Deploy unknown" better' },
+      { number: 4, title: "Incident: Platform Deployment notes" },
+      { number: 5, title: "Incident: Platform Deploy" },
+    ];
+
+    const closed = run([others[0], incidents[0], others[1], incidents[1], others[2]]);
+    expect(closed.status, closed.stderr).toBe(0);
+    expect(closed.stderr).toContain('--state open --search "Incident: Platform Deploy" in:title --limit 200');
+    expect(closed.stderr.match(/^call .*/gm)).toEqual(
+      incidents.map(
+        ({ number }) =>
+          `call issue close ${number} --repo synthetic/synthetic --comment Automated production deploy incident resolution.`,
+      ),
+    );
+    expect(closed.stderr).toContain("- Resolving workflow run: https://synthetic.invalid/runs/1\n");
+    expect(closed.stderr).toContain(`- Resolving release commit: ${"a".repeat(40)}\n`);
+
+    const none = run(others);
+    expect(none.status, none.stderr).toBe(0);
+    expect(none.stderr).not.toContain("call ");
+    const refused = run(incidents, 1);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr.match(/^call /gm)).toHaveLength(1);
+  });
 
   it.each(scriptCreators)(
     "types the real %s::%s create function and fails every invalid response",
@@ -800,7 +869,7 @@ describe("issue creation type contract", () => {
       }
     }
     expect([...new Set(callers)].sort()).toEqual(sharedCallers);
-    expect(count).toBe(39);
+    expect(count).toBe(43);
   });
 
   it("discovers creator callers by action, direct script, ops alias and create target, rejecting suppression at each node", () => {

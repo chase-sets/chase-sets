@@ -97,8 +97,8 @@
     {
       "version": 1,
       "ownerContext": "marketplace",
-      "proofSetId": "marketplace.offer-match-seller-control-fresh-read-forms",
-      "reason": "Settlement checkout risk changes must retain Marketplace seller-control fresh-read proof."
+      "proofSetId": "marketplace.offer-api-command-snapshots",
+      "reason": "Settlement checkout risk changes must retain Marketplace's proof of accepting and declining an Offer."
     }
   ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
@@ -110,12 +110,11 @@
     "seller-checkout-risk",
     "payout-readiness",
     "payouts",
-    "money-dashboard",
     "protection-coverage",
     "liability-allocation",
     "liability-reconciliation"
   ],
-  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
+  "allowedSupportDirectories": ["runtime-support", "seed-support"],
   "publicExports": [".", "./context", "./seed-support/*", "./server", "./integration/link-intents"],
   "allowedContextDependencies": ["@chase-sets/identity"],
   "seedRequirements": ["identity", "payments"],
@@ -167,6 +166,20 @@
       "eventTypes": ["support.support-request.platform-coverage-requested.v1"],
       "order": 12,
       "projectionHandlerSetNames": ["settlement-liability-allocation-reserve-projection"]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "settlement-wallet-funding-source-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "payments.wallet-funding-captured",
+        "payments.wallet-funding-refunded",
+        "payments.wallet-funding-refund-failed",
+        "payments.wallet-funding-dispute-recorded"
+      ],
+      "order": 14,
+      "projectionHandlerSetNames": ["settlement-wallet-funding-source-projection"]
     },
     {
       "sourceContextName": "platform-operations",
@@ -336,6 +349,14 @@
       "resetStrategy": "replay-only"
     },
     {
+      "projectionName": "settlement-wallet-funding-source-projection",
+      "sourceContextNames": ["payments"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
       "projectionName": "settlement-inventory-recovery-workflow",
       "sourceContextNames": ["inventory"],
       "optionalSourceContextNames": ["inventory"],
@@ -437,6 +458,11 @@
       "purpose": "Read the current manual-payout-review badge from the committed Identity Account stream for payout review hold migration."
     },
     {
+      "portName": "walletFundingRefundAttention",
+      "providedBy": "payments",
+      "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
+    },
+    {
       "portName": "termsAcceptanceResolver",
       "providedBy": "identity",
       "purpose": "Resolve whether a buyer has accepted the active Terms of Service version so wallet balance credit can be applied at checkout without Settlement querying Identity storage."
@@ -496,6 +522,9 @@
       { "name": "settlement.list-ledger-entries", "ownerSlice": "wallets" },
       { "name": "settlement.list-payouts", "ownerSlice": "payouts" },
       { "name": "settlement.get-payout", "ownerSlice": "payouts" },
+      { "name": "settlement.list-prepaid-attention", "ownerSlice": "wallets" },
+      { "name": "settlement.set-aside-kept-funding-fact", "ownerSlice": "wallets" },
+      { "name": "settlement.return-kept-funding-facts", "ownerSlice": "wallets" },
       { "name": "settlement.request-payout", "ownerSlice": "payouts" },
       { "name": "settlement.refresh-readiness", "ownerSlice": "payout-readiness" },
       { "name": "settlement.create-payout-onboarding-link", "ownerSlice": "payout-readiness" }
@@ -834,7 +863,7 @@
       "slot": "top-nav",
       "placements": ["top-nav", "bottom-nav"],
       "key": "money",
-      "label": "Seller money",
+      "label": "Money",
       "labelKey": "settlement.shell.money.label",
       "icon": "wallet",
       "href": "/account/desk/money",
@@ -866,11 +895,6 @@
       "purpose": "Own payout readiness behavior, provider requirement state, read models, and UI contracts for the settlement context.",
       "expectedConsumers": ["Internal settlement module composition"]
     },
-    "money-dashboard": {
-      "classification": "slice",
-      "purpose": "Compose Settlement wallet, payout, readiness, attention, and account-facing money workflows into the Seller Desk Money surface.",
-      "expectedConsumers": ["Internal settlement module composition"]
-    },
     "protection-coverage": {
       "classification": "slice",
       "purpose": "Own the ProtectionCoverage reservation aggregate, protection-reserve accounting, read models, and reconciliation for the settlement context.",
@@ -885,12 +909,6 @@
       "classification": "slice",
       "purpose": "Reconcile the ledger's liability total (wallet balances plus in-flight payout demand) against the provider platform balance on a schedule, recording runs and flagging solvency shortfalls for operator investigation.",
       "expectedConsumers": ["Internal settlement module composition"]
-    },
-    "request-support": {
-      "classification": "support",
-      "purpose": "Provide reusable request-support assets shared by settlement-owned features and composition seams.",
-      "expectedConsumers": ["wallets"],
-      "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
       "classification": "support",
@@ -1010,6 +1028,40 @@
       }
     },
     {
+      "id": "settlement.wallet-prepaid-kept-fact-operator-snapshots",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/kept-facts/:eventId/set-aside",
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/kept-facts/:eventId/return"
+      ],
+      "visibleDestination": {
+        "description": "Setting a kept Wallet Funding fact aside, or returning it, answers with the outcome of the statement that changed the kept fact, without waiting for a read model."
+      },
+      "proof": {
+        "authoritativeResponse": "setAsideKeptFundingFact and returnKeptFundingFacts return what the single statement changed that updates settlement_wallet_funding_kept_facts and records the action in settlement_wallet_funding_kept_fact_actions: the fact's account and funding, or the number of facts returned. When that statement changed nothing they answer a refusal with its reason, read from the kept fact afterwards.",
+        "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
+      }
+    },
+    {
+      "id": "settlement.wallet-funding-refund-operator-snapshots",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck",
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge"
+      ],
+      "visibleDestination": {
+        "description": "An operator's recheck of a refused Wallet Funding Refund creation and an operator's acknowledgement of a recorded refund matter return what Payments holds for that refund or matter after the command, without waiting for a read model."
+      },
+      "proof": {
+        "authoritativeResponse": "recheckRejectedRefund returns the refund operation read from its funding stream after the processor was read and the recheck was recorded, and acknowledgeAttention returns the acknowledged matter read from the same stream.",
+        "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
+      }
+    },
+    {
       "id": "settlement.wallet-adjustment-api-command-snapshots",
       "owner": "settlement",
       "risk": "critical",
@@ -1055,8 +1107,7 @@
       "surfaces": [
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.tsx:H2df726441e2a#1"
+        "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3"
       ],
       "visibleDestination": {
         "routeId": "account-desk-money",
@@ -1065,9 +1116,7 @@
       "proof": {
         "authoritativeResponse": "preview-payout returns the computed preview snapshot, edit-payout returns the submitted draft snapshot, retry and run-reconciliation return reconciliation progress, and confirm-payout preserves the createPayout commit receipt via navigateAfterWrite.",
         "tests": [
-          "bounded-contexts/settlement/features/payouts/api/route.test.ts",
-          "bounded-contexts/settlement/features/payouts/ui/payout-detail-page.test.tsx",
-          "bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.test.tsx"
+          "bounded-contexts/settlement/features/payouts/api/route.test.ts"
         ]
       }
     },

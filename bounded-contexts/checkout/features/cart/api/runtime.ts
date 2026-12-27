@@ -390,11 +390,8 @@ export function createCheckoutCartRuntime(deps: CheckoutCartRuntimeDeps): Checko
               itemLanguageCode: line.item_language_code,
               itemTitle: line.item_title,
               itemSubtitle: line.item_subtitle,
-              itemImageUrl: line.item_image_url,
-              itemImageSrcSet: line.item_image_srcset,
-              itemImageLoadingUrl: line.item_image_loading_url,
-              itemImageLoadingAlt: line.item_image_loading_alt,
-              itemImageLoadingSrcSet: line.item_image_loading_srcset,
+              // The guest's line may hold a picture its request sent. Cart reads take the catalog's.
+              itemImageUrl: null,
               selectedOptions: line.selected_options,
               productSummary: line.product_summary,
               quantity: line.quantity,

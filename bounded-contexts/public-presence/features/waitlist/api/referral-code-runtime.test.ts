@@ -112,6 +112,20 @@ function signup(email: string) {
   };
 }
 
+describe("Waitlist Signup referral summary", () => {
+  it("answers a signup the projection has not reached, and none for an id that was never recorded", async () => {
+    // The fake database has no rows, which is what a lagging projection looks like.
+    const services = runtime(createInMemoryEventStore().eventStore);
+    const { signupId } = await services.submitWaitlistSignup(signup("fresh@example.com"), context);
+
+    await expect(services.getWaitlistReferralSummary(signupId)).resolves.toMatchObject({
+      referralCount: 0,
+      queuePosition: null,
+    });
+    await expect(services.getWaitlistReferralSummary("wls_unknown")).resolves.toBeNull();
+  });
+});
+
 describe("Public Referral Code runtime", () => {
   it("atomically records a new signup with one digest reservation and immutable issued code", async () => {
     const memory = createInMemoryEventStore();

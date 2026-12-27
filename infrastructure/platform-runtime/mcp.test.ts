@@ -545,10 +545,12 @@ describe("MCP runtime routes", () => {
       "fulfillment.advance-shipment",
       "fulfillment.cancel-shipment",
       "fulfillment.dispatch-shipment",
+      "fulfillment.get-channel-shipping-preferences",
       "fulfillment.get-tracking",
       "fulfillment.list-shipments",
       "fulfillment.purchase-label",
       "fulfillment.raise-shipment-exception",
+      "fulfillment.update-channel-shipping-preferences",
       "fulfillment.void-label",
       "identity.get-account",
       "inventory.add-stock",
@@ -560,6 +562,7 @@ describe("MCP runtime routes", () => {
       "inventory.list-import-sources",
       "inventory.list-intake-cards",
       "inventory.list-items",
+      "inventory.preview-stock-cost",
       "marketplace.accept-offer",
       "marketplace.confirm-unlisted-stock-listings",
       "marketplace.counter-offer",
@@ -2173,6 +2176,39 @@ describe("MCP runtime routes", () => {
     await expect(response.json()).resolves.toEqual(
       toolErrorResponse("request_1", "An idempotency key is required for this MCP tool."),
     );
+  });
+
+  it.each([
+    ["too long", "k".repeat(201), "The idempotency key must be 200 characters or fewer."],
+    ["not storable", "idem\u0000payout", "The idempotency key contains characters that cannot be used."],
+  ])("refuses an idempotency key that is %s before it reserves or runs anything", async (_name, key, message) => {
+    const handler = vi.fn<McpToolHandler>();
+    const reserve = vi.fn();
+    const app = createActorApp(actor, {
+      toolHandlers: { "settlement.request-payout": handler },
+      idempotencyStore: { reserve, complete: vi.fn(), abandon: vi.fn() } as never,
+    });
+
+    const response = await app.request("/", {
+      method: "POST",
+      body: JSON.stringify(
+        createRequest("tools/call", {
+          name: "settlement.request-payout",
+          arguments: {
+            accountId: "account_1",
+            amount: "25.00",
+            reason: "Seller requested payout.",
+            idempotencyKey: key,
+            confirmationText: "Request Payout.",
+          },
+          confirmation: { confirmed: true, text: "Request Payout." },
+        }),
+      ),
+    });
+
+    await expect(response.json()).resolves.toEqual(toolErrorResponse("request_1", message));
+    expect(reserve).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("replays duplicate idempotent tool calls without invoking the handler again", async () => {

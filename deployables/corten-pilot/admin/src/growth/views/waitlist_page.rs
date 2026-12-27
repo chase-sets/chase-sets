@@ -6,8 +6,11 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::outline,
+    heading::{PageTitle, PartTitle},
     search::{SearchBox, SearchGlyph},
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -16,6 +19,7 @@ use platform::{
 use crate::{
     growth::waitlist::{INTERESTS, ROLES, WaitlistScreen, url},
     text::Gro,
+    views::toned,
 };
 
 fn when(t: Gro, at: &str) -> String {
@@ -63,11 +67,11 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.admin_eyebrow()}</p>
-                    <h1>{t.admin_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.admin_title()}</h1>
                     <p class={Muted}>{t.admin_description()}</p>
                 </div>
                 <div class={Actions}>
-                    <a class={(Button, Secondary)} href={export}>{t.admin_export()}</a>
+                    <a class={outline()} href={export}>{t.admin_export()}</a>
                 </div>
             </header>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
@@ -78,7 +82,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
             </dl>
             <section class={Card} aria-labelledby="wl-waves">
                 <div>
-                    <h2 class={Heading} id="wl-waves">{t.admin_wave_fill_title()}</h2>
+                    <h2 class={PartTitle {}} id="wl-waves">{t.admin_wave_fill_title()}</h2>
                     <p class={Muted}>{t.admin_wave_fill_description()}</p>
                 </div>
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
@@ -91,7 +95,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                 </dl>
             </section>
             <section class={Card} aria-labelledby="wl-filters">
-                <h2 class={Heading} id="wl-filters">{t.admin_filters()}</h2>
+                <h2 class={PartTitle {}} id="wl-filters">{t.admin_filters()}</h2>
                 <form class={Filters} method="get" action={url::Waitlist::default()}>
                     <label class={Field}>
                         <span>{t.admin_search()}</span>
@@ -124,18 +128,18 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                             }
                         </select>
                     </label>
-                    <button type="submit" class={Button}>{t.admin_apply_filters()}</button>
+                    <button type="submit" class={outline()}>{t.admin_apply_filters()}</button>
                 </form>
             </section>
             <section class={Card} aria-labelledby="wl-signups">
-                <h2 class={Heading} id="wl-signups">{t.admin_signups()}</h2>
+                <h2 class={PartTitle {}} id="wl-signups">{t.admin_signups()}</h2>
                 if screen.signups.items.is_empty() {
                     <div class={Nothing}>
                         <p class={Strong}>{t.admin_empty_title()}</p>
                         <p class={Muted}>{t.admin_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -162,20 +166,22 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_role()}</CellLabel>
-                                                <span class={(Pill, Accent)}>{role(t, &item.role)}</span>
+                                                <span class={toned(BadgeTone::Info)}>{role(t, &item.role)}</span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_interests()}</CellLabel>
                                                 <span class={Pills}>
                                                     for value in &item.interests {
-                                                        <span class={(Pill, Neutral)}>{interest(t, value)}</span>
+                                                        <span class={toned(BadgeTone::Neutral)}>{interest(t, value)}</span>
                                                     }
                                                 </span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_referrals()}</CellLabel>
                                                 if item.referral_count > 0 {
-                                                    <span class={(Pill, Good)}>{t.number(item.referral_count).to_string()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>
+                                                        {t.number(item.referral_count).to_string()}
+                                                    </span>
                                                 } else {
                                                     "0"
                                                 }

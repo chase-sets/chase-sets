@@ -647,6 +647,13 @@ fn a_member_digest_is_the_incumbents() {
         member_digest(&tricky),
         "f921ba965b04ef8366a876cfdaded7919007aad60c7d84027643a74bc03f047d"
     );
+    // The same when they are given one at a time.
+    for members in [&run["run"]["members"], &tricky, &json!([])] {
+        let mut given = MemberDigest::default();
+        let all = members.as_array().unwrap();
+        all.iter().for_each(|member| given.push(member));
+        assert_eq!(given.finish(), (all.len(), member_digest(members)));
+    }
     for (key, index) in [
         ("0", Some(0)),
         ("4294967294", Some(4_294_967_294)),

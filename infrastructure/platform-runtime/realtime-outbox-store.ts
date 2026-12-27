@@ -398,25 +398,19 @@ export async function recordRealtimeProjectionPatch(
     // Wake hint only: the outbox row above is the durable replay
     // source of truth, and SSE streams keep their polling fallback. Legacy
     // listeners that cannot read the envelope treat it as a wake-all signal.
-    try {
-      await emitPostgresWorkSignalNotification(tx, {
-        channel: REALTIME_NOTIFY_CHANNEL,
-        envelope: {
-          kind: "realtime.outbox-wake",
-          source: "realtime-outbox",
-          payload: {
-            context: patch.context,
-            projection: input.projectionName,
-            topics: [...topics],
-          },
+    await emitPostgresWorkSignalNotification(tx, {
+      channel: REALTIME_NOTIFY_CHANNEL,
+      onPayloadRejected: "skip",
+      envelope: {
+        kind: "realtime.outbox-wake",
+        source: "realtime-outbox",
+        payload: {
+          context: patch.context,
+          projection: input.projectionName,
+          topics: [...topics],
         },
-      });
-    } catch {
-      // A wake hint must never abort the durable outbox write. Envelope
-      // serialization throws client-side before any SQL (size cap), so
-      // swallowing here cannot poison the transaction; SSE streams recover
-      // through their polling fallback.
-    }
+      },
+    });
   });
 }
 
@@ -667,9 +661,11 @@ export async function pruneExpiredRealtimePatchesWithAdvisoryLock(
   db: PgQueryable,
   lockKey: string = RETENTION_SWEEP_ADVISORY_LOCK_KEY,
 ): Promise<number> {
+  // The lock lasts until the transaction ends, also after an error. Do not unlock in this statement:
+  // Postgres runs that before the delete, so the delete would run without the lock.
   const result = await db.query<{ deleted_count: number | string }>(
     `WITH lock AS (
-       SELECT pg_try_advisory_lock($1::bigint) AS acquired
+       SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired
      ),
      deleted AS (
        DELETE FROM ${REALTIME_OUTBOX_TABLE}
@@ -694,15 +690,8 @@ export async function pruneExpiredRealtimePatchesWithAdvisoryLock(
            EXCLUDED.pruned_through_outbox_id
          ),
          updated_at = EXCLUDED.updated_at
-     ),
-     unlocked AS (
-       SELECT CASE
-         WHEN (SELECT acquired FROM lock) THEN pg_advisory_unlock($1::bigint)
-         ELSE false
-       END AS released
      )
-     SELECT (SELECT COUNT(*) FROM deleted)::integer AS deleted_count
-     FROM unlocked`,
+     SELECT COUNT(*)::integer AS deleted_count FROM deleted`,
     [lockKey],
   );
 

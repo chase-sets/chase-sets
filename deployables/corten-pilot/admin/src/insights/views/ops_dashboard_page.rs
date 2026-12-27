@@ -7,10 +7,16 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
-    visually_hidden::VisuallyHidden,
+use platform::{
+    buttons::outline,
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, NumericValue, StatValue},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 use super::{date, usd};
@@ -20,6 +26,7 @@ use crate::{
         ratio_percent,
     },
     text::{Ops, Pilot},
+    views::toned,
 };
 
 /// The chart's box, as admin-web's `TimeSeriesChart` draws it: 640 by 220 with 12 of padding.
@@ -78,8 +85,8 @@ fn granularity_label(o: Ops, granularity: &str) -> &'static str {
 }
 
 #[component(css = OpsDashboardPage)]
-fn Figure<'a>(label: &'a str, value: String) -> impl Render {
-    html! { <Stat label={label} value={value.as_str()} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css = OpsDashboardPage)]
@@ -136,7 +143,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
     let f = url::View::FIELDS;
     let s = &screen.summary;
     let n = |v: u64| o.number(v).to_string();
-    let na = || o.od_not_available().to_owned();
+    let na = move || MoneyDisplay::Fallback(o.od_not_available().to_owned());
     let when = |at: &str| {
         parse_timestamp(at).map_or_else(|| at.to_owned(), |w| o.date_time(w, DateStyle::Medium, TimeStyle::Short).to_string())
     };
@@ -144,11 +151,11 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.od_eyebrow()}</p>
-                <h1>{o.od_title()}</h1>
+                <h1 class={PageTitle {}}>{o.od_title()}</h1>
                 <p class={Muted}>{o.od_description()}</p>
             </header>
             <section class={Card} aria-labelledby="od-range">
-                <h2 class={Heading} id="od-range">{o.od_range()}</h2>
+                <h2 class={PartTitle {}} id="od-range">{o.od_range()}</h2>
                 <form class={Range} method="get" action={url::OpsDashboard::default()}>
                     <label class={Field}>
                         <span>{o.od_range_label()}</span>
@@ -166,48 +173,48 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                             }
                         </select>
                     </label>
-                    <button class={Button} type="submit">{o.projections_apply_filters()}</button>
+                    <button class={outline()} type="submit">{o.projections_apply_filters()}</button>
                 </form>
                 <p class={Muted}>
                     {o.oe_window_range(crate::text::ops::OeWindowRange { from: &date(o, &s.from), to: &date(o, &s.to) }).to_string()}
                 </p>
             </section>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
-                <Figure label={o.od_gmv()} value={usd(o, &s.summary.gmv_amount)} />
-                <Figure label={o.od_trade_count()} value={n(s.summary.trade_count)} />
-                <Figure label={o.od_order_count()} value={n(s.summary.order_count)} />
-                <Figure label={o.od_active_buyers()} value={n(s.summary.active_buyer_count)} />
-                <Figure label={o.od_active_sellers()} value={n(s.summary.active_seller_count)} />
-                <Figure label={o.od_verified_trade_count()} value={n(s.summary.verified_trade_count)} />
+                <Figure label={o.od_gmv()} value={usd(o, &s.summary.gmv_amount).into()} />
+                <Figure label={o.od_trade_count()} value={n(s.summary.trade_count).into()} />
+                <Figure label={o.od_order_count()} value={n(s.summary.order_count).into()} />
+                <Figure label={o.od_active_buyers()} value={n(s.summary.active_buyer_count).into()} />
+                <Figure label={o.od_active_sellers()} value={n(s.summary.active_seller_count).into()} />
+                <Figure label={o.od_verified_trade_count()} value={n(s.summary.verified_trade_count).into()} />
             </dl>
             <section class={Card} aria-labelledby="od-trend">
-                <h2 class={Heading} id="od-trend">{o.od_trend()}</h2>
+                <h2 class={PartTitle {}} id="od-trend">{o.od_trend()}</h2>
                 <Trend o={o} p={p} series={&screen.series} />
             </section>
             <section class={Card} aria-labelledby="od-liquidity">
-                <h2 class={Heading} id="od-liquidity">{o.od_liquidity()}</h2>
+                <h2 class={PartTitle {}} id="od-liquidity">{o.od_liquidity()}</h2>
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     <Figure
                         label={o.od_sell_through_rate()}
-                        value={ratio_percent(s.liquidity.sell_through_rate.as_deref()).unwrap_or_else(na)}
+                        value={ratio_percent(s.liquidity.sell_through_rate.as_deref()).map_or_else(na, MoneyDisplay::Formatted)}
                     />
                     <Figure
                         label={o.od_median_spread()}
-                        value={s.liquidity.median_spread_amount.as_deref().map_or_else(na, |a| usd(o, a))}
+                        value={s.liquidity.median_spread_amount.as_deref().map_or_else(na, |a| usd(o, a).into())}
                     />
-                    <Figure label={o.od_spread_sample_count()} value={n(s.liquidity.spread_sample_count)} />
+                    <Figure label={o.od_spread_sample_count()} value={n(s.liquidity.spread_sample_count).into()} />
                 </dl>
                 <p class={Muted}>{o.od_time_to_sale_unavailable()}</p>
             </section>
             <section class={Card} aria-labelledby="od-top">
-                <h2 class={Heading} id="od-top">{o.od_top_catalog_items()}</h2>
+                <h2 class={PartTitle {}} id="od-top">{o.od_top_catalog_items()}</h2>
                 if s.top_catalog_items.is_empty() {
                     <Nothing
                         title={o.od_top_catalog_items_empty_title()}
                         description={o.od_top_catalog_items_empty_description()}
                     />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -227,7 +234,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_gmv()}</CellLabel>
-                                                {usd(o, &item.gmv_amount)}
+                                                <NumericValue value={&usd(o, &item.gmv_amount)} />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_trade_count()}</CellLabel>
@@ -246,12 +253,12 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 }
             </section>
             <section class={Card} aria-labelledby="od-reconciliation">
-                <h2 class={Heading} id="od-reconciliation">{o.od_reconciliation()}</h2>
+                <h2 class={PartTitle {}} id="od-reconciliation">{o.od_reconciliation()}</h2>
                 <p class={Muted}>{o.od_reconciliation_description()}</p>
                 if screen.runs.is_empty() {
                     <Nothing title={o.od_reconciliation_empty_title()} description={o.od_reconciliation_empty_description()} />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -274,25 +281,27 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                                             <td>
                                                 <CellLabel>{o.od_status()}</CellLabel>
                                                 if run.status == "drift-alarm" {
-                                                    <span class={(Pill, Bad)}>{o.od_status_drift_alarm()}</span>
+                                                    <span class={toned(BadgeTone::Destructive)}>{o.od_status_drift_alarm()}</span>
                                                 } else {
-                                                    <span class={(Pill, Good)}>{o.od_status_ok()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>{o.od_status_ok()}</span>
                                                 }
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_tape_gmv()}</CellLabel>
-                                                {usd(o, &run.tape_gmv_amount)}
+                                                <NumericValue value={&usd(o, &run.tape_gmv_amount)} />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_ledger_sale_total()}</CellLabel>
-                                                {usd(o, &run.ledger_sale_amount)}
+                                                <NumericValue value={&usd(o, &run.ledger_sale_amount)} />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_delta()}</CellLabel>
-                                                {match ratio_percent(run.delta_ratio.as_deref()) {
-                                                    Some(ratio) => format!("{} ({ratio})", usd(o, &run.delta_amount)),
-                                                    None => usd(o, &run.delta_amount),
-                                                }}
+                                                <NumericValue
+                                                    value={&match ratio_percent(run.delta_ratio.as_deref()) {
+                                                        Some(ratio) => format!("{} ({ratio})", usd(o, &run.delta_amount)),
+                                                        None => usd(o, &run.delta_amount),
+                                                    }}
+                                                />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_completed_at()}</CellLabel>

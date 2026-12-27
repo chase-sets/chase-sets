@@ -8,7 +8,7 @@ pub const REVISED: &str = "platform-policy.document.revised";
 pub const EVENT_TYPES: [&str; 2] = [CREATED, REVISED];
 
 mod plan;
-pub use plan::{Bind, Refusal, Statement, plan};
+pub use plan::{Bind, Refusal, Statement, plan, plan_document};
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
@@ -69,7 +69,7 @@ macro_rules! contexts {
         )*
         /// Every context whose policy group is exactly this projection.
         /// Commercial Terms is not one: its group also applies agreement and
-        /// schedule facts.
+        /// schedule facts, in a runner of its own over this crate's plan.
         pub const CONTEXTS: &[(&str, Replay)] = &[$(($name, <$marker as Context>::REPLAY)),*];
     };
 }

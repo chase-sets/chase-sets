@@ -60,12 +60,12 @@ export const catalogSourceObservationsWorkbenchProfileValidationEnglishTranslati
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.key.updated": "Updated",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.key.updated.by": "Updated by",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.key.version": "Version",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.profile.list.count": "{count} version(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.profile.list.count": "Versions: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.list.description":
     "Available profile versions stay in the same provider context so operators can switch without losing import state.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.list.title": "Profile versions",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.metric.active": "active import profile",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.profile.metric.diagnostics": "{count} diagnostic(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.profile.metric.diagnostics": "Diagnostics: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.metric.fixture.trend": "covered flows",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.metric.fixtures": "Fixtures",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.metric.lifecycle": "Lifecycle",
@@ -273,7 +273,7 @@ export const catalogSourceObservationsWorkbenchProfileValidationEnglishTranslati
   "catalog.features.sourceObservations.ui.primaryWorkbench.validation.table.inspect": "Inspect",
   "catalog.features.sourceObservations.ui.primaryWorkbench.validation.table.status": "Status",
   "catalog.features.sourceObservations.ui.primaryWorkbench.validation.title": "Validation readiness",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.profile.sections.count": "{count} section(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.profile.sections.count": "Sections: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.sections.description":
     "Registered profile sections are edited through typed controls that preserve the rest of the profile.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.profile.sections.mobile.label": "Profile section",

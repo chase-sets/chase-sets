@@ -6,11 +6,6 @@
   min-width: 0;
   margin-block-end: var(--space-4);
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -21,6 +16,9 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: 0;
+}
+.header + .actions {
+  margin-block-end: var(--space-4);
 }
 .form {
   display: grid;

@@ -1,0 +1,193 @@
+//! The TypeScript this crate follows. When one of these parts changes, carry the change over, or see that nothing
+//! here depends on it, and then take the hash the failure names.
+
+const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
+const RESPONSES: &str = include_str!("../../../../contracts/http/responses.ts");
+const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts");
+const RATE_LIMIT_POLICY: &str = include_str!(
+    "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
+);
+const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
+const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
+const POLICY_RESOLVER: &str = include_str!("../../../platform-policy/resolver.ts");
+
+/// From the one place where a source says `from` to where it next says `to`.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = rest.find(to).unwrap_or_else(|| panic!("no end of {from}"));
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            part(
+                API_MOUNTS,
+                "export function attachWriteConsistencyMiddleware(",
+                "\nasync function waitForNextFreshnessCheck(",
+            ),
+            0x29b7_a36f_e89e_ce3a,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "async function findPendingProjectionFreshness(",
+                "\nfunction recordReadConsistencyAudit(",
+            ),
+            0x8f1d_e92b_c097_64cb,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function resolveReadConsistencyDependency(",
+                "\n}\n",
+            ),
+            0x1fee_5b1d_4611_4a90,
+        ),
+        (
+            part(
+                SUBSCRIPTIONS,
+                "function parseSubscriptionCheckpointRecoveryState(",
+                "\n}\n",
+            ),
+            0x752c_24ae_e600_a5ec,
+        ),
+        (
+            part(
+                SUBSCRIPTIONS,
+                "function loadSubscriptionCheckpoint(",
+                "\n}\n",
+            ),
+            0x9991_aad2_1a2b_cc0d,
+        ),
+        (
+            part(
+                SUBSCRIPTIONS,
+                "function loadProjectionErrorSummary(",
+                "\n}\n",
+            ),
+            0x8a17_b3b3_269b_0c82,
+        ),
+        (
+            part(
+                SUBSCRIPTIONS,
+                "function refreshSubscriptionStatus(",
+                "\n}\n",
+            ),
+            0x5c10_6d23_e0c4_5b5d,
+        ),
+        (
+            part(
+                RESPONSES,
+                "export const DEFAULT_FRESH_WRITE_MAX_AGE_MS",
+                ";\n",
+            ),
+            0x9d93_0e84_9df3_8729,
+        ),
+        (
+            part(RESPONSES, "const DEFAULT_FRESH_WRITE_CLOCK_SKEW_MS", ";\n"),
+            0x65ac_5d20_ffcf_c560,
+        ),
+        (
+            part(
+                RESPONSES,
+                "export const CHASE_SETS_COMMIT_RECEIPT_HEADER",
+                "\n\n",
+            ),
+            0xdfa0_d1a2_6f20_f5f8,
+        ),
+        (
+            part(
+                RESPONSES,
+                "function isSourceCommitPosition(",
+                "\nexport function encodeFreshWriteReceipt(",
+            ),
+            0x656e_5a0a_3f85_cd87,
+        ),
+        (
+            part(
+                RESPONSES,
+                "function validFreshWriteState(",
+                "\nexport function decodeFreshWriteReceipt(",
+            ),
+            0x0c6c_f7db_79bb_3bb9,
+        ),
+        (
+            part(
+                RESPONSES,
+                "const MAX_COMMIT_EVENT_IDS_LENGTH",
+                "\nfunction freshWriteReceiptFromMetadataSources(",
+            ),
+            0x964a_d46f_5fea_82f2,
+        ),
+        (
+            part(
+                RATE_LIMIT,
+                "function normalizedBucketKey(",
+                "\nexport function createInMemoryRateLimiter(",
+            ),
+            0xf4c1_fbbd_b759_f185,
+        ),
+        (
+            part(
+                RATE_LIMIT,
+                "function createPolicyBackedRateLimiter(",
+                "\n}\n",
+            ),
+            0x80d9_088c_ce91_1f3a,
+        ),
+        (
+            part(
+                RATE_LIMIT_POLICY,
+                "export const RATE_LIMIT_POLICY_DEFAULT_VALUE",
+                "\nexport const rateLimitPolicy:",
+            ),
+            0x58c7_f4b1_fdbc_f9c1,
+        ),
+        (
+            part(RATE_LIMIT_POLICY, "function applyRateLimitPolicy(", "\n}\n"),
+            0xb0bd_7d61_fe38_e03e,
+        ),
+        (
+            part(POLICY_CACHE, "export const POLICY_CACHE_MAX_AGE_MS", ";\n"),
+            0x9f05_5452_3c0d_15f0,
+        ),
+        (
+            part(
+                POLICY_QUERIES,
+                "function listActivePolicyDocuments(",
+                "\n}\n",
+            ),
+            0x666d_3f37_eee1_6d48,
+        ),
+        (
+            part(POLICY_RESOLVER, "function createPolicyResolver(", "\n}\n"),
+            0xd63d_861a_67b2_c6c9,
+        ),
+        (
+            part(
+                POLICY_RESOLVER,
+                "export function pickEffectiveCandidate<",
+                "\n}\n",
+            ),
+            0xd1a5_7d83_b724_5c94,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter(|(text, pin)| hash(text) != *pin)
+        .map(|(text, _)| format!("{:#018x} {}", hash(text), text.lines().next().unwrap()))
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}

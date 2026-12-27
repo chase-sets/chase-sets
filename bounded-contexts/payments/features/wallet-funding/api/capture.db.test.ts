@@ -89,6 +89,7 @@ describe("wallet-funding-capture-once", () => {
           processorStatus: "requires_confirmation",
         }),
       },
+      prepaidBalanceSwitch: { acceptsFunding: () => true },
       walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
       checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(
         quotedCheckoutProcessingFeePolicyValue,
@@ -141,7 +142,10 @@ describe("wallet-funding-capture-once", () => {
       expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
       const sql = query.mock.calls.find(([sql]) => sql.includes("ORDER BY reconciled_at"))?.[0];
       expect(sql).toBeDefined();
-      const mutant = sql!.replace("'committed', 'released', 'refused'", "'committed', 'released'");
+      const mutant = sql!.replace(
+        "'committed', 'released', 'credited', 'refused'",
+        "'committed', 'released', 'credited'",
+      );
       expect(mutant).not.toBe(sql);
       expect((await pools.payments.query(sql!)).rows).toEqual([]);
       expect((await pools.payments.query(mutant)).rows).toEqual([{ funding_id: fundingId }]);
@@ -203,6 +207,7 @@ describe("wallet-funding-capture-once", () => {
       })),
       commit: vi.fn<PrepaidRefundAuthority["commit"]>(async () => ({ outcome: "committed" })),
       release: vi.fn<PrepaidRefundAuthority["release"]>(async () => ({ outcome: "released" })),
+      credit: vi.fn<PrepaidRefundAuthority["credit"]>(async () => ({ outcome: "credited" })),
     };
   }
   it("recovers a missed post-commit settlement after inbox replay and restart without resubmitting the refund", async () => {
@@ -287,80 +292,343 @@ describe("wallet-funding-capture-once", () => {
       ).rows,
     ).toHaveLength(1);
   });
-  it.each(["terminal-conflict", "unknown-identity"] as const)(
-    "signed %s webhook persists one attention before 200 and survives inbox replay/restart and projection replay",
-    async (scenario) => {
-      const authority = refundAuthority();
-      const runtime = services(authority);
-      const fundingId: WalletFundingId = "wfp_synthetic_attention";
-      await captured(runtime, fundingId);
-      if (scenario === "terminal-conflict")
-        await runtime.walletFunding.refund(
-          { fundingId, accountId: "acc_synthetic", refundId: "wfr_synthetic_db", amount: "2.00" },
-          context,
-        );
-      await project(fundingId);
-      const before = await runtime.walletFunding.stateFor(fundingId);
-      const commitCalls = vi.mocked(authority.commit).mock.calls.length;
-      const timestamp = Math.floor(Date.now() / 1000);
-      const raw = JSON.stringify({
-        id: "evt_synthetic_refund_attention",
-        type: "refund.updated",
-        created: timestamp,
-        data: {
-          object: {
-            id: "re_synthetic_db",
-            payment_intent: `pi_synthetic_${fundingId}`,
-            amount: 200,
-            currency: "usd",
-            status: scenario === "terminal-conflict" ? "failed" : "succeeded",
-            metadata:
-              scenario === "terminal-conflict"
-                ? { payment_id: fundingId, refund_id: "wfr_synthetic_db", purpose: "wallet-funding" }
-                : {},
-          },
+  it("signed failed report for a committed refund records one failure and one credit before 200 and survives inbox replay/restart and projection replay", async () => {
+    const authority = refundAuthority();
+    const runtime = services(authority);
+    const fundingId: WalletFundingId = "wfp_synthetic_failed_refund";
+    const refundId = "wfr_synthetic_db";
+    await captured(runtime, fundingId);
+    await runtime.walletFunding.refund({ fundingId, accountId: "acc_synthetic", refundId, amount: "2.00" }, context);
+    await project(fundingId);
+    expect((await runtime.walletFunding.stateFor(fundingId)).refunds[refundId].status).toBe("committed");
+    const commitCalls = vi.mocked(authority.commit).mock.calls.length;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      id: "evt_synthetic_refund_failed",
+      type: "refund.failed",
+      created: timestamp,
+      data: {
+        object: {
+          id: "re_synthetic_db",
+          payment_intent: `pi_synthetic_${fundingId}`,
+          amount: 200,
+          currency: "usd",
+          status: "failed",
+          failure_reason: "lost_or_stolen_card",
+          metadata: { payment_id: fundingId, refund_id: refundId, purpose: "wallet-funding" },
+        },
+      },
+    });
+    const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+    for (let replay = 0; replay < 2; replay++) {
+      const restarted = services(authority);
+      const route = createPaymentProcessorWebhookRoutes({
+        ...restarted.payments,
+        processWebhook: async (input, context) => {
+          const result = await restarted.payments.processWebhook(input, context);
+          const durable = await services(authority).walletFunding.stateFor(fundingId);
+          expect(durable.refunds[refundId].status).toBe("credited");
+          expect(durable.refundAttention).toHaveLength(0);
+          return result;
         },
       });
-      const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
-      const reason = scenario === "terminal-conflict" ? "refund_terminal_outcome_conflict" : "unknown-refund-identity";
-      for (let replay = 0; replay < 2; replay++) {
-        const restarted = services(authority);
-        const route = createPaymentProcessorWebhookRoutes({
-          ...restarted.payments,
-          processWebhook: async (input, context) => {
-            const result = await restarted.payments.processWebhook(input, context);
-            const durable = await services(authority).walletFunding.stateFor(fundingId);
-            expect(durable.refundAttention).toHaveLength(1);
-            expect(durable.refundAttention[0].reason).toBe(reason);
-            expect({ ...durable, refundAttention: [] }).toEqual(before);
-            return result;
-          },
-        });
-        const response = await route.request("/webhooks", {
-          method: "POST",
-          headers: { "stripe-signature": signature, "content-type": "application/json" },
-          body: raw,
-        });
-        expect(response.status).toBe(200);
-      }
-      for (let replay = 0; replay < 2; replay++) await project(fundingId);
-      const visible = (await runtime.walletFunding.list("acc_synthetic"))[0].state;
-      expect(visible.refundAttention).toEqual((await runtime.walletFunding.stateFor(fundingId)).refundAttention);
-      expect({ ...visible, refundAttention: [] }).toEqual(before);
-      expect(
-        (await pools.payments.query("SELECT provider_event_id FROM payments_provider_webhook_events")).rows,
-      ).toHaveLength(1);
-      expect(
-        (
-          await pools.payments.query(
-            "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-refund-attention-recorded'",
-          )
-        ).rows,
-      ).toHaveLength(1);
-      expect(authority.commit).toHaveBeenCalledTimes(commitCalls);
-      expect(authority.release).not.toHaveBeenCalled();
-    },
-  );
+      const response = await route.request("/webhooks", {
+        method: "POST",
+        headers: { "stripe-signature": signature, "content-type": "application/json" },
+        body: raw,
+      });
+      expect(response.status).toBe(200);
+    }
+    for (let replay = 0; replay < 2; replay++) await project(fundingId);
+    const visible = (await runtime.walletFunding.list("acc_synthetic"))[0].state;
+    expect(visible.refunds[refundId].status).toBe("credited");
+    expect(visible.refundedAmount).toBe("0.00");
+    expect((await services(authority).walletFunding.reconcile(context)).checked).toBe(0);
+    expect(
+      (await pools.payments.query("SELECT provider_event_id FROM payments_provider_webhook_events")).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await pools.payments.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-refund-failed'",
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect(authority.credit).toHaveBeenCalledOnce();
+    // The credit step confirms the commit first; Settlement answers a repeated commit without a second entry.
+    expect(authority.commit).toHaveBeenCalledTimes(commitCalls + 1);
+    expect(authority.release).not.toHaveBeenCalled();
+  });
+  it("signed unknown-identity webhook persists one attention before 200 and survives inbox replay/restart and projection replay", async () => {
+    const authority = refundAuthority();
+    const runtime = services(authority);
+    const fundingId: WalletFundingId = "wfp_synthetic_attention";
+    await captured(runtime, fundingId);
+    await project(fundingId);
+    const before = await runtime.walletFunding.stateFor(fundingId);
+    const commitCalls = vi.mocked(authority.commit).mock.calls.length;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      id: "evt_synthetic_refund_attention",
+      type: "refund.updated",
+      created: timestamp,
+      data: {
+        object: {
+          id: "re_synthetic_db",
+          payment_intent: `pi_synthetic_${fundingId}`,
+          amount: 200,
+          currency: "usd",
+          status: "succeeded",
+          metadata: {},
+        },
+      },
+    });
+    const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+    const reason = "unknown-refund-identity";
+    for (let replay = 0; replay < 2; replay++) {
+      const restarted = services(authority);
+      const route = createPaymentProcessorWebhookRoutes({
+        ...restarted.payments,
+        processWebhook: async (input, context) => {
+          const result = await restarted.payments.processWebhook(input, context);
+          const durable = await services(authority).walletFunding.stateFor(fundingId);
+          expect(durable.refundAttention).toHaveLength(1);
+          expect(durable.refundAttention[0].reason).toBe(reason);
+          expect({ ...durable, refundAttention: [] }).toEqual(before);
+          return result;
+        },
+      });
+      const response = await route.request("/webhooks", {
+        method: "POST",
+        headers: { "stripe-signature": signature, "content-type": "application/json" },
+        body: raw,
+      });
+      expect(response.status).toBe(200);
+    }
+    for (let replay = 0; replay < 2; replay++) await project(fundingId);
+    const visible = (await runtime.walletFunding.list("acc_synthetic"))[0].state;
+    expect(visible.refundAttention).toEqual((await runtime.walletFunding.stateFor(fundingId)).refundAttention);
+    expect({ ...visible, refundAttention: [] }).toEqual(before);
+    expect(
+      (await pools.payments.query("SELECT provider_event_id FROM payments_provider_webhook_events")).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await pools.payments.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-refund-attention-recorded'",
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect(authority.commit).toHaveBeenCalledTimes(commitCalls);
+    expect(authority.release).not.toHaveBeenCalled();
+    // What was recorded reaches an operator: the read across accounts holds it and every pass counts it.
+    const item = {
+      kind: "recorded",
+      fundingId,
+      accountId: "acc_synthetic",
+      refundId: null,
+      reason,
+      processorRefundReference: "re_synthetic_db",
+      status: "succeeded",
+      operationStatus: null,
+      at: expect.any(String),
+      attentionIndex: 0,
+      acknowledgement: null,
+      foreignRefunds: null,
+      liveRefundTotal: null,
+    };
+    expect(await runtime.walletFunding.listRefundAttention()).toEqual({
+      total: 1,
+      recordedTotal: 1,
+      acknowledgedTotal: 0,
+      items: [item],
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      // The pass had nothing of its own to finish; what waits for an operator is counted from the read.
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        attentionCount: 0,
+        operatorAttentionCount: 1,
+        recordedAttentionCount: 1,
+        operatorAttention: [{ kind: "recorded", fundingId, reason }],
+        refusedCreations: { sinceHours: 24, total: 0, byCode: {} },
+      });
+    }
+    // An operator takes it on: it is no longer counted or listed by default, and it stays on record.
+    await expect(
+      runtime.walletFunding.acknowledgeRefundAttention(
+        { fundingId, index: 1, by: "usr_operator", reason: "Seen" },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "refund_attention_not_found" });
+    const taken = await runtime.walletFunding.acknowledgeRefundAttention(
+      { fundingId, index: 0, by: "usr_operator", reason: "Refund identified by hand" },
+      context,
+    );
+    expect(taken).toMatchObject({
+      fundingId,
+      index: 0,
+      reason,
+      acknowledgement: { by: "usr_operator", reason: "Refund identified by hand", at: expect.any(String) },
+    });
+    await runtime.walletFunding.acknowledgeRefundAttention(
+      { fundingId, index: 0, by: "usr_second", reason: "Again" },
+      context,
+    );
+    for (let replay = 0; replay < 2; replay++) await project(fundingId);
+    expect(await runtime.walletFunding.listRefundAttention()).toEqual({
+      total: 0,
+      recordedTotal: 0,
+      acknowledgedTotal: 1,
+      items: [],
+    });
+    expect(await runtime.walletFunding.listRefundAttention({ includeAcknowledged: true })).toEqual({
+      total: 0,
+      recordedTotal: 0,
+      acknowledgedTotal: 1,
+      items: [{ ...item, acknowledgement: taken.acknowledgement }],
+    });
+    expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+      operatorAttentionCount: 0,
+      recordedAttentionCount: 0,
+      operatorAttention: [],
+    });
+    expect(
+      (
+        await pools.payments.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-refund-attention-recorded'",
+        )
+      ).rows,
+    ).toHaveLength(2);
+    expect((await runtime.walletFunding.stateFor(fundingId)).refundAttention).toHaveLength(1);
+  });
+  it("lists the refunds that wait for a person across accounts and counts the creations refused in the last day", async () => {
+    const runtime = services();
+    const fundingId: WalletFundingId = "wfp_synthetic_waiting";
+    await captured(runtime, fundingId);
+    await project(fundingId);
+    const now = new Date().toISOString();
+    const rejection = (code: string | null) => ({
+      httpStatus: 400,
+      providerRequestId: "req_synthetic",
+      type: "invalid_request_error",
+      code,
+      messageCode: null,
+      declineCode: null,
+      param: null,
+    });
+    const earlier = new Date(Date.parse(now) - 60_000).toISOString();
+    const foreign = {
+      processorRefundReference: "re_synthetic_foreign",
+      amount: "7.00",
+      currencyCode: "usd",
+      status: "succeeded",
+    };
+    const held = (refundId: string, shownAt: string, recheckAt: string | null) => ({
+      refundId,
+      status: "unknown",
+      exception: "create-rejected-unknown-live-refund",
+      processorRefundReference: null,
+      updatedAt: shownAt,
+      rejectedAt: earlier,
+      rejection: rejection("balance_insufficient"),
+      otherRefunds: {
+        foreignRefunds: [foreign],
+        liveRefundTotal: "7.00",
+        evidenceId: "req_synthetic_list",
+        at: shownAt,
+      },
+      ...(recheckAt ? { recheck: { by: "usr_operator", reason: "Seen", at: recheckAt } } : {}),
+    });
+    const refunds = {
+      wfr_held: held("wfr_held", now, null),
+      // Looked at since what the list shows last changed: an operator has it.
+      wfr_looked: held("wfr_looked", earlier, now),
+      // The list has shown something new since the last look: it counts again.
+      wfr_changed: held("wfr_changed", now, earlier),
+      wfr_late: {
+        refundId: "wfr_late",
+        status: "credited",
+        exception: null,
+        processorRefundReference: "re_synthetic_late",
+        updatedAt: now,
+        unverifiedSuccess: { evidenceId: "evt_synthetic_late", at: now },
+      },
+      wfr_released: {
+        refundId: "wfr_released",
+        status: "released",
+        exception: null,
+        processorRefundReference: null,
+        updatedAt: now,
+        rejectedAt: now,
+        rejection: rejection("account_invalid"),
+      },
+      // Refused long ago and released only now: it is not a refusal of the last day.
+      wfr_old: {
+        refundId: "wfr_old",
+        status: "released",
+        exception: null,
+        processorRefundReference: null,
+        updatedAt: now,
+        rejectedAt: "2020-01-01T00:00:00.000Z",
+        rejection: rejection("balance_insufficient"),
+      },
+    };
+    await pools.payments.query(
+      `UPDATE payments_wallet_funding_pages SET state = jsonb_set(state, '{refunds}', $2::jsonb) WHERE funding_id = $1`,
+      [fundingId, JSON.stringify(refunds)],
+    );
+    const attention = await runtime.walletFunding.listRefundAttention();
+    expect(attention).toMatchObject({ total: 3, recordedTotal: 0, acknowledgedTotal: 1 });
+    expect(attention.items.map((item) => [item.kind, item.accountId, item.refundId, item.reason]).sort()).toEqual([
+      ["waiting", "acc_synthetic", "wfr_changed", "create-rejected-unknown-live-refund"],
+      ["waiting", "acc_synthetic", "wfr_held", "create-rejected-unknown-live-refund"],
+      ["waiting", "acc_synthetic", "wfr_late", "refund-success-after-failure-unverified"],
+    ]);
+    // A held refusal shows the refunds of the payment that this funding did not make.
+    expect(attention.items.find((item) => item.refundId === "wfr_held")).toMatchObject({
+      operationStatus: "unknown",
+      attentionIndex: null,
+      acknowledgement: null,
+      foreignRefunds: [foreign],
+      liveRefundTotal: "7.00",
+    });
+    expect(attention.items.find((item) => item.refundId === "wfr_late")).toMatchObject({
+      operationStatus: "credited",
+      foreignRefunds: null,
+      liveRefundTotal: null,
+    });
+    const all = await runtime.walletFunding.listRefundAttention({ includeAcknowledged: true });
+    expect(all).toMatchObject({ total: 3, acknowledgedTotal: 1 });
+    expect(all.items.find((item) => item.refundId === "wfr_looked")).toMatchObject({
+      acknowledgement: { by: "usr_operator", reason: "Seen", at: now },
+      foreignRefunds: [foreign],
+    });
+    expect(all.items).toHaveLength(4);
+    const second = await runtime.walletFunding.listRefundAttention({ limit: 1, offset: 1 });
+    expect([second.total, second.items.length]).toEqual([3, 1]);
+    const pass = await runtime.walletFunding.reconcile(context);
+    expect(pass).toMatchObject({ attentionCount: 0, operatorAttentionCount: 3, recordedAttentionCount: 0 });
+    expect(pass.operatorAttention.map((entry) => entry.refundId).sort()).toEqual([
+      "wfr_changed",
+      "wfr_held",
+      "wfr_late",
+    ]);
+    expect(pass.refusedCreations).toEqual({
+      sinceHours: 24,
+      total: 4,
+      byCode: { account_invalid: 1, balance_insufficient: 3 },
+    });
+    // A late success that is still unread is by itself a reason for the pass to take the funding up.
+    const setRefunds = (value: object) =>
+      pools.payments.query(
+        `UPDATE payments_wallet_funding_pages SET state = jsonb_set(state, '{refunds}', $2::jsonb) WHERE funding_id = $1`,
+        [fundingId, JSON.stringify(value)],
+      );
+    await setRefunds({ wfr_late: refunds.wfr_late });
+    expect((await runtime.walletFunding.reconcile(context)).checked).toBe(1);
+    await setRefunds({ wfr_late: { ...refunds.wfr_late, unverifiedSuccess: null } });
+    expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
+  });
   it("commits a signed cancellation, quota release and inbox receipt once on one connection", async () => {
     const single = createPgPool(paymentsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
     onTestFinished(() => closeMultiContextTestPools({ payments: single }));

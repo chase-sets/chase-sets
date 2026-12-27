@@ -6,13 +6,16 @@
   justify-content: space-between;
   margin-block-end: var(--space-5);
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-}
 .actions {
   display: flex;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+@media (--md) {
+  .actions button {
+    white-space: nowrap;
+  }
 }
 .filters {
   display: grid;
@@ -37,43 +40,7 @@
 .apply {
   justify-self: start;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th {
-  text-align: start;
-  padding: var(--space-3) var(--space-4);
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  background: var(--color-surface-2);
-  border-bottom: 1px solid var(--color-border);
-}
-.table td {
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: middle;
-}
-.table tr:last-child td {
-  border-bottom: 0;
-}
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table td {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
-}
+
 /* A number column (`align: "right"`): the category list's display order. Stacked, it starts
    where the other values do. */
 .table .number {
@@ -130,6 +97,7 @@
   grid-column: 1 / -1;
 }
 .more summary {
+  padding-block: var(--space-3);
   cursor: pointer;
   font-size: 0.875rem;
   font-weight: 600;
@@ -139,7 +107,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: var(--space-3);
-  margin-block-start: var(--space-3);
+  margin-block-start: var(--space-1);
 }
 
 /* Stacked at phone width, a row's View is a 44px touch target, as admin-web's card action is. */

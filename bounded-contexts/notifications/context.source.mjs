@@ -27,8 +27,8 @@ export const contextManifest = {
   streamPrefix: "notifications.",
   apiBasePath: "/api/notifications",
   slices: ["notification-center", "preferences"],
-  allowedSupportDirectories: ["runtime-support", "shell-support"],
-  publicExports: [".", "./context", "./server", "./web"],
+  allowedSupportDirectories: ["runtime-support"],
+  publicExports: [".", "./context", "./server"],
   allowedContextDependencies: [
     "@chase-sets/customer-feedback",
     "@chase-sets/fulfillment",
@@ -191,9 +191,6 @@ export const contextManifest = {
       risk: "important",
       strategy: "snapshot-return",
       surfaces: [
-        "api-client:bounded-contexts/notifications/client.ts:POST H5b2651e96967#1",
-        "api-client:bounded-contexts/notifications/client.ts:POST Hc873f0a9aa87#1",
-        "api-client:bounded-contexts/notifications/client.ts:POST He98167eab4d7#1",
         "api-route:bounded-contexts/notifications/api.ts:POST /center/:deliveryId/read",
         "api-route:bounded-contexts/notifications/api.ts:POST /center/read-all",
         "api-route:bounded-contexts/notifications/api.ts:POST /preferences/:key",
@@ -207,7 +204,6 @@ export const contextManifest = {
           "Read-state commands return the same-context feed snapshot and unread count after the write commits; preference commands return the saved Notification Preference item for the account and key that was just written.",
         tests: [
           "bounded-contexts/notifications/features/notification-center/api/api.test.ts proves mark-read, mark-all-read, and preference writes return committed snapshots.",
-          "bounded-contexts/notifications/features/notification-center/api/client.test.ts proves the API client exposes the mutation snapshots to UI callers.",
           "deployables/corten-pilot/marketplace/src/tests.rs mark_read_draws_the_feed_the_api_answered_with_and_without_a_script_redirects_to_it and a_channels_switch_turns_it_the_other_way_and_draws_the_switch_the_api_answered_with prove the Corten marketplace's notification center draws the feed or switch each write answered with, and keeps the current feed with a refusal when a write fails.",
         ],
       },
@@ -277,12 +273,6 @@ export const contextManifest = {
       classification: "support",
       purpose: "Provide Notifications schema, database adapter, and service composition for API and worker runtime.",
       expectedConsumers: ["notification-center"],
-    },
-    "shell-support": {
-      classification: "support",
-      purpose:
-        "Provide marketplace-web the mapping from retired notification-sheet links to the account notification-center route.",
-      expectedConsumers: ["marketplace-web"],
     },
     routes: {
       classification: "routes",

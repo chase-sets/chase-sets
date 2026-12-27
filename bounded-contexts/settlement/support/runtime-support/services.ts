@@ -27,6 +27,7 @@ import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecorder } from "./operations";
 import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
+import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
 import {
   validateMarketplaceLabelPostageActivation,
   type MarketplaceLabelPostageActivation,
@@ -52,6 +53,12 @@ export type SettlementHostPorts = Readonly<{
   webhookTelemetry?: ProviderWebhookTelemetry;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
+  /**
+   * Payments' Wallet Funding Refunds that wait for a person, for the operator view of Prepaid
+   * Balance, and Payments' answer to whether a failed refund may be returned to the balance.
+   * Unbound, a refund failure fact waits and credits nothing.
+   */
+  walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
 }>;
 
 export type SettlementServices = Readonly<{
@@ -69,6 +76,7 @@ export type SettlementServices = Readonly<{
   policies: PolicyRuntime;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
+  walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
   db: PgQueryable;
@@ -91,8 +99,10 @@ function createMissingMoneyMovementGateway(): MoneyMovementGateway {
     refreshPayoutReadiness: async () => fail(),
     retrievePlatformBalance: async () => fail(),
     transferPlatformBalanceToConnectedAccount: async () => fail(),
+    findPlatformTransferForPayout: async () => fail(),
     reversePlatformTransfer: async () => fail(),
     createConnectedAccountPayout: async () => fail(),
+    findConnectedAccountPayoutForPayout: async () => fail(),
     retrieveConnectedAccountPayout: async () => fail(),
     parseMoneyMovementWebhook: async () => fail(),
   };
@@ -174,6 +184,7 @@ export function createSettlementServices(
     readCommittedManualPayoutReviewBadge: ports.readCommittedManualPayoutReviewBadge,
     policies,
     ...(activation === undefined ? {} : { marketplaceLabelPostageActivation: activation }),
+    ...(ports.walletFundingRefundAttention ? { walletFundingRefundAttention: ports.walletFundingRefundAttention } : {}),
     projectors: [
       ...wallets.projectors,
       ...protectionCoverage.projectors,

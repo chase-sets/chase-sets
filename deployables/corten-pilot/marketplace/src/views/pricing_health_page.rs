@@ -10,10 +10,13 @@
 use std::collections::BTreeMap;
 
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, NumericValue, StatValue},
     surface::{Elevation, Surface},
     ui::{
         accordion::Accordion,
@@ -35,6 +38,7 @@ use crate::{
         HealthPolicy, HealthSummary, PricingHealth, RepricingFloor,
     },
     app::url,
+    clock::Clock,
     pricing_health::{HealthForm, HealthScreen, Place, Problem},
     text::{Pilot, RepricingMsg, pilot},
 };
@@ -57,25 +61,12 @@ fn decimal(value: f64, digits: usize) -> Option<Decimal> {
     Decimal::parse(text)
 }
 
-/// A catalog key's part as `scripts/export.mjs` writes it: `storeWinShare` is `store_win_share`.
-fn snake(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 4);
-    let mut previous = None::<char>;
-    for c in text.chars() {
-        if c.is_ascii_uppercase() && previous.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit()) {
-            out.push('_');
-        }
-        out.push(c.to_ascii_lowercase());
-        previous = Some(c);
-    }
-    out
-}
-
 /// The page's words: Pricing's own (a goal's name, a skip reason) and the ones written for this page.
 #[derive(Clone, Copy)]
 struct Words {
     t: RepricingMsg,
     p: Pilot,
+    clock: Clock,
 }
 
 impl Words {
@@ -114,17 +105,6 @@ impl Words {
         } else {
             self.p.health_days(&self.number(tenth, 1)).to_string()
         }
-    }
-
-    fn when(self, at: &str) -> String {
-        parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |at| self.t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-    }
-
-    /// A calendar day (`2026-10-01`): noon, so no zone moves it to the day before.
-    fn day(self, day: &str) -> String {
-        parse_timestamp(&format!("{day}T12:00:00.000Z"))
-            .map_or_else(|| day.to_owned(), |at| self.t.date(at, DateStyle::Medium).to_string())
     }
 
     /// Why a listing, or a figure, is left out.
@@ -223,24 +203,10 @@ impl Words {
             .map_or_else(|| self.t.health_goals_label_generic().to_owned(), |g| self.goal(g))
     }
 
-    /// What a goal does.
-    fn goal_explained(self, goal: &HealthGoal) -> String {
-        let t = self.t;
-        if let Some(m) = t.by_key(&format!("health.goals.explanation.{}", goal.goal_id), &goal.parameters) {
-            return m.to_string();
-        }
-        let none: [(&str, &str); 0] = [];
-        let features: Vec<String> = goal
-            .required_curve_features
-            .iter()
-            .map(|f| t.by_key(&format!("health.goals.feature.{}", snake(f)), &none).map_or_else(|| f.clone(), |m| m.to_string()))
-            .collect();
-        let parameters: Vec<String> = goal.parameters.iter().map(|(k, v)| format!("{k}: {v}")).collect();
-        t.health_goals_explanation_generic(crate::text::repricing_msg::HealthGoalsExplanationGeneric {
-            features: &features.join(", "),
-            parameters: &parameters.join(", "),
-        })
-        .to_string()
+    /// What a goal does, when Pricing has written it. A goal with no words of its own gets none: its
+    /// feature and parameter names are Pricing's, not a seller's.
+    fn goal_explained(self, goal: &HealthGoal) -> Option<String> {
+        self.t.by_key(&format!("health.goals.explanation.{}", goal.goal_id), &goal.parameters).map(|m| m.to_string())
     }
 
     /// The policy's price floor, as its summary says it.
@@ -284,12 +250,12 @@ fn button(variant: ButtonVariant) -> impl ClassList {
 }
 
 #[component(css)]
-pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a HealthScreen) -> impl Render {
-    let w = Words { t, p };
+pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a HealthScreen) -> impl Render {
+    let w = Words { t, p, clock };
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.pricing_health()}</h1>
+                <h1 class={PageTitle {}}>{t.pricing_health()}</h1>
                 <p class={Muted}>{p.health_intro()}</p>
                 <p><a href={url::Repricing::default()}>{t.health_back()}</a></p>
             </header>
@@ -298,15 +264,15 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a HealthScreen
                 Some(data) => <Body w={w} data={data} />,
                 None => {
                     <div data-pricing-health-failed>
-                        <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                        <div class={Callout::DANGER} role="alert">
                             <strong>{p.health_failed()}</strong>
                             <p>{p.health_failed_text()}</p>
                             <p class={Row}>
-                                <a class={button(ButtonVariant::Secondary)} href={&screen.here} data-reload>
+                                <a class={button(ButtonVariant::Outline)} href={&screen.here} data-reload>
                                     {p.health_reload()}
                                 </a>
                             </p>
-                        </Alert>
+                        </div>
                     </div>
                 }
             }
@@ -370,7 +336,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
     let p = w.p;
     html! {
         if data.policies.is_empty() {
-            <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+            <div class={Callout::INFO}>
                 <strong>{p.health_no_policy()}</strong>
                 <p>{p.health_no_policy_text()}</p>
                 <p class={Row}>
@@ -381,7 +347,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
                         {w.t.health_create()}
                     </a>
                 </p>
-            </Alert>
+            </div>
         } else {
             if data.policies.len() > 1 {
                 <form class={Picker} method="get" action={url::PricingHealth::default()}>
@@ -399,7 +365,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
                             }
                         </select>
                     </label>
-                    <button type="submit" class={button(ButtonVariant::Secondary)}>{p.health_show()}</button>
+                    <button type="submit" class={button(ButtonVariant::Outline)}>{p.health_show()}</button>
                 </form>
             }
             match &data.target {
@@ -422,7 +388,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
 #[component(css = PricingHealthPage)]
 fn Command<'a>(policy: &'a str, intent: &'static str, label: &'a str, primary: bool, disabled: bool) -> impl Render {
     let f = HealthForm::FIELDS;
-    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Outline };
     html! {
         <form method="post" action={url::PricingHealth { place: Place::of(policy) }}>
             <input type="hidden" name={f.policy_id} value={policy}>
@@ -438,15 +404,15 @@ fn Policy<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> im
     let checked = data.health.is_some();
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Process })}
+            class={(Section, Surface { elevation: Elevation::Flush })}
             aria-labelledby="pricing-health-verdict"
             data-surface-role="pricing-verdict"
         >
             <div class={SectionHead}>
                 <div class={Tight}>
-                    <h2 id="pricing-health-verdict" class={PartTitle}>{&target.name}</h2>
+                    <h2 id="pricing-health-verdict" class={PartTitle {}}>{&target.name}</h2>
                     if let Some(health) = &data.health {
-                        <p class={Muted}>{p.health_checked(&w.when(&health.captured_at))}</p>
+                        <p class={Muted}>{p.health_checked(&w.clock.moment(&health.captured_at))}</p>
                     }
                 </div>
                 if data.can_compute {
@@ -563,7 +529,7 @@ fn Next<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> impl
     next_step(w, data).map(|(title, text, go)| {
         html! {
             <section
-                class={(Tight, Surface { elevation: Elevation::Editorial })}
+                class={(Tight, Advice, Surface { elevation: Elevation::Elevated })}
                 aria-labelledby="pricing-health-next"
                 data-pricing-health-advice={data.recommendation.as_ref().map_or("compare-goals", |r| r.kind.as_str())}
                 data-surface-role="pricing-next"
@@ -634,10 +600,10 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
     let forecast = c.listing_count > 0;
     let risk = |c: &HealthCount| {
         if c.listing_count == 0 {
-            (p.health_risk_none().to_owned(), String::new())
+            (MoneyDisplay::Fallback(p.health_risk_none().to_owned()), String::new())
         } else {
             (
-                p.health_listings(c.listing_count).to_string(),
+                MoneyDisplay::Fallback(p.health_listings(c.listing_count).to_string()),
                 format!("{}, {}", p.health_items(c.unit_count), w.money(&c.value_amount, currency)),
             )
         }
@@ -651,6 +617,7 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
         summary.expected_sales.listing_count.filter(|n| n.is_finite()).map(|n| {
             p.health_sales_note(pilot::HealthSalesNote { expected: &w.number(n, 1), count: c.listing_count }).to_string()
         });
+    let wait = MoneyDisplay::Fallback(summary.expected_wait.median_days.map_or_else(|| w.missing(), |d| w.days(d)));
     let slowest = summary.expected_wait.p90_days.filter(|d| *d >= 1.0).map(|d| p.health_wait_note(&w.days(d)).to_string());
     html! {
         <div class={Tight} data-pricing-health-currency={currency}>
@@ -679,7 +646,7 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
                     />
                     <Stat
                         label={p.health_wait()}
-                        value={summary.expected_wait.median_days.map_or_else(|| w.missing(), |d| w.days(d))}
+                        value={html! { <StatValue value={&wait} /> }}
                         note={slowest.as_deref().unwrap_or_default()}
                         tone={StatTone::Neutral}
                     />
@@ -693,13 +660,13 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
                     }
                     <Stat
                         label={p.health_slow()}
-                        value={&slow.0}
+                        value={html! { <StatValue value={&slow.0} /> }}
                         note={&slow.1}
                         tone={tone(summary.value_at_risk.slow.listing_count)}
                     />
                     <Stat
                         label={p.health_hopeless()}
-                        value={&hopeless.0}
+                        value={html! { <StatValue value={&hopeless.0} /> }}
                         note={&hopeless.1}
                         tone={tone(summary.value_at_risk.hopeless.listing_count)}
                     />
@@ -796,7 +763,7 @@ fn Workings<'a>(w: Words, data: &'a PricingHealth, health: &'a HealthSummary, ta
                 <dl class={Pairs}>
                     <Fact label={p.health_policy_version()} value={w.count(target.version)} />
                     if let Some(run) = &data.run {
-                        <Fact label={p.health_finished()} value={w.when(&run.completed_at)} />
+                        <Fact label={p.health_finished()} value={w.clock.moment(&run.completed_at)} />
                         <Fact label={p.health_check_id()} value={html! { <span class={Code}>{&run.dry_run_id}</span> }} />
                         <Fact label={p.health_fingerprint()} value={html! { <span class={Code}>{&run.body_hash}</span> }} />
                     }
@@ -822,7 +789,7 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
         >
             <div class={SectionHead}>
                 <div class={Tight}>
-                    <h2 id="pricing-health-compare" class={PartTitle}>{p.health_goals()}</h2>
+                    <h2 id="pricing-health-compare" class={PartTitle {}}>{p.health_goals()}</h2>
                     <p class={Muted}>{p.health_goals_text()}</p>
                 </div>
                 if data.can_compute && comparable && !data.goals.is_empty() {
@@ -853,7 +820,9 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
                     for goal in &data.goals {
                         <li>
                             <h3 class={SubTitle}>{w.goal(goal)}</h3>
-                            <p class={Muted}>{w.goal_explained(goal)}</p>
+                            if let Some(explained) = w.goal_explained(goal) {
+                                <p class={Muted}>{explained}</p>
+                            }
                         </li>
                     }
                 </ul>
@@ -862,15 +831,22 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
     }
 }
 
-/// A figure of each currency, a line each, or that there is none.
+/// A value of each currency, a line each, or that there is none. A wait is said in words ("Under a
+/// day"); the others are figures.
 #[component(css = PricingHealthPage)]
-fn Each(w: Words, values: Vec<String>) -> impl Render {
+fn Each(w: Words, waits: bool, values: Vec<String>) -> impl Render {
     html! {
         if values.is_empty() {
             <span>{w.p.health_not_available()}</span>
         }
         for value in values {
-            <span class={Line}>{value}</span>
+            <span class={Line}>
+                if waits {
+                    {value}
+                } else {
+                    <NumericValue value={value} />
+                }
+            </span>
         }
     }
 }
@@ -915,16 +891,25 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                             <th scope="row" class={GoalCell}>{p.health_goal_now()}</th>
                             <td>
                                 <CellLabel>{p.health_value()}</CellLabel>
-                                <Each w={w} values={each(Some(now), |cur, c| Some(w.money(&c.modeled_value_amount, cur)))} />
+                                <Each
+                                    w={w}
+                                    waits={false}
+                                    values={each(Some(now), |cur, c| Some(w.money(&c.modeled_value_amount, cur)))}
+                                />
                             </td>
                             <td>
                                 <CellLabel>{p.health_wait()}</CellLabel>
-                                <Each w={w} values={each(Some(now), |_, c| c.expected_wait.median_days.map(|d| w.days(d)))} />
+                                <Each
+                                    w={w}
+                                    waits={true}
+                                    values={each(Some(now), |_, c| c.expected_wait.median_days.map(|d| w.days(d)))}
+                                />
                             </td>
                             <td>
                                 <CellLabel>{p.health_profit()}</CellLabel>
                                 <Each
                                     w={w}
+                                    waits={false}
                                     values={each(Some(now), |cur, c| c.profit_per_day.value.map(|v| w.money_of(v, cur)))}
                                 />
                             </td>
@@ -955,20 +940,20 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                         <dl class={Pairs}>
                             <Fact
                                 label={p.health_comparison_covered()}
-                                value={html! { <Each w={w} values={each(c.coverage.as_ref(), |_, v| Some(w.percent(Some(*v))))} /> }}
+                                value={html! { <Each w={w} waits={false} values={each(c.coverage.as_ref(), |_, v| Some(w.percent(Some(*v))))} /> }}
                             />
                             <Fact
                                 label={p.health_comparison_tenth()}
-                                value={html! { <Each w={w} values={each(c.p90_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} /> }}
+                                value={html! { <Each w={w} waits={true} values={each(c.p90_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} /> }}
                             />
                             <Fact
                                 label={p.health_edge()}
-                                value={html! { <Each w={w} values={each(c.bound_status_count.as_ref(), |_, v| Some(w.number(*v, 0)))} /> }}
+                                value={html! { <Each w={w} waits={false} values={each(c.bound_status_count.as_ref(), |_, v| Some(w.number(*v, 0)))} /> }}
                             />
                             if let Some(held) = w.counted(&c.held_reasons, |r| w.held(r)) {
                                 <Fact label={p.health_comparison_held()} value={held} />
                             }
-                            <Fact label={p.health_comparison_checked()} value={w.when(&c.requested_at)} />
+                            <Fact label={p.health_comparison_checked()} value={w.clock.moment(&c.requested_at)} />
                             <Fact label={p.health_comparison_version()} value={w.count(c.goal_version)} />
                             <Fact
                                 label={p.health_comparison_fingerprint()}
@@ -999,15 +984,19 @@ fn Candidate<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, targ
                 "completed" => {
                     <td>
                         <CellLabel>{p.health_value()}</CellLabel>
-                        <Each w={w} values={each(c.value.as_ref(), |cur, v| Some(w.money(v, cur)))} />
+                        <Each w={w} waits={false} values={each(c.value.as_ref(), |cur, v| Some(w.money(v, cur)))} />
                     </td>
                     <td>
                         <CellLabel>{p.health_wait()}</CellLabel>
-                        <Each w={w} values={each(c.median_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} />
+                        <Each w={w} waits={true} values={each(c.median_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} />
                     </td>
                     <td>
                         <CellLabel>{p.health_profit()}</CellLabel>
-                        <Each w={w} values={each(c.profit_per_day.as_ref(), |cur, v| v.map(|v| w.money_of(v, cur)))} />
+                        <Each
+                            w={w}
+                            waits={false}
+                            values={each(c.profit_per_day.as_ref(), |cur, v| v.map(|v| w.money_of(v, cur)))}
+                        />
                     </td>
                     <td>
                         <CellLabel>{p.health_moves()}</CellLabel>
@@ -1053,7 +1042,7 @@ fn Choice<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, target:
         } else if let Some(hash) = &target.body_hash {
             <button
                 type="button"
-                class={button(ButtonVariant::Secondary)}
+                class={button(ButtonVariant::Outline)}
                 command="show-modal"
                 commandfor={ApplyGoalDialogId(&c.dry_run_id)}
                 aria-label={p.health_switch_to(goal).to_string()}
@@ -1150,7 +1139,7 @@ fn Grades<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
             data-surface-role="pricing-grades"
         >
             <div class={Tight}>
-                <h2 id="pricing-health-grades" class={PartTitle}>{p.health_grades()}</h2>
+                <h2 id="pricing-health-grades" class={PartTitle {}}>{p.health_grades()}</h2>
                 <p class={Muted}>
                     {p.health_grades_text()}
                     if !data.grades.is_empty() { " "{p.health_grade_error_text()} }
@@ -1199,18 +1188,15 @@ fn Grade<'a>(w: Words, goals: &'a [HealthGoal], grade: &'a HealthGrade) -> impl 
     let values = grade.values.as_ref().filter(|_| grade.status == "disclosed");
     html! {
         <tr>
-            <th scope="row" class={GoalCell}>
-                {goal}
-                <span class={(Line, Small)}>{p.health_version(&w.count(grade.goal_version))}</span>
-            </th>
+            <th scope="row" class={GoalCell}>{goal}</th>
             <td>
                 <CellLabel>{p.health_grade_method()}</CellLabel>
-                <span>{method}<span class={(Line, Small)}>{&grade.model}</span></span>
+                <span>{method}</span>
             </td>
             <td>
                 <CellLabel>{p.health_grade_period()}</CellLabel>
                 <span>
-                    {p.health_grade_period_value(pilot::HealthGradePeriodValue { days: &w.days(grade.horizon_days), date: &w.day(&grade.closed_on) })}
+                    {p.health_grade_period_value(pilot::HealthGradePeriodValue { days: &w.days(grade.horizon_days), date: &w.clock.calendar_day(&grade.closed_on) })}
                 </span>
             </td>
             match values {

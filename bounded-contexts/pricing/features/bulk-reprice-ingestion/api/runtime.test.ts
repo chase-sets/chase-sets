@@ -77,10 +77,12 @@ function coordinator(laterWave: "reject" | "handoff" | "none", retainsClaim = tr
     defaultLaneYield: async () => {},
     isDurableJobHandoffError: (error: unknown) => error === handoff,
     BULK_REPRICE_JOB_KIND: "bulk-reprice",
+    BULK_REPRICE_STOPPED_ERROR: "Stopped in plain words.",
   };
   const run = new Function(...Object.keys(ports), `${body}\nreturn processNextBulkRepriceJob;`)(
     ...Object.values(ports),
   ) as BulkRepriceIngestionServices["processNextBulkRepriceJob"];
+  const onJobFailed = vi.fn();
   return {
     run: () =>
       run({
@@ -88,21 +90,21 @@ function coordinator(laterWave: "reject" | "handoff" | "none", retainsClaim = tr
         claimTtlMs: 30_000,
         marketplaceListingGatewayForAccount: () => gateway,
         inventorySkuGatewayForAccount: () => ({ resolveSellerSkusToInventoryItems: async () => [] }),
+        onJobFailed,
       }),
     jobStore,
     checkpoint,
     gateway,
+    onJobFailed,
   };
 }
 
 describe("bulk reprice coordinator uncertainty", () => {
   it("retains unknown warnings and known terminal progress when a later wave rejects", async () => {
-    const { run, jobStore, gateway } = coordinator("reject");
+    const { run, jobStore, gateway, onJobFailed } = coordinator("reject");
     expect(await run()).toBe(1);
     expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledTimes(2);
-    const message = expect.stringMatching(
-      /Synthetic next-wave transport failure.*1 .*remain unknown.*may already have applied/,
-    );
+    const message = expect.stringMatching(/^Stopped in plain words\. 1 .*remain unknown.*may already have applied/);
     expect(jobStore.fail).toHaveBeenCalledWith(
       expect.objectContaining({
         progress: { phase: "failed", completed: 3, total: 5, message },
@@ -113,6 +115,11 @@ describe("bulk reprice coordinator uncertainty", () => {
       expect.objectContaining({ result: { applied: 1, unchanged: 1, failed: 1, total: 5 } }),
     );
     expect(jobStore.complete).not.toHaveBeenCalled();
+    // The seller does not read the error itself.
+    expect(onJobFailed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Synthetic next-wave transport failure" }),
+      { jobId: "job_synthetic_coordinator" },
+    );
   });
 
   it("preserves the single-wave exhaustion warning and terminal counts", async () => {
@@ -126,9 +133,10 @@ describe("bulk reprice coordinator uncertainty", () => {
   });
 
   it.each(["handoff", "lost failure checkpoint"])("does not fail a job after %s", async (mode) => {
-    const { run, jobStore } = coordinator(mode === "handoff" ? "handoff" : "reject", mode === "handoff");
+    const { run, jobStore, onJobFailed } = coordinator(mode === "handoff" ? "handoff" : "reject", mode === "handoff");
     expect(await run()).toBe(0);
     expect(jobStore.fail).not.toHaveBeenCalled();
+    expect(onJobFailed).not.toHaveBeenCalled();
     expect(jobStore.get).toHaveBeenCalledWith("job_synthetic_coordinator");
   });
 });

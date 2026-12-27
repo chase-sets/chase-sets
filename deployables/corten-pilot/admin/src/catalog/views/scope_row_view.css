@@ -20,22 +20,10 @@
   font-weight: 600;
   text-decoration: none;
 }
-.error {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  color: var(--color-text);
-}
 .error-title {
   margin: 0;
   font-weight: 600;
   color: var(--color-danger);
-}
-.error p {
-  margin: 0;
 }
 
 /* Stacked at phone width, the row's View is a 44px touch target, as admin-web's card action is. */

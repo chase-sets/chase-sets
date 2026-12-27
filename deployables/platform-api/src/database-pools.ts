@@ -5,6 +5,10 @@ import {
   type ContextPoolRegistry,
   type ContextPools,
 } from "@chase-sets/platform-runtime/context-pools";
+import {
+  runWithRuntimeLifecycleTimeout,
+  type RuntimeLifecycleLogger,
+} from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPgPool, type PgPoolOptions, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   getContextDatabaseEnvName,
@@ -23,6 +27,28 @@ const PLATFORM_API_DEFAULT_POOL = {
   connectionTimeoutMillis: 5_000,
 };
 
+/**
+ * The LISTEN sessions one API process can hold on the direct PLATFORM_WORK_SIGNAL_DATABASE_URL:
+ * the control plane's projection-operation waiter and, when readiness notifications are on, the
+ * work-signal store's checkpoint-readiness waiter. LISTEN cannot ride a PgBouncer transaction
+ * pool. The store's own queries are single statements or short transactions with
+ * transaction-local settings, so they run on the pooled control pool.
+ */
+export const WORK_SIGNAL_LISTENER_POOL_MAX = 2;
+
+/**
+ * The LISTEN sessions one API process can hold on each direct DATABASE_URL_<CONTEXT>_WAITER, one
+ * per listener. Catalog: the realtime wake signal, bulk review jobs and integration jobs.
+ * Discovery and Marketplace: the realtime wake signal. Inventory: import batch jobs. A listener
+ * beyond its cap never connects and its caller polls instead, so a new one must raise the cap.
+ */
+export const CONTEXT_WAITER_POOL_MAX = {
+  catalog: 3,
+  discovery: 1,
+  inventory: 1,
+  marketplace: 1,
+} as const satisfies Partial<Record<ApiHostContextName<typeof apiContextRegistry>, number>>;
+
 export function createPlatformApiPools(
   config: PlatformApiBaseConfig,
 ): ContextPools<ApiHostContextName<typeof apiContextRegistry>> {
@@ -30,6 +56,7 @@ export function createPlatformApiPools(
     contextNames: getPlatformApiContextsForRuntimeProfile(config.runtimeProfile),
     getContextDatabaseEnvName,
     defaultPool: PLATFORM_API_DEFAULT_POOL,
+    listenerPoolMax: { workSignal: WORK_SIGNAL_LISTENER_POOL_MAX, contextWaiters: CONTEXT_WAITER_POOL_MAX },
     resolveControlDatabaseUrl: ({ config, contextNames, resolveContextDatabaseUrl }) => {
       const firstContextName = contextNames[0];
       if (config.controlDatabaseUrl) {
@@ -166,20 +193,23 @@ export function closePlatformApiPools(pools: Readonly<Record<string, unknown>>):
 }
 
 /**
- * The failure boundary for everything before the server listens: if startup
- * throws or rejects, every distinct pool is ended once, and only after those
- * ends settle does the startup error propagate. A successful startup hands the
- * pools to graceful shutdown.
+ * The failure boundary for everything until the server listens: if startup
+ * throws or rejects, the error is logged at once, since closing can take as
+ * long as the pools do. Every distinct pool is ended once, and only after those
+ * ends settle, or time out as they do in graceful shutdown, does the startup
+ * error propagate. A successful startup hands the pools to graceful shutdown.
  */
 export async function runPlatformApiStartup<T>(
   pools: Readonly<Record<string, unknown>>,
+  logger: RuntimeLifecycleLogger,
   startup: () => Promise<T>,
 ): Promise<T> {
   try {
     return await startup();
   } catch (error) {
-    // A failed close must not replace the startup error.
-    await closePlatformApiPools(pools).catch(() => undefined);
+    logger.error?.("Platform API startup failed.", { type: "platform-api.startup_failed", error });
+    // A failed close is logged; it must not replace the startup error.
+    await runWithRuntimeLifecycleTimeout("platform-api.close-pools", () => closePlatformApiPools(pools), { logger });
     throw error;
   }
 }

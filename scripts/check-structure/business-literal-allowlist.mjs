@@ -81,7 +81,7 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/channels/features/ebay-orders/read-model/schema.ts",
     pattern: "interval '180 days'",
     reason:
-      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 30-day cancellation re-read, and the privacy policy states this period, so an operator must not tune it apart from that text.",
+      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 90 days in which a changed order is still read again, and the privacy policy states this period, so an operator must not tune it apart from that text.",
     owner: "channels",
     ref: "#9324",
   },
@@ -105,9 +105,17 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
     pattern: "interval '6 hours'",
     reason:
-      "How often the worker asks the carrier again about a channel label refund it has not decided. It only paces reads: carriers take days to decide, and no deadline, amount or state changes when it passes.",
+      "How often the worker comes back to a channel label it cannot settle by itself: a refund the carrier has not decided, and a label purchase still unfinished a day after it began. It only paces the worker's own follow-up: carriers take days to decide, and no deadline, amount or state changes when it passes.",
     owner: "fulfillment",
     ref: "#7799",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How long the worker comes back to an unfinished channel label purchase every five minutes before slowing to every six hours. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13808",
   },
   {
     file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",

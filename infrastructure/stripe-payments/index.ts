@@ -20,22 +20,27 @@ import type {
   ProcessorDisputeEvidence,
   ProcessorPaymentDisputeLifecycleState,
   ProcessorPaymentReconciliationResult,
+  ProcessorReturnedMoney,
   PaymentProcessorWebhookEvent,
   ProcessorLiabilityShiftOutcome,
   ProcessorThreeDSecureRequest,
   ProcessorSavedPaymentMethod,
   ProcessorSetupSessionCancellationResult,
   ProcessorSetupSessionResult,
+  ProcessorListedRefund,
+  ProcessorRefundLookup,
   ProcessorRefundResult,
 } from "@chase-sets/payment-processing";
 import {
+  ProcessorRefundRejectedError,
+  type ProcessorRefundRejection,
   ProviderAdapterError,
-  providerFailureCategoryFromHttpStatus,
-  providerFailureCategoryFromText,
+  providerFailureCategory,
   ProviderWebhookError,
+  requestProviderJson,
 } from "@chase-sets/http/provider-errors";
 import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
-import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
+import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
 import {
   executeGovernedProviderWrite,
   PaymentCreateRejected,
@@ -94,6 +99,8 @@ type StripeCheckoutSessionResponse = Readonly<{
   status?: string | null;
   mode?: string | null;
   payment_status?: string | null;
+  amount_total?: number | null;
+  currency?: string | null;
   payment_intent?: string | Readonly<StripePaymentIntentResponse> | null;
   setup_intent?: string | Readonly<{ id?: string | null }> | null;
   customer?: string | Readonly<{ id?: string | null }> | null;
@@ -105,6 +112,9 @@ type StripePaymentIntentResponse = Readonly<{
   object?: string | null;
   client_secret?: string | null;
   status?: string | null;
+  amount?: number | null;
+  amount_received?: number | null;
+  currency?: string | null;
   payment_method?: string | Readonly<StripePaymentMethodResponse> | null;
   customer?: string | Readonly<{ id?: string | null }> | null;
   metadata?: Readonly<Record<string, string | null | undefined>> | null;
@@ -123,6 +133,7 @@ type StripeChargeResponse = Readonly<{
   id: string;
   payment_intent?: string | Readonly<{ id?: string | null }> | null;
   amount_refunded?: number | null;
+  refunded?: boolean | null;
   disputed?: boolean | null;
   metadata?: Readonly<Record<string, string | null | undefined>> | null;
   outcome?: Readonly<{
@@ -182,6 +193,8 @@ type StripeRefundResponse = Readonly<{
   amount?: number;
   currency?: string;
   metadata?: Readonly<Record<string, string>>;
+  failure_reason?: unknown;
+  failure_balance_transaction?: unknown;
 }>;
 
 type StripeDisputeResponse = Readonly<{
@@ -230,6 +243,8 @@ type StripeEventEnvelope = Readonly<{
         code?: string | null;
         message?: string | null;
       }> | null;
+      failure_reason?: unknown;
+      failure_balance_transaction?: unknown;
       fraud_type?: string | null;
       actionable?: boolean | null;
       reason?: string | null;
@@ -297,6 +312,40 @@ function moneyToMinorUnits(amount: string) {
 function normalizeOptionalText(value?: string | null) {
   const normalized = value?.trim() ?? "";
   return normalized.length > 0 ? normalized : null;
+}
+
+/** A code as Stripe writes them: lowercase words joined by underscores. Anything else is dropped. */
+function closedCode(value: unknown): string | null {
+  return typeof value === "string" && /^[a-z][a-z0-9_]{0,127}$/.test(value) ? value : null;
+}
+
+/** A Stripe object id with the given prefix, as a string or as an expanded object's `id`. */
+function closedReference(value: unknown, prefix: string): string | null {
+  const id = typeof value === "object" && value !== null ? (value as { id?: unknown }).id : value;
+  return typeof id === "string" && id.startsWith(`${prefix}_`) && /^[a-z]+_[A-Za-z0-9]{1,128}$/.test(id) ? id : null;
+}
+
+function boundedText(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 && value.length <= 200 ? value : null;
+}
+
+/**
+ * The closed fields of Stripe's answer to a refund creation it did not accept. The message is left
+ * out on purpose: it is free text, and nothing may be decided from it or stored from it.
+ */
+function refundCreateRejection(response: Response, body: unknown): ProcessorRefundRejection {
+  const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : null;
+  const fields = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {};
+  const param = fields.param;
+  return {
+    httpStatus: response.status,
+    providerRequestId: closedReference(response.headers.get("Request-Id"), "req"),
+    type: closedCode(fields.type),
+    code: closedCode(fields.code),
+    messageCode: closedCode(fields.message_code),
+    declineCode: closedCode(fields.decline_code),
+    param: typeof param === "string" && /^[A-Za-z0-9_.[\]]{1,128}$/.test(param) ? param : null,
+  };
 }
 
 function resolveStatementDescriptorSuffix(value?: string | null) {
@@ -470,6 +519,8 @@ function mapPaymentIntentReconciliationResult(
     internalPaymentId: normalizeOptionalText(
       intent.metadata?.payment_id ?? null,
     ) as ProcessorPaymentReconciliationResult["internalPaymentId"],
+    amount: minorUnitsToMoney(outcome === "captured" ? intent.amount_received : intent.amount),
+    currencyCode: normalizeOptionalText(intent.currency)?.toLowerCase() ?? null,
     failureCode: normalizeOptionalText(intent.last_payment_error?.code ?? null),
     failureMessage: normalizeOptionalText(intent.last_payment_error?.message ?? null),
   };
@@ -499,6 +550,13 @@ function mapCheckoutSessionReconciliationResult(
   const sessionStatus = normalizeOptionalText(session.status);
   const paymentStatus = normalizeOptionalText(session.payment_status);
   const intentResult = paymentIntent ? mapPaymentIntentReconciliationResult(paymentIntent) : null;
+  const held =
+    intentResult?.outcome === "captured"
+      ? intentResult
+      : {
+          amount: minorUnitsToMoney(session.amount_total),
+          currencyCode: normalizeOptionalText(session.currency)?.toLowerCase() ?? null,
+        };
   const processorStatus = paymentStatus ?? sessionStatus ?? intentResult?.processorStatus ?? "unknown";
   const outcome: ProcessorPaymentReconciliationResult["outcome"] =
     paymentStatus === "paid" || intentResult?.outcome === "captured"
@@ -523,6 +581,8 @@ function mapCheckoutSessionReconciliationResult(
     internalPaymentId: (normalizeOptionalText(session.metadata?.payment_id ?? null) ??
       intentResult?.internalPaymentId ??
       null) as ProcessorPaymentReconciliationResult["internalPaymentId"],
+    amount: held.amount ?? null,
+    currencyCode: held.currencyCode ?? null,
     failureCode: intentResult?.failureCode ?? null,
     failureMessage: intentResult?.failureMessage ?? null,
   };
@@ -602,6 +662,11 @@ function liabilityShiftOutcomeFromFailure(object: StripeWebhookObject): Processo
     authenticationResult: "failed",
     radarRiskLevel: normalizeOptionalText(object.outcome?.risk_level ?? null),
   };
+}
+
+function returnedMoneyFromCharge(charge: StripeChargeResponse): ProcessorReturnedMoney | null {
+  if (charge.disputed) return "some";
+  return charge.refunded ? "all" : charge.amount_refunded ? "some" : null;
 }
 
 function cardAuthenticationEntries(
@@ -794,15 +859,15 @@ export function classifyPaymentCreateRejection(status: number, body: unknown): P
   };
 }
 
-async function parseStripeResponse<T>(response: Response, paymentCreate: boolean, pinned: boolean): Promise<T> {
-  const body = await response.json().catch(() => null);
-
+// Only an answer from Stripe gets here. A request without one has already thrown an error without a status.
+function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate: boolean, pinned: boolean): T {
   if (!response.ok) {
-    if (!paymentCreate && response.status === 400 && body?.error?.code === "dispute_evidence_page_limit_exceeded") {
-      throw new ProviderAdapterError(
-        "provider_declined",
+    const code = stripeErrorCode(body);
+    if (!paymentCreate && response.status === 400 && code === "dispute_evidence_page_limit_exceeded") {
+      throw ProviderAdapterError.definitiveRefusal(
         "dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence.",
         response.status,
+        code,
       );
     }
     const message =
@@ -813,12 +878,12 @@ async function parseStripeResponse<T>(response: Response, paymentCreate: boolean
         ? (body as { error: { message: string } }).error.message
         : `Stripe request failed with status ${response.status}.`;
 
-    const category = providerFailureCategoryFromText(message, providerFailureCategoryFromHttpStatus(response.status));
+    const category = providerFailureCategory(message, response.status);
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
       throw new PaymentCreateUnqualifiedBadRequest(message, category);
-    throw new ProviderAdapterError(category, message, response.status);
+    throw new ProviderAdapterError(category, message, response.status, false, code);
   }
 
   return body as T;
@@ -1248,13 +1313,13 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
     case "charge.refunded":
       return null;
     case "refund.created":
+    case "refund.failed":
     case "refund.updated": {
-      if (
-        (processorStatus === "failed" || processorStatus === "canceled" || processorStatus === "cancelled") &&
-        !internalPaymentId?.startsWith("wfp_")
-      ) {
-        return null;
-      }
+      // Every refund update is reported, whatever its status and whichever payment it refunds. A
+      // refund Stripe failed or cancelled keeps that status, and `failureCode` carries Stripe's
+      // reason for it. Stripe can report one failure twice, as an update and as a failure, so a
+      // consumer must take the same update more than once. Only a consumer that knows the refund
+      // may decide what its status means.
       const refundPaymentReference =
         stripeObjectReference(paymentObject.payment_intent) ??
         stripeObjectReference(paymentObject.charge) ??
@@ -1274,8 +1339,9 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         currencyCode: paymentObject.currency?.toLowerCase() === "usd" ? "usd" : null,
         internalPaymentId,
         processorStatus,
-        failureCode: null,
+        failureCode: refundFailureReason(paymentObject, processorStatus),
         failureMessage: null,
+        refundFailureBalanceTransactionReference: closedReference(paymentObject.failure_balance_transaction, "txn"),
         occurredAt,
       };
     }
@@ -1356,6 +1422,8 @@ export function createStripePaymentProcessorGateway(
       creationDispatch?: PaymentCreationDispatch | undefined;
       expectedWindow?: ProviderWriteWindow | null;
       digest?: string;
+      /** Sees the answer's headers before its body is read as a result or an error. */
+      answered?: (response: Response) => void;
     }> = {},
   ) {
     const headers = new Headers(init.headers);
@@ -1382,8 +1450,24 @@ export function createStripePaymentProcessorGateway(
       await assertCreationWindow(options.expectedWindow ?? null);
       if (!(Date.now() < deadline)) throw new ProviderWriteRefused("replay-expired");
     }
-    const response = await fetch(url, request);
-    const body = await parseStripeResponse<T>(response, options.paymentCreate ?? false, !!options.creationDispatch);
+    const { response, body: answer } = await requestProviderJson(STRIPE_REQUEST_TIMEOUT_MS, url, request);
+    options.answered?.(response);
+    let body: T;
+    try {
+      body = parseStripeResponse<T>(response, answer, options.paymentCreate ?? false, !!options.creationDispatch);
+    } catch (error) {
+      // A refund creation that Stripe answered with an error keeps the closed fields of that answer,
+      // and the provider code the first error already carries.
+      if (init.method === "POST" && path === "/v1/refunds" && error instanceof ProviderAdapterError) {
+        throw new ProcessorRefundRejectedError(
+          error.category,
+          error.message,
+          refundCreateRejection(response, answer),
+          error.providerCode,
+        );
+      }
+      throw error;
+    }
     if (options.paymentCreate && path === "/v1/checkout/sessions" && !checkoutSessionReference(body)) {
       throw new Error("Stripe did not return a Checkout Session.");
     }
@@ -1700,24 +1784,28 @@ export function createStripePaymentProcessorGateway(
     return retrievePaymentMethod(methodReference);
   }
 
-  async function retrieveLiabilityShiftOutcomeForIntent(
+  async function retrieveChargeFactsForIntent(
     intent: StripePaymentIntentResponse,
-  ): Promise<ProcessorLiabilityShiftOutcome | null> {
+  ): Promise<Pick<ProcessorPaymentReconciliationResult, "liabilityShiftOutcome" | "returnedMoney">> {
     const latestCharge = intent.latest_charge;
-    if (!latestCharge) {
-      return null;
-    }
-    if (typeof latestCharge !== "string") {
-      return liabilityShiftOutcomeFromCharge(latestCharge, threeDSecureRequestedFromMetadata(intent.metadata));
-    }
-    const chargeReference = normalizeOptionalText(latestCharge);
+    const chargeReference = stripeObjectReference(latestCharge);
     if (!chargeReference) {
-      return null;
+      return { liabilityShiftOutcome: null };
     }
-    const charge = await stripeRequest<StripeChargeResponse>(`/v1/charges/${encodeURIComponent(chargeReference)}`, {
-      method: "GET",
-    });
-    return liabilityShiftOutcomeFromCharge(charge, threeDSecureRequestedFromMetadata(intent.metadata));
+    const charge =
+      latestCharge && typeof latestCharge !== "string"
+        ? latestCharge
+        : await stripeRequest<StripeChargeResponse>(`/v1/charges/${encodeURIComponent(chargeReference)}`, {
+            method: "GET",
+          });
+    const returnedMoney = returnedMoneyFromCharge(charge);
+    return {
+      liabilityShiftOutcome: liabilityShiftOutcomeFromCharge(
+        charge,
+        threeDSecureRequestedFromMetadata(intent.metadata),
+      ),
+      ...(returnedMoney ? { returnedMoney } : {}),
+    };
   }
 
   async function retrieveSetupIntentPaymentMethod(
@@ -2011,6 +2099,7 @@ export function createStripePaymentProcessorGateway(
           },
           {
             idempotencyKey: input.idempotencyKey ?? `payments:payment:${input.paymentId}:create`,
+            paymentCreate: true,
             creationDispatch: input.creationDispatch,
             expectedWindow: null,
           },
@@ -2170,12 +2259,7 @@ export function createStripePaymentProcessorGateway(
             )
           : null;
         const result = mapCheckoutSessionReconciliationResult(session, paymentIntent);
-        return result && paymentIntent
-          ? {
-              ...result,
-              liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(paymentIntent),
-            }
-          : result;
+        return result && paymentIntent ? { ...result, ...(await retrieveChargeFactsForIntent(paymentIntent)) } : result;
       }
 
       const intent = await stripeRequest<StripePaymentIntentResponse>(
@@ -2183,12 +2267,7 @@ export function createStripePaymentProcessorGateway(
         { method: "GET" },
       );
       const result = mapPaymentIntentReconciliationResult(intent);
-      return result
-        ? {
-            ...result,
-            liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(intent),
-          }
-        : null;
+      return result ? { ...result, ...(await retrieveChargeFactsForIntent(intent)) } : null;
     },
     async cancelPayment(processorPaymentReference: string, governance: ProviderCancelGovernance) {
       const reference = normalizeOptionalText(processorPaymentReference);
@@ -2205,6 +2284,65 @@ export function createStripePaymentProcessorGateway(
         throw new Error("Stripe payment intent cancellation did not return a payment result.");
       }
       return result;
+    },
+    async closePayment(processorPaymentReference: string) {
+      const reference = normalizeOptionalText(processorPaymentReference);
+      if (!reference) return null;
+      const waitsOnBuyer = (status: string | null | undefined) =>
+        status === "requires_payment_method" || status === "requires_confirmation" || status === "requires_action";
+      const read = async () => {
+        const session = reference.startsWith("cs_")
+          ? await stripeRequest<StripeCheckoutSessionResponse>(
+              `/v1/checkout/sessions/${encodeURIComponent(reference)}`,
+              { method: "GET" },
+            )
+          : null;
+        const intentReference = session ? paymentIntentReferenceFromSession(session) : reference;
+        const intent = intentReference
+          ? await stripeRequest<StripePaymentIntentResponse>(
+              `/v1/payment_intents/${encodeURIComponent(intentReference)}`,
+              { method: "GET" },
+            )
+          : null;
+        const result = session
+          ? mapCheckoutSessionReconciliationResult(session, intent)
+          : intent && mapPaymentIntentReconciliationResult(intent);
+        return result?.processorPaymentReference === reference ? { session, intent, result } : null;
+      };
+
+      let current = await read();
+      if (!current) return null;
+      // Stripe expires an open session and cancels a direct intent. The intent of a completed session can only
+      // finish or fail there.
+      const path = current.session
+        ? current.session.status === "open"
+          ? `/v1/checkout/sessions/${encodeURIComponent(reference)}/expire`
+          : null
+        : waitsOnBuyer(current.intent?.status)
+          ? `/v1/payment_intents/${encodeURIComponent(reference)}/cancel`
+          : null;
+      // An evidence window accounts for every write made while it is open, and this one is not part of it.
+      if (path && !(await resolveWriteWindow())) {
+        try {
+          await stripeRequest(path, { method: "POST" });
+        } catch {
+          // Refused or unanswered: the read below says what the processor holds.
+        }
+        current = await read();
+        if (!current) return null;
+      }
+
+      const { session, intent, result } = current;
+      const closed =
+        result.outcome !== "captured" &&
+        (intent?.status === "canceled" ||
+          (session?.status === "expired" && (!intent || waitsOnBuyer(intent.status))) ||
+          // The buyer cannot give a completed session another payment method.
+          (session?.status === "complete" && intent?.status === "requires_payment_method"));
+      return {
+        closed,
+        result: closed && result.outcome !== "failed" ? { ...result, outcome: "cancelled" as const } : result,
+      };
     },
     async cancelSetupSession(
       processorSetupReference: string,
@@ -2320,12 +2458,37 @@ export function createStripePaymentProcessorGateway(
       );
       const intent = result.data?.[0] ?? null;
       const paymentResult = intent ? mapPaymentIntentReconciliationResult(intent) : null;
-      return paymentResult && intent
-        ? {
-            ...paymentResult,
-            liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(intent),
-          }
-        : null;
+      return paymentResult && intent ? { ...paymentResult, ...(await retrieveChargeFactsForIntent(intent)) } : null;
+    },
+    // Checkout Sessions cannot be searched by metadata, so this reads the ones created in the time range.
+    async findCheckoutSessionReferenceByPaymentId(paymentId, created) {
+      const matches: string[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const query = new URLSearchParams({
+          "created[gte]": String(Math.floor(created.from.getTime() / 1000)),
+          "created[lte]": String(Math.ceil(created.until.getTime() / 1000)),
+          limit: "100",
+        });
+        if (cursor) query.set("starting_after", cursor);
+        const result = await stripeRequest<
+          Readonly<{
+            data: readonly (StripeCheckoutSessionResponse & Readonly<{ client_reference_id?: string | null }>)[];
+            has_more: boolean;
+          }>
+        >(`/v1/checkout/sessions?${query}`, { method: "GET" });
+        if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
+        for (const session of result.data) {
+          if (session.client_reference_id === paymentId || session.metadata?.payment_id === paymentId)
+            matches.push(session.id);
+        }
+        if (matches.length > 1) return null;
+        if (!result.has_more) return matches[0] ?? null;
+        const last = result.data.at(-1)?.id;
+        if (!last || last === cursor) return null;
+        cursor = last;
+      }
+      return null;
     },
     async createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund> {
       const amount = moneyToMinorUnits(normalizeMoneyAmount(input.amount, "Refund amount"));
@@ -2360,46 +2523,151 @@ export function createStripePaymentProcessorGateway(
         {
           idempotencyKey: input.idempotencyKey ?? `payments:refund:${input.refundId}`,
         },
-      );
+      ).catch((error: unknown) => {
+        // Wallet funding decides from the closed fields of the answer, not from a class of refusal.
+        if (input.purpose === "wallet-funding") throw error;
+        if (!(error instanceof ProviderAdapterError) || error.providerStatus !== 400) throw error;
+        // Stripe holds this idempotency key for a request with other contents. It says nothing here
+        // about what that request did.
+        if (error.providerCode === idempotencyKeyReusedCode) {
+          throw ProviderAdapterError.idempotencyConflict(error.message, error.providerStatus);
+        }
+        // Stripe answers 400 with one of these codes when it will never make this refund as sent.
+        // Faults of access, rate or availability carry other statuses and stay open to a retry.
+        if (error.providerCode !== undefined && definitiveRefundRefusalCodes.has(error.providerCode)) {
+          throw ProviderAdapterError.definitiveRefusal(error.message, error.providerStatus, error.providerCode);
+        }
+        throw error;
+      });
 
       if (!body.id?.trim()) {
         throw new Error("Stripe did not return a refund id.");
       }
 
+      const processorStatus = body.status?.trim() ?? "pending";
       return {
         processorName: "stripe",
         processorRefundReference: body.id,
-        processorStatus: body.status?.trim() ?? "pending",
+        processorStatus,
+        failureReason: refundFailureReason(body, processorStatus),
       };
     },
-    async retrieveWalletFundingRefund(input) {
-      const matches: StripeRefundResponse[] = [];
-      if (input.processorRefundReference) {
-        matches.push(
-          await stripeRequest<StripeRefundResponse>(
-            `/v1/refunds/${encodeURIComponent(input.processorRefundReference)}`,
-            { method: "GET" },
-          ),
+    async retrievePaymentRefunds(input) {
+      const paymentIntentReference = input.processorPaymentReference.startsWith("cs_")
+        ? paymentIntentReferenceFromSession(
+            await stripeRequest<StripeCheckoutSessionResponse>(
+              `/v1/checkout/sessions/${encodeURIComponent(input.processorPaymentReference)}`,
+              { method: "GET" },
+            ),
+          )
+        : input.processorPaymentReference;
+      if (!paymentIntentReference) return null;
+
+      const refunds: {
+        refundId: string | null;
+        processorRefundReference: string;
+        amount: string;
+        processorStatus: string;
+      }[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const query = new URLSearchParams({ payment_intent: paymentIntentReference, limit: "100" });
+        if (cursor) query.set("starting_after", cursor);
+        const result = await stripeRequest<Readonly<{ data: readonly StripeRefundResponse[]; has_more: boolean }>>(
+          `/v1/refunds?${query}`,
+          { method: "GET" },
         );
-      } else {
-        let cursor: string | undefined;
-        for (let page = 0; page < 10; page += 1) {
-          const query = new URLSearchParams({ payment_intent: input.processorPaymentReference, limit: "100" });
-          if (cursor) query.set("starting_after", cursor);
-          const result = await stripeRequest<Readonly<{ data: readonly StripeRefundResponse[]; has_more: boolean }>>(
-            `/v1/refunds?${query}`,
-            { method: "GET" },
-          );
-          if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
-          matches.push(...result.data.filter((r) => r.metadata?.refund_id === input.refundId));
-          if (matches.length > 1) return null;
-          if (!result.has_more) break;
-          const last = result.data.at(-1)?.id;
-          if (!last || last === cursor || page === 9) return null;
-          cursor = last;
+        if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
+        for (const refund of result.data) {
+          const { id, amount, status } = refund;
+          if (!id || typeof id !== "string" || !Number.isSafeInteger(amount) || amount! <= 0 || !status) return null;
+          // A refund Stripe failed or cancelled moved no money and does not stand in the way of another.
+          if (status === "failed" || status === "canceled" || status === "cancelled") continue;
+          const refundId = refund.metadata?.refund_id?.trim() || null;
+          // A refund carrying this request's id belongs to this payment, or the answer is not one to act on.
+          if (refundId === input.refundId && refund.metadata?.payment_id !== input.paymentId) return null;
+          refunds.push({
+            refundId,
+            processorRefundReference: id,
+            amount: centsToMoneyAmount(BigInt(amount!)),
+            processorStatus: status,
+          });
         }
+        if (!result.has_more) return { refunds };
+        const last = result.data.at(-1)?.id;
+        if (!last || last === cursor) return null;
+        cursor = last;
       }
-      if (matches.length !== 1) return null;
+      // More refunds than this reads: what the payment holds is not settled.
+      return null;
+    },
+    async retrieveWalletFundingRefund(input): Promise<ProcessorRefundLookup> {
+      const indeterminate = (reason: Extract<ProcessorRefundLookup, { outcome: "indeterminate" }>["reason"]) =>
+        ({ outcome: "indeterminate", reason }) as const;
+      const matches: StripeRefundResponse[] = [];
+      try {
+        if (input.processorRefundReference) {
+          matches.push(
+            await stripeRequest<StripeRefundResponse>(
+              `/v1/refunds/${encodeURIComponent(input.processorRefundReference)}`,
+              { method: "GET" },
+            ),
+          );
+        } else {
+          // Only the whole list, read to its last page, can show that a refund is not there. A page
+          // that fails, is malformed or does not advance leaves the answer open.
+          const refunds: ProcessorListedRefund[] = [];
+          let evidenceId: string | null = null;
+          let cursor: string | undefined;
+          for (let page = 0; ; page += 1) {
+            if (page === 10) return indeterminate("page-limit");
+            const query = new URLSearchParams({ payment_intent: input.processorPaymentReference, limit: "100" });
+            if (cursor) query.set("starting_after", cursor);
+            const result = await rawStripeRequest<Readonly<{
+              data: readonly StripeRefundResponse[];
+              has_more: boolean;
+            }> | null>(
+              `/v1/refunds?${query}`,
+              { method: "GET" },
+              {
+                answered: (response) => {
+                  evidenceId = closedReference(response.headers.get("Request-Id"), "req");
+                },
+              },
+            );
+            if (!result || !Array.isArray(result.data) || typeof result.has_more !== "boolean")
+              return indeterminate("malformed");
+            for (const listed of result.data) {
+              if (!listed || typeof listed.id !== "string" || !listed.id || typeof listed.status !== "string")
+                return indeterminate("malformed");
+              refunds.push({
+                processorRefundReference: listed.id,
+                status: closedCode(listed.status) ?? "unknown",
+                refundId: boundedText(listed.metadata?.refund_id),
+                paymentId: boundedText(listed.metadata?.payment_id),
+                purpose: boundedText(listed.metadata?.purpose),
+                amount:
+                  Number.isSafeInteger(listed.amount) && listed.amount! > 0
+                    ? centsToMoneyAmount(BigInt(listed.amount!))
+                    : null,
+                currencyCode:
+                  typeof listed.currency === "string" && /^[a-z]{3}$/.test(listed.currency) ? listed.currency : null,
+              });
+              if (listed.metadata?.refund_id === input.refundId) matches.push(listed);
+            }
+            if (matches.length > 1) return indeterminate("duplicate");
+            if (!result.has_more) break;
+            const last = result.data.at(-1)?.id;
+            if (!last || last === cursor) return indeterminate("non-advancing");
+            cursor = last;
+          }
+          if (matches.length === 0) {
+            return evidenceId ? { outcome: "absent", evidenceId, refunds } : indeterminate("malformed");
+          }
+        }
+      } catch {
+        return indeterminate("error");
+      }
       const [refund] = matches;
       if (
         refund === undefined ||
@@ -2412,7 +2680,7 @@ export function createStripePaymentProcessorGateway(
         refund.amount! <= 0 ||
         !refund.id
       )
-        return null;
+        return indeterminate("identity-mismatch");
       const status: ProcessorRefundResult["status"] =
         refund.status === "succeeded" || refund.status === "failed" || refund.status === "pending"
           ? refund.status
@@ -2420,11 +2688,16 @@ export function createStripePaymentProcessorGateway(
             ? "cancelled"
             : "unknown";
       return {
-        ...input,
-        processorRefundReference: refund.id,
-        amount: centsToMoneyAmount(BigInt(refund.amount!)),
-        currencyCode: "usd",
-        status,
+        outcome: "found",
+        refund: {
+          ...input,
+          processorRefundReference: refund.id,
+          amount: centsToMoneyAmount(BigInt(refund.amount!)),
+          currencyCode: "usd",
+          status,
+          failureReason: closedCode(refund.failure_reason),
+          failureBalanceTransactionReference: closedReference(refund.failure_balance_transaction, "txn"),
+        },
       };
     },
     async submitDisputeEvidence(input) {
@@ -2433,8 +2706,10 @@ export function createStripePaymentProcessorGateway(
         throw new Error("Stripe dispute evidence submission requires a dispute id.");
       }
 
+      const path = `/v1/disputes/${encodeURIComponent(providerDisputeId)}`;
+      let closedWithoutEvidence = false;
       const body = await stripeRequest<StripeDisputeResponse>(
-        `/v1/disputes/${encodeURIComponent(providerDisputeId)}`,
+        path,
         {
           method: "POST",
           body: toFormBody({
@@ -2450,16 +2725,36 @@ export function createStripePaymentProcessorGateway(
         {
           idempotencyKey: input.idempotencyKey ?? `payments:dispute:${providerDisputeId}:evidence`,
         },
-      );
+      ).catch(async (error: unknown) => {
+        // Stripe keeps its first answer to a key, a 500 included, and refuses the key once the evidence
+        // differs. Neither says whether evidence arrived, from us or from an operator, so ask the dispute.
+        const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
+        if (status !== 400 && status !== 500) throw error;
+        const dispute = await stripeRequest<
+          StripeDisputeResponse & Readonly<{ evidence_details?: Readonly<{ submission_count?: number }> | null }>
+        >(path, { method: "GET" });
+        if (!dispute.evidence_details?.submission_count) {
+          // Stripe takes no more evidence in these statuses.
+          closedWithoutEvidence = ["won", "lost", "warning_closed", "prevented"].includes(dispute.status?.trim() ?? "");
+          if (!closedWithoutEvidence) throw error;
+        }
+        return dispute;
+      });
 
       if (!body.id?.trim()) {
         throw new Error("Stripe did not return a dispute id after evidence submission.");
       }
 
+      const processorStatus = body.status?.trim() ?? "unknown";
+      if (closedWithoutEvidence) {
+        return { outcome: "closed-without-evidence", providerDisputeId: body.id, processorStatus };
+      }
+
       return {
+        outcome: "submitted",
         processorName: "stripe",
         providerDisputeId: body.id,
-        processorStatus: body.status?.trim() ?? "unknown",
+        processorStatus,
         submittedAt: new Date().toISOString(),
       };
     },
@@ -2540,19 +2835,22 @@ export function createStripePaymentProcessorGateway(
         const liabilityShiftOutcome = charge
           ? liabilityShiftOutcomeFromCharge(charge, threeDSecureRequestedFromMetadata(object?.metadata))
           : liabilityShiftOutcomeFromCharge(object as StripeChargeResponse);
+        const returnedMoney = charge && returnedMoneyFromCharge(charge);
+        const captured = returnedMoney ? { ...mapped, returnedMoney } : mapped;
         if (consentId && paymentIntentReference) {
           return {
-            ...mapped,
+            ...captured,
             liabilityShiftOutcome,
             savedPaymentMethod: await retrievePaymentIntentPaymentMethod(paymentIntentReference),
           };
         }
         if (liabilityShiftOutcome) {
           return {
-            ...mapped,
+            ...captured,
             liabilityShiftOutcome,
           };
         }
+        return captured;
       }
 
       if (mapped.kind === "payment-failed") {
@@ -2627,6 +2925,26 @@ export function createStripePaymentProcessorGateway(
   };
 }
 
+// Stripe marks a reused idempotency key whose request differs from the first one by error type; it gives no code.
+const idempotencyKeyReusedCode = "idempotency_error";
+
+/** Stripe's error code. An error that has only the reused-idempotency-key type reads as that type. */
+function stripeErrorCode(body: unknown): string | undefined {
+  const error = (body as { error?: { code?: unknown; type?: unknown } } | null)?.error;
+  const code = error?.code ?? (error?.type === idempotencyKeyReusedCode ? idempotencyKeyReusedCode : undefined);
+  return typeof code === "string" ? code : undefined;
+}
+
+/**
+ * Stripe's reason for a refund it failed or cancelled, such as `insufficient_funds`. A refund in
+ * any other status has none, and neither does a reason that is not a plain code.
+ */
+function refundFailureReason(refund: unknown, status: string): string | null {
+  if (status !== "failed" && status !== "canceled" && status !== "cancelled") return null;
+  const reason = (refund as { failure_reason?: unknown } | null)?.failure_reason;
+  return typeof reason === "string" && /^[a-z][a-z0-9_]{0,127}$/.test(reason) ? reason : null;
+}
+
 type SetupCancellationWriteObservation =
   | Readonly<{ kind: "successful-non-canceled" }>
   | Readonly<{ kind: "provider-rejected"; httpStatus: number }>
@@ -2681,3 +2999,15 @@ function setupCancellationWriteObservation(error: unknown): SetupCancellationWri
     ? { kind: "provider-rejected", httpStatus: error.providerStatus }
     : { kind: "transport-failure" };
 }
+
+/**
+ * Stripe error codes that say a refund will never be made as it was sent: the charge is already
+ * refunded, is in dispute, cannot be refunded, or has less left than the refund asks for.
+ */
+const definitiveRefundRefusalCodes: ReadonlySet<string> = new Set([
+  "charge_already_refunded",
+  "charge_disputed",
+  "charge_not_refundable",
+  "refund_disputed_payment",
+  "amount_too_large",
+]);

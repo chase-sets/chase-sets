@@ -22,8 +22,7 @@
     "./context": "./context.json",
     "./client": "./client.ts",
     "./server": "./server.ts",
-    "./test-support": "./features/source-observations/tests/owner-predicate-test-support.ts",
-    "./web": "./web.ts"
+    "./test-support": "./features/source-observations/tests/owner-predicate-test-support.ts"
   },
   "types": "./index.ts",
   "dependencies": {
@@ -43,7 +42,7 @@
     "@chase-sets/product-measures": "workspace:*",
     "@chase-sets/provider-credentials": "workspace:*",
     "@chase-sets/tcgplayer-market-observations": "workspace:*",
-    "hono": "^4.13.16",
+    "hono": "^4.13.28",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "sharp": "^0.35.5",

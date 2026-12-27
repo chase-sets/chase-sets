@@ -44,6 +44,8 @@ export type ChannelConnectionRuntimeDeps = Readonly<{
   eventStore: EventStore;
   db: PgQueryable;
   disconnectChannelConnection?: ChannelConnectionServices["disconnectChannelConnection"];
+  /** Whether the Chase Sets account closed. A closed account connects nothing new. */
+  accountClosed?: (accountId: string) => Promise<boolean>;
 }>;
 
 const absentSetupResolver: ChannelConnectionSetupResolver = { resolve: async () => null };
@@ -105,6 +107,10 @@ export function createChannelConnectionRuntime(
     commitSourceContextName: "channels",
   });
   const streamId = (connectionId: string) => `channels.connection-${connectionId}`;
+
+  async function refuseClosedAccount(accountId: string) {
+    if (await deps.accountClosed?.(accountId)) throw new ChannelConnectionError("invalid-transition");
+  }
 
   async function resolveSetup(
     providerKey: string,
@@ -184,6 +190,7 @@ export function createChannelConnectionRuntime(
       const loaded = await repository.load(streamId(input.connectionId));
       if (loaded.state.status === "disconnected") throw new ChannelConnectionError("connection-disconnected");
       if (loaded.state.connectionId !== null) throw new ChannelConnectionError("invalid-transition");
+      await refuseClosedAccount(input.accountId);
       const environment = mapDeploymentEnvironment(options.deploymentEnvironment);
       await resolveSetup(input.providerKey, environment);
       const createdAt = clock.now();
@@ -212,6 +219,8 @@ export function createChannelConnectionRuntime(
         !(loaded.state.providerKey === "ebay" && loaded.state.status === "active")
       )
         throw new ChannelConnectionError("invalid-transition");
+      // A connection made while the account closed stays unusable, even if closure did not see it.
+      await refuseClosedAccount(input.accountId);
       const declaration = await resolveSetup(loaded.state.providerKey!, loaded.state.environment!);
       const credentialReference = (byLocationId ? null : input.credentialReference) ?? null;
       const bindings = await guardSetup(declaration, {

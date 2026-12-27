@@ -158,7 +158,7 @@ export const contextManifest = {
     "forecast-ledger",
     "pricing-health",
   ],
-  allowedSupportDirectories: ["request-support", "route-support", "runtime-support"],
+  allowedSupportDirectories: ["request-support", "runtime-support"],
   publicExports: [".", "./context", "./server", "./test-support", "./integration/link-intents"],
   allowedContextDependencies: [
     "@chase-sets/channels",
@@ -224,6 +224,7 @@ export const contextManifest = {
         "inventory.hold.extended",
         "inventory.hold.released",
         "inventory.hold.expired",
+        "inventory.hold.consumed",
       ],
       order: 20,
       projectionHandlerSetNames: ["pricing-inventory-input-projection"],
@@ -238,6 +239,8 @@ export const contextManifest = {
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.offer.submitted",
         "marketplace.offer.price-updated",
@@ -397,6 +400,8 @@ export const contextManifest = {
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
       ],
       order: 31,
@@ -570,6 +575,16 @@ export const contextManifest = {
         "Name a seller's own matched TCGplayer SKUs, so their market evidence prices cards that no shared sale names.",
     },
     {
+      portName: "catalogCategoryAncestry",
+      providedBy: "catalog",
+      purpose: "Read the categories above the ones a repricing policy can use, so two with one name can be told apart.",
+    },
+    {
+      portName: "sellerListingNames",
+      providedBy: "marketplace",
+      purpose: "Name a seller's own listings, so repricing activity says which item each row is about.",
+    },
+    {
       portName: "pricingPredicateConsumerPool",
       providedBy: "composition root",
       purpose: "Route Pricing predicate invalidation to the original Marketplace request terminal.",
@@ -657,14 +672,11 @@ export const contextManifest = {
         transientRecovery: {
           kinds: "refreshable-catching-up",
           behavior:
-            "The Seller Desk repricing list loader forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reloads itself with the same receipt at most ten times, 250 ms apart, and the refresh link stays available once that budget is spent. Halt, budget and dry-run reads never carry the receipt.",
+            "The Seller Desk repricing list forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reads itself again with the same receipt two seconds after each such answer. Halt, budget and dry-run reads never carry the receipt.",
         },
       },
       proof: {
-        tests: [
-          "bounded-contexts/pricing/features/repricing-policies/ui/policy-editor-drawer.test.tsx",
-          "bounded-contexts/pricing/features/repricing-policies/api/route.test.ts",
-        ],
+        tests: ["bounded-contexts/pricing/features/repricing-policies/api/route.test.ts"],
       },
     },
     {
@@ -691,7 +703,7 @@ export const contextManifest = {
         transientRecovery: {
           kinds: "refreshable-catching-up",
           behavior:
-            "The Seller Desk policy detail loader treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reloads itself with the same receipt at most ten times, 250 ms apart, before leaving the refresh link to the seller; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged.",
+            "The Seller Desk policy detail treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reads itself again with the same receipt after two seconds; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged.",
         },
       },
       proof: {
@@ -807,31 +819,11 @@ export const contextManifest = {
       },
       proof: {
         authoritativeResponse:
-          "enqueueRecommendationJob persists and returns the durable job public snapshot; the account route reloads that snapshot by jobId before rendering post-write recommendation controls.",
+          "enqueueRecommendationJob persists and returns the durable job public snapshot; the recommendations page reads that snapshot by jobId before it draws its controls after a write.",
         tests: ["bounded-contexts/pricing/features/recommendations/api/route.test.ts"],
       },
     },
     bulkRepriceIngestion.mutationConsistencyEntry,
-    {
-      id: "pricing.account-repricing-job-correction",
-      owner: "pricing",
-      risk: "important",
-      strategy: "snapshot-return",
-      surfaces: [
-        "post-form:bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx:H2df726441e2a#2",
-      ],
-      visibleDestination: {
-        routeId: "account-repricing",
-        description:
-          "The account repricing page renders the active durable job snapshot, pauses recommendation controls while it is queued or running, and the SSE terminal path reloads the recommendation list.",
-      },
-      proof: {
-        authoritativeResponse:
-          "The route action redirects with jobId, the loader fetches the durable job snapshot, and the list page disables refresh/apply/dismiss controls until terminal status triggers a page refetch.",
-        tests: ["bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.test.tsx"],
-      },
-    },
     {
       id: "pricing.economics-resolution-observation",
       owner: "pricing",
@@ -1016,7 +1008,7 @@ export const contextManifest = {
     },
     recommendations: {
       classification: "slice",
-      purpose: "Own recommendations feature behavior, read models, and UI contracts for the pricing context.",
+      purpose: "Own recommendations feature behavior and read models for the pricing context.",
       expectedConsumers: ["Internal pricing module composition"],
     },
     "price-signals": {
@@ -1066,21 +1058,10 @@ export const contextManifest = {
     },
     "request-support": {
       classification: "support",
-      purpose: "Provide Pricing request HTTP client composition for route loaders and composition seams.",
-      expectedConsumers: [
-        "bulk-reprice-ingestion",
-        "pricing-health",
-        "recommendations",
-        "repricing-engine",
-        "repricing-policies",
-      ],
-      crossCuttingRuntimeComposition: true,
-    },
-    "route-support": {
-      classification: "support",
       purpose:
-        "Provide the bulk-reprice-ingestion slice's route loader/action modules (m113 #4328) so the route module itself stays a thin re-export.",
-      expectedConsumers: ["routes"],
+        "Name the Marketplace listing services and inputs that Pricing features receive through their host ports.",
+      expectedConsumers: ["bulk-reprice-ingestion", "recommendations", "repricing-engine"],
+      crossCuttingRuntimeComposition: true,
     },
     routes: {
       classification: "routes",

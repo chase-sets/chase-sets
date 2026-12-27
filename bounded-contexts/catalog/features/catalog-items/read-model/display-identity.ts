@@ -26,6 +26,17 @@ const DISPLAY_IDENTITY_RESOLVER_VERSION = 3;
 // at all (as opposed to a targeted template whose required fields were missing).
 const NO_TEMPLATE_MATCHED_TOKEN = "template";
 
+/**
+ * The projection groups that own the tables the resolver reads. Reference Records
+ * are read from the event store itself, so they need no group.
+ */
+export const DISPLAY_IDENTITY_SOURCE_PROJECTIONS = [
+  "catalog-item-projection",
+  "catalog-field-projection",
+  "catalog-display-template-projection",
+  "catalog-alias-projection",
+] as const;
+
 export type DisplayIdentityItem = Readonly<{
   catalog_item_id: string;
   language_code?: string;
@@ -481,6 +492,9 @@ export async function resolveAndPersistCatalogItemDisplayIdentity(
   );
   const changed = existing.rows[0]?.display_identity_hash !== identity.hash;
   const publicationRequired = existing.rows[0]?.last_published_display_identity_hash !== identity.hash;
+  if (!changed) {
+    return { identity, changed, publicationRequired, resolvedAt };
+  }
 
   await db.query(
     `INSERT INTO catalog_item_display_identities (

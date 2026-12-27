@@ -78,6 +78,35 @@
       "order": 10
     },
     {
+      "subscriptionName": "checkout.catalog-picture-projection",
+      "handlerKind": "projection",
+      "projectionName": "checkout-catalog-picture-projection",
+      "sourceContextName": "catalog",
+      "targetContextName": "checkout",
+      "subscriptionVersion": 1,
+      "checkpointKey": "checkout-catalog-picture-projection:catalog:v1",
+      "handlers": {
+        "catalog.catalog-item.image-fallback-cleared": "<function>",
+        "catalog.catalog-item.image-fallback-set": "<function>",
+        "catalog.catalog-item.image-urls-set": "<function>",
+        "catalog.catalog-item.product-asset-sets-set": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "catalog.catalog-item.image-fallback-cleared",
+        "catalog.catalog-item.image-fallback-set",
+        "catalog.catalog-item.image-urls-set",
+        "catalog.catalog-item.product-asset-sets-set"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 12
+    },
+    {
       "subscriptionName": "checkout.inventory-supply-projection",
       "handlerKind": "projection",
       "projectionName": "checkout-inventory-supply-projection",
@@ -95,7 +124,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -111,6 +141,7 @@
         "inventory.hold.extended",
         "inventory.hold.released",
         "inventory.hold.expired",
+        "inventory.hold.consumed",
         "inventory.storage-location.created",
         "inventory.storage-location.updated",
         "inventory.storage-location.archived"
@@ -586,6 +617,34 @@
       "order": 10
     },
     {
+      "subscriptionName": "checkout.catalog-picture-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "catalog",
+      "projectionName": "checkout-catalog-picture-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "catalog.catalog-item.image-fallback-cleared": "<function>",
+        "catalog.catalog-item.image-fallback-set": "<function>",
+        "catalog.catalog-item.image-urls-set": "<function>",
+        "catalog.catalog-item.product-asset-sets-set": "<function>"
+      },
+      "eventTypes": [
+        "catalog.catalog-item.image-fallback-cleared",
+        "catalog.catalog-item.image-fallback-set",
+        "catalog.catalog-item.image-urls-set",
+        "catalog.catalog-item.product-asset-sets-set"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 12
+    },
+    {
       "subscriptionName": "checkout.inventory-supply-projection",
       "handlerKind": "projection",
       "sourceContextName": "inventory",
@@ -601,7 +660,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "eventTypes": [
         "inventory.item.created",
@@ -611,6 +671,7 @@
         "inventory.hold.extended",
         "inventory.hold.released",
         "inventory.hold.expired",
+        "inventory.hold.consumed",
         "inventory.storage-location.created",
         "inventory.storage-location.updated",
         "inventory.storage-location.archived"

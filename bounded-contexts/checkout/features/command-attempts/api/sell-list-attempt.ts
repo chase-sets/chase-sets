@@ -47,7 +47,7 @@ export function createCheckoutSellListAttemptExecutor(
     load: (streamId: string) => Promise<{ state: CheckoutSellListState; version: number }>;
     normalize: (
       line: Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash">,
-    ) => Promise<Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash">>;
+    ) => Promise<Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash"> & Readonly<{ quantity: number }>>;
   }>,
 ) {
   const codec = createPassthroughDomainEventCodec<CheckoutSellListEvent>();

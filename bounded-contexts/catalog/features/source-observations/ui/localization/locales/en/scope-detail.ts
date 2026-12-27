@@ -5,7 +5,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
     "Run this scope's whole journey — language editions, import, review, and promotion — in place.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.title": "Candidate review jobs",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.description":
-    "Track your promote and defer jobs for this scope. Shows up to 50 active jobs, the latest 50 failed jobs, and completed jobs newest first.",
+    "Track your promote and defer jobs for this scope. If you cancel one, the candidate in progress still finishes. Cancelling a sync batch does not stop these jobs. Shows up to 50 active jobs, the latest 50 failed or cancelled jobs, and completed jobs newest first.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.empty.title":
     "No candidate review jobs to show",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.empty.description":
@@ -27,6 +27,9 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.counts.pending": "No outcome counts yet.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.counts.unavailable":
     "No outcome counts recorded.",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancel": "Cancel job",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancelled":
+    "Cancelled: {done} processed, {left} left. A new job continues with what is left.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.title": "Job failed",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.unknown":
     "No error details were recorded.",
@@ -67,7 +70,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.pending": "Pending candidates",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.coverage.label": "Coverage",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.coverage.description":
-    "{count} language edition(s) known",
+    "Known language editions: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.sync.label": "Sync",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.sync.description.fresh": "Recently synced",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.sync.description.stale":
@@ -79,7 +82,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.clear":
     "No pending candidates",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.pending":
-    "{count} pending candidate(s)",
+    "Pending candidates: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.label": "Promotion",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.live": "Catalog Items live",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.unpublished":

@@ -77,9 +77,9 @@ async function settled(page, url) {
     !query(page).has("inStock") && query(page).get("q") === "charizard",
     "a chip is the address without its filter",
   );
-  const category = await page.request.get(`${base}/search?category=Singles`, { maxRedirects: 0 });
+  const category = await page.request.get(`${base}/search?category=pokemon-tcg`, { maxRedirects: 0 });
   check(
-    category.status() === 301 && /^\/categories\/singles-/.test(category.headers().location ?? ""),
+    category.status() === 301 && /^\/categories\/pokemon-tcg-/.test(category.headers().location ?? ""),
     `category= moves to its path: ${category.headers().location}`,
   );
   await ctx.close();
@@ -131,7 +131,11 @@ async function settled(page, url) {
     query(page).get("sort") === "price_asc" && query(page).has("dimension.dim_seed_grade"),
     "the sort applies on change, with the filters",
   );
-  await page.getByRole("link", { name: /^Singles \(/ }).click();
+  // Every game has Singles, each link saying which.
+  await page
+    .getByRole("link", { name: /(^| )Singles \(/ })
+    .first()
+    .click();
   await settled(page, /\/categories\/singles-/);
   check(
     (await page.getByRole("heading", { name: "Search results for charizard" }).count()) === 1 &&
@@ -217,6 +221,10 @@ const layoutAt = (page) =>
     }
     return { overflow: document.documentElement.scrollWidth - window.innerWidth, small };
   });
+const oneRow = (page) =>
+  page
+    .locator('[aria-labelledby="home-arrivals-heading"] li')
+    .evaluateAll((all) => new Set(all.map((tile) => Math.round(tile.getBoundingClientRect().top))).size === 1);
 {
   const categories = await (await fetch(`${api}/api/marketplace/categories`)).json().catch(() => null);
   const expected = Math.min(4, categories?.items?.length ?? 0);
@@ -225,13 +233,13 @@ const layoutAt = (page) =>
   await page.waitForFunction(() => window.__hydratedAt);
   const featured = await page.locator('[aria-labelledby="home-featured-heading"] li').count();
   check(expected > 0 && featured === expected, `the featured categories: ${featured} of ${expected}`);
-  check((await page.getByRole("link", { name: "View item" }).count()) === 3, "the three newest items");
+  check((await page.locator('[aria-labelledby="home-arrivals-heading"] li').count()) === 3, "the three newest items");
   check((await page.locator('li[id^="result-"]').count()) === 0, "the shelf is in place of the results");
   check(
     (await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 4,
     "four featured columns at 1280 px",
   );
-  check((await columns(page, '[aria-labelledby="home-arrivals-heading"] ol')) === 2, "two arrival columns at 1280 px");
+  check(await oneRow(page), "the newest items share one row at 1280 px");
   const newest = await page.getByRole("link", { name: "Browse all new arrivals" }).getAttribute("href");
   check(newest === "/search?sort=newest", `Browse all new arrivals: ${newest}`);
   await page.locator('input[name="q"]').first().fill("charizard");
@@ -253,7 +261,7 @@ const layoutAt = (page) =>
   await page.goto(`${base}/`);
   await page.waitForFunction(() => window.__hydratedAt);
   check((await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 1, "one featured column at 390 px");
-  check((await columns(page, '[aria-labelledby="home-arrivals-heading"] ol')) === 1, "one arrival column at 390 px");
+  check(await oneRow(page), "the newest items share one row at 390 px");
   const layout = await layoutAt(page);
   check(layout.overflow <= 0, `the home page does not scroll sideways (${layout.overflow})`);
   check(

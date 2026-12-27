@@ -626,11 +626,16 @@ export const VERIFY_STATIC_SURFACES = {
   },
   "check:corten-paint-drift": {
     classification: MAY_NARROW,
-    rule: "Corten pilot CSS paint literals or the reviewed paint budget and guard",
-    evidence: ["scripts/check-corten-paint-drift.mjs:1-18", "packages/design-system/CORTEN_PAINT_BUDGET.json:1"],
+    rule: "Corten pilot CSS paint literals, the surface roles, or the reviewed paint budget and guard",
+    evidence: ["scripts/check-corten-paint-drift.mjs:1-14", "packages/design-system/CORTEN_PAINT_BUDGET.json:1"],
     include: [
       ...prefix("deployables/corten-pilot"),
-      ...exact("packages/design-system/CORTEN_PAINT_BUDGET.json", "scripts/check-corten-paint-drift.mjs"),
+      ...exact(
+        "packages/design-system/CORTEN_PAINT_BUDGET.json",
+        "packages/design-system/INK_FOIL_LANGUAGE.md",
+        "packages/design-system/src/primitives/layout.tsx",
+        "scripts/check-corten-paint-drift.mjs",
+      ),
     ],
   },
   "check:corten-semantic-css": {
@@ -684,9 +689,9 @@ export const VERIFY_STATIC_SURFACES = {
     classification: MAY_NARROW,
     rule: "design-system sources/index, TypeScript compiler API, or production consumers",
     evidence: [
-      "scripts/generate-design-system-component-index.mjs:8,42-48,66-73",
-      "scripts/check-design-system-dead-exports.mjs:5",
-      "scripts/check-design-system-dead-exports.mjs:188-223",
+      "scripts/generate-design-system-component-index.mjs:8,15-29,31-38",
+      "scripts/check-design-system-dead-exports.mjs:5,21-23",
+      "scripts/check-design-system-dead-exports.mjs:335-347",
     ],
     include: prefix("packages/design-system", "packages/typescript-compiler-api", "bounded-contexts", "deployables"),
   },
@@ -694,8 +699,8 @@ export const VERIFY_STATIC_SURFACES = {
     classification: MAY_NARROW,
     rule: "design-system runtime graph, including contracts/primitives, or the export-coverage guard itself",
     evidence: [
-      "scripts/check-design-system-export-coverage.mjs:423-448",
-      "packages/design-system/src/components/forms/number-field.tsx:5-9",
+      "scripts/check-design-system-export-coverage.mjs:253-279",
+      "packages/design-system/src/components/forms/number-field.tsx:3-9",
     ],
     include: [
       ...prefix("packages/design-system", "contracts/primitives"),

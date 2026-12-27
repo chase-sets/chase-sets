@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +29,7 @@ import {
   sessionGenerationCapabilityReport,
 } from "../bounded-contexts/auth/features/sessions/domain/session-generation.ts";
 import { classifyDeploymentRootCause, DEPLOY_ROOT_CAUSE_CODES } from "./platform-deploy-incident.mjs";
+import { describeProductionOutcome } from "./production-release-outcome.mjs";
 import { module as authModule } from "../bounded-contexts/auth/index.ts";
 import { SESSION_GENERATION_CAPABILITY_VERSION as COMPILED_SESSION_GENERATION_CAPABILITY_VERSION } from "../bounded-contexts/auth/server.ts";
 import { readSessionGenerationCapability } from "../deployables/platform-api/scripts/report-session-generation-capability.mts";
@@ -459,7 +460,7 @@ describe("revocation release CLI decisions", () => {
     await main(args("activate"), f);
     const podExecs = [f.spawn.mock.calls[0][1], ...f.calls.filter((call) => call[1] === "exec")];
     for (const call of podExecs) {
-      expect(call.slice(call.indexOf("--") + 1).slice(0, 4)).toEqual([
+      expect(call.slice(call.indexOf("env")).slice(0, 4)).toEqual([
         "env",
         "pnpm_config_reporter=silent",
         "pnpm",
@@ -479,6 +480,61 @@ describe("revocation release CLI decisions", () => {
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
       proof: f.writes[0],
       receipt: { state: "activated", proofDigest: proofDigest(f.writes[0]) },
+    });
+  });
+  describe.each(["prepare", "check-rollback"])("%s reads the pod's status", (action) => {
+    const bundle = "deployables/platform-api/dist/activate-agent-grant-revocation.js";
+    const sourceCommand = [
+      "--silent --filter @chase-sets/app-platform-api exec tsx",
+      "scripts/activate-agent-grant-revocation.mts --status",
+    ].join(" ");
+    /** Runs the pod command in a real shell, inside an image that has `files` and a pnpm that starts the source. */
+    function podFixture(files) {
+      const f = fixture();
+      const app = join(directory, "app");
+      const bin = join(directory, "bin");
+      const trace = join(directory, "trace");
+      for (const path of [join(app, "deployables/platform-api/dist"), bin]) mkdirSync(path, { recursive: true });
+      for (const [name, contents] of Object.entries(files)) writeFileSync(join(app, name), contents);
+      writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "$TRACE"\necho '${JSON.stringify(activated)}'\n`, {
+        mode: 0o755,
+      });
+      const run = (file, command, input) => {
+        if (command[0] !== "exec") return f.run(file, command, input);
+        const [shell, ...rest] = command.slice(command.indexOf("--") + 1);
+        expect(shell).toBe("sh");
+        return execFileSync(process.platform === "win32" ? gitBash : shell, rest, {
+          cwd: app,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+          env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, TRACE: trace },
+        });
+      };
+      return { ...f, run, started: () => [...new Set(readFileSync(trace, "utf8").trim().split("\n"))] };
+    }
+    const bundled = (body) =>
+      `require("node:fs").appendFileSync(process.env.TRACE, "bundle " + process.argv.slice(2).join(" ") + " in " + require("node:path").basename(process.cwd()) + "\\n");\n${body}\n`;
+
+    it("from the source while the serving image has no bundle for it", async () => {
+      const f = podFixture({ "deployables/platform-api/dist/bootstrap.js": "process.exit(1);" });
+      await main(args(action), f);
+      expect(f.started()).toEqual([`pnpm ${sourceCommand}`]);
+    });
+    it("from the bundle, in the directory the source starts in", async () => {
+      const f = podFixture({ [bundle]: bundled(`console.log(${JSON.stringify(JSON.stringify(activated))});`) });
+      await main(args(action), f);
+      expect(f.started()).toEqual(["bundle --status in platform-api"]);
+    });
+    it.each([
+      ["refuses", `console.error(${JSON.stringify(permissionDenied)}); process.exitCode = 1;`, permissionDenied],
+      ["cannot load", 'require("./missing-chunk.js");', "revocation_status_exec_failed"],
+    ])("and never starts the source when the bundle %s", async (_name, body, refusal) => {
+      const f = podFixture({ [bundle]: bundled(body) });
+      await expect(main(args(action), f)).rejects.toThrow(refusal);
+      expect(f.started()).toEqual(["bundle --status in platform-api"]);
+      expect(f.applied).toEqual([]);
+      expect(f.deleted).toEqual([]);
+      if (action === "prepare") expect(status()).toMatchObject({ result: "refused", refusal });
     });
   });
   it.each(["prepare", "activate"])("%s passes over evicted pods that will never run again", async (action) => {
@@ -1599,13 +1655,11 @@ function causeViolations(document) {
     if (scenario.terminal) {
       const state = job.steps.find((step) => step.name === "Resolve terminal release state");
       const context = { env: base.env, inputs: {}, steps: result.steps };
-      // The step's shell branches: rollback success, then marker update, then failure.
-      const terminal =
-        stepEnvValue(state, "PRODUCTION_ROLLBACK_RESULT", context) === "success"
-          ? "rolled-back"
-          : stepEnvValue(state, "PRODUCTION_MARKER_UPDATED", context) === "true"
-            ? "promoted"
-            : "failed";
+      const outcomeInputs = ["PRODUCTION_ROLLBACK_RESULT", "PRODUCTION_MARKER_UPDATED"].map((name) => [
+        name,
+        stepEnvValue(state, name, context),
+      ]);
+      const terminal = describeProductionOutcome(Object.fromEntries(outcomeInputs)).at(-1).type;
       if (terminal !== scenario.terminal) violations.push(`${label}: terminal ${terminal}`);
     }
   }
@@ -1641,14 +1695,8 @@ function executeStep(step, env = {}) {
     trace() { printf '%s\\n' "$*" >> "$TRACE"; }
     node() { trace node "$@"; [[ -z "\${FAIL_ON:-}" || "$*" != *"$FAIL_ON"* ]] || { echo revocation_membership_changed >&2; return 1; }; }
     pnpm() { trace pnpm "$@"; }
-    git() {
-      trace git "$@"
-      case "$1" in
-        fetch) return "\${FETCH_STATUS:-0}" ;;
-        rev-parse) printf '%s\\n' "$LATEST_MAIN" ;;
-        merge-base) return "\${ANCESTRY_STATUS:-0}" ;;
-      esac
-    }
+    git() { trace git "$@"; }
+    tar() { cat >/dev/null; }
     terraform() { printf 'synthetic\\n'; }
     kubectl() {
       trace kubectl "$@"
@@ -1687,6 +1735,9 @@ function executeStep(step, env = {}) {
         GITHUB_OUTPUT: join(directory, "output"),
         GITHUB_ENV: join(directory, "env"),
         GITHUB_STEP_SUMMARY: join(directory, "summary"),
+        GITHUB_SHA: "a".repeat(40),
+        GITHUB_WORKSPACE: directory,
+        RUNNER_TEMP: directory,
         TRACE: join(directory, "trace"),
         ...env,
       },
@@ -1717,21 +1768,15 @@ function eligibilityViolations(document) {
       if ((result.status !== 0) !== refuse || (refuse && result.stderr.trim() !== "revocation_activation_not_deployed"))
         violations.push(`resolve-release ${selection}/${deploy}: exit ${result.status}`);
     }
-    const coalesced = executeStep(coalesce, {
-      AGENT_GRANT_REVOCATION_ACTIVATION: selection,
-      AUTOMATIC_RELEASE: "true",
-      LATEST_MAIN: "c".repeat(40),
-      ANCESTRY_STATUS: "1",
-    });
-    const skipped = coalesced.env.includes("SHOULD_DEPLOY=false");
-    if (selection === "none" ? !skipped || coalesced.status !== 0 : skipped || coalesced.status === 0)
-      violations.push(`coalesced ${selection}: exit ${coalesced.status}, SHOULD_DEPLOY=false ${skipped}`);
   }
-  const writers = Object.values(document.jobs).flatMap((job) =>
-    (job.steps ?? []).filter((step) => (step.run ?? "").includes("SHOULD_DEPLOY=false")),
-  );
+  // Its script fails instead of skipping when it is told about a requested activation; that is tested beside it.
+  const activation = "scripts/activate-staging-release.mjs";
+  if (coalesce.env.AGENT_GRANT_REVOCATION_ACTIVATION !== "${{ inputs.agent_grant_revocation_activation }}")
+    violations.push("the staging coalesce step does not know the requested activation");
+  const steps = Object.values(document.jobs).flatMap((job) => job.steps ?? []);
+  const writers = steps.filter(({ run = "" }) => /SHOULD_DEPLOY=/.test(run) || run.includes(`node ${activation}`));
   if (writers.length !== 1 || writers[0] !== coalesce)
-    violations.push("an unguarded SHOULD_DEPLOY=false writer can skip a requested activation");
+    violations.push("an unguarded SHOULD_DEPLOY writer can skip a requested activation");
   for (const name of [staging, production]) {
     const jobId = name === staging ? "deploy-staging" : "deploy-production";
     const step = stepNamed(document, jobId, name);
@@ -1742,71 +1787,6 @@ function eligibilityViolations(document) {
 }
 
 describe("revocation-caller-partition workflow caller", () => {
-  it.each(selections)("activates an automatic ancestor even while main keeps advancing (%s)", (selection) => {
-    const step = stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation");
-    for (const latest of ["a", "c", "d", "e"]) {
-      const result = executeStep(step, {
-        AUTOMATIC_RELEASE: "true",
-        AGENT_GRANT_REVOCATION_ACTIVATION: selection,
-        LATEST_MAIN: latest.repeat(40),
-      });
-      expect(result.status).toBe(0);
-      expect(result.env).not.toContain("SHOULD_DEPLOY=false");
-      expect(result.outputs).toContain("superseded=false");
-      expect(result.outputs).toContain(`active_release_commit=${"a".repeat(40)}`);
-      expect(result.outputs).toContain(`active_image_digest=sha256:${"b".repeat(64)}`);
-      if (latest !== "a")
-        expect(result.trace).toContain(`git merge-base --is-ancestor ${"a".repeat(40)} ${latest.repeat(40)}`);
-    }
-  });
-
-  it("records a removed-lineage automatic candidate as superseded without activating it", () => {
-    const result = executeStep(
-      stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation"),
-      {
-        AUTOMATIC_RELEASE: "true",
-        AGENT_GRANT_REVOCATION_ACTIVATION: "none",
-        LATEST_MAIN: "c".repeat(40),
-        ANCESTRY_STATUS: "1",
-      },
-    );
-    expect(result.status).toBe(0);
-    expect(result.env).toContain("SHOULD_DEPLOY=false");
-    expect(result.outputs).toContain("superseded=true");
-    expect(result.outputs).toContain(`latest_main=${"c".repeat(40)}`);
-    expect(result.outputs).not.toContain("active_release_commit=");
-  });
-
-  it("keeps manual activation independent of main freshness", () => {
-    const result = executeStep(
-      stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation"),
-      { AUTOMATIC_RELEASE: "false", AGENT_GRANT_REVOCATION_ACTIVATION: "staging" },
-    );
-    expect(result.status).toBe(0);
-    expect(result.trace.some((line) => line.startsWith("git "))).toBe(false);
-    expect(result.outputs).toContain(`active_release_commit=${"a".repeat(40)}`);
-  });
-
-  it("refuses activation on invalid digest or unavailable ancestry instead of reporting a no-op", () => {
-    const step = stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation");
-    for (const overrides of [
-      { RELEASE_IMAGE_DIGEST: "mutable-tag" },
-      { FETCH_STATUS: "128" },
-      { ANCESTRY_STATUS: "128" },
-    ]) {
-      const result = executeStep(step, {
-        AUTOMATIC_RELEASE: "true",
-        AGENT_GRANT_REVOCATION_ACTIVATION: "none",
-        LATEST_MAIN: "c".repeat(40),
-        ...overrides,
-      });
-      expect(result.status).not.toBe(0);
-      expect(result.env).not.toContain("SHOULD_DEPLOY=false");
-      expect(result.outputs).not.toContain("active_release_commit=");
-      expect(result.outputs).not.toContain("superseded=true");
-    }
-  });
-
   it("proves the jq seam drains piped Terraform output under pipefail", () => {
     expect(runPipeSafetyControl(nonConsumingJqStub).status).toBe(141);
     expect(runPipeSafetyControl(drainingJqStub).status).toBe(0);
@@ -1863,13 +1843,15 @@ describe("revocation-caller-partition workflow caller", () => {
     expect(eligibilityViolations(productionWorkflow)).toEqual([]);
     const mutant = clone(productionWorkflow);
     const coalesce = stepNamed(mutant, "deploy-staging", "Activate immutable release before staging mutation");
-    coalesce.run = coalesce.run.replace(
-      'if [ "$AGENT_GRANT_REVOCATION_ACTIVATION" != "none" ]; then',
-      "if false; then",
-    );
-    expect(eligibilityViolations(mutant), "skip-silently").toContain(
-      "coalesced staging: exit 0, SHOULD_DEPLOY=false true",
-    );
+    coalesce.env.AGENT_GRANT_REVOCATION_ACTIVATION = "none";
+    expect(eligibilityViolations(mutant), "skip-silently").toEqual([
+      "the staging coalesce step does not know the requested activation",
+    ]);
+    const second = clone(productionWorkflow);
+    second.jobs["deploy-staging"].steps.push({ run: 'echo "SHOULD_DEPLOY=false" >> "$GITHUB_ENV"' });
+    expect(eligibilityViolations(second), "second-writer").toEqual([
+      "an unguarded SHOULD_DEPLOY writer can skip a requested activation",
+    ]);
   });
 
   it("runs activate and its inert replay at one commit and digest, and stops at the first refusal", () => {

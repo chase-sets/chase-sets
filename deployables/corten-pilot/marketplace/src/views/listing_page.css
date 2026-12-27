@@ -51,11 +51,6 @@
   font-weight: 600;
   color: var(--color-text);
 }
-.title {
-  margin: 0;
-  font: 600 clamp(1.75rem, 6vw, 2.75rem)/1.1 var(--font-display);
-  overflow-wrap: anywhere;
-}
 .subtitle {
   margin: 0;
   color: var(--color-text-secondary);
@@ -74,34 +69,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  justify-self: stretch;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.banner p {
-  margin: 0;
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.banner[data-tone="info"] {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
 }
 .banner-title {
   font-weight: 600;
@@ -123,10 +90,7 @@
   justify-self: stretch;
 }
 .card-title {
-  margin: 0;
   scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
-  font: 600 1.25rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
 }
 .price-label {
   margin: 0;
@@ -211,10 +175,6 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-}
-.section-title {
-  margin: 0;
-  font: 600 1.75rem/1.2 var(--font-display);
 }
 .form {
   display: grid;

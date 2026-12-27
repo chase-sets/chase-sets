@@ -8,11 +8,11 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    heading::PageTitle,
     theme::gap_4,
     ui::{
         accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
-        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         card::{Card, CardContent, CardHeader, CardSize, CardSurface},
         stack::{Gap, Stack as KitStack},
@@ -26,10 +26,10 @@ use crate::{
         UsageBudget,
     },
     text::{Cat, Pilot},
-    views::link_to,
+    views::{link_to, toned_by_name},
 };
 
-pub(super) fn when(t: Cat, at: &str) -> String {
+pub(in crate::catalog) fn when(t: Cat, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |w| t.date_time(w, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
@@ -53,18 +53,11 @@ fn words(value: &str) -> String {
     value.replace('-', " ")
 }
 
-/// A badge in one of the design system's tones: the kit's soft badge (admin-web's accent is the
-/// info tone), or an outlined one for neutral.
+/// A badge in one of the design system's tones (admin-web's accent is the info tone).
 #[component]
 pub(super) fn Pill<'a>(text: &'a str, tone: &'static str) -> impl Render {
-    let (tone, emphasis) = match tone {
-        "success" => (BadgeTone::Success, BadgeEmphasis::Soft),
-        "warning" => (BadgeTone::Warning, BadgeEmphasis::Soft),
-        "danger" => (BadgeTone::Destructive, BadgeEmphasis::Soft),
-        "info" | "accent" => (BadgeTone::Info, BadgeEmphasis::Soft),
-        _ => (BadgeTone::Neutral, BadgeEmphasis::Outline),
-    };
-    html! { <span class={Badge { tone, emphasis }}>{text}</span> }
+    let tone = if tone == "accent" { "info" } else { tone };
+    html! { <span class={toned_by_name(tone)}>{text}</span> }
 }
 
 /// A banner in a tone (`OperationalStatusBanner`).
@@ -77,7 +70,7 @@ pub(super) fn Banner<'a>(tone: &'static str, title: &'a str, description: &'a st
         _ => AlertVariant::Info,
     };
     html! {
-        <Alert variant={variant} emphasis={AlertEmphasis::Outline}>
+        <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <strong>{title}</strong>
             if !description.is_empty() {
                 <p>{description}</p>
@@ -219,8 +212,8 @@ pub(super) fn usage_budget(t: Cat, row: &HealthProvider) -> Vec<(&'static str, S
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unreported);
-                let expires = s.expires_at.as_deref().unwrap_or(unreported);
+                let observed = s.observed_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -439,8 +432,8 @@ fn capabilities(t: Cat, row: &HealthProvider) -> Vec<(&'static str, String)> {
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unobserved);
-                let expires = s.expires_at.as_deref().unwrap_or("-");
+                let observed = s.observed_at.as_deref().map_or_else(|| unobserved.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -460,6 +453,12 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
     let audit_tone = if health.audit_preview.projection_status == "partial" { "warning" } else { "danger" };
     let audit_status = t.wb_health_audit_status(&health.audit_preview.projection_status).to_string();
     let status = health_label(t, &health.status);
+    // Without the controls there is no count, and a 0 would say that none is in force.
+    let stops = if health.rollout_controls.is_empty() {
+        t.wb_health_status_unavailable().to_owned()
+    } else {
+        s.rollout_stops.to_string()
+    };
     html! {
         <Module
             id="wb-health"
@@ -491,7 +490,7 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                 />
                 <Metric
                     label={t.wb_health_metric_rollout_stops()}
-                    value={s.rollout_stops.to_string()}
+                    value={stops}
                     trend={t.wb_health_metric_rollout_stops_trend().to_owned()}
                 />
                 <Metric
@@ -510,284 +509,313 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
             if health.read_models.is_empty() {
                 <Empty title={t.wb_health_read_models_empty()} description={t.wb_health_read_models_empty_detail()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_health_table_query()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_health_table_query()}</th>
-                                <th scope="col">{t.wb_health_table_freshness()}</th>
-                                <th scope="col">{t.wb_health_table_owner_metric()}</th>
-                                <th scope="col">{t.wb_health_table_generated()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &health.read_models {
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_health_table_query()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_query()}</CellLabel>
-                                        <Cell
-                                            title={&row.query_key}
-                                            description={Some(row.status_message.as_str())}
-                                            detail={None}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_freshness()}</CellLabel>
-                                        <Pill text={&row.freshness} tone={freshness_tone(&row.freshness)} />
-                                    </td>
-                                    <td class={Words}>
-                                        <CellLabel>{t.wb_health_table_owner_metric()}</CellLabel>
-                                        {&row.owner_metric_key}
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_generated()}</CellLabel>
-                                        {maybe_when(t, row.generated_at.as_deref())}
-                                    </td>
+                                    <th scope="col">{t.wb_health_table_query()}</th>
+                                    <th scope="col">{t.wb_health_table_freshness()}</th>
+                                    <th scope="col">{t.wb_health_table_owner_metric()}</th>
+                                    <th scope="col">{t.wb_health_table_generated()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &health.read_models {
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_query()}</CellLabel>
+                                            <Cell
+                                                title={&row.query_key}
+                                                description={Some(row.status_message.as_str())}
+                                                detail={None}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_freshness()}</CellLabel>
+                                            <Pill text={&row.freshness} tone={freshness_tone(&row.freshness)} />
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.wb_health_table_owner_metric()}</CellLabel>
+                                            {&row.owner_metric_key}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_generated()}</CellLabel>
+                                            {maybe_when(t, row.generated_at.as_deref())}
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
             if health.units.is_empty() {
                 <Empty title={t.wb_health_units_empty()} description={t.wb_health_units_empty_detail()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_health_table_unit()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_health_table_unit()}</th>
-                                <th scope="col">{t.wb_health_table_catalog_semantic()}</th>
-                                <th scope="col">{t.wb_health_table_provider_transport()}</th>
-                                <th scope="col">{t.wb_health_table_next_action()}</th>
-                                <th scope="col">{t.wb_health_table_diagnostics()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &health.units {
-                                let scope = format!("{} / {}/{}", row.provider_key, row.product_domain, row.product_form);
-                                let counts = t.wb_health_diagnostic_counts(crate::text::cat::WbHealthDiagnosticCounts { errors: row.diagnostic_counts.error, warnings: row.diagnostic_counts.warning, infos: row.diagnostic_counts.info }).to_string();
-                                let facts = t.wb_health_observation_facts(row.observation_facts).to_string();
-                                let dry_tone = if row.dry_run_status == "completed" { "success" } else { "danger" };
-                                let unit_status = health_label(t, &row.status);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_health_table_unit()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_unit()}</CellLabel>
-                                        <Cell
-                                            title={&row.display_name}
-                                            description={Some(row.unit_key.as_str())}
-                                            detail={Some(scope.as_str())}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_catalog_semantic()}</CellLabel>
-                                        <span class={Badges}>
-                                            <Pill text={&row.semantic_readiness} tone={readiness_tone(&row.semantic_readiness)} />
-                                            <Pill
-                                                text={&row.fixture_validation_status}
-                                                tone={readiness_tone(&row.fixture_validation_status)}
+                                    <th scope="col">{t.wb_health_table_unit()}</th>
+                                    <th scope="col">{t.wb_health_table_catalog_semantic()}</th>
+                                    <th scope="col">{t.wb_health_table_provider_transport()}</th>
+                                    <th scope="col">{t.wb_health_table_next_action()}</th>
+                                    <th scope="col">{t.wb_health_table_diagnostics()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for row in &health.units {
+                                    let scope = format!("{} / {}/{}", row.provider_key, row.product_domain, row.product_form);
+                                    let counts = t.wb_health_diagnostic_counts(crate::text::cat::WbHealthDiagnosticCounts { errors: row.diagnostic_counts.error, warnings: row.diagnostic_counts.warning, infos: row.diagnostic_counts.info }).to_string();
+                                    let facts = t.wb_health_observation_facts(row.observation_facts).to_string();
+                                    let dry_tone = if row.dry_run_status == "completed" { "success" } else { "danger" };
+                                    let unit_status = health_label(t, &row.status);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_unit()}</CellLabel>
+                                            <Cell
+                                                title={&row.display_name}
+                                                description={Some(row.unit_key.as_str())}
+                                                detail={Some(scope.as_str())}
                                             />
-                                            <Pill text={&row.dry_run_status} tone={dry_tone} />
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_provider_transport()}</CellLabel>
-                                        <span class={CellText}>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_catalog_semantic()}</CellLabel>
                                             <span class={Badges}>
                                                 <Pill
-                                                    text={&row.transport_readiness}
-                                                    tone={readiness_tone(&row.transport_readiness)}
+                                                    text={&row.semantic_readiness}
+                                                    tone={readiness_tone(&row.semantic_readiness)}
                                                 />
+                                                <Pill
+                                                    text={&row.fixture_validation_status}
+                                                    tone={readiness_tone(&row.fixture_validation_status)}
+                                                />
+                                                <Pill text={&row.dry_run_status} tone={dry_tone} />
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_provider_transport()}</CellLabel>
+                                            <span class={CellText}>
+                                                <span class={Badges}>
+                                                    <Pill
+                                                        text={&row.transport_readiness}
+                                                        tone={readiness_tone(&row.transport_readiness)}
+                                                    />
+                                                    <Pill
+                                                        text={&row.credential_readiness_state}
+                                                        tone={readiness_tone(&row.credential_readiness)}
+                                                    />
+                                                </span>
+                                                <span class={Muted}>{facts}</span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_next_action()}</CellLabel>
+                                            <span class={CellText}>
+                                                <Pill text={&unit_status} tone={health_tone(&row.status)} />
+                                                <span class={Words}>{primary_action(t, &row.affected_primary_action)}</span>
+                                                <span class={(Muted, Words)}>{&row.owner_metric_key}</span>
+                                                <span class={(Muted, Words)}>{&row.next_action}</span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_diagnostics()}</CellLabel>
+                                            <Cell
+                                                title={&counts}
+                                                description={None}
+                                                detail={Some(row.latest_diagnostic_text.as_deref().unwrap_or(none))}
+                                            />
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
+            }
+            if health.providers.is_empty() {
+                <Empty title={t.wb_health_providers_empty()} description={t.wb_health_providers_empty_detail()} />
+            } else {
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_health_table_provider()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_health_table_provider()}</th>
+                                    <th scope="col">{t.wb_health_table_status()}</th>
+                                    <th scope="col">{t.wb_health_table_capabilities()}</th>
+                                    <th scope="col">{t.wb_health_table_next_action()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for row in &health.providers {
+                                    let affected = t.wb_health_affected_units(row.unit_keys.len()).to_string();
+                                    let provider_status = health_label(t, &row.status);
+                                    let items = capabilities(t, row);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_provider()}</CellLabel>
+                                            <Cell
+                                                title={&row.provider_key}
+                                                description={Some(row.adapter_key.as_str())}
+                                                detail={Some(affected.as_str())}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_status()}</CellLabel>
+                                            <span class={Badges}>
+                                                <Pill text={&provider_status} tone={health_tone(&row.status)} />
                                                 <Pill
                                                     text={&row.credential_readiness_state}
                                                     tone={readiness_tone(&row.credential_readiness)}
                                                 />
                                             </span>
-                                            <span class={Muted}>{facts}</span>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_next_action()}</CellLabel>
-                                        <span class={CellText}>
-                                            <Pill text={&unit_status} tone={health_tone(&row.status)} />
-                                            <span class={Words}>{primary_action(t, &row.affected_primary_action)}</span>
-                                            <span class={(Muted, Words)}>{&row.owner_metric_key}</span>
-                                            <span class={(Muted, Words)}>{&row.next_action}</span>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_diagnostics()}</CellLabel>
-                                        <Cell
-                                            title={&counts}
-                                            description={None}
-                                            detail={Some(row.latest_diagnostic_text.as_deref().unwrap_or(none))}
-                                        />
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
-            }
-            if health.providers.is_empty() {
-                <Empty title={t.wb_health_providers_empty()} description={t.wb_health_providers_empty_detail()} />
-            } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_health_table_provider()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_health_table_provider()}</th>
-                                <th scope="col">{t.wb_health_table_status()}</th>
-                                <th scope="col">{t.wb_health_table_capabilities()}</th>
-                                <th scope="col">{t.wb_health_table_next_action()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &health.providers {
-                                let affected = t.wb_health_affected_units(row.unit_keys.len()).to_string();
-                                let provider_status = health_label(t, &row.status);
-                                let items = capabilities(t, row);
-                                <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_provider()}</CellLabel>
-                                        <Cell
-                                            title={&row.provider_key}
-                                            description={Some(row.adapter_key.as_str())}
-                                            detail={Some(affected.as_str())}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_status()}</CellLabel>
-                                        <span class={Badges}>
-                                            <Pill text={&provider_status} tone={health_tone(&row.status)} />
-                                            <Pill
-                                                text={&row.credential_readiness_state}
-                                                tone={readiness_tone(&row.credential_readiness)}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_capabilities()}</CellLabel>
+                                            <Pairs items={&items} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_next_action()}</CellLabel>
+                                            <Cell
+                                                title={&row.next_action}
+                                                description={Some(row.owner_metric_key.as_str())}
+                                                detail={Some(row.latest_diagnostic_text.as_deref().unwrap_or(none))}
                                             />
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_capabilities()}</CellLabel>
-                                        <Pairs items={&items} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_next_action()}</CellLabel>
-                                        <Cell
-                                            title={&row.next_action}
-                                            description={Some(row.owner_metric_key.as_str())}
-                                            detail={Some(row.latest_diagnostic_text.as_deref().unwrap_or(none))}
-                                        />
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
+            // No controls at all means they were not read (or not for one scope): nothing to call open.
             if active.is_empty() {
-                <Banner
-                    tone="success"
-                    title={t.wb_health_rollout_clear_title()}
-                    description={t.wb_health_rollout_clear_description()}
-                />
-            } else {
-                for control in &active {
-                    let owner = t.wb_health_rollout_owner_metric(&control.metric_key).to_string();
-                    let description = t.wb_health_rollout_description(crate::text::cat::WbHealthRolloutDescription { message: &control.message, owner_metric: &owner, next_action: &control.next_action }).to_string();
+                if !health.rollout_controls.is_empty() {
                     <Banner
-                        tone={if control.status == "blocked" { "danger" } else { "warning" }}
-                        title={&control.control_id}
-                        description={&description}
+                        tone="success"
+                        title={t.wb_health_rollout_clear_title()}
+                        description={t.wb_health_rollout_clear_description()}
                     />
+                }
+            } else {
+                // What the control says, what that means and what to do, then its id, small: someone
+                // may need it to find the control. Only a blocked one stops work.
+                for control in &active {
+                    let blocked = control.status == "blocked";
+                    let meaning = if blocked {
+                        t.wb_health_rollout_owner_metric(&control.metric_key).to_string()
+                    } else {
+                        t.wb_health_rollout_limited_metric(&control.metric_key).to_string()
+                    };
+                    <Alert
+                        variant={if blocked { AlertVariant::Destructive } else { AlertVariant::Warning }}
+                        emphasis={AlertEmphasis::Soft}
+                    >
+                        <strong>{&control.message}</strong>
+                        <p class={Words}>{&meaning}" "{&control.next_action}</p>
+                        <small class={(ControlId, Words)}>{&control.control_id}</small>
+                    </Alert>
                 }
             }
             if health.recent_jobs.is_empty() {
                 <Empty title={t.wb_health_jobs_empty()} description={t.wb_health_jobs_empty_detail()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_health_table_job()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_health_table_job()}</th>
-                                <th scope="col">{t.wb_health_table_progress()}</th>
-                                <th scope="col">{t.wb_health_table_next_action()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &health.recent_jobs {
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_health_table_job()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_job()}</CellLabel>
-                                        <Cell title={&row.job_id} description={Some(row.summary.as_str())} detail={None} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_progress()}</CellLabel>
-                                        <span class={CellText}>
-                                            <Pill
-                                                text={&row.operator_status}
-                                                tone={if row.phase == "failed" { "danger" } else { "warning" }}
-                                            />
-                                            <span class={Muted}>{&row.progress_label}</span>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_next_action()}</CellLabel>
-                                        <Cell
-                                            title={&row.next_action}
-                                            description={Some(row.owner_metric_key.as_str())}
-                                            detail={None}
-                                        />
-                                    </td>
+                                    <th scope="col">{t.wb_health_table_job()}</th>
+                                    <th scope="col">{t.wb_health_table_progress()}</th>
+                                    <th scope="col">{t.wb_health_table_next_action()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &health.recent_jobs {
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_job()}</CellLabel>
+                                            <Cell title={&row.job_id} description={Some(row.summary.as_str())} detail={None} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_progress()}</CellLabel>
+                                            <span class={CellText}>
+                                                <Pill
+                                                    text={&row.operator_status}
+                                                    tone={if row.phase == "failed" { "danger" } else { "warning" }}
+                                                />
+                                                <span class={Muted}>{&row.progress_label}</span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_next_action()}</CellLabel>
+                                            <Cell
+                                                title={&row.next_action}
+                                                description={Some(row.owner_metric_key.as_str())}
+                                                detail={None}
+                                            />
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
             <Banner tone={audit_tone} title={&audit_status} description={&health.audit_preview.status_message} />
             if health.audit_preview.entries.is_empty() {
                 <Empty title={t.wb_health_audit_empty()} description={t.wb_health_audit_empty_detail()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_health_table_audit_event()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_health_table_audit_event()}</th>
-                                <th scope="col">{t.wb_health_table_audit_category()}</th>
-                                <th scope="col">{t.wb_health_table_scope()}</th>
-                                <th scope="col">{t.wb_health_table_occurred()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &health.audit_preview.entries {
-                                let scope = format!("{} / {}", row.provider_key, row.unit_key.as_deref().unwrap_or(t.wb_not_selected()));
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_health_table_audit_event()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_audit_event()}</CellLabel>
-                                        <Cell title={&row.event_name} description={Some(row.summary.as_str())} detail={None} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_audit_category()}</CellLabel>
-                                        <Pill text={&row.category} tone="neutral" />
-                                    </td>
-                                    <td class={Words}>
-                                        <CellLabel>{t.wb_health_table_scope()}</CellLabel>
-                                        {scope}
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_health_table_occurred()}</CellLabel>
-                                        {maybe_when(t, Some(row.occurred_at.as_str()))}
-                                    </td>
+                                    <th scope="col">{t.wb_health_table_audit_event()}</th>
+                                    <th scope="col">{t.wb_health_table_audit_category()}</th>
+                                    <th scope="col">{t.wb_health_table_scope()}</th>
+                                    <th scope="col">{t.wb_health_table_occurred()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &health.audit_preview.entries {
+                                    let scope = format!("{} / {}", row.provider_key, row.unit_key.as_deref().unwrap_or(t.wb_not_selected()));
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_audit_event()}</CellLabel>
+                                            <Cell
+                                                title={&row.event_name}
+                                                description={Some(row.summary.as_str())}
+                                                detail={None}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_audit_category()}</CellLabel>
+                                            <Pill text={&row.category} tone="neutral" />
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.wb_health_table_scope()}</CellLabel>
+                                            {scope}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_health_table_occurred()}</CellLabel>
+                                            {maybe_when(t, Some(row.occurred_at.as_str()))}
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -877,7 +905,10 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
     let policy = &audit.redaction_policy;
     let facts = [
         (t.wb_audit_key_projection(), audit.projection_state.status_message.clone()),
-        (t.wb_audit_key_generated_at(), audit.projection_state.generated_at.clone().unwrap_or_else(|| none.to_owned())),
+        (
+            t.wb_audit_key_generated_at(),
+            audit.projection_state.generated_at.as_deref().map_or_else(|| none.to_owned(), |at| when(t, at)),
+        ),
         (t.wb_audit_key_source_payload(), policy.source_payload_access.clone()),
         (t.wb_audit_key_profile_snapshot(), policy.profile_snapshot_access.clone()),
         (t.wb_audit_key_forbidden_requests(), policy.forbidden_evidence_requests.join(", ")),
@@ -925,46 +956,48 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
             if audit.filters.is_empty() {
                 <Empty title={t.wb_audit_filters_empty_title()} description={t.wb_audit_filters_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_audit_filters_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_audit_table_filter()}</th>
-                                <th scope="col">{t.wb_audit_table_value()}</th>
-                                <th scope="col">{t.wb_audit_table_options()}</th>
-                                <th scope="col">{t.wb_audit_table_state()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for filter in &audit.filters {
-                                let options = if filter.options.is_empty() { none.to_owned() } else { filter.options.iter().take(4).cloned().collect::<Vec<_>>().join(", ") };
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_audit_filters_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_filter()}</CellLabel>
-                                        <Cell title={&filter.label} description={Some(filter.key.as_str())} detail={None} />
-                                    </td>
-                                    <td class={Words}>
-                                        <CellLabel>{t.wb_audit_table_value()}</CellLabel>
-                                        {filter.value.as_deref().unwrap_or(t.wb_audit_filters_not_applied())}
-                                    </td>
-                                    <td class={Words}>
-                                        <CellLabel>{t.wb_audit_table_options()}</CellLabel>
-                                        {options}
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_state()}</CellLabel>
-                                        if filter.active {
-                                            <Pill text={t.wb_audit_filters_active()} tone="accent" />
-                                        } else {
-                                            <Pill text={t.wb_audit_filters_available()} tone="neutral" />
-                                        }
-                                    </td>
+                                    <th scope="col">{t.wb_audit_table_filter()}</th>
+                                    <th scope="col">{t.wb_audit_table_value()}</th>
+                                    <th scope="col">{t.wb_audit_table_options()}</th>
+                                    <th scope="col">{t.wb_audit_table_state()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for filter in &audit.filters {
+                                    let options = if filter.options.is_empty() { none.to_owned() } else { filter.options.iter().take(4).cloned().collect::<Vec<_>>().join(", ") };
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_filter()}</CellLabel>
+                                            <Cell title={&filter.label} description={Some(filter.key.as_str())} detail={None} />
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.wb_audit_table_value()}</CellLabel>
+                                            {filter.value.as_deref().unwrap_or(t.wb_audit_filters_not_applied())}
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.wb_audit_table_options()}</CellLabel>
+                                            {options}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_state()}</CellLabel>
+                                            if filter.active {
+                                                <Pill text={t.wb_audit_filters_active()} tone="accent" />
+                                            } else {
+                                                <Pill text={t.wb_audit_filters_available()} tone="neutral" />
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
         <Module
@@ -982,65 +1015,68 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
             } else if audit.timeline.is_empty() {
                 <Empty title={t.wb_audit_timeline_empty_title()} description={t.wb_audit_timeline_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_audit_timeline_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_audit_table_event()}</th>
-                                <th scope="col">{t.wb_audit_table_target()}</th>
-                                <th scope="col">{t.wb_audit_table_category()}</th>
-                                <th scope="col">{t.wb_audit_table_summary()}</th>
-                                <th scope="col">{t.wb_audit_table_evidence()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &audit.timeline {
-                                let target = words(&row.target_type);
-                                let target = state_label(&target);
-                                let codes = if row.diagnostic_codes.is_empty() { none.to_owned() } else { row.diagnostic_codes.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
-                                let category = state_label(&row.category);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_audit_timeline_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_event()}</CellLabel>
-                                        <Cell
-                                            title={&row.event_name}
-                                            description={Some(row.event_id.as_str())}
-                                            detail={Some(row.occurred_at.as_str())}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_target()}</CellLabel>
-                                        <Cell
-                                            title={&row.target_id}
-                                            description={Some(target.as_str())}
-                                            detail={Some(row.provider_key.as_deref().unwrap_or(none))}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_category()}</CellLabel>
-                                        <span class={CellText}>
-                                            <Pill text={&category} tone={category_tone(&row.category)} />
-                                            <span class={Muted}>{&row.actor_label}</span>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_summary()}</CellLabel>
-                                        <Cell title={&row.summary} description={Some(codes.as_str())} detail={None} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_audit_table_evidence()}</CellLabel>
-                                        <span class={CellText}>
-                                            for link in row.evidence_links.iter().take(2) {
-                                                <Evidence req={req} href={&link.href} label={&link.label} />
-                                            }
-                                        </span>
-                                    </td>
+                                    <th scope="col">{t.wb_audit_table_event()}</th>
+                                    <th scope="col">{t.wb_audit_table_target()}</th>
+                                    <th scope="col">{t.wb_audit_table_category()}</th>
+                                    <th scope="col">{t.wb_audit_table_summary()}</th>
+                                    <th scope="col">{t.wb_audit_table_evidence()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &audit.timeline {
+                                    let target = words(&row.target_type);
+                                    let target = state_label(&target);
+                                    let codes = if row.diagnostic_codes.is_empty() { none.to_owned() } else { row.diagnostic_codes.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
+                                    let category = state_label(&row.category);
+                                    let occurred = when(t, &row.occurred_at);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_event()}</CellLabel>
+                                            <Cell
+                                                title={&row.event_name}
+                                                description={Some(row.event_id.as_str())}
+                                                detail={Some(occurred.as_str())}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_target()}</CellLabel>
+                                            <Cell
+                                                title={&row.target_id}
+                                                description={Some(target.as_str())}
+                                                detail={Some(row.provider_key.as_deref().unwrap_or(none))}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_category()}</CellLabel>
+                                            <span class={CellText}>
+                                                <Pill text={&category} tone={category_tone(&row.category)} />
+                                                <span class={Muted}>{&row.actor_label}</span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_summary()}</CellLabel>
+                                            <Cell title={&row.summary} description={Some(codes.as_str())} detail={None} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_audit_table_evidence()}</CellLabel>
+                                            <span class={CellText}>
+                                                for link in row.evidence_links.iter().take(2) {
+                                                    <Evidence req={req} href={&link.href} label={&link.label} />
+                                                }
+                                            </span>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
         <Module
@@ -1062,50 +1098,52 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
 #[component(css = IntegrationsPage)]
 fn LinksTable<'a>(t: Cat, req: &'a Req, links: &'a [EvidenceLink]) -> impl Render {
     html! {
-        <Table layout={TableLayout::Stack}>
-            <table>
-                <caption class={Caption}>{t.wb_audit_links_title()}</caption>
-                <thead>
-                    <tr>
-                        <th scope="col">{t.wb_audit_table_evidence()}</th>
-                        <th scope="col">{t.wb_audit_table_kind()}</th>
-                        <th scope="col">{t.wb_audit_table_redaction()}</th>
-                        <th scope="col">{t.wb_audit_table_summary()}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    for link in links {
-                        let kind = words(&link.kind);
-                        let redaction = words(&link.redaction_state);
+        <div class={crate::views::TableSheet::PLAIN}>
+            <Table layout={TableLayout::Stack}>
+                <table>
+                    <caption class={Caption}>{t.wb_audit_links_title()}</caption>
+                    <thead>
                         <tr>
-                            <td>
-                                <CellLabel>{t.wb_audit_table_evidence()}</CellLabel>
-                                <span class={CellText}>
-                                    <Evidence req={req} href={&link.href} label={&link.label} />
-                                    <span class={(Muted, Words)}>{&link.key}</span>
-                                </span>
-                            </td>
-                            <td>
-                                <CellLabel>{t.wb_audit_table_kind()}</CellLabel>
-                                <Pill text={&kind} tone={link_tone(&link.kind)} />
-                            </td>
-                            <td>
-                                <CellLabel>{t.wb_audit_table_redaction()}</CellLabel>
-                                <span class={CellText}>
-                                    <Pill text={&redaction} tone={redaction_tone(&link.redaction_state)} />
-                                    <span class={Muted}>{&link.source_payload_access}</span>
-                                    <span class={Muted}>{&link.profile_snapshot_access}</span>
-                                </span>
-                            </td>
-                            <td class={Words}>
-                                <CellLabel>{t.wb_audit_table_summary()}</CellLabel>
-                                {&link.summary}
-                            </td>
+                            <th scope="col">{t.wb_audit_table_evidence()}</th>
+                            <th scope="col">{t.wb_audit_table_kind()}</th>
+                            <th scope="col">{t.wb_audit_table_redaction()}</th>
+                            <th scope="col">{t.wb_audit_table_summary()}</th>
                         </tr>
-                    }
-                </tbody>
-            </table>
-        </Table>
+                    </thead>
+                    <tbody>
+                        for link in links {
+                            let kind = words(&link.kind);
+                            let redaction = words(&link.redaction_state);
+                            <tr>
+                                <td>
+                                    <CellLabel>{t.wb_audit_table_evidence()}</CellLabel>
+                                    <span class={CellText}>
+                                        <Evidence req={req} href={&link.href} label={&link.label} />
+                                        <span class={(Muted, Words)}>{&link.key}</span>
+                                    </span>
+                                </td>
+                                <td>
+                                    <CellLabel>{t.wb_audit_table_kind()}</CellLabel>
+                                    <Pill text={&kind} tone={link_tone(&link.kind)} />
+                                </td>
+                                <td>
+                                    <CellLabel>{t.wb_audit_table_redaction()}</CellLabel>
+                                    <span class={CellText}>
+                                        <Pill text={&redaction} tone={redaction_tone(&link.redaction_state)} />
+                                        <span class={Muted}>{&link.source_payload_access}</span>
+                                        <span class={Muted}>{&link.profile_snapshot_access}</span>
+                                    </span>
+                                </td>
+                                <td class={Words}>
+                                    <CellLabel>{t.wb_audit_table_summary()}</CellLabel>
+                                    {&link.summary}
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </Table>
+        </div>
     }
 }
 
@@ -1345,71 +1383,73 @@ fn GovernanceWorkspace<'a>(
             if g.controls.is_empty() {
                 <Empty title={t.wb_gov_controls_empty_title()} description={t.wb_gov_controls_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_gov_controls_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_gov_table_control()}</th>
-                                <th scope="col">{t.wb_gov_table_status()}</th>
-                                <th scope="col">{t.wb_gov_table_metric()}</th>
-                                <th scope="col">{t.wb_gov_table_scope()}</th>
-                                <th scope="col">{t.wb_gov_table_evidence()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &g.controls {
-                                let control_status = state_label(&row.status);
-                                let commands = if row.command_keys.is_empty() { p.integrations_deletion_evidence().to_owned() } else { row.command_keys.join(", ") };
-                                let providers = if row.provider_keys.is_empty() { p.integrations_all_providers().to_owned() } else { row.provider_keys.join(", ") };
-                                let units = if row.unit_keys.is_empty() { p.integrations_all_units().to_owned() } else { row.unit_keys.join(", ") };
-                                // The control's health row (its severity and next action), when the triage has one.
-                                let control_health = health.rollout_controls.iter().find(|c| c.control_id == row.control_id);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_gov_controls_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_control()}</CellLabel>
-                                        <span class={CellText}>
-                                            <Cell
-                                                title={&row.label}
-                                                description={Some(row.control_id.as_str())}
-                                                detail={Some(row.message.as_str())}
-                                            />
-                                            if let Some(control) = control_health {
-                                                <span class={Words}>{&control.next_action}</span>
-                                            }
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_status()}</CellLabel>
-                                        <span class={CellText}>
-                                            <Pill text={&control_status} tone={control_tone(&row.status)} />
-                                            if let Some(control) = control_health {
-                                                <Pill text={&control.severity} tone="neutral" />
-                                            }
-                                            <Blockers t={t} blockers={&row.blockers} />
-                                        </span>
-                                    </td>
-                                    <td class={Words}>
-                                        <CellLabel>{t.wb_gov_table_metric()}</CellLabel>
-                                        {&row.metric_key}
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_scope()}</CellLabel>
-                                        <span class={CellText}>
-                                            <span class={(Muted, Words)}>{commands}</span>
-                                            <span class={(Muted, Words)}>{providers}</span>
-                                            <span class={(Muted, Words)}>{units}</span>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_evidence()}</CellLabel>
-                                        <Evidence req={req} href={&row.evidence_url} label={t.wb_gov_open_evidence()} />
-                                    </td>
+                                    <th scope="col">{t.wb_gov_table_control()}</th>
+                                    <th scope="col">{t.wb_gov_table_status()}</th>
+                                    <th scope="col">{t.wb_gov_table_metric()}</th>
+                                    <th scope="col">{t.wb_gov_table_scope()}</th>
+                                    <th scope="col">{t.wb_gov_table_evidence()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &g.controls {
+                                    let control_status = state_label(&row.status);
+                                    let commands = if row.command_keys.is_empty() { p.integrations_deletion_evidence().to_owned() } else { row.command_keys.join(", ") };
+                                    let providers = if row.provider_keys.is_empty() { p.integrations_all_providers().to_owned() } else { row.provider_keys.join(", ") };
+                                    let units = if row.unit_keys.is_empty() { p.integrations_all_units().to_owned() } else { row.unit_keys.join(", ") };
+                                    // The control's health row (its severity and next action), when the triage has one.
+                                    let control_health = health.rollout_controls.iter().find(|c| c.control_id == row.control_id);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_control()}</CellLabel>
+                                            <span class={CellText}>
+                                                <Cell
+                                                    title={&row.label}
+                                                    description={Some(row.control_id.as_str())}
+                                                    detail={Some(row.message.as_str())}
+                                                />
+                                                if let Some(control) = control_health {
+                                                    <span class={Words}>{&control.next_action}</span>
+                                                }
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_status()}</CellLabel>
+                                            <span class={CellText}>
+                                                <Pill text={&control_status} tone={control_tone(&row.status)} />
+                                                if let Some(control) = control_health {
+                                                    <Pill text={&control.severity} tone="neutral" />
+                                                }
+                                                <Blockers t={t} blockers={&row.blockers} />
+                                            </span>
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.wb_gov_table_metric()}</CellLabel>
+                                            {&row.metric_key}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_scope()}</CellLabel>
+                                            <span class={CellText}>
+                                                <span class={(Muted, Words)}>{commands}</span>
+                                                <span class={(Muted, Words)}>{providers}</span>
+                                                <span class={(Muted, Words)}>{units}</span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_evidence()}</CellLabel>
+                                            <Evidence req={req} href={&row.evidence_url} label={t.wb_gov_open_evidence()} />
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
         <Module
@@ -1422,52 +1462,54 @@ fn GovernanceWorkspace<'a>(
             if g.rbac_matrix.is_empty() {
                 <Empty title={t.wb_gov_rbac_empty_title()} description={t.wb_gov_rbac_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_gov_rbac_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_gov_table_action()}</th>
-                                <th scope="col">{t.wb_gov_table_permission()}</th>
-                                <th scope="col">{t.wb_gov_table_state()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &g.rbac_matrix {
-                                let state = state_label(&row.state);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_gov_rbac_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_action()}</CellLabel>
-                                        <Cell
-                                            title={&row.action_key}
-                                            description={Some(row.route_pattern.as_str())}
-                                            detail={None}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_permission()}</CellLabel>
-                                        <span class={Badges}>
-                                            <Pill text={&row.required_permission} tone="info" />
-                                            if row.confirmation_required {
-                                                <Pill text={t.wb_gov_confirmation_required()} tone="warning" />
-                                            } else {
-                                                <Pill text={t.wb_gov_no_confirmation()} tone="neutral" />
-                                            }
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_state()}</CellLabel>
-                                        <span class={CellText}>
-                                            <Pill text={&state} tone={action_tone(&row.state)} />
-                                            <span class={(Muted, Words)}>{&row.denied_copy}</span>
-                                            <Blockers t={t} blockers={&row.blockers} />
-                                        </span>
-                                    </td>
+                                    <th scope="col">{t.wb_gov_table_action()}</th>
+                                    <th scope="col">{t.wb_gov_table_permission()}</th>
+                                    <th scope="col">{t.wb_gov_table_state()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &g.rbac_matrix {
+                                    let state = state_label(&row.state);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_action()}</CellLabel>
+                                            <Cell
+                                                title={&row.action_key}
+                                                description={Some(row.route_pattern.as_str())}
+                                                detail={None}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_permission()}</CellLabel>
+                                            <span class={Badges}>
+                                                <Pill text={&row.required_permission} tone="info" />
+                                                if row.confirmation_required {
+                                                    <Pill text={t.wb_gov_confirmation_required()} tone="warning" />
+                                                } else {
+                                                    <Pill text={t.wb_gov_no_confirmation()} tone="neutral" />
+                                                }
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_state()}</CellLabel>
+                                            <span class={CellText}>
+                                                <Pill text={&state} tone={action_tone(&row.state)} />
+                                                <span class={(Muted, Words)}>{&row.denied_copy}</span>
+                                                <Blockers t={t} blockers={&row.blockers} />
+                                            </span>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
         <Module
@@ -1480,55 +1522,57 @@ fn GovernanceWorkspace<'a>(
             if g.observability.signals.is_empty() {
                 <Empty title={t.wb_gov_observability_empty_title()} description={t.wb_gov_observability_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_gov_observability_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_gov_table_signal()}</th>
-                                <th scope="col">{t.wb_gov_table_status()}</th>
-                                <th scope="col">{t.wb_gov_table_value()}</th>
-                                <th scope="col">{t.wb_gov_table_alert_runbook()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &g.observability.signals {
-                                let signal_status = state_label(&row.status);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_gov_observability_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_signal()}</CellLabel>
-                                        <Cell
-                                            title={&row.label}
-                                            description={Some(row.owner_metric_key.as_str())}
-                                            detail={None}
-                                        />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_status()}</CellLabel>
-                                        <span class={Badges}>
-                                            <Pill text={&signal_status} tone={gov_tone(&row.status)} />
-                                            if row.stale {
-                                                <Pill text={t.wb_gov_stale_evidence()} tone="warning" />
-                                            }
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_value()}</CellLabel>
-                                        <Cell title={&row.value} description={None} detail={Some(row.threshold.as_str())} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_alert_runbook()}</CellLabel>
-                                        <span class={CellText}>
-                                            for link in row.alert_links.iter().chain(&row.runbook_links) {
-                                                <Evidence req={req} href={&link.href} label={&link.label} />
-                                            }
-                                        </span>
-                                    </td>
+                                    <th scope="col">{t.wb_gov_table_signal()}</th>
+                                    <th scope="col">{t.wb_gov_table_status()}</th>
+                                    <th scope="col">{t.wb_gov_table_value()}</th>
+                                    <th scope="col">{t.wb_gov_table_alert_runbook()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &g.observability.signals {
+                                    let signal_status = state_label(&row.status);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_signal()}</CellLabel>
+                                            <Cell
+                                                title={&row.label}
+                                                description={Some(row.owner_metric_key.as_str())}
+                                                detail={None}
+                                            />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_status()}</CellLabel>
+                                            <span class={Badges}>
+                                                <Pill text={&signal_status} tone={gov_tone(&row.status)} />
+                                                if row.stale {
+                                                    <Pill text={t.wb_gov_stale_evidence()} tone="warning" />
+                                                }
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_value()}</CellLabel>
+                                            <Cell title={&row.value} description={None} detail={Some(row.threshold.as_str())} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_alert_runbook()}</CellLabel>
+                                            <span class={CellText}>
+                                                for link in row.alert_links.iter().chain(&row.runbook_links) {
+                                                    <Evidence req={req} href={&link.href} label={&link.label} />
+                                                }
+                                            </span>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
         <Module
@@ -1541,37 +1585,39 @@ fn GovernanceWorkspace<'a>(
             <Banner tone="danger" title={t.wb_gov_removal_banner_title()} description={t.wb_gov_removal_banner_description()} />
             <Pairs items={&removal} />
             if !g.legacy_removal_evidence.evidence.is_empty() {
-                <Table layout={TableLayout::Stack}>
-                    <table>
-                        <caption class={Caption}>{t.wb_gov_removal_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_gov_table_surface()}</th>
-                                <th scope="col">{t.wb_gov_table_status()}</th>
-                                <th scope="col">{t.wb_gov_table_evidence()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for row in &g.legacy_removal_evidence.evidence {
-                                let removed = state_label(&row.status);
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table>
+                            <caption class={Caption}>{t.wb_gov_removal_title()}</caption>
+                            <thead>
                                 <tr>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_surface()}</CellLabel>
-                                        <Cell title={&row.label} description={None} detail={Some(row.detail.as_str())} />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_status()}</CellLabel>
-                                        <Pill text={&removed} tone="danger" />
-                                    </td>
-                                    <td>
-                                        <CellLabel>{t.wb_gov_table_evidence()}</CellLabel>
-                                        <Evidence req={req} href={&row.evidence_url} label={t.wb_gov_open_evidence()} />
-                                    </td>
+                                    <th scope="col">{t.wb_gov_table_surface()}</th>
+                                    <th scope="col">{t.wb_gov_table_status()}</th>
+                                    <th scope="col">{t.wb_gov_table_evidence()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                            </thead>
+                            <tbody>
+                                for row in &g.legacy_removal_evidence.evidence {
+                                    let removed = state_label(&row.status);
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_surface()}</CellLabel>
+                                            <Cell title={&row.label} description={None} detail={Some(row.detail.as_str())} />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_status()}</CellLabel>
+                                            <Pill text={&removed} tone="danger" />
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.wb_gov_table_evidence()}</CellLabel>
+                                            <Evidence req={req} href={&row.evidence_url} label={t.wb_gov_open_evidence()} />
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -1597,7 +1643,7 @@ pub(super) fn Shell<'a, C: Render>(t: Cat, back: Option<String>, counts: Counts<
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.wb_eyebrow()}</p>
-                    <h1>{t.wb_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.wb_title()}</h1>
                     <p class={Muted}>{t.wb_description()}</p>
                 </div>
                 if let Some(back) = &back {
@@ -1627,7 +1673,7 @@ pub(super) fn Shell<'a, C: Render>(t: Cat, back: Option<String>, counts: Counts<
                 <Metric
                     label={t.wb_item_updates()}
                     value={counts.destructive.to_string()}
-                    trend={t.wb_metric_fail_closed().to_owned()}
+                    trend={t.wb_metric_promotion_preview().to_owned()}
                 />
             </dl>
             {children}

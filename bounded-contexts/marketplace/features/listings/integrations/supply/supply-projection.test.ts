@@ -440,6 +440,54 @@ describe("marketplace inventory supply projection", () => {
     expect(onInventoryItemChanged).toHaveBeenCalledWith("inv_1");
   });
 
+  it("reconciles shipped units once, when their hold ends", async () => {
+    const onInventoryItemChanged = vi.fn(async () => undefined);
+    const db = {
+      query: vi.fn(async (sql: string) => ({
+        rows: sql.includes("RETURNING item_id") ? [{ item_id: "inv_1" }] : [],
+      })),
+    };
+    const handlers = buildMarketplaceInventoryProjectionHandlers(db as never, { onInventoryItemChanged });
+
+    await handlers["inventory.item.adjusted"]!(
+      event("inventory.item.adjusted", {
+        itemId: "inv_1",
+        quantityDelta: -1,
+        reason: "Stock consumed",
+        reasonCode: "sale-consumed",
+      }),
+    );
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("total_quantity = total_quantity + $2"), [
+      "inv_1",
+      -1,
+      "2026-05-09T00:00:00.000Z",
+      1,
+    ]);
+    expect(onInventoryItemChanged).not.toHaveBeenCalled();
+
+    await handlers["inventory.hold.consumed"]!(
+      event("inventory.hold.consumed", {
+        holdId: "hld_1",
+        consumedAt: "2026-07-06T01:00:00.000Z",
+        consumptionReason: "Order shipped",
+      }),
+    );
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("release_reason = $4"), [
+      "hld_1",
+      "consumed",
+      "2026-07-06T01:00:00.000Z",
+      null,
+      "2026-05-09T00:00:00.000Z",
+      1,
+    ]);
+    expect(onInventoryItemChanged).toHaveBeenCalledExactlyOnceWith("inv_1");
+
+    await handlers["inventory.item.adjusted"]!(
+      event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: -1, reason: "count" }),
+    );
+    expect(onInventoryItemChanged).toHaveBeenCalledTimes(2);
+  });
+
   it("maps legacy order hold reasons into the marketplace mirror", async () => {
     const db = {
       query: vi.fn(async () => ({ rows: [] })),

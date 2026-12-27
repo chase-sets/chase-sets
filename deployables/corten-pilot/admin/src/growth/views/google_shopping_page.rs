@@ -8,7 +8,10 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
+    buttons::{ghost, outline, primary},
+    heading::{PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -19,7 +22,7 @@ use platform::{
 use crate::{
     growth::google_shopping::{FILTERS, Job, LIMITS, REFRESH_DAYS, Row, ShoppingScreen, url},
     text::{Gro, Ops},
-    views::{LiveStatus, LiveWords},
+    views::{LiveStatus, LiveWords, small, toned_by_name},
 };
 
 /// admin-web's launch gate for live Merchant writes.
@@ -144,9 +147,9 @@ fn live_words(o: Ops) -> LiveWords {
 }
 
 /// A status as a badge: the API's words, in a tone.
-#[component(css = GoogleShoppingPage)]
+#[component]
 fn Badge<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    html! { <span class={Badge} data-tone={tone}>{words}</span> }
+    html! { <span class={toned_by_name(tone)} data-tone={tone}>{words}</span> }
 }
 
 #[component(css = GoogleShoppingPage)]
@@ -173,7 +176,7 @@ fn JobPart<'a>(t: Gro, id: &'a str, job: Option<&'a Job>) -> impl Render {
         >
             <div class={Line}>
                 <div>
-                    <h2 class={Heading} id="gs-job">{t.gs_latest_job()}</h2>
+                    <h2 class={PartTitle {}} id="gs-job">{t.gs_latest_job()}</h2>
                     <p class={Muted}>{progress.message.clone().unwrap_or_else(|| t.gs_latest_job_waiting().to_owned())}</p>
                 </div>
                 <Badge
@@ -211,7 +214,7 @@ fn JobPart<'a>(t: Gro, id: &'a str, job: Option<&'a Job>) -> impl Render {
                 <Figure label={t.gs_job_excluded()} value={n(progress.excluded)} />
             </dl>
             if let Some(message) = job.and_then(|j| j.error_message.as_deref()) {
-                <p class={(Alert, Words)} role="alert">{message}</p>
+                <p class={Callout::DANGER} role="alert">{message}</p>
             }
         </section>
     }
@@ -260,13 +263,13 @@ fn Detail<'a>(t: Gro, row: &'a Row, view: &'a url::View) -> impl Render {
             data-elevation-role="furniture"
         >
             <div class={Line}>
-                <h2 class={(Heading, Words)} id="gs-detail">{title}</h2>
+                <h2 class={PartTitle {}} id="gs-detail">{title}</h2>
                 <div class={Actions}>
-                    <button type="button" class={(Button, Secondary, Small)} disabled>{t.gs_targeted_retry_gated()}</button>
-                    <a class={(Button, Secondary, Small)} href={LIVE_GATE} target="_blank" rel="noreferrer">
+                    <button type="button" class={small::outline()} disabled>{t.gs_targeted_retry_gated()}</button>
+                    <a class={small::outline()} href={LIVE_GATE} target="_blank" rel="noreferrer">
                         {t.gs_live_gate_action()}
                     </a>
-                    <a class={(Button, Secondary, Small)} href={close}>{t.gs_close_detail()}</a>
+                    <a class={small::outline()} href={close}>{t.gs_close_detail()}</a>
                 </div>
             </div>
             <a class={Words} href={&row.canonical_url} target="_blank" rel="noreferrer">{t.gs_public_listing()}</a>
@@ -288,7 +291,7 @@ fn Detail<'a>(t: Gro, row: &'a Row, view: &'a url::View) -> impl Render {
                     <dd>{row.remediation_owners.join(", ")}</dd>
                 </div>
             </dl>
-            <div class={Scroll}>
+            <div class={crate::views::TableSheet::PLAIN}>
                 <KitTable layout={TableLayout::Stack}>
                     <table class={Table}>
                         <thead>
@@ -418,7 +421,7 @@ fn FeedRow<'a>(t: Gro, row: &'a Row, screen: &'a ShoppingScreen) -> impl Render 
             </td>
             <td>
                 <CellLabel>{t.gs_action()}</CellLabel>
-                <a class={(Button, Secondary, Small)} href={&inspect}>{t.gs_inspect()}</a>
+                <a class={small::outline()} href={&inspect}>{t.gs_inspect()}</a>
             </td>
         </tr>
     }
@@ -467,36 +470,36 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.gs_eyebrow()}</p>
-                <h1>{t.gs_title()}</h1>
+                <h1 class={PageTitle {}}>{t.gs_title()}</h1>
                 <p class={Muted}>{t.gs_description()}</p>
             </header>
             <div class={Actions}>
                 <form method="post" action={&action}>
-                    <button type="submit" class={Button} name="intent" value="dry-run-full-sync">
+                    <button type="submit" class={primary()} name="intent" value="dry-run-full-sync">
                         {t.gs_dry_run_full_sync()}
                     </button>
                 </form>
                 <form method="post" action={&action}>
-                    <button type="submit" class={(Button, Secondary)} name="intent" value="dry-run-maintenance-sync">
+                    <button type="submit" class={outline()} name="intent" value="dry-run-maintenance-sync">
                         {t.gs_dry_run_maintenance()}
                     </button>
                 </form>
                 <form method="post" action={&action}>
-                    <button type="submit" class={(Button, Secondary)} name="intent" value="dry-run-diagnostics-refresh">
+                    <button type="submit" class={outline()} name="intent" value="dry-run-diagnostics-refresh">
                         {t.gs_dry_run_diagnostics()}
                     </button>
                 </form>
-                <button type="button" class={(Button, Secondary)} disabled>{t.gs_live_full_sync_gated()}</button>
-                <button type="button" class={(Button, Secondary)} disabled>{t.gs_live_maintenance_gated()}</button>
+                <button type="button" class={outline()} disabled>{t.gs_live_full_sync_gated()}</button>
+                <button type="button" class={outline()} disabled>{t.gs_live_maintenance_gated()}</button>
                 if screen.links.projections {
-                    <a class={(Button, Secondary)} href={projections}>{t.gs_projections()}</a>
+                    <a class={outline()} href={projections}>{t.gs_projections()}</a>
                 }
-                <a class={(Button, Secondary)} href={RUNBOOK} target="_blank" rel="noreferrer">{t.gs_runbook()}</a>
+                <a class={outline()} href={RUNBOOK} target="_blank" rel="noreferrer">{t.gs_runbook()}</a>
             </div>
             if let Some(error) = &screen.error {
-                <p class={(Alert, Words)} role="alert">{error}</p>
+                <p class={Callout::DANGER} role="alert">{error}</p>
             } else if let Some(said) = notice(t, &screen.queued) {
-                <p class={(Done, Words)} role="status">{said}</p>
+                <p class={Callout::SUCCESS} role="status">{said}</p>
             }
             if let Some(id) = job {
                 if following {
@@ -509,7 +512,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                     <Badge words={t.gs_live_gate_badge()} tone="warning" />
                     <span class={Strong}>{t.gs_live_gate_message()}</span>
                 </p>
-                <a class={(Button, Secondary, Small)} href={LIVE_GATE} target="_blank" rel="noreferrer">
+                <a class={small::outline()} href={LIVE_GATE} target="_blank" rel="noreferrer">
                     {t.gs_live_gate_action()}
                 </a>
             </div>
@@ -518,7 +521,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 aria-labelledby="gs-readiness"
                 data-elevation-role="furniture"
             >
-                <h2 class={Heading} id="gs-readiness">{t.gs_title()}</h2>
+                <h2 class={PartTitle {}} id="gs-readiness">{t.gs_title()}</h2>
                 <span class={Pills}>
                     <Badge
                         words={&headline}
@@ -547,7 +550,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 aria-labelledby="gs-filters"
                 data-elevation-role="furniture"
             >
-                <h2 class={Heading} id="gs-filters">{t.gs_filters()}</h2>
+                <h2 class={PartTitle {}} id="gs-filters">{t.gs_filters()}</h2>
                 <form class={Filters} method="get" action={url::Shopping::default()}>
                     <label class={Field}>
                         <span>{t.gs_search()}</span>
@@ -580,9 +583,9 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         </select>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={Button}>{t.gs_apply_filters()}</button>
+                        <button type="submit" class={outline()}>{t.gs_apply_filters()}</button>
                         if view.applied() {
-                            <a class={(Button, Secondary)} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
+                            <a class={ghost()} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
                         }
                     </div>
                 </form>
@@ -615,7 +618,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 data-elevation-role="furniture"
             >
                 <div>
-                    <h2 class={Heading} id="gs-rows">{t.gs_feed_rows()}</h2>
+                    <h2 class={PartTitle {}} id="gs-rows">{t.gs_feed_rows()}</h2>
                     <p class={Muted}>{t.gs_feed_rows_description()}</p>
                 </div>
                 if screen.feed.rows.is_empty() {
@@ -624,7 +627,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         <p class={Muted}>{t.gs_no_rows_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

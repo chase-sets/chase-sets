@@ -40,19 +40,12 @@ import {
   type CheckoutCommandAttemptResult,
 } from "./contracts";
 
+/** What a caller may choose about a new line. Its words and picture come from Checkout's catalog copy. */
 export type CheckoutCartAddCommandInput = Readonly<{
   type: "add";
   catalogItemId: string;
   productId: string;
-  itemTitle: string;
-  itemSubtitle: string | null;
-  itemImageUrl: string | null;
-  itemImageSrcSet?: string | null;
-  itemImageLoadingUrl?: string | null;
-  itemImageLoadingAlt?: string | null;
-  itemImageLoadingSrcSet?: string | null;
   selectedOptions: readonly { dimensionId: string; optionId: string }[];
-  productSummary: string | null;
   quantity: number;
   fulfillmentMode?: "optimize" | "locked-listing";
   lockedListingId?: string | null;
@@ -170,10 +163,21 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
       subtitle: string | null;
       status: string;
       product_schema: unknown;
+      image_url: string | null;
+      image_srcset: string | null;
+      image_loading_url: string | null;
+      image_loading_alt: string | null;
+      image_loading_srcset: string | null;
     }>(
-      `SELECT catalog_item_id, language_code, title, subtitle, status, product_schema
-       FROM checkout_catalog_items
-       WHERE catalog_item_id = $1`,
+      `SELECT item.catalog_item_id, item.language_code, item.title, item.subtitle, item.status, item.product_schema,
+              picture.image_url,
+              picture.asset_srcset AS image_srcset,
+              picture.fallback_url AS image_loading_url,
+              picture.fallback_alt AS image_loading_alt,
+              picture.fallback_srcset AS image_loading_srcset
+       FROM checkout_catalog_items AS item
+       LEFT JOIN checkout_catalog_item_pictures AS picture ON picture.catalog_item_id = item.catalog_item_id
+       WHERE item.catalog_item_id = $1`,
       [catalogItemId],
     );
 
@@ -287,11 +291,11 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
               itemLanguageCode: catalogItem.language_code,
               itemTitle: catalogItem.title,
               itemSubtitle: catalogItem.subtitle ?? null,
-              itemImageUrl: command.itemImageUrl,
-              itemImageSrcSet: command.itemImageSrcSet,
-              itemImageLoadingUrl: command.itemImageLoadingUrl,
-              itemImageLoadingAlt: command.itemImageLoadingAlt,
-              itemImageLoadingSrcSet: command.itemImageLoadingSrcSet,
+              itemImageUrl: catalogItem.image_url ?? null,
+              itemImageSrcSet: catalogItem.image_srcset ?? null,
+              itemImageLoadingUrl: catalogItem.image_loading_url ?? null,
+              itemImageLoadingAlt: catalogItem.image_loading_alt ?? null,
+              itemImageLoadingSrcSet: catalogItem.image_loading_srcset ?? null,
               selectedOptions: catalogVersion.selection,
               productSummary: summarizeCheckoutProductSelection(productSchema, catalogVersion.selection),
               quantity: command.quantity,

@@ -2,13 +2,22 @@
 //! the API's attention items and eight counts), the filters, the repair queue and the recent
 //! operations, and the selected record's sheet. The health, the queue and the operations are each
 //! their own element, so the live stream draws them again without touching the filters someone is
-//! typing in. On a phone the counts are two by two and each table row is a card, each cell under
-//! its heading (admin-web's `DataTable` does the same).
+//! typing in. On a phone the counts are two by two and each table row is a block, each cell
+//! beside its heading (admin-web's `DataTable` does the same).
 use corten::{
     i18n::{DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface};
+use platform::{
+    buttons::{ghost, outline},
+    heading::PartTitle,
+    numeric_value::{MoneyDisplay, StatValue},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::CellLabel,
+    },
+};
 
 use super::{detail_sheet, ids};
 use crate::{
@@ -19,7 +28,7 @@ use crate::{
         url,
     },
     text::Ops,
-    views::{LiveStatus, LiveWords, PageHeader, link_to},
+    views::{LiveStatus, LiveWords, PageHeader, SheetRows, TableSheet, link_to, small, toned},
 };
 
 /// The states the State filter offers, in admin-web's order.
@@ -128,15 +137,15 @@ pub fn ConsolePage<'a>(t: Ops, req: &'a Req, screen: &'a Screen, filters: &'a ur
         <div class={Actions}>
             if viewer.can(OPERATE) {
                 <form method="post" action={&refresh}>
-                    <button type="submit" class={Button}>{t.projections_refresh()}</button>
+                    <button type="submit" class={outline()}>{t.projections_refresh()}</button>
                 </form>
             }
-            <a class={(Button, Secondary)} href={&reference}>{t.projections_reference()}</a>
+            <a class={outline()} href={&reference}>{t.projections_reference()}</a>
             if let Some(href) = &catalog {
-                <a class={(Button, Secondary)} href={href}>{t.projections_catalog()}</a>
+                <a class={outline()} href={href}>{t.projections_catalog()}</a>
             }
             if let Some(href) = &identity {
-                <a class={(Button, Secondary)} href={href}>{t.projections_identity()}</a>
+                <a class={outline()} href={href}>{t.projections_identity()}</a>
             }
         </div>
         if followed {
@@ -188,27 +197,30 @@ fn Health<'a>(t: Ops, screen: &'a Screen) -> impl Render {
     let (label, detail, hue) = status(t, console, &attention);
     let zero = Count("0".into());
     let ops = console.operation_summary.as_ref();
-    let stats = [
-        (t.projections_attention(), t.number(attention.len() as u64).to_string()),
-        (t.projections_source_lag(), count(t, &console.summary.outstanding_event_count)),
+    let stats: [(&str, MoneyDisplay); 8] = [
+        (t.projections_attention(), t.number(attention.len() as u64).to_string().into()),
+        (t.projections_source_lag(), count(t, &console.summary.outstanding_event_count).into()),
         (
             t.projections_blocked_streams(),
-            t.number(console.projection_groups.iter().map(|g| u64::from(g.blocked_stream_count)).sum::<u64>()).to_string(),
+            t.number(console.projection_groups.iter().map(|g| u64::from(g.blocked_stream_count)).sum::<u64>()).to_string().into(),
         ),
         (
             t.projections_poison_events(),
-            t.number(console.projection_groups.iter().map(|g| u64::from(g.poison_event_count)).sum::<u64>()).to_string(),
+            t.number(console.projection_groups.iter().map(|g| u64::from(g.poison_event_count)).sum::<u64>()).to_string().into(),
         ),
-        (t.projections_failed_operations(), count(t, ops.map_or(&zero, |s| &s.failed_count))),
-        (t.projections_queued_operations(), count(t, ops.map_or(&zero, |s| &s.queued_count))),
-        (t.projections_running_operations(), count(t, ops.map_or(&zero, |s| &s.running_count))),
+        (t.projections_failed_operations(), count(t, ops.map_or(&zero, |s| &s.failed_count)).into()),
+        (t.projections_queued_operations(), count(t, ops.map_or(&zero, |s| &s.queued_count)).into()),
+        (t.projections_running_operations(), count(t, ops.map_or(&zero, |s| &s.running_count)).into()),
         (
             t.projections_active_workers(),
-            t.projections_active_worker_summary(crate::text::ops::ProjectionsActiveWorkerSummary {
-                active: console.active_worker_count,
-                stale: console.stale_worker_count,
-            })
-            .to_string(),
+            // Two counts and their words are a sentence, not a figure.
+            MoneyDisplay::Fallback(
+                t.projections_active_worker_summary(crate::text::ops::ProjectionsActiveWorkerSummary {
+                    active: console.active_worker_count,
+                    stale: console.stale_worker_count,
+                })
+                .to_string(),
+            ),
         ),
     ];
     html! {
@@ -227,7 +239,7 @@ fn Health<'a>(t: Ops, screen: &'a Screen) -> impl Render {
             }
             <dl class={KitStats { surface: StatsSurface::Cards }}>
                 for (name, value) in &stats {
-                    <Stat label={name} value={value.as_str()} note="" tone={StatTone::Neutral} />
+                    <Stat label={name} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} />
                 }
             </dl>
             <p class={Muted}>
@@ -242,31 +254,12 @@ fn Health<'a>(t: Ops, screen: &'a Screen) -> impl Render {
 pub(crate) fn Part<'a, C: Render>(id: &'a str, title: &'a str, description: Option<&'a str>, children: C) -> impl Render {
     html! {
         <section class={Part} aria-labelledby={id}>
-            <h2 class={Heading} id={id}>{title}</h2>
+            <h2 class={PartTitle {}} id={id}>{title}</h2>
             if let Some(description) = description {
                 <p class={Muted}>{description}</p>
             }
             {children}
         </section>
-    }
-}
-
-/// A table whose rows are cards on a phone, each cell beside its heading (`data-label`).
-#[component(css = ConsolePage)]
-pub(crate) fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> impl Render {
-    html! {
-        <div class={Scroll}>
-            <table class={Table} aria-label={label}>
-                <thead>
-                    <tr>
-                        for heading in head {
-                            <th scope="col">{*heading}</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>{children}</tbody>
-            </table>
-        </div>
     }
 }
 
@@ -291,28 +284,28 @@ pub(crate) fn Nothing<'a>(title: &'a str, description: &'a str) -> impl Render {
 }
 
 /// A link drawn as a button: `compact` in a table row.
-#[component(css = ConsolePage)]
+#[component]
 pub(crate) fn LinkButton<'a>(href: &'a str, label: &'a str, compact: bool) -> impl Render {
     html! {
         if compact {
-            <a class={(Button, Secondary, Compact)} href={href}>{label}</a>
+            <a class={small::outline()} href={href}>{label}</a>
         } else {
-            <a class={(Button, Secondary)} href={href}>{label}</a>
+            <a class={outline()} href={href}>{label}</a>
         }
     }
 }
 
 /// A state or a tone, as a pill.
-#[component(css = ConsolePage)]
+#[component]
 pub fn Pill<'a>(hue: Hue, label: &'a str) -> impl Render {
     let tone = match hue {
-        Hue::Danger => Danger,
-        Hue::Warning => Warning,
-        Hue::Accent => Accent,
-        Hue::Success => Success,
-        Hue::Neutral => Neutral,
+        Hue::Danger => BadgeTone::Destructive,
+        Hue::Warning => BadgeTone::Warning,
+        Hue::Accent => BadgeTone::Primary,
+        Hue::Success => BadgeTone::Success,
+        Hue::Neutral => BadgeTone::Neutral,
     };
-    html! { <span class={(Pill, tone)}>{label}</span> }
+    html! { <span class={toned(tone)}>{label}</span> }
 }
 
 /// The filters: a search and three choices, sent as the page's address (a `GET` form, so it
@@ -370,14 +363,14 @@ pub(crate) fn FiltersForm<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::F
                 </select>
             </label>
             <div class={FilterActions}>
-                <button type="submit" class={Button}>{t.projections_apply_filters()}</button>
-                <a class={(Button, Secondary)} href={&clear}>{t.projections_clear_filters()}</a>
+                <button type="submit" class={outline()}>{t.projections_apply_filters()}</button>
+                <a class={ghost()} href={&clear}>{t.projections_clear_filters()}</a>
             </div>
         </form>
         if !applied.is_empty() {
             <ul class={Chips} aria-label={t.projections_filters()}>
                 for chip in &applied {
-                    <li class={Chip}>{chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                 }
             </ul>
         }
@@ -412,7 +405,7 @@ fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters)
     let head = [t.projections_state(), t.projections_signal(), t.projections_target(), t.projections_actions()];
     html! {
         <section id={ids::REPAIR} class={Part} aria-labelledby="projections-repair-title">
-            <h2 class={Heading} id="projections-repair-title">{t.projections_repair_queue()}</h2>
+            <h2 class={PartTitle {}} id="projections-repair-title">{t.projections_repair_queue()}</h2>
             <p class={Muted}>{t.projections_repair_queue_description()}</p>
             if rows.is_empty() {
                 <div class={Empty}>
@@ -420,42 +413,39 @@ fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters)
                     <p class={Muted}>{t.projections_no_attention_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
-                    <table class={Table}>
-                        <thead>
-                            <tr>
-                                for heading in &head {
-                                    <th scope="col">{*heading}</th>
-                                }
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for item in rows.iter() {
-                                let details = url::Projections { filters: filters.select(Some(&item.target_id)) }.href();
-                                let reference = (item.kind == "projection-group")
-                                    .then(|| group_reference(item.context_name.as_deref(), item.projection_name.as_deref()));
-                                <tr>
-                                    <td data-label={head[0]}><Pill hue={Hue::from(item.tone)} label={&item.state} /></td>
-                                    <td data-label={head[1]}>
-                                        <span class={Strong}>{&item.label}</span>
-                                        <span class={Small}>{&item.kind}</span>
-                                    </td>
-                                    <td data-label={head[2]} class={Words}>{&item.detail}</td>
-                                    <td data-label={head[3]}>
-                                        <span class={RowActions}>
-                                            <a class={(Button, Secondary, Compact)} href={&details}>{t.projections_details()}</a>
-                                            if let Some(href) = &reference {
-                                                <a class={(Button, Secondary, Compact)} href={href}>
-                                                    {t.projections_group_reference()}
-                                                </a>
-                                            }
-                                        </span>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                <SheetRows sheet={TableSheet::FRAMED} label={t.projections_repair_queue()} head={&head}>
+                    for item in rows.iter() {
+                        let details = url::Projections { filters: filters.select(Some(&item.target_id)) }.href();
+                        let reference = (item.kind == "projection-group")
+                            .then(|| group_reference(item.context_name.as_deref(), item.projection_name.as_deref()));
+                        <tr>
+                            <td>
+                                <CellLabel>{head[0]}</CellLabel>
+                                <Pill hue={Hue::from(item.tone)} label={&item.state} />
+                            </td>
+                            <td>
+                                <CellLabel>{head[1]}</CellLabel>
+                                <span class={Strong}>{&item.label}</span>
+                                <span class={Small}>{&item.kind}</span>
+                            </td>
+                            <td class={Words}>
+                                <CellLabel>{head[2]}</CellLabel>
+                                {&item.detail}
+                            </td>
+                            <td>
+                                <CellLabel>{head[3]}</CellLabel>
+                                <span class={RowActions}>
+                                    <a class={small::outline()} href={&details}>{t.projections_details()}</a>
+                                    if let Some(href) = &reference {
+                                        <a class={small::outline()} href={href}>
+                                            {t.projections_group_reference()}
+                                        </a>
+                                    }
+                                </span>
+                            </td>
+                        </tr>
+                    }
+                </SheetRows>
             }
         </section>
     }
@@ -506,7 +496,7 @@ fn Operations<'a>(t: Ops, rows: Vec<&'a Operation>, filters: &'a url::Filters) -
     ];
     html! {
         <section id={ids::OPERATIONS} class={Part} aria-labelledby="projections-operations-title">
-            <h2 class={Heading} id="projections-operations-title">{t.projections_recent_operations()}</h2>
+            <h2 class={PartTitle {}} id="projections-operations-title">{t.projections_recent_operations()}</h2>
             <p class={Muted}>{t.projections_recent_operations_description()}</p>
             if rows.is_empty() {
                 <div class={Empty}>
@@ -514,39 +504,37 @@ fn Operations<'a>(t: Ops, rows: Vec<&'a Operation>, filters: &'a url::Filters) -
                     <p class={Muted}>{t.projections_no_projection_operations_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
-                    <table class={Table}>
-                        <thead>
-                            <tr>
-                                for heading in &head {
-                                    <th scope="col">{*heading}</th>
-                                }
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for operation in rows.iter() {
-                                let details = url::Projections { filters: filters.select(Some(&operation.operation_id)) }.href();
-                                let target = t
-                                    .projections_operation_target(crate::text::ops::ProjectionsOperationTarget { context: &operation.context_name, target: operation.target().unwrap_or(t.projections_all()) })
-                                    .to_string();
-                                <tr>
-                                    <td data-label={head[0]}>
-                                        <span class={Strong}>{&operation.operation_kind}</span>
-                                        <span class={Small}>{&operation.operation_id}</span>
-                                    </td>
-                                    <td data-label={head[1]}>
-                                        <Pill hue={state_hue(&operation.state)} label={&operation.state} />
-                                    </td>
-                                    <td data-label={head[2]} class={Words}>{&target}</td>
-                                    <td data-label={head[3]}>{when(t, Some(&operation.updated_at))}</td>
-                                    <td data-label={head[4]}>
-                                        <a class={(Button, Secondary, Compact)} href={&details}>{t.projections_details()}</a>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                <SheetRows sheet={TableSheet::FRAMED} label={t.projections_recent_operations()} head={&head}>
+                    for operation in rows.iter() {
+                        let details = url::Projections { filters: filters.select(Some(&operation.operation_id)) }.href();
+                        let target = t
+                            .projections_operation_target(crate::text::ops::ProjectionsOperationTarget { context: &operation.context_name, target: operation.target().unwrap_or(t.projections_all()) })
+                            .to_string();
+                        <tr>
+                            <td>
+                                <CellLabel>{head[0]}</CellLabel>
+                                <span class={Strong}>{&operation.operation_kind}</span>
+                                <span class={Small}>{&operation.operation_id}</span>
+                            </td>
+                            <td>
+                                <CellLabel>{head[1]}</CellLabel>
+                                <Pill hue={state_hue(&operation.state)} label={&operation.state} />
+                            </td>
+                            <td class={Words}>
+                                <CellLabel>{head[2]}</CellLabel>
+                                {&target}
+                            </td>
+                            <td>
+                                <CellLabel>{head[3]}</CellLabel>
+                                {when(t, Some(&operation.updated_at))}
+                            </td>
+                            <td>
+                                <CellLabel>{head[4]}</CellLabel>
+                                <a class={small::outline()} href={&details}>{t.projections_details()}</a>
+                            </td>
+                        </tr>
+                    }
+                </SheetRows>
             }
         </section>
     }

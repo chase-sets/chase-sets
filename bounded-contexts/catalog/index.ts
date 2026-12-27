@@ -1,5 +1,6 @@
 import {
   createCatalogProviderScopeRefreshRunners,
+  createCatalogDisplayIdentityRecomputeRunners,
   createCatalogBulkJobRunners,
 } from "./support/runtime-support/worker-jobs";
 import { catalogProductMeasureSubscription } from "./features/product-measures/api/runtime";
@@ -130,5 +131,9 @@ export const module = {
     wakeAndMaintenance: true,
     topicPolicy: catalogRealtimeTopicPolicyManifest,
   } satisfies RealtimeContextOwner,
-  workerJobFactories: { createCatalogProviderScopeRefreshRunners, createCatalogBulkJobRunners },
+  workerJobFactories: {
+    createCatalogProviderScopeRefreshRunners,
+    createCatalogDisplayIdentityRecomputeRunners,
+    createCatalogBulkJobRunners,
+  },
 };

@@ -5,7 +5,12 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { t } from "@chase-sets/localization";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, ROLE_PERMISSIONS, type ResolvedActor } from "@chase-sets/auth-context";
+import {
+  AUTH_GUEST_CHECKOUT_COOKIE_NAME,
+  parseCookieHeader,
+  ROLE_PERMISSIONS,
+  type ResolvedActor,
+} from "@chase-sets/auth-context";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
 import { mapGuestCheckoutClaimLinkRequestedToNotification } from "../../features/sessions/integrations/notifications/notification-intents";
 import {
@@ -50,27 +55,6 @@ const guestCheckoutContactReadIpRateLimiter = createConfiguredInMemoryRateLimite
   "auth.guest-checkout.contact-read.ip",
   { max: 300, windowMs: 60 * 60 * 1000 },
 );
-
-function parseCookieHeader(cookieHeader: string | null) {
-  if (!cookieHeader) {
-    return new Map<string, string>();
-  }
-
-  return new Map(
-    cookieHeader
-      .split(";")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const separatorIndex = part.indexOf("=");
-        if (separatorIndex < 0) {
-          return [part, ""];
-        }
-
-        return [part.slice(0, separatorIndex), decodeURIComponent(part.slice(separatorIndex + 1))];
-      }),
-  );
-}
 
 function normalizeDisplayName(value: unknown, email: string) {
   const text = String(value ?? "").trim();

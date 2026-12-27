@@ -46,6 +46,7 @@ use crate::{
     },
     app::{LISTINGS_VIEW, ORDERS_VIEW, PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutViewer, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::{MoneyMsg, Pilot},
     views::{self, Layout},
@@ -119,6 +120,10 @@ pub struct May {
     pub reconcile: bool,
     /// Open a sale's page, so a sale's money links to it.
     pub sales: bool,
+    /// Add money by card: Payments says the account can now.
+    pub add_funds: bool,
+    /// Ask for added money back on the card, and follow those refunds.
+    pub withdraw: bool,
 }
 
 /// An amount and a note Request a payout's form shows again (marketplace's `draft`).
@@ -204,6 +209,7 @@ async fn render(
     said: Said,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let adjustment = async {
         match place.opened() {
@@ -211,8 +217,14 @@ async fn render(
             None => Ok(None),
         }
     };
-    let (wallet, entries, summary, quick_amounts, adjustment) =
-        tokio::join!(caller.balances(), caller.wallet_entries(), caller.payouts(), caller.payout_quick_amounts(), adjustment,);
+    let (wallet, entries, summary, quick_amounts, adjustment, add_funds) = tokio::join!(
+        caller.balances(),
+        caller.wallet_entries(),
+        caller.payouts(),
+        caller.payout_quick_amounts(),
+        adjustment,
+        crate::add_funds::offered(config, headers, &viewer.actor),
+    );
     let read = (|| Ok::<_, ApiError>((wallet?, entries?, summary?, quick_amounts?, adjustment?)))();
     let (wallet, entries, summary, quick_amounts, adjustment) = match read {
         Ok(read) => read,
@@ -224,10 +236,12 @@ async fn render(
         setup: actor.can(PAYOUTS_SETUP),
         reconcile: actor.can(PAYOUTS_RECONCILE),
         sales: actor.can(ORDERS_VIEW) && actor.can(LISTINGS_VIEW),
+        add_funds,
+        withdraw: crate::add_funds::may(actor),
     };
     let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, may, said };
     let t: MoneyMsg = req.t();
-    let view = html! { <views::MoneyPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::MoneyPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.page_marketplace_title()} head={()}>{view}</Layout>
     };
@@ -328,6 +342,7 @@ pub(crate) async fn payout(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::payout::DeskPayout<'_>>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let (id, place) = (route.id, route.place);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
@@ -343,7 +358,7 @@ pub(crate) async fn payout(
     let screen =
         PayoutScreen { payout, requested: place.requested.as_deref() == Some("1"), may_setup: viewer.actor.can(PAYOUTS_SETUP) };
     let t: MoneyMsg = req.t();
-    let view = html! { <views::PayoutPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::PayoutPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     req.screen(
         &screen,
         html! {

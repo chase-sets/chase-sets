@@ -30,16 +30,6 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.title {
-  margin: 0;
-  font: 600 2.25rem/1.15 var(--font-display);
-  overflow-wrap: anywhere;
-}
-@media (--md) {
-  .title {
-    font-size: 3rem;
-  }
-}
 .description {
   margin: 0;
   max-width: 48rem;
@@ -66,19 +56,6 @@
 .print[hidden] {
   display: none;
 }
-.pending {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
-  background: var(--color-warning-soft);
-}
-.pending p {
-  margin: 0;
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
 .pending-title {
   font-weight: 600;
 }
@@ -86,8 +63,9 @@
   display: grid;
   gap: var(--space-2);
   padding: var(--space-4);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
 }
 @media (--md) {
   .card {
@@ -96,10 +74,6 @@
 }
 .card p {
   margin: 0;
-}
-.card-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .contents {
   display: grid;
@@ -138,19 +112,6 @@
   min-width: 0;
   justify-items: start;
   scroll-margin-top: var(--space-4);
-}
-.part-title {
-  margin: 0;
-  font: 600 1.5rem/1.25 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.badge {
-  padding: 0.125rem var(--space-2);
-  border-radius: 999px;
-  background: var(--color-warning-soft);
-  color: var(--color-text);
-  font-size: 0.75rem;
-  font-weight: 600;
 }
 .text {
   margin: 0;

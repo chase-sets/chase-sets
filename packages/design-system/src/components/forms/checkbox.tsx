@@ -21,6 +21,7 @@ export interface CheckboxProps extends BaseInputProps {
   form?: string;
 }
 
+/** Labelled checkbox with description, error and status text; `indeterminate` shows a partly selected set. */
 export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Checkbox(
   {
     id,
@@ -157,6 +158,7 @@ export interface CheckboxGroupProps extends BaseInputProps {
   readOnly?: boolean;
 }
 
+/** Checkboxes under one legend, reporting the list of chosen values. */
 export const CheckboxGroup = forwardRef<HTMLInputElement, CheckboxGroupProps>(function CheckboxGroup(
   {
     id,

@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { isDeepStrictEqual } from "node:util";
 import { changeSeedOwnership } from "../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs";
 import { parse as parseYaml } from "yaml";
 import {
@@ -1067,40 +1068,68 @@ export function selectFailedRollbackRecoveryTarget(history, options = {}) {
   return target && target.status === "superseded" ? targetRevision : null;
 }
 
+const stalePendingStatuses = ["pending-upgrade", "pending-rollback"];
+
+// Helm patches resources only after the pre-upgrade hooks, so an upgrade with this description changed none.
+function failedBeforeResourcePatch(entry, release) {
+  return (
+    entry?.status === "failed" &&
+    entry.description.startsWith(`Upgrade ${JSON.stringify(release)} failed: pre-upgrade hooks failed: `)
+  );
+}
+
 export function selectStableStalePendingUpgrade(history, options = {}) {
   const sourceRevision = positiveHelmRevision(options.sourceRevision, "sourceRevision");
   const pendingRevision = positiveHelmRevision(options.pendingRevision, "pendingRevision");
   const sourceDescription = requiredOption(options.sourceDescription, "sourceDescription");
   const pendingDescription = requiredOption(options.pendingDescription, "pendingDescription");
+  const pendingStatus = options.pendingStatus ?? "pending-upgrade";
+  if (!stalePendingStatuses.includes(pendingStatus)) {
+    throw new Error(`pendingStatus must be ${stalePendingStatuses.join(" or ")}.`);
+  }
+  const label = `Stale ${pendingStatus} recovery`;
   const deployed = history.filter((entry) => entry.status === "deployed");
   if (deployed.length !== 1) {
-    throw new Error(
-      `Stale pending-upgrade recovery requires exactly one deployed Helm revision; observed ${deployed.length}.`,
-    );
+    throw new Error(`${label} requires exactly one deployed Helm revision; observed ${deployed.length}.`);
   }
 
   const source = deployed[0];
   if (source.revision !== sourceRevision || source.description !== sourceDescription) {
     throw new Error(
-      `Stale pending-upgrade recovery source must be revision ${sourceRevision} with description ${JSON.stringify(sourceDescription)}; observed ${source.revision}/${JSON.stringify(source.description)}.`,
+      `${label} source must be revision ${sourceRevision} with description ${JSON.stringify(sourceDescription)}; observed ${source.revision}/${JSON.stringify(source.description)}.`,
     );
   }
   const sourceIndex = history.indexOf(source);
   const frontier = history.slice(sourceIndex + 1);
+  let predecessor = source;
+  if (pendingStatus === "pending-rollback") {
+    // Helm compares a rollback with the newest release record, here the interrupted rollback's copy of the
+    // source. It would leave behind anything the failed upgrade added, so that upgrade must have added nothing.
+    predecessor = frontier.shift();
+    if (
+      predecessor?.revision !== sourceRevision + 1 ||
+      !failedBeforeResourcePatch(predecessor, options.release ?? defaultRelease) ||
+      pendingDescription !== `Rollback to ${sourceRevision}`
+    ) {
+      throw new Error(
+        `${label} requires revision ${sourceRevision + 1} to have failed in its pre-upgrade hooks and an interrupted rollback to ${sourceRevision}; observed ${predecessor?.revision ?? "none"}/${JSON.stringify(predecessor?.status ?? "none")}.`,
+      );
+    }
+  }
   if (frontier.length !== 1) {
     throw new Error(
-      `Stale pending-upgrade recovery requires exactly one revision after source ${sourceRevision}; observed ${frontier.length}.`,
+      `${label} requires exactly one revision after revision ${predecessor.revision}; observed ${frontier.length}.`,
     );
   }
   const pending = frontier[0];
   if (
     pending.revision !== pendingRevision ||
-    pendingRevision !== sourceRevision + 1 ||
-    pending.status !== "pending-upgrade" ||
+    pendingRevision !== predecessor.revision + 1 ||
+    pending.status !== pendingStatus ||
     pending.description !== pendingDescription
   ) {
     throw new Error(
-      `Stale pending-upgrade recovery requires revision ${pendingRevision} status "pending-upgrade" and description ${JSON.stringify(pendingDescription)} immediately after source ${sourceRevision}; observed ${pending.revision}/${JSON.stringify(pending.status)}/${JSON.stringify(pending.description)}.`,
+      `${label} requires revision ${pendingRevision} status ${JSON.stringify(pendingStatus)} and description ${JSON.stringify(pendingDescription)} immediately after revision ${predecessor.revision}; observed ${pending.revision}/${JSON.stringify(pending.status)}/${JSON.stringify(pending.description)}.`,
     );
   }
   requiredOption(source.updated, `Helm revision ${sourceRevision} updated timestamp`);
@@ -1109,25 +1138,12 @@ export function selectStableStalePendingUpgrade(history, options = {}) {
 }
 
 const activeActionsRunStatuses = ["requested", "pending", "queued", "in_progress", "waiting"];
+const releaseLaneConcurrency = { group: "platform-registry-mutation", "cancel-in-progress": false };
 const serializedProductionWriterWorkflows = new Map([
-  [
-    "Platform Deploy",
-    {
-      path: ".github/workflows/platform-production.yml",
-      group:
-        "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
-      groupInputs: ["decommission_plan_only"],
-      isolatedJobs: ["decommission-live-plan"],
-    },
-  ],
+  ["Platform Deploy", { path: ".github/workflows/platform-production.yml" }],
   [
     "Platform Production Stale Helm Recovery",
-    {
-      path: ".github/workflows/platform-production-stale-helm-recovery.yml",
-      group: "platform-registry-mutation",
-      groupInputs: [],
-      isolatedJobs: [],
-    },
+    { path: ".github/workflows/platform-production-stale-helm-recovery.yml" },
   ],
 ]);
 // The workflow-name guard in platform-kubernetes-deployment.test.mjs reserves these names at these paths.
@@ -1135,48 +1151,21 @@ const productionWriterWorkflowFiles = [...serializedProductionWriterWorkflows.va
   path.split("/").at(-1),
 );
 
-const isMapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isNonEmptyMapping = (value) => isMapping(value) && Object.keys(value).length > 0;
-const ownMember = (container, key) =>
-  isMapping(container) && Object.hasOwn(container, key) ? container[key] : undefined;
-// Optional members are tagged so legitimate absence is compared, never omitted.
-const taggedPresence = (container, key) =>
-  Object.hasOwn(container, key) ? { present: true, value: container[key] } : { present: false };
+// GitHub evaluates workflow-level concurrency before it creates any job. A definition
+// that names the release group literally therefore waits whatever its jobs, conditions
+// or env say. Any other spelling, or an extra key, proves nothing here.
+const holdsReleaseLane = (workflow, name) =>
+  workflow?.name === name && isDeepStrictEqual(workflow.concurrency, releaseLaneConcurrency);
 
-// Canonical JSON of what decides whether a run waits behind the contract group and
-// what may run when it does not: name, concurrency, the inputs the group reads,
-// inherited workflow env/defaults, every job's if/needs, and isolated jobs verbatim.
-// Steps, env, outputs and other inputs of non-isolated jobs may drift. Missing
-// required structure is null, which never matches.
-function workflowSerializationProjection(workflow, contract) {
-  if (!isMapping(workflow) || typeof workflow.name !== "string" || !workflow.name) return null;
-  const { concurrency, jobs } = workflow;
-  if (!isMapping(concurrency) || concurrency.group !== contract.group || concurrency["cancel-in-progress"] !== false)
-    return null;
-  if (!isNonEmptyMapping(jobs) || !Object.values(jobs).every(isMapping)) return null;
-  const inputs = ownMember(ownMember(workflow.on, "workflow_dispatch"), "inputs");
-  const groupInputs = contract.groupInputs.map((name) => [name, ownMember(inputs, name)]);
-  const isolatedJobs = contract.isolatedJobs.map((id) => [id, ownMember(jobs, id)]);
-  if (![...groupInputs, ...isolatedJobs].every(([, member]) => isNonEmptyMapping(member))) return null;
-  return canonicalJson({
-    name: workflow.name,
-    concurrency,
-    groupInputs: Object.fromEntries(groupInputs),
-    env: taggedPresence(workflow, "env"),
-    defaults: taggedPresence(workflow, "defaults"),
-    jobs: Object.fromEntries(
-      Object.entries(jobs).map(([id, job]) => [
-        id,
-        contract.isolatedJobs.includes(id)
-          ? { isolated: job }
-          : { if: taggedPresence(job, "if"), needs: taggedPresence(job, "needs") },
-      ]),
-    ),
-  });
-}
-
-async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
+// Splits the other active runs into those proven to wait behind the current run and
+// those that conflict. Reasons are fixed text: they never quote a run or its definition.
+async function classifyOtherWriters(runs, currentRunId, readApi) {
+  const queued = [];
+  const conflicts = [];
+  const conflict = (run, reason) => conflicts.push({ id: run.id, status: run.status, reason });
+  const classified = () => ({ queued, conflicts: conflicts.sort((left, right) => left.id - right.id) });
   const current = runs.find((run) => String(run.id) === String(currentRunId));
+  const others = runs.filter((run) => run !== current);
   const contract = serializedProductionWriterWorkflows.get(current?.name);
   const hasWorkflowIdentity = (run) =>
     run.path === contract.path &&
@@ -1187,25 +1176,27 @@ async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
     /^[0-9a-f]{40}$/.test(run.headSha ?? "") &&
     run.headBranch === "main" &&
     run.event === "workflow_dispatch";
-  if (!contract || current.status !== "in_progress" || !hasWorkflowIdentity(current)) return [];
-  const candidates = runs.filter(
-    (run) =>
-      run.id !== current.id &&
-      run.name === current.name &&
-      run.workflowId === current.workflowId &&
-      ["pending", "queued"].includes(run.status) &&
-      hasWorkflowIdentity(run),
-  );
-  if (candidates.length === 0) return [];
+  if (!contract || current.status !== "in_progress" || !hasWorkflowIdentity(current)) {
+    for (const run of others) conflict(run, "this run could not be confirmed as the running dispatch");
+    return classified();
+  }
+  const candidates = [];
+  for (const run of others) {
+    if (run.name !== current.name) conflict(run, "it is a different production workflow");
+    else if (!["pending", "queued"].includes(run.status)) conflict(run, "it is not waiting to start");
+    else if (run.workflowId !== current.workflowId || !hasWorkflowIdentity(run))
+      conflict(run, "it is not a verified dispatch of this workflow on main");
+    else candidates.push(run);
+  }
+  if (candidates.length === 0) return classified();
+  const refuseUnprovenCurrent = () => {
+    for (const run of candidates) conflict(run, "this run's own workflow definition could not be confirmed");
+    return classified();
+  };
 
-  const source = readFileSync(new URL(`../${contract.path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const workflow = parseYaml(source);
-  const projection = workflowSerializationProjection(workflow, contract);
-  if (projection === null || workflow.name !== current.name) return [];
-
-  const sources = new Map();
-  async function readWorkflowSource(run) {
-    if (!sources.has(run.headSha)) {
+  const definitions = new Map();
+  async function readWorkflowDefinition(run) {
+    if (!definitions.has(run.headSha)) {
       const body = await readApi(`contents/${contract.path}?ref=${run.headSha}`, "workflow source");
       if (body?.type !== "file" || body.encoding !== "base64" || typeof body.content !== "string") {
         throw censusRefusal(
@@ -1213,19 +1204,20 @@ async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
           "GitHub Actions workflow source census returned an invalid response.",
         );
       }
-      sources.set(run.headSha, Buffer.from(body.content, "base64").toString("utf8").replaceAll("\r\n", "\n"));
+      definitions.set(run.headSha, parseYaml(Buffer.from(body.content, "base64").toString("utf8")));
     }
-    return sources.get(run.headSha);
+    return definitions.get(run.headSha);
   }
-  // The current run holds the whole-workflow group only while its immutable
-  // definition is the checked contract byte for byte. A successor whose
-  // definition projects equally waits behind that non-cancelling group, and the
-  // alternate decommission group admits only its isolated read-only job. No
-  // clock or run_started_at inference can prove this. Projection drift conflicts.
-  if ((await readWorkflowSource(current)) !== source) return [];
-  const queued = [];
+  // GitHub runs a dispatch from the definition at its head commit, not from the release
+  // commit this job checked out, so each run is proven from its own head. When both name
+  // the group literally and neither cancels, the successor cannot start before this run
+  // ends. No clock or run_started_at inference can prove this. Any other definition conflicts.
+  if (!holdsReleaseLane(await readWorkflowDefinition(current), current.name)) return refuseUnprovenCurrent();
   for (const run of candidates) {
-    if (workflowSerializationProjection(parseYaml(await readWorkflowSource(run)), contract) !== projection) continue;
+    if (!holdsReleaseLane(await readWorkflowDefinition(run), current.name)) {
+      conflict(run, "its workflow definition does not name the constant release group");
+      continue;
+    }
     const body = await readApi(
       `actions/runs/${run.id}/attempts/${run.runAttempt}/jobs?per_page=100&page=1`,
       "job census",
@@ -1240,9 +1232,11 @@ async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
     }
     // Zero jobs is stronger than zero started jobs and needs no pagination.
     // Even queued/skipped job records remain conflicting, as do prior attempts.
-    if (body.total_count === 0 && run.runAttempt === 1) queued.push(run);
+    if (body.total_count > 0) conflict(run, "it already has job records");
+    else if (run.runAttempt !== 1) conflict(run, "it is a rerun");
+    else queued.push(run);
   }
-  return queued;
+  return classified();
 }
 
 export function assertExclusiveProductionHelmWriter(census, options = {}) {
@@ -1747,7 +1741,7 @@ async function readProductionWriterCensus(runs, { env, currentRunId, repository,
     runs.push(actionsRunRecord(run));
     runs.sort((left, right) => Number(left.id) - Number(right.id));
   }
-  const concurrencyQueuedRuns = await readConcurrencyQueuedWriters(runs, currentRunId, readApi);
+  const { queued: concurrencyQueuedRuns, conflicts } = await classifyOtherWriters(runs, currentRunId, readApi);
   const queuedIds = new Set(concurrencyQueuedRuns.map((run) => run.id));
   return {
     schemaVersion: "github-actions-production-writer-census/v1",
@@ -1758,6 +1752,7 @@ async function readProductionWriterCensus(runs, { env, currentRunId, repository,
     runs,
     concurrencyQueuedRuns,
     writerRuns: runs.filter((run) => !queuedIds.has(run.id)),
+    conflictingRuns: conflicts,
   };
 }
 
@@ -1766,17 +1761,18 @@ export function verifyStalePendingRecoveryTransition(admissionHistory, observedH
   const pendingRevision = positiveHelmRevision(options.pendingRevision, "pendingRevision");
   const resultingRevision = pendingRevision + 1;
   const admissionByRevision = new Map(admissionHistory.map((entry) => [entry.revision, entry]));
+  const label = `Stale ${admissionByRevision.get(pendingRevision)?.status ?? "pending"} recovery`;
   const observedByRevision = new Map(observedHistory.map((entry) => [entry.revision, entry]));
   const newEntries = observedHistory.filter((entry) => entry.revision > pendingRevision);
   if (newEntries.length !== 1 || newEntries[0].revision !== resultingRevision) {
     throw new Error(
-      `Stale pending-upgrade recovery requires exactly resulting revision ${resultingRevision}; observed ${newEntries.map((entry) => entry.revision).join(", ") || "none"}.`,
+      `${label} requires exactly resulting revision ${resultingRevision}; observed ${newEntries.map((entry) => entry.revision).join(", ") || "none"}.`,
     );
   }
 
-  for (const requiredRevision of [sourceRevision, pendingRevision]) {
+  for (let requiredRevision = sourceRevision; requiredRevision <= pendingRevision; requiredRevision += 1) {
     if (!observedByRevision.has(requiredRevision)) {
-      throw new Error(`Stale pending-upgrade recovery removed required revision ${requiredRevision}.`);
+      throw new Error(`${label} removed required revision ${requiredRevision}.`);
     }
   }
 
@@ -1786,23 +1782,23 @@ export function verifyStalePendingRecoveryTransition(admissionHistory, observedH
     }
     const admitted = admissionByRevision.get(observed.revision);
     if (!admitted) {
-      throw new Error(`Stale pending-upgrade recovery observed unadmitted revision ${observed.revision}.`);
+      throw new Error(`${label} observed unadmitted revision ${observed.revision}.`);
     }
     if (observed.description !== admitted.description) {
-      throw new Error(`Stale pending-upgrade recovery moved revision ${admitted.revision}.`);
+      throw new Error(`${label} moved revision ${admitted.revision}.`);
     }
     const expectedStatus =
       admitted.revision === sourceRevision && admitted.status === "deployed" ? "superseded" : admitted.status;
     if (observed.status !== expectedStatus) {
       throw new Error(
-        `Stale pending-upgrade recovery revision ${admitted.revision} must have status ${JSON.stringify(expectedStatus)}; observed ${JSON.stringify(observed.status)}.`,
+        `${label} revision ${admitted.revision} must have status ${JSON.stringify(expectedStatus)}; observed ${JSON.stringify(observed.status)}.`,
       );
     }
   }
   const resulting = newEntries[0];
   if (!resulting || resulting.status !== "deployed" || resulting.description !== `Rollback to ${sourceRevision}`) {
     throw new Error(
-      `Stale pending-upgrade recovery resulting revision ${resultingRevision} must be deployed with description ${JSON.stringify(`Rollback to ${sourceRevision}`)}.`,
+      `${label} resulting revision ${resultingRevision} must be deployed with description ${JSON.stringify(`Rollback to ${sourceRevision}`)}.`,
     );
   }
   return resulting;
@@ -1844,6 +1840,9 @@ export async function captureKubernetesRollbackTarget(options = {}) {
   let failedRollbackRecovery;
   if (!initialHistory.some((entry) => entry.status === "deployed")) {
     const recovery = await healFailedRollbackTail(options, initialHistory, expectedIdentity);
+    if (recovery?.repairPending) {
+      return recovery;
+    }
     if (recovery) {
       ({ history: initialHistory, failedRollbackRecovery } = recovery);
     }
@@ -1930,6 +1929,10 @@ async function healFailedRollbackTail(options, initialHistory, expectedIdentity)
   assertNoActiveHelmOperation(await readHelmOperationCensus(options));
   const stableHistory = await readHelmHistory(options);
   assertHelmHistoryUnchanged(initialHistory, stableHistory, "failed-rollback recovery admission");
+  // A check must not write. The capture directly before the release makes this repair.
+  if (options.checkOnly) {
+    return { repairPending: { targetRevision } };
+  }
 
   const rollback = await rollbackPlatformOnKubernetes({
     ...options,
@@ -1997,6 +2000,8 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
   const pendingRevision = positiveHelmRevision(options.pendingRevision, "pendingRevision");
   const sourceDescription = requiredOption(options.sourceDescription, "sourceDescription");
   const pendingDescription = requiredOption(options.pendingDescription, "pendingDescription");
+  const pendingStatus = options.pendingStatus ?? "pending-upgrade";
+  const label = `stale ${pendingStatus} recovery`;
   const issueNumber = positiveHelmRevision(options.issueNumber, "issueNumber");
   const env = options.env ?? process.env;
   const currentRunId = requiredOption(env.GITHUB_RUN_ID, "GITHUB_RUN_ID");
@@ -2008,6 +2013,7 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
     operationCensuses: [],
     preRecoveryHistories: [],
     postRecoveryHistories: [],
+    postRecoveryReplicas: null,
   };
   let admission = null;
   let rollbackEvidence = null;
@@ -2020,7 +2026,7 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
       throw new Error("lastKnownGoodCommit must be a 40-character Git commit SHA.");
     }
     if (expectedIdentity.tag !== lastKnownGoodCommit) {
-      throw new Error("Stale pending-upgrade recovery Helm image tag must equal lastKnownGoodCommit.");
+      throw new Error(`The ${label} Helm image tag must equal lastKnownGoodCommit.`);
     }
     requiredOption(options.releaseTag, "releaseTag");
 
@@ -2034,12 +2040,15 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
 
     const initialHistory = await readHelmHistory({ ...options, includeHistoryMetadata: true });
     observations.preRecoveryHistories.push(initialHistory);
-    const { source, pending } = selectStableStalePendingUpgrade(initialHistory, {
+    const frontier = {
+      release: options.release,
       sourceRevision,
       pendingRevision,
       sourceDescription,
       pendingDescription,
-    });
+      pendingStatus,
+    };
+    const { source, pending } = selectStableStalePendingUpgrade(initialHistory, frontier);
     const values = await readHelmRevisionValues({ ...options, revision: sourceRevision });
     const observedIdentity = platformImageIdentityFromValues(values);
     const imageIdentityProof = assertCapturedRollbackImageIdentity(
@@ -2048,21 +2057,25 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
       `Helm revision ${sourceRevision}`,
       options,
     );
+    // The reviewer approved this digest. The index check above admits any image the release tag contains.
+    const reviewedDigest = requiredSha256Digest(options.platformDigest, "platformDigest");
+    if (observedIdentity.digest !== reviewedDigest) {
+      throw new Error(
+        `Helm revision ${sourceRevision} has platform digest ${observedIdentity.digest}, not the reviewed ${reviewedDigest}.`,
+      );
+    }
     const workloadIdentities = await readApplicationWorkloadIdentities({
       ...options,
       values,
       expectedImageRef: observedIdentity.imageRef,
+      refuseWorkloadsOutsideRevision: true,
     });
+    const workloadReplicas = await readApplicationWorkloadReplicas({ ...options, values });
 
     const stableHistory = await readHelmHistory({ ...options, includeHistoryMetadata: true });
     observations.preRecoveryHistories.push(stableHistory);
-    assertHelmHistoryUnchanged(initialHistory, stableHistory, "stale pending-upgrade recovery admission");
-    selectStableStalePendingUpgrade(stableHistory, {
-      sourceRevision,
-      pendingRevision,
-      sourceDescription,
-      pendingDescription,
-    });
+    assertHelmHistoryUnchanged(initialHistory, stableHistory, `${label} admission`);
+    selectStableStalePendingUpgrade(stableHistory, frontier);
 
     const stableOperationCensus = await readOperationCensus({ ...options, checkedAt });
     observations.operationCensuses.push(stableOperationCensus);
@@ -2094,11 +2107,13 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
       namespace: options.namespace ?? defaultNamespace,
       sourceRevision,
       pendingRevision,
+      pendingStatus,
       sourceUpdated: source.updated,
       pendingUpdated: pending.updated,
       writerCensuses: observations.writerCensuses,
       operationCensuses: observations.operationCensuses,
       histories: observations.preRecoveryHistories,
+      workloadReplicas,
       rollbackTarget,
     };
     await options.onAdmission?.(admission);
@@ -2117,9 +2132,11 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
     const resultingHistory = await readHelmHistory({ ...options, includeHistoryMetadata: true });
     observations.postRecoveryHistories.push(resultingHistory);
     verifyStalePendingRecoveryTransition(stableHistory, resultingHistory, { sourceRevision, pendingRevision });
+    observations.postRecoveryReplicas = await readApplicationWorkloadReplicas({ ...options, values });
+    assertWorkloadReplicasRestored(observations.postRecoveryReplicas, sourceRevision);
     const stableResultingHistory = await readHelmHistory({ ...options, includeHistoryMetadata: true });
     observations.postRecoveryHistories.push(stableResultingHistory);
-    assertHelmHistoryUnchanged(resultingHistory, stableResultingHistory, "stale pending-upgrade recovery result");
+    assertHelmHistoryUnchanged(resultingHistory, stableResultingHistory, `${label} result`);
     verifyStalePendingRecoveryTransition(stableHistory, stableResultingHistory, { sourceRevision, pendingRevision });
 
     return {
@@ -2130,6 +2147,7 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
       admission,
       rollback: rollbackEvidence,
       postRecoveryHistories: observations.postRecoveryHistories,
+      postRecoveryReplicas: observations.postRecoveryReplicas,
     };
   } catch (error) {
     return {
@@ -2619,6 +2637,9 @@ async function readApplicationWorkloadIdentities(options) {
   }
 
   const expected = expectedPersistentApplicationWorkloads(options.values, options.release ?? defaultRelease);
+  if (options.refuseWorkloadsOutsideRevision) {
+    assertNoWorkloadsOutsideRevision(list.items, expected, options);
+  }
   const declaredComponents = new Set(
     Object.entries(options.values?.components ?? {})
       .filter(([, component]) => component?.enabled)
@@ -2669,6 +2690,79 @@ async function readApplicationWorkloadIdentities(options) {
     }
   }
   return observed;
+}
+
+// The bootstrap hook scales platform-worker to 0 and leaves the next resource patch to scale it back, and
+// `kubectl rollout status` accepts a Deployment that asks for 0 replicas. Read both sides explicitly.
+async function readApplicationWorkloadReplicas(options) {
+  const result = await runProcess({
+    command: options.kubectlPath ?? "kubectl",
+    args: buildApplicationWorkloadIdentityArgs(options),
+    spawn: options.spawn,
+    captureOutput: true,
+  });
+  const list = parseJsonCommandOutput(result.stdout, "application workload replicas");
+  if (!list || !Array.isArray(list.items)) {
+    throw new Error("Application workload replicas must contain an items array.");
+  }
+  return Object.entries(options.values?.components ?? {})
+    .filter(([, component]) => component?.enabled && ["service", "worker"].includes(component.kind))
+    .map(([component, { autoscaling, replicas }]) => {
+      if (autoscaling?.enabled) {
+        throw new Error(`Component '${component}' is autoscaled, so its release does not fix a replica count.`);
+      }
+      if (!Number.isInteger(replicas) || replicas < 0) {
+        throw new Error(`Component '${component}' has no fixed replica count in its Helm revision.`);
+      }
+      const name = kubernetesComponentName(options.release ?? defaultRelease, component);
+      const item = list.items.find(
+        (candidate) => ["Deployment", "Rollout"].includes(candidate?.kind) && candidate.metadata?.name === name,
+      );
+      if (!item) {
+        throw new Error(`Application workload ${name} is absent from the replica inventory.`);
+      }
+      return {
+        kind: item.kind,
+        name,
+        releaseReplicas: replicas,
+        desiredReplicas: item.spec?.replicas ?? null,
+        readyReplicas: item.status?.readyReplicas ?? 0,
+      };
+    });
+}
+
+// A workload that the source revision does not have shows that a later release already changed the cluster,
+// even when every workload the source does have still runs its image.
+function assertNoWorkloadsOutsideRevision(items, expected, options) {
+  const known = new Set(expected.map(workloadIdentityKey));
+  if (options.values?.observability?.enabled) {
+    known.add(`Deployment/${kubernetesComponentName(options.release ?? defaultRelease, "observability-cluster")}`);
+  }
+  const outside = items
+    .filter((item) => !Object.hasOwn(item?.metadata?.annotations ?? {}, "helm.sh/hook"))
+    .map((item) => `${item?.kind}/${item?.metadata?.name}`)
+    .filter((key) => !known.has(key))
+    .sort();
+  if (outside.length > 0) {
+    throw new Error(`Live workloads do not exist in Helm revision ${options.sourceRevision}: ${outside.join(", ")}.`);
+  }
+}
+
+function assertWorkloadReplicasRestored(workloads, sourceRevision) {
+  const unrestored = workloads.filter(
+    ({ releaseReplicas, desiredReplicas, readyReplicas }) =>
+      desiredReplicas !== releaseReplicas || readyReplicas < releaseReplicas,
+  );
+  if (unrestored.length > 0) {
+    throw new Error(
+      `Workloads do not have the replicas of Helm revision ${sourceRevision}: ${unrestored
+        .map(
+          ({ name, releaseReplicas, desiredReplicas, readyReplicas }) =>
+            `${name} needs ${releaseReplicas}, asks for ${desiredReplicas} and has ${readyReplicas} ready`,
+        )
+        .join("; ")}.`,
+    );
+  }
 }
 
 function expectedPersistentApplicationWorkloads(values, release) {
@@ -4140,10 +4234,8 @@ async function waitForArgoRolloutPhase(rollout, options) {
       spawn: options.spawn,
       captureOutput: true,
     });
-    // Unit-test spawn doubles that do not synthesize stdout represent a
-    // successful command. A real kubectl invocation always returns JSON.
     if (!result.stdout.trim()) {
-      return "unknown";
+      throw new Error(`kubectl returned no output for Argo Rollout ${rollout}, so its phase is unknown.`);
     }
     const resource = JSON.parse(result.stdout);
     const phase = resource.status?.phase ?? "Progressing";
@@ -4400,7 +4492,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4433,6 +4525,8 @@ export function parseArgs(argv, env = process.env) {
     pendingRevision: readOption(rest, "--pending-revision", env.CHASE_SETS_HELM_PENDING_REVISION),
     sourceDescription: readOption(rest, "--source-description", env.CHASE_SETS_HELM_SOURCE_DESCRIPTION),
     pendingDescription: readOption(rest, "--pending-description", env.CHASE_SETS_HELM_PENDING_DESCRIPTION),
+    pendingStatus: readOption(rest, "--pending-status"),
+    platformDigest: readOption(rest, "--platform-digest"),
     issueNumber: readOption(rest, "--issue-number", env.RECOVERY_ISSUE_NUMBER),
     helmPath: readOption(rest, "--helm", env.HELM_PATH ?? "helm"),
     kubectlPath: readOption(rest, "--kubectl", env.KUBECTL_PATH ?? "kubectl"),
@@ -4451,6 +4545,7 @@ export function parseArgs(argv, env = process.env) {
     attemptsOutPath: readOption(rest, "--attempts-out"),
     admissionRetryRollbackTargetPath: readOption(rest, "--admission-retry-rollback-target"),
     deployAttemptsPath: readOption(rest, "--deploy-attempts"),
+    checkOnly: rest.includes("--check-only"),
     jobName: readOption(rest, "--job-name", env.PLATFORM_KUBERNETES_SCENARIO_SEED_JOB_NAME),
     githubOutputPath: readOption(rest, "--github-output", env.GITHUB_OUTPUT),
     githubSummaryPath: readOption(rest, "--github-summary"),
@@ -4623,6 +4718,10 @@ async function main(argv, env = process.env, overrides = {}) {
 
   if (options.command === "capture-rollback-target") {
     const target = await captureKubernetesRollbackTarget(options);
+    if (options.checkOnly) {
+      console.log(JSON.stringify(target, null, 2));
+      return 0;
+    }
     if (options.outPath) {
       const { writeJsonRecord } = await import("./lib/output-file.mjs");
       await writeJsonRecord(options.outPath, target);
