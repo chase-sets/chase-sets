@@ -176,6 +176,8 @@ export type UnprojectedScope = CandidateScopeRecordRow &
   Readonly<{ product_domain: CatalogScopeProductDomain; scope_kind: CatalogScopeRecordKind }>;
 
 const MAX_CONCURRENCY_ATTEMPTS = 2;
+/** The types games keep their sets under. Search makes one page address from a set's key, whichever type it has. */
+const SET_TYPE_KEYS: readonly CatalogScopeRecordKind[] = ["expansion", "set"];
 class ReferenceRecordAcceptanceProgress extends Error {}
 
 /**
@@ -641,9 +643,10 @@ async function findKeyHolder(
   key: string,
   unprojected: readonly UnprojectedScope[],
 ): Promise<Readonly<{ referenceRecordId: string; productDomain: string | null }> | null> {
+  const typeKeys = SET_TYPE_KEYS.includes(plan.typeKey) ? SET_TYPE_KEYS : [plan.typeKey];
   const created = unprojected.find(
     (scope) =>
-      scope.scope_kind === plan.typeKey &&
+      typeKeys.includes(scope.scope_kind) &&
       scope.reference_record_key === key &&
       scope.reference_record_id !== plan.referenceRecordId,
   );
@@ -654,11 +657,11 @@ async function findKeyHolder(
     `SELECT records.reference_record_id, scopes.product_domain
      FROM catalog_reference_records records
      LEFT JOIN catalog_scope_records scopes ON scopes.reference_record_id = records.reference_record_id
-     WHERE records.type_key = $1
+     WHERE records.type_key = ANY($1::text[])
        AND records.key = $2
        AND records.reference_record_id <> $3
      LIMIT 1`,
-    [plan.typeKey, key, plan.referenceRecordId],
+    [typeKeys, key, plan.referenceRecordId],
   );
   const holder = result.rows[0];
   return holder

@@ -940,14 +940,19 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       expect(await events()).toBe(before);
     });
 
-    it("sees the key of a set of another game that an earlier request created and no read model shows yet", async () => {
+    // Pokemon keeps its sets as `expansion` records and the other games as `set` records.
+    it.each([
+      { game: "yugioh", scopeKind: "set", projected: false },
+      { game: "pokemon", scopeKind: "expansion", projected: false },
+      { game: "pokemon", scopeKind: "expansion", projected: true },
+    ] as const)("sees the key an earlier $game set took (projected: $projected)", async (first) => {
       const harness = await buildHarness();
-      await harness.authorProductLine("yugioh");
+      await harness.authorProductLine(first.game);
       await harness.authorProductLine("magic");
-      const propose = (productDomain: "yugioh" | "magic", name: string) =>
+      const propose = (productDomain: "yugioh" | "pokemon" | "magic", scopeKind: "set" | "expansion", name: string) =>
         proposeCanonicalScopeRecord(pool, {
           productDomain,
-          scopeKind: "set",
+          scopeKind,
           name,
           officialSetCode: "MRD",
           releaseDate: "2002-06-26",
@@ -955,8 +960,8 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
           parentExternalIds: [],
           evidence: {},
         });
-      await propose("yugioh", "Metal Raiders");
-      await propose("magic", "Mirrodin");
+      await propose(first.game, first.scopeKind, "Metal Raiders");
+      await propose("magic", "set", "Mirrodin");
       const proposals = await harness.listProposals();
       const keys: unknown[] = [];
 
@@ -967,6 +972,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
           `catalog.reference-record-${acceptedReferenceRecordIdForProposal(proposalId)}`,
         );
         keys.push(created!.payload.key);
+        if (first.projected) await harness.drain();
       }
 
       expect(keys).toEqual(["mrd-en", "magic-mrd-en"]);
