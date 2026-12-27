@@ -143,7 +143,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                         description={t.admin_campaign_analytics_game_coverage_empty_description()}
                     />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -208,7 +208,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                         description={t.admin_campaign_analytics_channel_attribution_empty_description()}
                     />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

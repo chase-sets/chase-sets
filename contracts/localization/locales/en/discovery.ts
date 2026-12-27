@@ -1144,7 +1144,7 @@ export const discoveryEnglishTranslations = {
   "discovery.googleShoppingOperations.projections": "Projections",
   "discovery.googleShoppingOperations.providerOperation": "Provider operation",
   "discovery.googleShoppingOperations.publicListing": "Public listing",
-  "discovery.googleShoppingOperations.readiness": "{count} row(s) need attention",
+  "discovery.googleShoppingOperations.readiness": "Rows that need attention: {count}",
   "discovery.googleShoppingOperations.eligibilityHeadline": "{eligible} of {total} rows eligible; {excluded} excluded",
   "discovery.googleShoppingOperations.untitledListing": "Untitled listing {listingId}",
   "discovery.googleShoppingOperations.copyIdentifier": "Copy {label}",

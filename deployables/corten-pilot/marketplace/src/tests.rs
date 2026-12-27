@@ -10108,7 +10108,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert_eq!(search_reads(&pilot).len(), 3);
     assert!(!html.contains("Featured categories"), "{html}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    // Every tile has a Buy, so none is the page's filled button.
+    // Every tile has a Buy, so none is filled; the filter sheet fills the button that closes it.
     assert_eq!(filled(&html), ["Show results"], "{html}");
     assert!(html.contains(r#"action="/#result-25" data-patch data-on="#), "Load more stays at the home page: {html}");
     // Search's rules are in components.css, which every page links once, the home page too
@@ -29282,7 +29282,10 @@ async fn back_from_registration_the_guest_sell_list_moves_into_the_account_and_i
     let (status, headers, html) = pilot.send(with_guest(get(back, None), Some("trader"), "anon_one")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Sell List saved to your account") && page.contains("1 Sell List line(s) moved"), "{page}");
+    assert!(
+        page.contains("Sell List saved to your account") && page.contains("Sell List lines moved to your account: 1."),
+        "{page}"
+    );
     let cookie = headers[header::SET_COOKIE].to_str().unwrap();
     assert!(cookie.starts_with("chase_sets_anonymous_sell_list=;") && cookie.contains("Max-Age=0"), "{cookie}");
     let calls = pilot.stand.calls.lock().unwrap().clone();

@@ -15,8 +15,9 @@ type Grants = Readonly<Partial<Record<PlatformApiContextName, readonly string[]>
 
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
-  /** Also the last part of its path. */
   context: PlatformApiContextName;
+  /** What its paths begin with, where that is not its name. */
+  prefix?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
   others: readonly PlatformApiContextName[];
   /** What the native host's login may do for this context. Its README lists the same. */
@@ -50,7 +51,8 @@ export type Bench = Readonly<{
   close: () => Promise<void>;
 }>;
 
-export async function openBench(config: ParityConfig, { context, others, grants, seed }: Subject): Promise<Bench> {
+export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
+  const { context, prefix = context, others, grants, seed } = subject;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -88,7 +90,7 @@ export async function openBench(config: ParityConfig, { context, others, grants,
       },
       at: (path, caller, more = {}) => ({
         ...more,
-        path: `/api/${context}${path}`,
+        path: `/api/${prefix}${path}`,
         headers: { ...callers[caller].headers, ...more.headers },
       }),
       close,

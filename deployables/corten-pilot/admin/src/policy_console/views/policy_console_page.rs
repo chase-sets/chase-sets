@@ -48,7 +48,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                 if screen.attention.is_empty() {
                     <p class={Muted}>{o.policy_commercial_terms_attention_empty()}</p>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -92,7 +92,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                 if screen.reviews.is_empty() {
                     <p class={Muted}>{o.policy_review_queue_empty()}</p>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -147,7 +147,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                 let id = format!("policy-context-{context}");
                 <section class={Card} aria-labelledby={&id}>
                     <h2 class={PartTitle {}} id={&id}>{context_label(context)}</h2>
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

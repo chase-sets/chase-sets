@@ -243,7 +243,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                         <h2 class={PartTitle {}}>{&membership.account_name}</h2>
                         <p class={Muted}>{t.select_role(&membership.role_label)}</p>
                     </div>
-                    <button type="submit" class={primary()}>{t.select_continue()}</button>
+                    <button type="submit" class={outline()}>{t.select_continue()}</button>
                 </form>
             }
         </div>

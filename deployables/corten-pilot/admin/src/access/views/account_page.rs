@@ -467,7 +467,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                     <p class={Muted}>{t.account_team_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.account_team()}>
                             <thead>
@@ -503,7 +503,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
             if hub.invitations.is_empty() {
                 <p class={Muted}>{t.invitations_no_invitations_yet()}</p>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.invitations_invitations()}>
                             <thead>
@@ -851,7 +851,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                     <p class={Muted}>{t.account_api_access_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.account_api_access()}>
                             <thead>

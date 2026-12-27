@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { fixturePicture, stripeStandIn } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { rivalActions } from "./leading-actions.mjs";
 import { drawnStates, readRouteContract, within } from "./route-evidence.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -106,6 +107,7 @@ async function checkFrame(page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert(overflow <= 1, `scrolls sideways by ${overflow}px`);
   assert.deepEqual(await plainAmounts(page), [], "an amount on its own is in the design system's figure face");
+  assert.deepEqual(await rivalActions(page, "main"), [], "one filled button leads a page");
 }
 
 const control = (page, name) =>

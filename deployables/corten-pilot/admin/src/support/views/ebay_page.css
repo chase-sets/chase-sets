@@ -53,32 +53,6 @@
 .empty-title {
   font-weight: 600;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th {
-  padding: var(--space-3) var(--space-4);
-  text-align: start;
-  font-weight: 600;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--color-border);
-}
-.table td {
-  min-inline-size: 8rem;
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-}
-.table tr:last-child td {
-  border-bottom: 0;
-}
 .words {
   overflow-wrap: anywhere;
 }

@@ -77,12 +77,12 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
                             </select>
                         </label>
                         {&fields}
-                        <button ref={preview} type="submit" class={small::primary()} name={f.mode} value="ids">{t.bulk_preview()}</button>
+                        <button ref={preview} type="submit" class={small::outline()} name={f.mode} value="ids">{t.bulk_preview()}</button>
                         <button type="submit" class={small::outline()} name={f.mode} value="filter">
                             {t.bulk_preview_matching()}
                         </button>
                         {&more}
-                        <button ref={clear} type="reset" class={small::outline()}>{t.bulk_clear_selection()}</button>
+                        <button ref={clear} type="reset" class={small::ghost()}>{t.bulk_clear_selection()}</button>
                     </div>
                 })}
             </form>

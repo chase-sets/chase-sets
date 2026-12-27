@@ -1,11 +1,12 @@
 {
   "dir": "deployables/platform-api/native",
   "holds": "The native platform API host opens a pool for each database its contexts use and hands it to them.",
-  "manifest": "15f7c15c7ca2108e82212e90623cd571733f4d1e542f3692c636c45ae805fbae",
+  "manifest": "4b80cb8cde66995a2c80f77e3b5592aa99bdcc30a53210140f8ce54514fb7926",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-auth-request-actor",
     "chase-sets-collections-api",
+    "chase-sets-discovery-api",
     "chase-sets-event-store",
     "chase-sets-notifications-api",
     "chase-sets-projection-runner",
@@ -16,14 +17,14 @@
     "src/config.rs": "dd8b936ba2b585d28c0c0b94bb4fed52a7c946654d30715e588b13a7122c34f9",
     "src/errors.rs": "32d2688096e3ede1e564c0594c41e8d1c4cc848a3c4d31e4761d795b50034b03",
     "src/incumbent_tests.rs": "28536efe6973d41f8e651f675014f2b8d9e0f1a40a26d4a0346838a2efb98f69",
-    "src/lib.rs": "7819638d33dd89d82492ef8cd2899b21b74470fc1a034ab50cee236a487a2267",
+    "src/lib.rs": "d96b2a39067aab5ec22ed31c9091e39e7378c63b89f1ee70f9bc44a8908a3a99",
     "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
-    "src/native.rs": "26a5de75405dd95ac65de08b232682abd21bd2c378d415a16fb67d1e7e290707",
+    "src/native.rs": "ea4c4af1868eb0cc3a1d221116aba5a1ae50df4e8c8c722ad243948458e42d11",
     "src/observe.rs": "a45c03a4800dd9e57ebcba306ff2c0ec61f83bff8aff24170bdac083777d8cef",
     "src/ownership.rs": "af5b18036470c7d9c0fb268f089b2d45e729e0de216e27ece8062983a4bee485",
     "src/relay.rs": "f4a6a23ad25a86a2979786efbcd7a0b1e8f1ed4575a07fb3bf713ba341b5a80f",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
-    "tests/native.rs": "337382cd7a15e86b0e7cebe0a99088d73e131485dbbc00a190885d7c4205d53d",
+    "tests/native.rs": "44982519f1371c844cfc145059fc209c86d303068cfc6a060c682338e23877cf",
     "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }

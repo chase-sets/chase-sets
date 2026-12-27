@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   checkChosenFill,
   checkFigureFace,
+  checkBareTables,
+  checkFilterSubmits,
   checkLocalBadges,
   checkLocalChips,
   checkLocalPhoneSummaries,
+  checkLocalTables,
+  checkPluralMarks,
   checkQuietOpeners,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
@@ -165,6 +169,35 @@ describe("Corten paint drift guard", () => {
       "wide.css:2: put a :hover style inside @media (hover: hover); a tap leaves it on.",
       "both.css:1: put a :hover style inside @media (hover: hover); a tap leaves it on.",
     ]);
+  });
+
+  it("refuses an admin page's own table look", () => {
+    const table = ".rows {\n  border-collapse: collapse;\n}";
+    const file = (path) => ({ [`deployables/corten-pilot/${path}.css`]: table });
+    expect(checkLocalTables(file("admin/src/growth/views/promo_page"))).toEqual([
+      "deployables/corten-pilot/admin/src/growth/views/promo_page.css:2: lay the table on crate::views::TableSheet instead of a page's own rules.",
+    ]);
+    expect(checkLocalTables(file("admin/src/views/table_sheet"))).toEqual([]);
+    expect(checkLocalTables(file("marketplace/src/views/repricing_page"))).toEqual([]);
+  });
+
+  it("refuses an admin table that is not on the shared sheet", () => {
+    const views = "deployables/corten-pilot/admin/src/growth/views/";
+    const table = (around) => `html! {\n    ${around}\n            <table aria-label="Rows">\n}`;
+    const kit = "<KitTable layout={TableLayout::Stack}>";
+    const sheet = "<div class={crate::views::TableSheet::PLAIN.tight()}>";
+    expect(
+      checkBareTables({
+        [`${views}promo_page.rs`]: table(`${sheet}\n        ${kit}`),
+        "deployables/corten-pilot/admin/src/operations/views/attention_page.rs": table(""),
+        "deployables/corten-pilot/marketplace/src/views/repricing_page.rs": table(kit),
+      }),
+    ).toEqual([]);
+    for (const around of [kit, sheet, `<div class={Rows}>\n        ${kit}`]) {
+      expect(checkBareTables({ [`${views}promo_page.rs`]: table(around) })).toEqual([
+        `${views}promo_page.rs:${around.split("\n").length + 2}: put crate::views::TableSheet and the kit's Table around the table.`,
+      ]);
+    }
   });
 
   it("holds the marketplace's statuses and tags to the kit's badge", () => {
@@ -413,5 +446,37 @@ describe("Corten paint drift guard", () => {
         `${page}:2: ${role} is for a page that tells a story; use Elevated for the step a person acts on, or Process, Outlined, Tinted or Flush.`,
       ]);
     }
+  });
+
+  it("keeps the filled button for what a page is for, not for its filters", () => {
+    const page = "deployables/corten-pilot/admin/src/views/list_page.rs";
+    const form = (tag, tone, words) =>
+      `html! {\n<form ${tag} action={url::List { page: Some(1) }}>\n<button type="submit" class={${tone}}>{${words}}</button>\n</form>\n}`;
+    expect(
+      checkFilterSubmits({
+        [page]:
+          form('method="get"', "outline()", "t.apply_filters()") +
+          form('method="get"', "primary()", "t.lookup_find()") +
+          form('method="post"', "primary()", "t.apply_price()"),
+      }),
+    ).toEqual([]);
+    for (const refused of [
+      form('method="get"', "primary()", "t.apply_filters()"),
+      form('action="/items"', "primary()", "t.apply_filters()"),
+      form('role="search" method="get"', "small::primary()", "t.search()"),
+      form('method="get"', "Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }", "t.apply()"),
+    ]) {
+      expect(checkFilterSubmits({ [page]: refused })).toEqual([
+        `${page}:3: draw a filter form's button as outline; the page's main action is the filled one.`,
+      ]);
+    }
+  });
+
+  it("refuses a plural the reader has to finish", () => {
+    const file = "deployables/corten-pilot/admin/locales/pilot.en.json";
+    expect(checkPluralMarks({ [file]: '{\n  "a": "Sources: {count}",\n  "b": "Open (soon)"\n}' })).toEqual([]);
+    expect(checkPluralMarks({ [file]: '{\n  "a": "{count} source(s)"\n}' })).toEqual([
+      `${file}:2: write "Results: {count}" or both plural forms instead of "result(s)".`,
+    ]);
   });
 });

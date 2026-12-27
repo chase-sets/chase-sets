@@ -57,7 +57,9 @@ action on every row of a list is `outline`, a search or filter button beside a l
 a link that only opens the row is `ghost`. Red is for the button that does what cannot be undone,
 whether it confirms a question or acts at once. A control that only opens that question is not red,
 and neither is one that takes a row off a list it can be put back on. In Corten,
-`check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
+`check:corten-paint-drift` refuses a red link or summary, a red button that opens a dialog, and a filled
+button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
+dialog, that shows two different filled buttons at once.
 
 What is chosen never looks like that primary action. The current page, filter, sort, page number, or
 option is soft primary: `--color-primary-soft` with primary text and, where it has a border, a
@@ -81,6 +83,12 @@ own padding, which a screen may replace but not remove. Put a form or a status s
 instead of in a second bordered card. A section that only groups its own cards or a table is `flush`;
 `tinted` is for a short grouping that sets its own padding.
 
+A list of records in the admin app is the kit's `Table` on `TableSheet`: `FRAMED` on the page, `PLAIN` in
+a card, which is the box already. Its rows stack under their own headings on a phone.
+The two attention lists are the exception: each item is a card on a phone, with its action beside its
+name. `check:corten-paint-drift` refuses any other admin table off the sheet, and a page's own table
+borders; a page may still give one column its own width.
+
 ## Typography And Data
 
 - Lead with the human outcome, then the proof or next action.
@@ -102,6 +110,8 @@ instead of in a second bordered card. A section that only groups its own cards o
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the
   underlying state requires them. Never turn missing data into zero.
+- Count in whole words. Give a sentence both forms ("1 result", "3 results") or put the count after a
+  plural label ("Results: 3"). `check:corten-paint-drift` refuses "result(s)".
 - Muted text is still read: hints, captions, and unselected choices. Primary, secondary, and muted
   text keep 4.5:1 on every surface in both color modes, and `text-status-contrast.test.ts` measures
   it. Use the disabled tone only for controls that cannot be used.

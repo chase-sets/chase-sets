@@ -174,7 +174,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
                         }
                     </select>
                 </label>
-                <button type="submit" class={primary()}>{t.reported_apply_filters()}</button>
+                <button type="submit" class={outline()}>{t.reported_apply_filters()}</button>
             </form>
         </section>
         <section class={Part}>
@@ -185,7 +185,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
                     <p class={Muted}>{t.reported_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED.tight()}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.reported_queue()}>
                             <thead>
@@ -294,7 +294,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
         <div class={Links}>
             <a class={outline()} href={url::Reported::default()}>{t.reported_back()}</a>
             if let Some(href) = &screen.marketplace_href {
-                <a class={primary()} href={href} target="_blank" rel="noreferrer">{t.reported_open_marketplace_target()}</a>
+                <a class={outline()} href={href} target="_blank" rel="noreferrer">{t.reported_open_marketplace_target()}</a>
             }
         </div>
         if let Some(refusal) = &screen.refusal {
@@ -487,7 +487,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
                         }
                     </select>
                 </label>
-                <button type="submit" class={primary()}>{t.risk_apply_filters()}</button>
+                <button type="submit" class={outline()}>{t.risk_apply_filters()}</button>
             </form>
         </section>
         <section class={Part}>
@@ -498,7 +498,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
                     <p class={Muted}>{t.risk_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED.tight()}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.risk_queue()}>
                             <thead>

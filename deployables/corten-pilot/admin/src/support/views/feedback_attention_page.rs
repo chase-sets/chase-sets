@@ -120,7 +120,7 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
                     <p class={Muted}>{t.cfa_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.cfa_queue()}>
                             <thead>

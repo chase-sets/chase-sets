@@ -19,7 +19,7 @@ export const catalogSourceObservationsScopeAliasReviewEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.languageEditions.edition.canonical": "Canonical",
   "catalog.features.sourceObservations.ui.scopeDetail.languageEditions.edition.linked": "Linked",
   "catalog.features.sourceObservations.ui.scopeDetail.languageEditions.edition.pendingReview":
-    "{count} pending candidate(s)",
+    "Pending candidates: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.languageEditions.edition.notYetObserved": "Not yet observed",
   "catalog.features.sourceObservations.ui.aliasReview.allScopes.title": "All-scopes alias review",
   "catalog.features.sourceObservations.ui.aliasReview.allScopes.description":

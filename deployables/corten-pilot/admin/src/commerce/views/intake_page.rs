@@ -273,7 +273,9 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         >
                     </span>
                 </label>
-                <button type="submit" class={primary()} disabled={!open}>{t.ri_resolve_package()}</button>
+                <button type="submit" class={if screen.resolved.is_none() { primary() } else { outline() }} disabled={!open}>
+                    {t.ri_resolve_package()}
+                </button>
             </form>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
                 <Stat
@@ -458,14 +460,14 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <span>{t.ri_next_action()}</span>
                             <input type="text" name={f.next_action} value={t.ri_hold_for_review()} required>
                         </label>
-                        <button type="submit" class={primary()}>{t.ri_record_unidentified()}</button>
+                        <button type="submit" class={outline()}>{t.ri_record_unidentified()}</button>
                     </form>
                 </section>
             }
             <section class={Card}>
                 <h2 class={PartTitle {}}>{t.ri_queue()}</h2>
                 <p class={Muted}>{t.ri_queue_description()}</p>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <caption>{t.ri_queue_caption()}</caption>
@@ -511,7 +513,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             <section class={Card}>
                 <h2 class={PartTitle {}}>{t.ri_unidentified_packages()}</h2>
                 <p class={Muted}>{t.ri_unidentified_description()}</p>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <caption>{t.ri_unidentified_caption()}</caption>

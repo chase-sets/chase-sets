@@ -159,7 +159,7 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
     "Unit selection required",
   "catalog.features.sourceObservations.ui.primaryWorkbench.copy.next.prefix": "Next:",
   "catalog.features.sourceObservations.ui.primaryWorkbench.copy.route.context": "Copy route context",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.health.affected.units": "{count} affected unit(s)",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.affected.units": "Affected units: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.audit.empty": "No recent audit facts",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.audit.empty.detail":
     "Audit evidence is still tracked by the projection status and owner metric.",
@@ -177,7 +177,7 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.description":
     "Triage Catalog semantic readiness, provider adapter transport, rollout stops, job pressure, and audit projection state without leaving the import context.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.diagnostic.counts":
-    "{errors} error(s), {warnings} warning(s), {infos} info",
+    "Errors: {errors}. Warnings: {warnings}. Info: {infos}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.diagnostics.none":
     "No diagnostic text reported for this row.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.job.next.active":
@@ -202,7 +202,7 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.rollout.stops": "Rollout stops",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.rollout.stops.trend": "kill switches",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.observation.facts":
-    "{count} Source Observation fact(s)",
+    "Source Observation facts: {count}",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.primaryAction.previewPromotion": "Preview promotion",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.primaryAction.pullProviderData": "Pull provider data",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.primaryAction.reviewSourceObservations":

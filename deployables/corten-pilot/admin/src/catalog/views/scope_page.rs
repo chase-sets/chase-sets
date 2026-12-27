@@ -12,6 +12,7 @@ use platform::{
     ui::{
         stack::{Gap, Stack as KitStack},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::CellLabel,
     },
 };
 
@@ -37,7 +38,7 @@ use crate::{
         },
     },
     text::{Cat, Pilot},
-    views::small,
+    views::{SheetRows, TableSheet, small},
 };
 
 /// Propose mapping's dialog.
@@ -135,26 +136,6 @@ fn ScopeHeader<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen, refused: Option<&'
                 <p>{message}</p>
             </div>
         }
-    }
-}
-
-/// A table whose rows are cards on a phone, each cell under its heading (`data-label`), so a row's
-/// commands are never scrolled out of sight.
-#[component(css = ScopePage)]
-pub fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> impl Render {
-    html! {
-        <div class={Scroll}>
-            <table class={Table} aria-label={label}>
-                <thead>
-                    <tr>
-                        for heading in head {
-                            <th scope="col">{*heading}</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>{children}</tbody>
-            </table>
-        </div>
     }
 }
 
@@ -570,7 +551,7 @@ pub fn CoveragePart<'a>(
                     if rows.is_empty() {
                         <Empty title={t.coverage_no_coverage_yet()} description="" />
                     } else {
-                        <Rows label={t.coverage_coverage_matrix()} head={&head}>
+                        <SheetRows sheet={TableSheet::PLAIN} label={t.coverage_coverage_matrix()} head={&head}>
                             for row in rows {
                                 <CoverageRowView
                                     t={t}
@@ -580,7 +561,7 @@ pub fn CoveragePart<'a>(
                                     manage={manage}
                                 />
                             }
-                        </Rows>
+                        </SheetRows>
                     }
                 }
             }
@@ -601,17 +582,30 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
     let no_equivalent = manage && row.unit_key.is_some() && !reviewable;
     html! {
         <tr>
-            <td data-label={t.coverage_provider()}>{&row.provider_key}</td>
-            <td data-label={t.coverage_coverage()}><TonePill text={&row.state} tone={coverage_tone(&row.state)} /></td>
-            <td data-label={t.coverage_confidence()}>
+            <td>
+                <CellLabel>{t.coverage_provider()}</CellLabel>
+                {&row.provider_key}
+            </td>
+            <td>
+                <CellLabel>{t.coverage_coverage()}</CellLabel>
+                <TonePill text={&row.state} tone={coverage_tone(&row.state)} />
+            </td>
+            <td>
+                <CellLabel>{t.coverage_confidence()}</CellLabel>
                 {mapping.map_or("\u{2014}", |m| match m.disposition.as_deref() {
                     Some("no-equivalent") => t.coverage_disposition_no_equivalent(),
                     Some(disposition) => disposition,
                     None => m.confidence.as_str(),
                 })}
             </td>
-            <td data-label={t.coverage_synced_observations()}>{row.synced_observations.to_string()}</td>
-            <td data-label={t.coverage_settled_observations()}>{row.promoted_observations.to_string()}</td>
+            <td>
+                <CellLabel>{t.coverage_synced_observations()}</CellLabel>
+                {row.synced_observations.to_string()}
+            </td>
+            <td>
+                <CellLabel>{t.coverage_settled_observations()}</CellLabel>
+                {row.promoted_observations.to_string()}
+            </td>
             <td class={(!commands && !no_equivalent).then_some(Blank)}>
                 if let Some(m) = mapping.filter(|_| manage) {
                     <div class={RowActions}>
@@ -812,11 +806,11 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
                             description={t.scope_detail_candidate_review_jobs_empty_description()}
                         />
                     } else {
-                        <Rows label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
+                        <SheetRows sheet={TableSheet::PLAIN} label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
                             for job in jobs.active.iter().chain(&jobs.failed).chain(&jobs.completed) {
                                 <JobRow t={t} id={id} job={job} manage={manage} />
                             }
-                        </Rows>
+                        </SheetRows>
                     }
                 }
             }
@@ -879,7 +873,8 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
         .then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
         <tr data-candidate-review-job-id={&job.job_id}>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_job()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_job()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <span>{kind}</span>
                     <span class={Muted}>{&job.job_id}</span>
@@ -896,7 +891,8 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
                     }
                 </span>
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_status()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_status()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <TonePill text={&job.status} tone={job_tone(&job.status)} />
                     <span class={Muted}>{&progress}</span>
@@ -907,14 +903,16 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
                     }
                 </span>
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_counts()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_counts()}</CellLabel>
                 match &counts {
                     Some(text) => { {text} }
                     None if failed || cancelled.is_some() => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
                     None => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_pending()}</span>,
                 }
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_catalog_items()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_catalog_items()}</CellLabel>
                 if items.is_empty() {
                     <span class={Muted}>{t.scope_detail_candidate_review_jobs_catalog_items_none()}</span>
                 } else {
@@ -1107,7 +1105,7 @@ pub fn AliasReviewPart<'a>(
                                 <div class={Actions}>
                                     <button
                                         type="submit"
-                                        class={small::primary()}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.accept"
                                         formnovalidate
@@ -1289,15 +1287,9 @@ pub fn CandidateView<'a>(
                             <form method="post" action={action} data-language-edition-command={intent.as_str()}>
                                 <input type="hidden" name={f.intent} value={intent.as_str()}>
                                 <input type="hidden" name={f.alias_hashes} value={&candidate.alias_hash}>
-                                if intent == "alias.accept" {
-                                    <button type="submit" class={small::primary()} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                } else {
-                                    <button type="submit" class={small::outline()} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                }
+                                <button type="submit" class={small::outline()} disabled={!manage}>
+                                    {alias_label(t, intent)}
+                                </button>
                             </form>
                         }
                         _ => {}
@@ -1370,12 +1362,30 @@ pub fn InboxRow<'a>(t: Cat, group: &'a crate::catalog::coverage::Group) -> impl 
     };
     html! {
         <tr>
-            <td data-label={t.inbox_scope()}><strong>{&group.scope_name}</strong></td>
-            <td data-label={t.inbox_product_domain()}>{&group.product_domain}</td>
-            <td data-label={t.inbox_scope_kind()}>{&group.scope_kind}</td>
-            <td data-label={t.inbox_official_code()}>{group.official_set_code.as_deref().unwrap_or("\u{2014}")}</td>
-            <td data-label={t.inbox_status()}><TonePill text={status} tone={tone} /></td>
-            <td data-label={t.inbox_pending_proposals()}>{&pending}</td>
+            <td>
+                <CellLabel>{t.inbox_scope()}</CellLabel>
+                <strong>{&group.scope_name}</strong>
+            </td>
+            <td>
+                <CellLabel>{t.inbox_product_domain()}</CellLabel>
+                {&group.product_domain}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_scope_kind()}</CellLabel>
+                {&group.scope_kind}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_official_code()}</CellLabel>
+                {group.official_set_code.as_deref().unwrap_or("\u{2014}")}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_status()}</CellLabel>
+                <TonePill text={status} tone={tone} />
+            </td>
+            <td>
+                <CellLabel>{t.inbox_pending_proposals()}</CellLabel>
+                {&pending}
+            </td>
             <td><a class={Link} href={&review}>{t.inbox_review()}</a></td>
         </tr>
     }

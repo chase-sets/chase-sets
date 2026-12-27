@@ -127,7 +127,7 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
                         <p class={Muted}>{o.pc_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -207,7 +207,7 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             <td>
                 <CellLabel>{o.pc_action()}</CellLabel>
                 match open {
-                    Some(href) => { <a class={small::primary()} href={href}>{o.pc_open_provider()}</a> }
+                    Some(href) => { <a class={small::outline()} href={href}>{o.pc_open_provider()}</a> }
                     None => { <span class={Muted}>{o.pc_read_only()}</span> }
                 }
             </td>
