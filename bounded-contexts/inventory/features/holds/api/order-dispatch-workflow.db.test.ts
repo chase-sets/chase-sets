@@ -40,7 +40,7 @@ const buyer: EventStoreContext = {
   audit: { performedByUserId: "usr_buyer", forAccountId: "acc_buyer" },
 };
 const dispatchedAt = "2026-12-20T12:00:00.000Z";
-type Line = Readonly<{ itemId: string; quantity: number }>;
+type Line = Readonly<{ itemId: string; quantity: number; holdId?: string }>;
 
 describeDb("Inventory order dispatch workflow", () => {
   let snapshots: MultiContextTestSnapshots<"inventory" | "marketplace" | "ordering" | "fulfillment"> | undefined;
@@ -135,6 +135,7 @@ describeDb("Inventory order dispatch workflow", () => {
       inventoryItemId: line.itemId,
       sellerAccountId: accountId,
       quantity: line.quantity,
+      ...(line.holdId ? { holdId: line.holdId } : {}),
     }));
   const holdStatus = async (orderId: string, index = 0) =>
     (await services.holds.getHoldState(orderReservationHoldId(`rsv_${orderId}_${index}`), accountId))?.status ?? null;
@@ -149,6 +150,23 @@ describeDb("Inventory order dispatch workflow", () => {
       context: buyer,
     });
     await drainContextRuntime({ subscriptionRunners: [runner("order-reservation-workflow")] });
+  }
+
+  /** What a buyer's checkout reserves before there is an order. */
+  async function holdForCheckout(holdId: string, itemId: string, quantity: number) {
+    await services.holds.createHold(
+      {
+        holdId: holdId as never,
+        accountId,
+        itemId,
+        quantity,
+        reason: "Checkout",
+        purpose: "checkout",
+        sourceRef: { checkoutSessionId: "chk_1" as never, lineKey: "line_1" },
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      },
+      buyer,
+    );
   }
 
   const shipmentRouting = (orderId: string) => ({
@@ -233,6 +251,35 @@ describeDb("Inventory order dispatch workflow", () => {
     expect(await stock("inv_card")).toEqual({ total: 3, held: 0, available: 3 });
     expect(await soldEntries("inv_card")).toHaveLength(1);
     expect(await applications()).toEqual(["applied"]);
+  });
+
+  it("consumes the hold an order took over from its checkout, and the one it placed when that had ended", async () => {
+    await createItem("inv_card", 5);
+    await holdForCheckout("hld_kept", "inv_card", 1);
+    await holdForCheckout("hld_ended", "inv_card", 2);
+    await services.holds.commandHandler({
+      streamId: "inventory.hold-hld_ended",
+      command: { type: "ExpireInventoryHold", expiredAt: "2099-01-01T00:00:00.000Z" },
+      context: seller,
+    });
+    await placeOrder("ord_kept", [{ itemId: "inv_card", quantity: 1, holdId: "hld_kept" }]);
+    await placeOrder("ord_ended", [{ itemId: "inv_card", quantity: 2, holdId: "hld_ended" }]);
+    expect((await services.holds.getHoldState("hld_kept", accountId))?.purpose).toBe("order");
+    expect(await holdStatus("ord_ended")).toBe("active");
+    expect(await stock("inv_card")).toEqual({ total: 5, held: 3, available: 2 });
+
+    await ship("ord_kept");
+    await ship("ord_ended");
+
+    expect(await stock("inv_card")).toEqual({ total: 2, held: 0, available: 2 });
+    expect((await services.holds.getHoldState("hld_kept", accountId))?.status).toBe("consumed");
+    expect((await services.holds.getHoldState("hld_ended", accountId))?.status).toBe("expired");
+    expect(await soldEntries("inv_card")).toEqual(
+      expect.arrayContaining([
+        { quantity_delta: -1, order_id: "ord_kept" },
+        { quantity_delta: -2, order_id: "ord_ended" },
+      ]),
+    );
   });
 
   it("finds the order of an older dispatch that names only its shipment", async () => {
