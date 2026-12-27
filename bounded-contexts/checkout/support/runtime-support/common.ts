@@ -89,7 +89,7 @@ export function normalizeVersionSelection(value: readonly VersionSelectedOptionE
 
   const seen = new Set<string>();
   for (const entry of normalized) {
-    assert(!seen.has(entry.dimensionId), "Selected options cannot include duplicate dimensions.");
+    assert(!seen.has(entry.dimensionId), "Selected options may include each dimension at most once.");
     seen.add(entry.dimensionId);
   }
 
