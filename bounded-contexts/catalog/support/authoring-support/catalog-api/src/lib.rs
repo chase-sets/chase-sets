@@ -1,0 +1,68 @@
+//! The routes operators author the Catalog's Dimensions and Fields with, for the platform API's
+//! native host. README.md lists them and the database access they need.
+
+mod bulk;
+mod command;
+mod dimensions;
+mod fields;
+#[cfg(test)]
+mod incumbent_tests;
+mod order;
+mod routes;
+mod sent;
+mod table;
+mod text;
+
+pub use routes::CONTEXT;
+
+use chase_sets_api_mounts::{Answer, Failed};
+use chase_sets_event_store::{DbError, StoreError};
+use http::StatusCode;
+
+/// The context, as events, databases and counters name it.
+const NAME: &str = "catalog";
+
+/// A request that asks for what cannot be done, and what its caller is told about it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Refused(String);
+
+impl Refused {
+    fn answer(&self) -> Answer {
+        Answer::error(StatusCode::BAD_REQUEST, "validation_failed", &self.0)
+    }
+}
+
+fn must(holds: bool, told: &str) -> Result<(), Refused> {
+    holds.then_some(()).ok_or_else(|| Refused(told.to_owned()))
+}
+
+/// Why a request was not carried out: what its caller is told, or a failure that is only logged.
+#[derive(Debug)]
+enum Stop {
+    Told(Answer),
+    Failed(Failed),
+}
+
+impl From<Refused> for Stop {
+    fn from(refused: Refused) -> Self {
+        Self::Told(refused.answer())
+    }
+}
+
+impl From<Failed> for Stop {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
+    }
+}
+
+impl From<StoreError> for Stop {
+    fn from(error: StoreError) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<DbError> for Stop {
+    fn from(error: DbError) -> Self {
+        Self::Failed(error.into())
+    }
+}

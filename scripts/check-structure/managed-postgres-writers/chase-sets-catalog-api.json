@@ -1,0 +1,19 @@
+{
+  "dir": "bounded-contexts/catalog/support/authoring-support/catalog-api",
+  "holds": "The native Catalog authoring routes append to the streams of Dimensions and Fields and read their pages.",
+  "manifest": "c246a337440db4b5e8dd3d90b84bfb0118b8c5524faa92befc0a7f5b7d078091",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/bulk.rs": "14764d9949c43a2a98c9898c0a21bc5dc528d5b9be5b208d11c57a083d46fe90",
+    "src/command.rs": "9de8f75070ef8b478a9ddf9c3d453fe2ac797acd872a3a0382d163be09e2cdff",
+    "src/dimensions.rs": "8b5c02000e3c50c691b7739a6e9c170a832f2df80ef326208741be44562d9f8c",
+    "src/fields.rs": "b13d5010f7bc7b9140e776a635396a1413623843772c90161a4297922ec71b42",
+    "src/incumbent_tests.rs": "d04d7b643f71fda8114c89765ef1f4aa9239235a62edae57df8c14513854b55b",
+    "src/lib.rs": "c8cd08739deb7e7c6a6eb9c6d22834569b719b0e22ecded04c1ddb43600f31a9",
+    "src/order.rs": "964743c3d47f2e583318aaf3836770314d9c2cedff7806a40111db30c1bbf3bb",
+    "src/routes.rs": "a98d332463fcd0b76241501e73c99385b6dec3bb87d26456586e02fff74ff0c4",
+    "src/sent.rs": "61e254d56b526a5365037613119303eec3e33c5dd38e85e8a035d658a58baaf3",
+    "src/table.rs": "d01544f534f4d30ab1a96dbbcd04d638748d33b1a4ff89bee21522e6794acfd4",
+    "src/text.rs": "872a1d54ea9d27d798940945de57c662eb92902534e47b242dd37dc89619ff2e"
+  }
+}
