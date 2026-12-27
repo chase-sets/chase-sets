@@ -69,7 +69,8 @@ describe("Corten admin staging deployment", () => {
       // Then for checking its rollback target before the restore point, through the same tested script as the capture.
       // Then for collecting its deploy's runtime values with the tested script staging uses.
       // Then for reporting its automated rollback through one tested script.
-      "deploy-production": "643a2f8807c42e53577473233cf92b13421a56026d1e922e18d39847d646c464",
+      // Then for smoking the served marketplace through one tested script.
+      "deploy-production": "32715ea90eb7f83eb0fdb80dff394add5f54a57b2612aaa37739b252002f3203",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.

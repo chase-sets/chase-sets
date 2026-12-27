@@ -13663,7 +13663,7 @@
               "name": "Smoke served marketplace invitation gate",
               "uses": null,
               "run": true,
-              "if": "env.SHOULD_DEPLOY != 'false'",
+              "if": "env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'",
               "outputReferences": [],
               "artifact": null
             },

@@ -434,9 +434,10 @@ describe("render platform Helm values", () => {
     expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 3));
     const runtimeRequest = Object.entries(values.components)
       .filter(([name]) => name !== "platform-bootstrap")
-      .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 512);
-    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi.
-    expect(runtimeRequest).toBe(2880);
+      .flatMap(([, component]) => [component, ...(component.nativeHost ? [component.nativeHost] : [])])
+      .reduce((sum, { resources }) => sum + mebibytes(resources.requests.memory), 512);
+    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi, then 2880 without the API's native host.
+    expect(runtimeRequest).toBe(2912);
     expect(512 + mebibytes(values.components["platform-bootstrap"].resources.requests.memory)).toBe(1408);
   });
 
