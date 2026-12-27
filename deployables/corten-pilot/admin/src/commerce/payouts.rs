@@ -477,11 +477,12 @@ async fn live(
     Caller(_): Caller<Staff<PayoutAccess>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<url::OperationsLive>,
 ) -> LiveResponse {
     let (t, p): (Com, Pilot) = (req.t(), req.t());
     let Some(job) = route.view.job().map(str::to_owned) else { return corten::live(stream::empty::<String>()) };
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let path = format!("{BASE}/payouts/reconciliation/jobs/{}/events", segment(&job));
     let updates = caller.watch_job::<Run>(&path, CONTEXT, None, Run::done);
     drop(caller);

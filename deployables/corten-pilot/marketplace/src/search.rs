@@ -651,6 +651,7 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<url::SearchLive>,
 ) -> LiveResponse {
@@ -661,7 +662,7 @@ pub(crate) async fn live(
     let limit = PAGE_SIZE + shown.terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = shown.terms.api_query(&slug, limit);
     let (terms, drawn) = (shown.terms, shown.item);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[PUBLIC_MARKET], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[PUBLIC_MARKET], since.0);
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
         .filter_map(move |tick| {

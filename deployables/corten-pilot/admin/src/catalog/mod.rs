@@ -1422,12 +1422,13 @@ async fn job_live(
     _: corten::Caller<Staff<CatalogAccess>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: LiveSince,
     Params(route): Params<crate::catalog::url::JobLive<'_>>,
 ) -> LiveResponse {
     let id = route.id;
     let (t, p): (Cat, Pilot) = (req.t(), req.t());
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let updates = caller.watch_job::<Job<Value>>(&api::job_events(&id), api::CONTEXT, since.0, Job::done);
     let fragments = updates.map(move |update| match update {
         Update::Job(job, Some(event)) => Fragment::new(views::job_status(t, p, Some(&job)).to_html()).cursor(event),

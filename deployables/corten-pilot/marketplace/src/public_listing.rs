@@ -108,13 +108,14 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::listings::PublicListingLive<'_>>,
 ) -> LiveResponse {
     let (t, p): (ListingMsg, Pilot) = (req.t(), req.t());
     let (slug, id) = (route.slug.to_owned(), route.id.to_owned());
     let topic = format!("listing:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
     let mut redraw = crate::items::MarketRedraw::default();
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
