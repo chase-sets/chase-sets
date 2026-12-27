@@ -114,9 +114,10 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       const next = expected.scheduled.findIndex(({ name }) => name === "fulfillment.postage-operation-reconciliation");
       expected.scheduled.splice(next, 0, recoveryRunner);
     }
-    const afterScopeRefresh = expected.scheduled.findIndex(({ name }) => name === "catalog.provider-scope-refresh") + 1;
-    expected.scheduled.splice(afterScopeRefresh, 0, productMeasureSweepRunner);
-    if (enabled) expected.scheduled.splice(afterScopeRefresh, 0, displayIdentityRunner);
+    // Without configured intervals there is no scope refresh, and Catalog's sweep follows Pricing's recovery.
+    const catalogPredecessor = enabled ? "catalog.provider-scope-refresh" : recoveryRunner.name;
+    const catalogJobs = expected.scheduled.findIndex(({ name }) => name === catalogPredecessor) + 1;
+    expected.scheduled.splice(catalogJobs, 0, ...(enabled ? [displayIdentityRunner] : []), productMeasureSweepRunner);
     const embedding = expected.scheduled.findIndex(({ name }) => name === "discovery.search-embedding-enrichment");
     expected.scheduled.splice(embedding, 0, checkoutHoldExpiryRunner);
   }
