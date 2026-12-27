@@ -2,8 +2,7 @@
 // JavaScript, it checks four things:
 // - the Sell rail shows the best offer's total and what accepting it pays under the public standard
 //   terms, as the Marketplace API quotes them;
-// - the offer asks a visitor to sign in, since it is accepted from the seller's own listing
-//   (chase-sets#8830);
+// - the offer asks a visitor to sign in, since it is accepted from the seller's own listing;
 // - Add product to Sell List saves the product to a guest sell list and lands on marketplace's sell
 //   list, which shows it;
 // - the line has the catalog's words.
