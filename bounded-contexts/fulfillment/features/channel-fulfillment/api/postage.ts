@@ -2301,7 +2301,7 @@ export function createChannelPostage(deps: Deps) {
 
   async function buyOne(
     sources: PostageSources,
-    batch: FrozenBatch,
+    batch: ConfirmedBatch,
     pkg: FrozenBatchPackage,
     ready: readonly ChannelRecordEntry[],
     existing: PostageOperationAuthority | undefined,
@@ -2363,6 +2363,9 @@ export function createChannelPostage(deps: Deps) {
     const funds = hold(access, claim.operation_id, pkg);
     const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
     if (claim.closed_reason) return close(claim.closed_reason);
+    // Asked again now that this request holds the purchase: a drop that came after the confirmation
+    // grew too old found nothing to drop, and told the seller that nothing was bought.
+    if (tooOldToStart(batch)) return close("review-expired");
     if (typeof found !== "object" || !usable) return close(found as "order-unavailable" | "order-changed");
     // A purchase recorded without what it buys, as by a drop that stopped there, is never bought.
     if (another && !(claim.request_json as Partial<StoredRequest> | null)?.package) return close("order-changed");
@@ -2436,6 +2439,19 @@ export function createChannelPostage(deps: Deps) {
     }
     const funded = await funding.reserve(funds).catch(() => "unavailable" as const);
     if (funded !== "held") return close(funded === "insufficient" ? "funding-insufficient" : "funding-unavailable");
+    // The wallet may have answered after this claim lapsed. A purchase closed meanwhile gave back a
+    // hold that was not there yet, so this one is given back here, or the seller's money would stay
+    // held for a label nothing will buy. One another request holds or can still buy keeps its hold.
+    if (!(await operations.transition({ claim, from: "reserved", to: "reserved" }))) {
+      const [after] = await operations.byDigests({
+        tenantId: claim.tenant_id,
+        sellerAccountId: access.accountId,
+        keyDigests: [claim.key_digest],
+      });
+      if (after?.closed_reason && (after.status === "reserved" || after.status === "failed-safe"))
+        await funding.release(funds).catch(() => {});
+      return;
+    }
     if (halted()) return yieldClaim();
     let shipmentId = claim.provider_shipment_id;
     if (!shipmentId) {
@@ -2834,6 +2850,10 @@ export function createChannelPostage(deps: Deps) {
     const packages: PostageBatchPackage[] = batch.packages.map((pkg, index) => {
       const operation = found.get(pkg.recordId);
       let { state, reason } = packageState(operation, at);
+      // Another label that began to close is never bought, however long its money takes to come
+      // back: it is not bought already. A first label's page finishes the closing by itself.
+      if (batch.another && operation?.status === "reserved" && operation.closed_reason)
+        ({ state, reason } = packageState({ ...operation, status: "failed-safe" }, at));
       // Past what the wallet covered at review, nothing is bought from this confirmation.
       if (!operation && index >= paid) {
         state = "not-bought";
@@ -3172,8 +3192,9 @@ export function createChannelPostage(deps: Deps) {
         frozen.digest !== input.digest ||
         frozen.recordIds.length !== input.recordIds.length ||
         frozen.recordIds.some((id, index) => id !== input.recordIds[index]) ||
-        // A confirmation sent again may leave the reason out, but never names another.
-        (input.another !== undefined && input.another.reason !== frozen.another?.reason)
+        // Sent again, another label's confirmation says so. A page from before another labels does
+        // not, and continues every unfinished batch by itself: it buys nothing here.
+        input.another?.reason !== frozen.another?.reason
       )
         return { error: "selection_unavailable" } as const;
       await work(frozen, { ...access, context });

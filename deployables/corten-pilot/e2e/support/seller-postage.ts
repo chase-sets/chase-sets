@@ -195,8 +195,8 @@ function postageApi({ loseFirstAnswer = false, stopFirstAnother = false } = {}) 
     });
     if (stateOf(recordId) === "checking")
       return blocked(
-        "A label for order " + reference + " is still being bought or checked.",
-        "Open that purchase and finish it first.",
+        "A label for order " + reference + " was started and isn't finished.",
+        "Open that purchase and finish it, or try again in a few minutes.",
       );
     if (!labels.length)
       return blocked(

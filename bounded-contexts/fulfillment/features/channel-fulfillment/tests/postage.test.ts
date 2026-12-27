@@ -5497,13 +5497,12 @@ describe("another label for an order that already has one", () => {
     const id = await test.accept("parcel");
     await test.buyAll([id]);
     const { confirm } = await reviewAnother(test, id, "replacement");
-    // A double click, then a reload, then a request from a page that does not say why.
+    // A double click, then a reload.
     await Promise.all([1, 2, 3].map(() => test.postage.buy(actor, context, confirm)));
     const again = (await test.postage.buy(actor, context, confirm)) as PostageBatch;
-    const { another: _reason, ...plain } = confirm;
-    const older = (await test.postage.buy(actor, context, plain)) as PostageBatch;
+    const reread = (await test.postage.batch(actor, context, confirm.attempt)) as PostageBatch;
     expect(again).toMatchObject({ boughtCount: 1, packageCount: 1 });
-    expect(older.packages[0]!.labelReference).toBe(again.packages[0]!.labelReference);
+    expect(reread.packages[0]!.labelReference).toBe(again.packages[0]!.labelReference);
     expect(test.provider.charges).toEqual([id, id]);
     expect(test.provider.shipmentsFor(id)).toBe(2);
     expect(standing(test, id)).toHaveLength(2);
@@ -5569,8 +5568,8 @@ describe("another label for an order that already has one", () => {
       canBuy: false,
       blocker: {
         code: "another-unavailable",
-        reason: "A label for order order-1 is still being bought or checked.",
-        nextAction: "Open that purchase and finish it first.",
+        reason: "A label for order order-1 was started and isn't finished.",
+        nextAction: "Open that purchase and finish it, or try again in a few minutes.",
       },
     });
     expect(await test.check(mine.preview.attempt, id)).toMatchObject({ boughtCount: 1 });
@@ -6120,6 +6119,135 @@ describe("another label for an order that already has one", () => {
         expect(old).not.toHaveProperty("replacing");
       },
     );
+
+    it("never buys for a page that continues it without saying it is another label", async () => {
+      const test = setup();
+      const id = await test.accept("parcel");
+      await test.buyAll([id]);
+      const { preview, confirm } = await recorded(test, id, "replacement");
+      const { another: _another, ...older } = confirm;
+      expect(await test.postage.buy(actor, context, older)).toEqual({ error: "selection_unavailable" });
+      expect(await read(test, preview.attempt)).toMatchObject({ boughtCount: 0, another: { unstarted: "current" } });
+      expect(test.provider.charges).toEqual([id]);
+      expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ boughtCount: 1 });
+    });
+
+    it("starts nothing when the confirmation grew too old while its purchase was being recorded", async () => {
+      const test = setup();
+      const id = await test.accept("parcel");
+      await test.buyAll([id]);
+      const { preview, confirm } = await unrecorded(test, id, "replacement");
+      test.advance(15 * minutes - 1);
+      const reserve = test.ledger.operations.reserve;
+      vi.spyOn(test.ledger.operations, "reserve").mockImplementationOnce(async (input) => {
+        test.advance(2);
+        // The seller drops it here: nothing is recorded, so they are told it was not bought.
+        expect(await drop(test, preview.attempt)).toMatchObject({ notices: [], packages: [expired] });
+        return reserve(input);
+      });
+      expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ boughtCount: 0, packages: [expired] });
+      expect(test.ledger.at(id).at(-1)).toMatchObject({ status: "failed-safe", closed_reason: "review-expired" });
+      expect(test.provider.charges).toEqual([id]);
+    });
+
+    it.each(["dropped", "still open"] as const)(
+      "gives a hold back when the wallet answers late only if the purchase is closed: %s",
+      async (fate) => {
+        const money = wallet(100_000);
+        let late: (() => Promise<unknown>) | undefined;
+        const funding: ChannelLabelFunding = {
+          ...money.funding,
+          async reserve(hold) {
+            const meanwhile = late;
+            late = undefined;
+            await meanwhile?.();
+            return money.funding.reserve(hold);
+          },
+        };
+        const test = setup({ funding });
+        const id = await test.accept("parcel");
+        await test.buyAll([id]);
+        const before = money.available();
+        const { preview, confirm } = await recorded(test, id, "replacement");
+        late = async () => {
+          test.advance(61_000);
+          if (fate === "dropped") expect(await drop(test, preview.attempt)).toMatchObject({ notBoughtCount: 1 });
+        };
+        const batch = (await test.postage.buy(actor, context, confirm)) as PostageBatch;
+        const row = test.ledger.at(id).at(-1)!;
+        expect(money.holds.has(row.operation_id)).toBe(true);
+        expect(test.provider.charges).toEqual([id]);
+        if (fate === "dropped") {
+          expect(batch).toMatchObject({ boughtCount: 0, notBoughtCount: 1 });
+          expect(row.status).toBe("failed-safe");
+          expect(money.available()).toBe(before);
+          return;
+        }
+        // The next request buys on the same hold.
+        expect(money.released.has(row.operation_id)).toBe(false);
+        expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ boughtCount: 1 });
+        expect(test.provider.charges).toEqual([id, id]);
+      },
+    );
+
+    it("says it was not bought while its money is still on the way back, and finishes closing when asked again", async () => {
+      const money = wallet(100_000);
+      let down = true;
+      const test = setup({
+        funding: {
+          ...money.funding,
+          async release(hold) {
+            if (down) throw new Error("wallet unavailable");
+            return money.funding.release(hold);
+          },
+        },
+      });
+      const id = await test.accept("parcel");
+      await test.buyAll([id]);
+      const { preview } = await recorded(test, id, "replacement");
+      const notBought = { boughtCount: 0, buyingCount: 0, done: true, packages: [{ reason: "dropped" }] };
+      const closing = await drop(test, preview.attempt);
+      expect(closing).toMatchObject({ ...notBought, notices: [] });
+      expect(closing.another).toEqual({ reason: "replacement" });
+      expect(await read(test, preview.attempt)).toMatchObject(notBought);
+      expect(test.ledger.at(id).at(-1)).toMatchObject({ status: "reserved", closed_reason: "seller-dropped" });
+      // Until then no other label is bought in its place, and the review says what to do.
+      expect((await reviewAnother(test, id, "replacement")).preview).toMatchObject({
+        canBuy: false,
+        blocker: { nextAction: "Open that purchase and finish it, or try again in a few minutes." },
+      });
+      down = false;
+      expect(await drop(test, preview.attempt)).toMatchObject(notBought);
+      expect(test.ledger.at(id).at(-1)).toMatchObject({ status: "failed-safe", closed_reason: "seller-dropped" });
+      expect((await buyAnother(test, id, "replacement")).batch).toMatchObject({ boughtCount: 1 });
+    });
+
+    it("charges a label bought by a request that stopped before the charge when the seller checks it", async () => {
+      const money = wallet(100_000);
+      let down = false;
+      const test = setup({
+        funding: {
+          ...money.funding,
+          async settle(hold, label) {
+            if (down) throw new Error("wallet unavailable");
+            return money.funding.settle(hold, label);
+          },
+        },
+      });
+      const id = await test.accept("parcel");
+      await test.buyAll([id]);
+      const { preview, confirm } = await reviewAnother(test, id, "replacement");
+      down = true;
+      await expect(test.postage.buy(actor, context, confirm)).rejects.toThrow("wallet unavailable");
+      down = false;
+      test.advance(61_000);
+      const open = await read(test, preview.attempt);
+      expect(open).toMatchObject({ buyingCount: 1, done: false });
+      expect(open.another).toEqual({ reason: "replacement" });
+      expect(await test.check(preview.attempt, id)).toMatchObject({ boughtCount: 1, done: true });
+      expect(money.settled.size).toBe(2);
+      expect(test.provider.charges).toEqual([id, id]);
+    });
 
     it("never buys a purchase that was recorded without what it buys", async () => {
       const test = setup();

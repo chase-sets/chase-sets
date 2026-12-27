@@ -2384,6 +2384,7 @@
     "another_unstarted_expired": "You confirmed this label, but buying it didn’t start, and its price is more than 15 minutes old. See the price again before you buy it, or drop it.",
     "another_redo": "See the price again",
     "another_drop": "Don’t buy it",
+    "another_unconfirmed": "We couldn’t confirm whether this label was bought. See how it stands before you do anything else. Looking doesn’t buy it.",
     "another_unsettled": "We couldn’t confirm that your last step went through. Try it again. It doesn’t buy a label.",
     "another_try_again": "Try again",
     "another_buying": "This label is being bought. It takes a few seconds.",

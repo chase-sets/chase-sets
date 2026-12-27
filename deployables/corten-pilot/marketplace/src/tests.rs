@@ -38647,8 +38647,8 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     }
 
     // A service chosen at the review rides with the reason everywhere the reason goes: the review
-    // sent again, the confirmation, and the Continue that resends it when no answer came. If one
-    // dropped it, the seller would confirm another price than the one shown.
+    // sent again and the confirmation. If one dropped it, the seller would confirm another price than
+    // the one shown.
     let sent = |pilot: &Pilot| {
         let calls = pilot.stand.calls.lock().unwrap();
         let last = calls.iter().rev().find(|call| call.path.contains("/channel-postage/")).expect("a postage call");
@@ -38680,9 +38680,15 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert_eq!(body["services"], json!({ &b: "Priority" }), "{body}");
     let lost = priced.replace(&"a".repeat(64), &"9".repeat(64));
     let (_, _, unknown) = pilot.send(post(uri, "shipper", &lost, false)).await;
-    let next = unknown.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("continue");
-    assert!(next.contains(r#"name="another" value="replacement""#), "{next}");
-    assert!(next.contains(&format!(r#"name="service" value="{b}:Priority""#)), "{next}");
+    // No answer came: nothing on the page buys. It links to the label's own page, which says how it
+    // stands and offers to buy it only if it never started.
+    let shown = text(&unknown);
+    assert!(
+        shown.contains("We couldn’t confirm whether this label was bought.") && shown.contains("See how it stands"),
+        "{shown}"
+    );
+    assert!(!unknown.contains(r#"name="step" value="buy""#) && !shown.contains("Continue"), "{unknown}");
+    assert!(unknown.contains(&format!(r#"href="{uri}?batch=123e4567-e89b-42d3-a456-426614174888""#)), "{unknown}");
 
     // While the carrier has not answered a void there is nothing to buy, and the page says why.
     let waiting = format!("order={}&step=review&another=second-box", id('9'));
@@ -38738,7 +38744,7 @@ async fn another_label_that_was_confirmed_and_never_started_is_bought_reviewed_a
     assert!(shown.contains("Nothing was bought") && shown.contains("Buy it now at the same price, or drop it."), "{shown}");
     assert!(shown.contains("This is a replacement label for an order that already had one."), "{shown}");
     assert!(!shown.contains("0 of 1 bought") && !shown.contains("Buying labels") && !shown.contains("Waiting"), "{shown}");
-    assert!(!page.contains("on:connect") && !page.contains("resume("), "{page}");
+    assert!(!page.contains("resume("), "{page}");
     let buy = form(&page, "buy").expect("buy it now");
     assert!(text(&buy).contains("Buy another label for $4.99") && text(&buy).contains("Don’t buy it"), "{buy}");
     assert!(buy.contains(r#"name="step" value="drop""#) && !buy.contains(r#"value="redo""#), "{buy}");
@@ -38773,8 +38779,10 @@ async fn another_label_that_was_confirmed_and_never_started_is_bought_reviewed_a
     let (_, _, page) = pilot.send(get(&at(6), Some("shipper"))).await;
     let shown = text(&page);
     assert!(shown.contains("This purchase was dropped") && shown.contains("You were not charged."), "{shown}");
-    let review = form(&page, "review").expect("review again");
-    assert!(text(&review).contains("See the price again") && hidden(&review, "another") == "replacement", "{review}");
+    // The new review first closes the old purchase, should its money still be on the way back.
+    let review = form(&page, "redo").expect("review again");
+    assert!(text(&review).contains("See the price again") && form(&page, "review").is_none(), "{review}");
+    assert_eq!([hidden(&review, "another"), hidden(&review, "batch")], ["replacement", &*attempt(6)]);
     assert!(form(&page, "buy").is_none() && form(&page, "drop").is_none(), "{page}");
 
     // Too late: neither step reviews or buys, and the page says how the label stands.
@@ -38799,11 +38807,19 @@ async fn another_label_that_was_confirmed_and_never_started_is_bought_reviewed_a
         assert!(form(&page, "buy").is_none(), "{page}");
     }
 
-    // One being bought is read again, by its link: it is not sent again and does not continue itself.
+    // One being bought is checked, which never buys: it is not sent again and does not continue itself.
     let (_, _, page) = pilot.send(get(&at(5), Some("shipper"))).await;
     let shown = text(&page);
     assert!(shown.contains("This label is being bought.") && shown.contains("See how it stands"), "{shown}");
-    assert!(form(&page, "buy").is_none() && !shown.contains("Nothing was bought"), "{page}");
+    assert!(form(&page, "buy").is_none() && !shown.contains("Nothing was bought") && !page.contains("resume("), "{page}");
+    let check = form(&page, "check").expect("see how it stands");
+    assert_eq!(
+        [hidden(&check, "record"), hidden(&check, "another"), hidden(&check, "batch")],
+        [&*b, "replacement", &*attempt(5)]
+    );
+    // Someone who may only look gets a link to the same page.
+    let (_, _, page) = pilot.send(get(&at(5), Some("tracker"))).await;
+    assert!(form(&page, "check").is_none() && text(&page).contains("See how it stands"), "{page}");
 
     // A drop names another label's purchase. Without the reason or the batch nothing is asked.
     let before = sent(&pilot).len();

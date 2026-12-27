@@ -126,6 +126,13 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                     }
                 }
                 Screen::Progress(batch) => { <Track t={t} batch={batch} can={can} /> }
+                // Another label is only bought by its own button, so its page is opened, not continued.
+                Screen::Unconfirmed if !input.another.is_empty() && !input.batch.is_empty() => {
+                    <div role="alert" class={Callout::WARNING}><p>{t.postage_another_unconfirmed()}</p></div>
+                    <div class={Tools}>
+                        <a class={outline()} href={url::Postage{batch:Some(&input.batch)}}>{t.postage_another_check()}</a>
+                    </div>
+                }
                 Screen::Unconfirmed => {
                     <div role="alert" class={Callout::WARNING}><p>{t.postage_unconfirmed()}</p></div>
                     if !input.batch.is_empty() {
@@ -738,9 +745,15 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 <Unstarted t={t} batch={batch} current={price == "current"} can_buy={can.buy} />
             } else if !batch.done && batch.another.is_some() {
                 <p class={Muted}>{t.postage_another_buying()}</p>
-                <div class={Tools}>
-                    <a class={outline()} href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_another_check()}</a>
-                </div>
+                if let Some(package) = batch.packages.first().filter(|_| can.buy) {
+                    // Checking never buys one that did not start. It charges a label whose request
+                    // stopped right after it was bought.
+                    <Check batch={batch} package={package} label={t.postage_another_check()} />
+                } else {
+                    <div class={Tools}>
+                        <a class={outline()} href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_another_check()}</a>
+                    </div>
+                }
             } else if !batch.done {
                 <p class={Muted}>{t.postage_buying()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
@@ -784,16 +797,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                         </span>
                         if let Some(message) = &package.message { <p>{message}</p> }
                         if package.state == "checking" {
-                            <form method="post" action={url::Postage{batch:None}} data-patch>
-                                for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
-                                <input type="hidden" name={f.batch} value={&batch.attempt}>
-                                <input type="hidden" name={f.digest} value={&batch.digest}>
-                                <input type="hidden" name={f.record} value={&package.package.record_id}>
-                                <input type="hidden" name={f.step} value="check">
-                                <button class={outline()} type="submit">
-                                    {t.postage_check()}
-                                </button>
-                            </form>
+                            <Check batch={batch} package={package} label={t.postage_check()} />
                             if let Some((reference, draft)) = can.support.then(||help(t,&package.package)).flatten() {
                                 <a href={&draft}>{t.postage_support(reference)}</a>
                             }
@@ -809,9 +813,14 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 for id in &retry_orders { <input type="hidden" name={f.order} value={*id}> }
                 for id in &retry_apart { <input type="hidden" name={f.separate} value={*id}> }
                 <Kept packages={retry.iter().map(|package| &package.package).collect()} />
-                // One more label not bought is reviewed again as that, never as a first label.
-                if let Some(another) = &batch.another { <input type="hidden" name={f.another} value={&another.reason}> }
-                <input type="hidden" name={f.step} value="review">
+                // One more label not bought is reviewed again as that, never as a first label, and only
+                // once its old purchase has closed: until then nothing is bought in its place.
+                if let Some(another) = &batch.another {
+                    <input type="hidden" name={f.another} value={&another.reason}>
+                    <input type="hidden" name={f.batch} value={&batch.attempt}>
+                    <input type="hidden" name={f.digest} value={&batch.digest}>
+                }
+                <input type="hidden" name={f.step} value={if batch.another.is_some() { "redo" } else { "review" }}>
                 <button class={outline()} type="submit">
                     {rest}
                 </button>
@@ -848,6 +857,23 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
             <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_link()}</a>
             <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
         </div>
+    }
+}
+
+/// Asks how one package's purchase stands.
+#[component(css = PostagePage)]
+fn Check<'a>(batch: &'a Batch, package: &'a BatchPackage, label: &'a str) -> impl Render {
+    let f = PostageInput::FIELDS;
+    html! {
+        <form method="post" action={url::Postage{batch:None}} data-patch>
+            for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
+            if let Some(another) = &batch.another { <input type="hidden" name={f.another} value={&another.reason}> }
+            <input type="hidden" name={f.batch} value={&batch.attempt}>
+            <input type="hidden" name={f.digest} value={&batch.digest}>
+            <input type="hidden" name={f.record} value={&package.package.record_id}>
+            <input type="hidden" name={f.step} value="check">
+            <button class={outline()} type="submit">{label}</button>
+        </form>
     }
 }
 

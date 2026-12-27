@@ -164,8 +164,9 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.anotherNoneAction":
     "Buy its first label from your orders ready to ship.",
   "fulfillment.features.channelFulfillment.postage.anotherBusy":
-    "A label for order {order} is still being bought or checked.",
-  "fulfillment.features.channelFulfillment.postage.anotherBusyAction": "Open that purchase and finish it first.",
+    "A label for order {order} was started and isn't finished.",
+  "fulfillment.features.channelFulfillment.postage.anotherBusyAction":
+    "Open that purchase and finish it, or try again in a few minutes.",
   "fulfillment.features.channelFulfillment.postage.anotherVoiding":
     "We have not heard back about voiding a label for order {order}.",
   "fulfillment.features.channelFulfillment.postage.anotherVoidingAction":
