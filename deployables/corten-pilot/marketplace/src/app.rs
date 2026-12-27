@@ -282,6 +282,7 @@ pub mod url {
     pub use team::Team;
     pub use turnaround::Turnaround;
     pub use unlisted_stock::UnlistedStock;
+    pub use withdraw::Withdraw;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -1226,6 +1227,14 @@ pub mod url {
             #[route(query)]
             pub watch: crate::add_funds::Watch,
         }
+    }
+
+    /// Withdraw to card: refunds of the unspent prepaid balance (see `withdraw`). Every handler takes a
+    /// `Funder`.
+    #[corten::routes(state = crate::app::Shared, area = Withdraw, caller = crate::auth::Funder)]
+    pub mod withdraw {
+        #[route("/account/desk/money/withdraw", get = crate::withdraw::page, post = crate::withdraw::ask)]
+        pub struct Withdraw;
     }
 
     /// Discovery's `account-product-alerts`: the notification center's Product alerts, and its action
@@ -2318,6 +2327,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         })
         .area(|area| url::money::area(area, shared.clone()).components(views::MONEY))
         .area(|area| url::add_funds::area(area, shared.clone()).components(views::ADD_FUNDS).policy(stripe))
+        .area(|area| url::withdraw::area(area, shared.clone()).components(views::WITHDRAW).deadline(crate::withdraw::DEADLINE))
         .area(|area| url::payout::area(area, shared.clone()).components(views::PAYOUT))
         // Stripe's Connect sign-in reports back through a popup, which `same-origin` cuts off
         // (todd-skelton/corten#318); the rest of the app keeps `same-origin`.

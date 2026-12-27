@@ -103,6 +103,7 @@ mod unlisted_stock;
 mod uploads;
 mod views;
 mod watching;
+mod withdraw;
 
 #[cfg(test)]
 mod route_parity;

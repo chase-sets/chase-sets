@@ -1,7 +1,8 @@
 // Run via tests::add_funds. All accounts, amounts and payments are loopback fixtures; Stripe is a stand-in.
 // Adding funds as a seller sees it: from a label review the balance does not cover, through the amount,
 // its fee and Stripe's fields, to the money in the balance and back to the same review; then every
-// state of a payment, on a phone and a desktop, in both themes, and the pages without a script.
+// state of a payment, and withdrawing it to the card with every answer a refund gets, on a phone and a
+// desktop, in both themes, and the pages without a script.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,7 @@ const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 const add = "/account/desk/money/add";
 const postage = "/account/sales/shipments/postage";
+const withdrawing = "/account/desk/money/withdraw";
 const browser = await chromium.launch();
 const errors = [];
 const evidence = createRequire(new URL("../../../infrastructure/playwright-evidence/package.json", import.meta.url));
@@ -55,7 +57,7 @@ async function check(page, name, theme, js = true) {
     `../../../artifacts/corten-pilot/add-funds-${name}-${theme}-${width}${js ? "" : "-no-script"}.png`,
     import.meta.url,
   );
-  const state = /error|declined|unknown|off/.test(name) ? "error" : "ready";
+  const state = /error|declined|unknown|off|refused|unsure|incomplete/.test(name) ? "error" : "ready";
   await visualEvidence.capture(page, fileURLToPath(file), { theme, state, fullPage: true });
 }
 
@@ -89,6 +91,11 @@ async function open(width, theme, js = true) {
 async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
+}
+
+/** Another member of the same browser: `Prepaid::of` in tests.rs has their balances. */
+async function as(context, session) {
+  await context.addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
 }
 
 /** From labels the balance does not cover to the same review, covered. The payment is `wfp_new`, so once. */
@@ -174,12 +181,56 @@ async function pages(width, theme) {
     main.getByRole("link", { name: "Add funds to pay from your balance" }).and(page.locator(":visible")),
   ).toHaveCount(1);
   await check(page, "checkout", theme);
-  await context.addCookies([{ name: "chase_sets_session", value: "funder_off", url: origin }]);
+  await as(context, "funder_off");
   await visit(page, add);
   await expect(main.getByText("Adding funds isn’t open yet.")).toBeVisible();
   await check(page, "off", theme);
   await context.close();
   console.log("Add funds:", width, theme);
+}
+
+/** Withdrawing: what can be withdrawn, what each refund became, and a balance that can't be read. */
+async function withdraw(width, theme) {
+  const { context, page, main } = await open(width, theme);
+  const fresh = (session) => as(context, `${session}.${width}-${theme}`);
+  await as(context, "funder_history");
+  await visit(page, "/account/desk/money");
+  await check(page, "money-prepaid", theme);
+  await main.getByRole("link", { name: "Withdraw to card" }).click();
+  await page.waitForURL((url) => url.pathname === withdrawing);
+  await expect(main.getByText("Checking with the processor. $6.00 is on hold.")).toBeVisible();
+  await check(page, "withdraw", theme);
+
+  // 130 payments, on two pages of Settlement's list: one press asks for both that are unspent.
+  await fresh("funder_many");
+  await visit(page, withdrawing);
+  await main.getByRole("button", { name: "Withdraw $30.00" }).click();
+  await expect(main.getByText("We requested $30.00 in refunds")).toBeVisible();
+  await expect(main.locator("[data-withdraw-answer]")).toBeFocused();
+  await expect(main.getByText("Refund submitted to your card")).toHaveCount(1);
+  await expect(main.getByText("You have nothing to withdraw right now")).toBeVisible();
+
+  for (const [session, says] of [
+    ["refused", "Not every refund was accepted."],
+    ["unsure", "One request got no clear answer, so we stopped there."],
+  ]) {
+    await fresh(`funder_${session}`);
+    await visit(page, withdrawing);
+    await main.getByRole("button", { name: "Withdraw $35.00" }).click();
+    await expect(main.getByText(says)).toBeVisible();
+    await check(page, `withdraw-${session}`, theme);
+  }
+  await as(context, "funder_pages_down");
+  await visit(page, withdrawing);
+  await expect(main.getByText("Couldn’t load every funding, so nothing was withdrawn. Try again.")).toBeVisible();
+  await expect(main.getByRole("button")).toHaveCount(0);
+  await check(page, "withdraw-incomplete", theme);
+  await as(context, "funder_empty");
+  await visit(page, withdrawing);
+  await expect(main.getByText("You have nothing to withdraw right now")).toBeVisible();
+  await check(page, "withdraw-empty", theme);
+  await context.close();
+  console.log("Withdraw:", width, theme);
 }
 
 async function noScript(width, theme) {
@@ -199,6 +250,11 @@ async function noScript(width, theme) {
   await visit(page, `${add}/wfp_processing`);
   await main.getByRole("link", { name: "Check again" }).click();
   await expect(main.getByRole("heading", { level: 1, name: "We’re confirming your payment" })).toBeVisible();
+  await as(context, "funder_unsure.no-script");
+  await visit(page, withdrawing);
+  await main.getByRole("button", { name: "Withdraw $35.00" }).click();
+  await expect(main.getByText("We requested $10.00 in refunds")).toBeVisible();
+  await check(page, "withdraw-unsure", theme, false);
   await context.close();
   console.log("Add funds:", width, theme, "no script");
 }
@@ -207,7 +263,10 @@ try {
   await journey(390, "dark");
   await noScript(390, "light");
   for (const width of [390, 1280, 320, 768]) {
-    for (const theme of ["dark", "light"]) await pages(width, theme);
+    for (const theme of ["dark", "light"]) {
+      await pages(width, theme);
+      await withdraw(width, theme);
+    }
   }
   assert.deepEqual(errors, []);
 } finally {

@@ -122,6 +122,8 @@ pub struct May {
     pub sales: bool,
     /// Add money by card: Payments says the account can now.
     pub add_funds: bool,
+    /// Ask for added money back on the card, and follow those refunds.
+    pub withdraw: bool,
 }
 
 /// An amount and a note Request a payout's form shows again (marketplace's `draft`).
@@ -235,6 +237,7 @@ async fn render(
         reconcile: actor.can(PAYOUTS_RECONCILE),
         sales: actor.can(ORDERS_VIEW) && actor.can(LISTINGS_VIEW),
         add_funds,
+        withdraw: crate::add_funds::may(actor),
     };
     let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, may, said };
     let t: MoneyMsg = req.t();

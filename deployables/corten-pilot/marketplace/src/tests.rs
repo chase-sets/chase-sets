@@ -47,6 +47,8 @@ struct Call {
 /// What the stand-in received, and the attempts it applied (id to family and target).
 #[derive(Clone, Default)]
 struct Stand {
+    /// The prepaid balances refunds are asked of, by session (`prepaid_api`).
+    prepaid: Arc<Mutex<HashMap<String, Prepaid>>>,
     illustrated_catalog: bool,
     calls: Arc<Mutex<Vec<Call>>>,
     applied: Arc<Mutex<HashMap<String, (String, String)>>>,
@@ -847,6 +849,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     if let Some(answer) = shipping_setup_api(session, &method, &uri, &headers, &body) {
+        return answer;
+    }
+    if let Some(answer) = prepaid_api(&stand, session, &method, &uri, &body) {
         return answer;
     }
     if let Some(answer) = funding_api(&stand, session, &method, uri.path(), &body) {
@@ -25240,8 +25245,9 @@ const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const ADD_FUNDS: &str = "/account/desk/money/add";
 
 /// Payments' wallet fundings and Settlement's record of one, as the stand-in plays them. The account of
-/// `funder` and `label_clerk` may add $5.00 to $250.00; `funder_off`'s setting is off, `funder_terms` has
-/// not accepted Payments Terms, `funder_standing` is not in good standing, `funder_limit` has reached its
+/// `funder` and `label_clerk` may add $5.00 to $250.00; `funder_off`'s setting is off, production is not
+/// approved for `funder_unapproved`, no Payments Terms are in effect for `funder_early`, `funder_terms` has
+/// not accepted them, `funder_standing` is not in good standing, `funder_limit` has reached its
 /// limit, and `funder_down`'s cannot be told. Prepaid Balance is off for everyone else.
 ///
 /// The fee is $1.00 for any amount, and its fingerprint names the amount. Starting a payment at
@@ -25272,6 +25278,8 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
     let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": { "code": code } }))).into_response();
     let off = match session {
         "funder_off" => Some("funding_prepaid_balance_off"),
+        "funder_unapproved" => Some("funding_production_not_approved"),
+        "funder_early" => Some("funding_payments_terms_not_active"),
         "funder_terms" => Some("funding_payments_terms_required"),
         "funder_standing" => Some("funding_account_not_in_good_standing"),
         "funder_limit" => Some("funding_rolling_limit_exceeded"),
@@ -25363,6 +25371,243 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
     })
 }
 
+/// A prepaid balance as the stand-in's Settlement and Payments hold it.
+#[derive(Clone, Default)]
+struct Prepaid {
+    revision: u64,
+    owed: i64,
+    lots: Vec<PrepaidPayment>,
+    refunds: Vec<PrepaidAsk>,
+}
+
+/// A card payment of a `Prepaid`: what is left of it in cents, and what a refund of it becomes.
+#[derive(Clone)]
+struct PrepaidPayment {
+    id: String,
+    left: i64,
+    refunded: i64,
+    disputed: bool,
+    answers: &'static str,
+}
+
+/// A refund as Settlement (`active`, `committed`, ..., or nothing while no money is set aside) and
+/// Payments hold it.
+#[derive(Clone)]
+struct PrepaidAsk {
+    id: String,
+    payment: String,
+    cents: i64,
+    settlement: Option<&'static str>,
+    payments: &'static str,
+}
+
+const LOTS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
+const WITHDRAW: &str = "/account/desk/money/withdraw";
+const KEPT_REFUND: &str = "wfr_01MAKQ6Y4T8W2N5R7V9X1Z3B5C";
+
+impl Prepaid {
+    /// The balance of each session that has one. `funder_many` has 130 payments, most of them spent.
+    /// What follows a dot is not read, so a browser run can have the same balance unspent again.
+    fn of(session: &str) -> Option<Prepaid> {
+        let lot = |id: &str, left: i64, answers: &'static str| PrepaidPayment {
+            id: format!("wfp_{id}"),
+            left,
+            refunded: 0,
+            disputed: false,
+            answers,
+        };
+        let ask = |id: &str, payment: &str, cents: i64, settlement: Option<&'static str>, payments: &'static str| PrepaidAsk {
+            id: id.to_owned(),
+            payment: format!("wfp_{payment}"),
+            cents,
+            settlement,
+            payments,
+        };
+        let (mut owed, mut refunds) = (0, vec![]);
+        let session = session.split('.').next().unwrap_or_default();
+        let lots = match session {
+            "funder_refused" => vec![lot("1", 1000, "refused"), lot("2", 2000, "disputed"), lot("3", 500, "committed")],
+            "funder_unsure" => vec![lot("1", 1000, "pending"), lot("2", 2000, "lost"), lot("3", 500, "committed")],
+            "funder_interrupted" => {
+                refunds.push(ask(KEPT_REFUND, "1", 400, None, "intent"));
+                vec![lot("1", 1000, "pending")]
+            }
+            "funder_owes" => {
+                owed = 800;
+                vec![lot("1", 1000, "committed"), lot("2", 1000, "committed")]
+            }
+            "funder_history" => {
+                refunds.push(ask("wfr_1", "1", 300, Some("released"), "released"));
+                refunds.push(ask("wfr_2", "2", 400, Some("active"), "failure-awaiting-credit"));
+                refunds.push(ask("wfr_3", "3", 500, Some("credited"), "credited"));
+                refunds.push(ask("wfr_4", "4", 600, Some("active"), "unknown"));
+                (1..=4).map(|n| lot(&n.to_string(), 1000, "pending")).collect()
+            }
+            "funder_empty" => vec![],
+            _ if session == "funder_many" || session.starts_with("funder_pages_") => (0..130)
+                .map(|n| match n {
+                    5 => lot("005", 1000, "pending"),
+                    104 => lot("104", 2000, "committed"),
+                    120 => PrepaidPayment { disputed: true, ..lot("120", 500, "committed") },
+                    n => lot(&format!("{n:03}"), 0, "committed"),
+                })
+                .collect(),
+            _ => return None,
+        };
+        Some(Prepaid { revision: 7, owed, lots, refunds })
+    }
+
+    /// What is left of a payment and set aside by nothing.
+    fn free(&self, lot: &PrepaidPayment) -> i64 {
+        let kept = |refund: &&PrepaidAsk| refund.payment == lot.id && refund.settlement == Some("active");
+        if lot.disputed { 0 } else { lot.left - self.refunds.iter().filter(kept).map(|refund| refund.cents).sum::<i64>() }
+    }
+
+    fn total(&self) -> i64 {
+        (self.lots.iter().map(|lot| self.free(lot)).sum::<i64>() - self.owed).max(0)
+    }
+
+    fn payment(&self, id: &str) -> Value {
+        let refunds: Vec<Value> = self
+            .refunds
+            .iter()
+            .filter(|refund| refund.payment == id)
+            .map(|r| json!({ "refundId": r.id, "amount": crate::add_funds::text(r.cents), "status": r.payments, "exception": null }))
+            .collect();
+        json!({ "fundingId": id, "status": "captured", "paymentStarted": true, "refundedAmount": "0.00", "refunds": refunds })
+    }
+}
+
+/// Settlement's list of what a prepaid balance holds and Payments' refunds of it, for the sessions of
+/// `Prepaid::of`. `funder_pages_*` answers its second page wrong in the way it names.
+fn prepaid_api(stand: &Stand, session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
+    let mut balances = stand.prepaid.lock().unwrap();
+    if !balances.contains_key(session) {
+        balances.insert(session.to_owned(), Prepaid::of(session)?);
+    }
+    let held = balances.get_mut(session)?;
+    let money = crate::add_funds::text;
+    match (method.as_str(), uri.path()) {
+        ("GET", "/api/settlement/wallet") => {
+            let added = money(held.lots.iter().map(|lot| lot.left).sum());
+            Some(
+                Json(json!({
+                    "account_id": "acc_seller", "currency_code": "usd", "available_balance_amount": "26.83",
+                    "pending_balance_amount": "106.96", "prepaid_balance_amount": added, "spendable_balance_amount": "26.83",
+                }))
+                .into_response(),
+            )
+        }
+        ("GET", LOTS) => {
+            let query: HashMap<String, String> = uri
+                .query()
+                .unwrap_or_default()
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect();
+            let wrong = session.strip_prefix("funder_pages_").unwrap_or_default();
+            let start = match query.get("after") {
+                None => 0,
+                Some(after) => {
+                    assert_eq!(query["revision"], held.revision.to_string(), "the first page's revision: {uri}");
+                    match wrong {
+                        "elsewhere" => {
+                            return Some(refusal(StatusCode::BAD_REQUEST, "prepaid_funding_candidates_invalid", "No."));
+                        }
+                        "changed" => return Some(refusal(StatusCode::CONFLICT, "prepaid_funding_candidates_changed", "No.")),
+                        "down" => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+                        _ => held.lots.iter().position(|lot| lot.id == *after).expect("a payment of this page") + 1,
+                    }
+                }
+            };
+            let more = start > 0;
+            let start = if more && wrong == "repeated" { start - 1 } else { start };
+            let end = (start + 100).min(held.lots.len());
+            let end = if more && wrong == "missing" { end - 1 } else { end };
+            let items: Vec<Value> = held.lots[start..end]
+                .iter()
+                .enumerate()
+                .map(|(n, lot)| {
+                    let refunds: Vec<Value> = held
+                        .refunds
+                        .iter()
+                        .filter(|refund| refund.payment == lot.id)
+                        .filter_map(|r| Some(json!({
+                            "reservation_id": format!("res_{}", r.id), "refund_id": r.id, "amount": money(r.cents), "status": r.settlement?,
+                            "reserved_at": "2026-12-25T10:00:00.000Z", "settled_at": null,
+                        })))
+                        .collect();
+                    json!({
+                        "funding_id": lot.id, "currency_code": "usd", "captured_at": format!("2026-12-24T10:{:02}:{:02}.000Z", (start + n) / 60, (start + n) % 60),
+                        "requested_amount": "50.00", "fee_amount": "1.00", "gross_amount": "51.00", "spent_amount": "0.00",
+                        "refunded_amount": money(lot.refunded), "clawed_back_amount": "0.00", "remaining_amount": money(lot.left),
+                        "unreserved_amount": money(held.free(lot)), "refundable": held.free(lot) > 0,
+                        "refundable_amount": money(held.free(lot).min(held.total())), "refunds": refunds,
+                    })
+                })
+                .collect();
+            let cursor =
+                (end < held.lots.len() && !more).then(|| held.lots[if wrong == "stuck" { 0 } else { end - 1 }].id.clone());
+            Some(
+                Json(json!({
+                    "revision": held.revision + u64::from(more && wrong == "drifted"),
+                    "total_lot_count": held.lots.len(),
+                    "refundable_total_amount": money(held.total() + i64::from(more && wrong == "total")),
+                    "items": items, "next_cursor": cursor,
+                }))
+                .into_response(),
+            )
+        }
+        ("GET", FUNDINGS) => {
+            let items: Vec<Value> = held.lots.iter().rev().take(100).map(|lot| held.payment(&lot.id)).collect();
+            Some(Json(json!({ "items": items })).into_response())
+        }
+        ("GET", path) => {
+            let id = path.strip_prefix(FUNDINGS)?.strip_prefix('/')?;
+            held.lots.iter().any(|lot| lot.id == id).then(|| Json(held.payment(id)).into_response())
+        }
+        ("POST", path) => {
+            let id = path.strip_prefix(FUNDINGS)?.strip_prefix('/')?.strip_suffix("/refunds")?;
+            let sent: Value = serde_json::from_str(body).unwrap();
+            let (refund, cents) = (
+                sent["refundId"].as_str().unwrap().to_owned(),
+                platform::money::cents(sent["amount"].as_str().unwrap()).unwrap(),
+            );
+            let lot = held.lots.iter().find(|lot| lot.id == id).expect("a payment of this account").clone();
+            assert!(cents > 0 && cents <= held.free(&lot), "{id} {cents}");
+            match lot.answers {
+                "refused" => {
+                    return Some((StatusCode::CONFLICT, Json(json!({ "refund": { "status": "refused" } }))).into_response());
+                }
+                "disputed" => {
+                    let error = json!({ "error": { "code": "funding_not_refundable" } });
+                    return Some((StatusCode::BAD_REQUEST, Json(error)).into_response());
+                }
+                _ => {}
+            }
+            let (settlement, payments) = match lot.answers {
+                "committed" => ("committed", "committed"),
+                "lost" => ("active", "submitting"),
+                _ => ("active", "pending"),
+            };
+            if settlement == "committed" {
+                let paid = held.lots.iter_mut().find(|kept| kept.id == lot.id).expect("the same payment");
+                paid.left -= cents;
+                paid.refunded += cents;
+            }
+            held.refunds.retain(|kept| kept.id != refund);
+            held.refunds.push(PrepaidAsk { id: refund, payment: lot.id, cents, settlement: Some(settlement), payments });
+            held.revision += 1;
+            Some(match lot.answers {
+                "lost" => StatusCode::BAD_GATEWAY.into_response(),
+                _ => (StatusCode::ACCEPTED, Json(json!({ "refund": { "status": payments } }))).into_response(),
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Settlement's reads and writes for the money page's sessions (`funder`'s reads as `banker`'s; `banker`, `payout_reader`,
 /// `busy_banker`). The wallet holds $26.83 with $106.96 pending; payout setup is ready. Three payouts:
 /// one failed, one in transit since Monday the 26th with no provider reference, one paid, with
@@ -25410,7 +25655,7 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
                 entry
             };
-            let added: Vec<Value> = if session == "busy_banker" {
+            let added: Vec<Value> = if ["busy_banker", "funder_history"].contains(&session) {
                 vec![
                     entry("led_wallet_funding_wfp_1", "wallet-funding", "credit", "40.00", json!({ "funds_status": "prepaid" })),
                     entry("led_wallet_funding_refund_failure_wfr_1", "wallet-funding-refund-failure", "credit", "3.00",
@@ -25960,7 +26205,7 @@ async fn money_and_checkout_offer_add_funds_only_where_payments_lets_the_account
     // The summary is drawn once for a phone and once beside the form.
     assert_eq!(html.matches(&place).count(), 2, "{html}");
     assert!(text(&html).contains("Add funds to pay from your balance"), "{html}");
-    for session in ["funder_off", "funder_terms", "funder_down"] {
+    for session in ["funder_off", "funder_unapproved", "funder_early", "funder_terms", "funder_down"] {
         for page in [MONEY, CHECKOUT_SCREEN] {
             let (status, _, html) = pilot.send(get(page, Some(session))).await;
             assert_eq!(status, StatusCode::OK, "{session}: {html}");
@@ -25998,7 +26243,10 @@ async fn adding_funds_shows_the_fee_and_total_before_a_payment_is_started() {
     assert!(shown.contains("From $5.00 to $250.00."), "{shown}");
     assert!(shown.contains("$25.00 $50.00 $100.00 $250.00"), "the amounts to pick from: {shown}");
     assert!(html.contains(&format!(r#"href="{ADD_FUNDS}?amount=50.00""#)), "{html}");
-    assert!(shown.contains("You can’t send added money back to your card from Chase Sets yet."), "{shown}");
+    assert!(
+        shown.contains("You can request a refund of what you haven’t spent to the same card. The card fee isn’t refunded."),
+        "{shown}"
+    );
     assert!(html.contains("noindex"), "{html}");
 
     for (typed, says) in [
@@ -26062,6 +26310,8 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
     let pilot = Pilot::new().await;
     for (session, says, support) in [
         ("funder_off", "Adding funds isn’t open yet.", false),
+        ("funder_unapproved", "Adding funds isn’t open yet.", false),
+        ("funder_early", "Adding funds isn’t open yet.", false),
         ("funder_terms", "Your account hasn’t accepted the current Payments Terms, so it can’t add funds yet.", true),
         ("funder_standing", "Your account can’t add funds right now. Contact support and we’ll help.", true),
         ("funder_limit", "You’ve added as much as you can for now. Try again later.", false),
@@ -26085,6 +26335,203 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
                 let shown = text(main_of(&html));
                 assert!(shown.contains(says) && shown.contains("Your card wasn’t charged."), "{session}: {shown}");
             }
+        }
+    }
+}
+
+/// The refunds the pilot asked Payments for: the payment, the refund's id and the amount.
+fn asked_refunds(pilot: &Pilot) -> Vec<(String, String, String)> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let asked = calls.iter().filter(|call| call.method == Method::POST && call.path.starts_with(FUNDINGS));
+    asked
+        .map(|call| {
+            let id = call.path.trim_start_matches(FUNDINGS).trim_start_matches('/').strip_suffix("/refunds").expect("a refund");
+            let sent: Value = serde_json::from_str(&call.body).unwrap();
+            let field = |name: &str| sent[name].as_str().unwrap().to_owned();
+            (id.to_owned(), field("refundId"), field("amount"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(WITHDRAW, Some("funder_many"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(main_of(&html));
+    assert!(shown.contains("You can withdraw $30.00"), "{shown}");
+    assert!(shown.contains("$5.00 of your Prepaid Balance can’t be withdrawn right now."), "the disputed payment: {shown}");
+    assert!(
+        shown.contains(
+            "Withdraw requests a refund of your unspent Prepaid Balance to the card you used to add it. The processing fee isn’t \
+             refunded. If a refund is confirmed as refused or failed, its unspent amount returns to your Prepaid Balance. It is \
+             available to spend after that return is recorded, subject to other holds."
+        ),
+        "{shown}"
+    );
+    assert!(html.contains("/payments-terms#prepaid-balance") && html.contains("noindex"), "{html}");
+    assert!(shown.contains("Showing 100 of 130, refunds in progress first."), "{shown}");
+    assert_eq!(prefix_read_count(&pilot, LOTS), 2);
+
+    let form = format!("amount=30.00&attempt={KEPT_REVIEW}");
+    let (status, _, html) = pilot.send(post(WITHDRAW, "funder_many", &form, false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(main_of(&html));
+    assert!(shown.contains("We requested $30.00 in refunds The list below shows where each one stands."), "{shown}");
+    assert!(shown.contains("Refund in progress $10.00") && shown.contains("Refund submitted to your card $20.00"), "{shown}");
+    assert!(shown.contains("You have nothing to withdraw right now"), "{shown}");
+    assert!(shown.contains("$15.00 of your Prepaid Balance can’t be withdrawn right now."), "on hold and disputed: {shown}");
+    assert!(shown.contains("Refunds submitted $20.00 Left $0.00"), "{shown}");
+    let asked = asked_refunds(&pilot);
+    let amounts: Vec<_> = asked.iter().map(|(payment, _, amount)| (payment.as_str(), amount.as_str())).collect();
+    assert_eq!(amounts, [("wfp_005", "10.00"), ("wfp_104", "20.00")]);
+    assert!(asked.iter().all(|(_, id, _)| id.starts_with("wfr_") && id.len() == 30) && asked[0].1 != asked[1].1, "{asked:?}");
+
+    // The same form again, and one from before the refunds, ask for nothing.
+    let (status, headers, _) = pilot.send(post(WITHDRAW, "funder_many", &form, false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, WITHDRAW));
+    let old = "amount=30.00&attempt=123e4567-e89b-42d3-a456-4266141740ff";
+    let (status, _, html) = pilot.send(post(WITHDRAW, "funder_many", old, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("The amount you can withdraw changed Nothing was withdrawn."), "{html}");
+    assert_eq!(asked_refunds(&pilot).len(), 2);
+    let (_, _, html) = pilot.send(get(WITHDRAW, Some("funder_many"))).await;
+    assert!(text(&html).contains("Refund in progress $10.00") && text(&html).contains("Check again"), "{html}");
+}
+
+#[tokio::test]
+async fn nothing_is_withdrawn_unless_every_payment_was_read() {
+    let pilot = Pilot::new().await;
+    for wrong in ["drifted", "total", "repeated", "missing", "stuck", "elsewhere", "changed", "down"] {
+        let session = format!("funder_pages_{wrong}");
+        let (status, _, html) = pilot.send(get(WITHDRAW, Some(&session))).await;
+        let shown = text(main_of(&html));
+        assert_eq!(status, StatusCode::OK, "{wrong}: {shown}");
+        assert!(shown.contains("Couldn’t load every funding, so nothing was withdrawn. Try again."), "{wrong}: {shown}");
+        assert!(!html.contains(r#"name="attempt""#) && !shown.contains("$10.00"), "{wrong}: {shown}");
+        let form = format!("amount=30.00&attempt={KEPT_REVIEW}");
+        let (status, _, html) = pilot.send(post(WITHDRAW, &session, &form, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{wrong}");
+        assert_eq!(
+            text(&html).matches("Couldn’t load every funding, so nothing was withdrawn. Try again.").count(),
+            1,
+            "{wrong}"
+        );
+    }
+    assert!(asked_refunds(&pilot).is_empty());
+    // It is not read again by itself: at most two pages, for the page and for the form, of each.
+    assert!((8 * 2..=8 * 4).contains(&prefix_read_count(&pilot, LOTS)));
+}
+
+#[tokio::test]
+async fn a_refund_that_is_refused_or_unanswered_is_never_called_done() {
+    let pilot = Pilot::new().await;
+    let form = |amount: &str| format!("amount={amount}&attempt={KEPT_REVIEW}");
+    let send = |session: &'static str, amount: &str| pilot.send(post(WITHDRAW, session, &form(amount), false));
+
+    let (_, _, html) = send("funder_refused", "35.00").await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("We requested $5.00 in refunds Not every refund was accepted."), "{shown}");
+    assert!(shown.contains("Not withdrawn: this money isn’t available to refund right now."), "{shown}");
+    assert!(shown.contains("Not withdrawn: this payment can’t be refunded right now."), "{shown}");
+    assert!(shown.contains("You can withdraw $30.00"), "what was refused is still there: {shown}");
+
+    // The second got no answer, so the third is not asked for, and the money stays on hold.
+    let (_, _, html) = send("funder_unsure", "35.00").await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("We requested $10.00 in refunds One request got no clear answer, so we stopped there."), "{shown}");
+    assert!(shown.contains("Checking with the processor. $20.00 is on hold."), "{shown}");
+    assert!(shown.contains("Refund in progress $10.00") && shown.contains("You can withdraw $5.00"), "{shown}");
+    let asked = asked_refunds(&pilot);
+    assert_eq!(
+        asked.iter().map(|(payment, ..)| payment.as_str()).collect::<Vec<_>>(),
+        ["wfp_1", "wfp_2", "wfp_3", "wfp_1", "wfp_2"]
+    );
+
+    // Payments recorded a refund that never reached Settlement: it goes on, under its own id and amount.
+    let (_, _, html) = pilot.send(get(WITHDRAW, Some("funder_interrupted"))).await;
+    assert!(text(&html).contains("Refund in progress $4.00"), "{html}");
+    let (_, _, html) = send("funder_interrupted", "10.00").await;
+    assert!(text(&html).contains("We requested $4.00 in refunds") && text(&html).contains("You can withdraw $6.00"), "{html}");
+    assert_eq!(asked_refunds(&pilot).last().unwrap(), &("wfp_1".to_owned(), KEPT_REFUND.to_owned(), "4.00".to_owned()));
+
+    // What the account owes is held back once, from all of them together.
+    let (_, _, html) = send("funder_owes", "12.00").await;
+    assert!(text(&html).contains("We requested $12.00 in refunds"), "{html}");
+    let asked = asked_refunds(&pilot);
+    let amounts: Vec<_> =
+        asked[asked.len() - 2..].iter().map(|(payment, _, amount)| (payment.as_str(), amount.as_str())).collect();
+    assert_eq!(amounts, [("wfp_1", "10.00"), ("wfp_2", "2.00")]);
+}
+
+#[tokio::test]
+async fn a_refund_says_its_money_is_back_only_once_settlement_put_it_there() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(WITHDRAW, Some("funder_history"))).await;
+    let shown = text(main_of(&html));
+    for says in [
+        "Refund didn’t go through. $3.00 is back in your Prepaid Balance.",
+        "Refund didn’t go through. $5.00 is back in your Prepaid Balance.",
+        "Checking with the processor. $4.00 is on hold.",
+        "Checking with the processor. $6.00 is on hold.",
+        "You can withdraw $30.00",
+        "$10.00 of your Prepaid Balance can’t be withdrawn right now.",
+    ] {
+        assert!(shown.contains(says), "{says}: {shown}");
+    }
+    let (_, _, html) = pilot.send(get(WITHDRAW, Some("funder_empty"))).await;
+    assert!(text(&html).contains("You have nothing to withdraw right now") && !html.contains(r#"name="attempt""#), "{html}");
+
+    // The money page leads here only with added money and only a member who may ask.
+    let link = format!(r#"href="{WITHDRAW}""#);
+    let (_, _, html) = pilot.send(get(MONEY, Some("funder_history"))).await;
+    assert!(text(&html).contains("Withdraw to card") && text(&html).contains("See refunds"), "{html}");
+    assert_eq!(html.matches(&link).count(), 2, "{html}");
+    for session in ["funder", "busy_banker"] {
+        let (_, _, html) = pilot.send(get(MONEY, Some(session))).await;
+        assert!(!html.contains(&link), "{session}: {html}");
+    }
+    for session in ["busy_banker", "buyer"] {
+        let (status, _, _) = pilot.send(get(WITHDRAW, Some(session))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+        let form = format!("amount=30.00&attempt={KEPT_REVIEW}");
+        let (status, _, _) = pilot.send(post(WITHDRAW, session, &form, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    let (status, _, _) = pilot.send(get(WITHDRAW, None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    for bad in ["amount=30.00", "amount=&attempt=123e4567-e89b-42d3-a456-426614174000", "amount=30.00&attempt=nope"] {
+        let (status, _, _) = pilot.send(post(WITHDRAW, "funder_history", bad, false)).await;
+        assert!(status == StatusCode::SEE_OTHER || status.is_client_error(), "{bad}: {status}");
+    }
+    assert!(asked_refunds(&pilot).is_empty());
+}
+
+/// Nobody can say when, or whether, a refund reaches a card, or for how long one can be asked for.
+#[test]
+fn withdrawing_promises_no_time_and_no_arrival() {
+    let words: Value = serde_json::from_str(include_str!("../locales/pilot.en.json")).unwrap();
+    for (key, says) in words["withdraw"].as_object().expect("the page's words") {
+        let says = says.as_str().unwrap().to_lowercase();
+        for promise in [
+            "minute",
+            "hour",
+            " day",
+            "week",
+            "month",
+            "year",
+            "arriv",
+            "deadline",
+            "window",
+            "expire",
+            "within",
+            "soon",
+            "usually",
+            "unlimited",
+            "any time",
+            "anytime",
+        ] {
+            assert!(!says.contains(promise), "{key} says {promise:?}: {says}");
         }
     }
 }

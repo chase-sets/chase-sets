@@ -112,6 +112,7 @@ mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
+mod withdraw_page;
 
 pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
@@ -206,6 +207,7 @@ pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
+pub use withdraw_page::WithdrawPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
@@ -448,6 +450,8 @@ pub const MONEY: &[Component] = &[MoneyPage, EmptyState, platform::ui::dialog::D
 /// with the payment page's, Stripe's step and the Stripe.js loader it imports.
 pub const ADD_FUNDS: &[Component] =
     &[MoneyPage, PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+/// Withdraw to card (`/account/desk/money/withdraw`), drawn with the money page's stylesheet.
+pub const WITHDRAW: &[Component] = &[MoneyPage];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
 pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.

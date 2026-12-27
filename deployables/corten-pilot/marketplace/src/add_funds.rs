@@ -123,7 +123,7 @@ impl Place {
 }
 
 /// Cents as the API takes an amount.
-fn text(cents: i64) -> String {
+pub fn text(cents: i64) -> String {
     format!("{}.{:02}", cents / 100, cents % 100)
 }
 
@@ -359,7 +359,7 @@ fn refusal(p: Pilot, error: &ApiError, limits: Limits, typed: String, posted: bo
 }
 
 /// The session ended, or this member may not.
-fn denied(error: &ApiError) -> bool {
+pub fn denied(error: &ApiError) -> bool {
     matches!(error.status(), Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN))
 }
 

@@ -162,7 +162,7 @@ fn Amount<'a>(p: Pilot, place: &'a Place, limits: &'a Limits, typed: &'a str, er
                     <button type="submit" class={primary()}>{p.add_funds_review()}</button>
                 </div>
             </form>
-            <p class={Muted}>{p.add_funds_no_return()}</p>
+            <p class={Muted}>{p.add_funds_returns()}</p>
         </div>
     }
 }
@@ -199,7 +199,7 @@ fn Agree<'a>(p: Pilot, place: &'a Place, review: &'a Review) -> impl Render {
                     <dd>{dollars(p, &review.total)}</dd>
                 </div>
             </dl>
-            <p class={Muted}>{p.add_funds_review_note()} " " {p.add_funds_no_return()}</p>
+            <p class={Muted}>{p.add_funds_review_note()} " " {p.add_funds_returns()}</p>
             <form class={Row} method="post" action={url::AddFunds { place: here.clone() }}>
                 <input type="hidden" name={f.funding} value={&review.funding}>
                 <input type="hidden" name={f.amount} value={&review.amount}>

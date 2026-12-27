@@ -9167,6 +9167,8 @@ pub fn repricing_dry_run_events(id: &str) -> String {
 pub const PRICING_CONTEXT: &str = PRICING;
 
 const WALLET_FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
+/// Settlement's record of each payment the prepaid balance holds.
+const PREPAID_LOTS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
 /// Starting a card payment, and asking the provider where one stands, can take longer than the
 /// client's 10 s.
 const FUNDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -9212,6 +9214,20 @@ pub struct Funding {
     /// What Stripe's fields are mounted from while it can be paid; never in a data client's answer.
     #[serde(skip_serializing)]
     pub confirmation: Option<FundingConfirmation>,
+    /// The refunds asked for of it, as Payments has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refunds: Vec<FundingRefund>,
+}
+
+/// A refund to the card a payment used, as Payments last recorded it. Whether its money is on hold or
+/// back in the balance is Settlement's to say (`PrepaidRefund`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FundingRefund {
+    pub refund_id: String,
+    pub amount: String,
+    /// `intent`, `reserved`, `submitting`, `pending`, `unknown`, `committed`, `refused`, ...
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -9221,7 +9237,103 @@ pub struct FundingConfirmation {
     pub publishable_key: String,
 }
 
-/// Adding money by card: Payments takes it, Settlement holds it.
+/// One card payment the prepaid balance holds (`SettlementPrepaidFundingCandidate`), and its refunds.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PrepaidLot {
+    pub funding_id: String,
+    pub captured_at: String,
+    pub requested_amount: String,
+    pub fee_amount: String,
+    pub refunded_amount: String,
+    /// What is left of it, money on hold included.
+    pub remaining_amount: String,
+    /// What a refund of it could ask for now.
+    pub refundable_amount: String,
+    pub refunds: Vec<PrepaidRefund>,
+}
+
+/// Money set aside for a refund, as Settlement holds it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PrepaidRefund {
+    pub refund_id: String,
+    pub amount: String,
+    /// `active` while the money is on hold, `committed` once it left for the card, and `released` or
+    /// `credited` once it is back in the balance.
+    pub status: String,
+    pub reserved_at: String,
+}
+
+/// A page of the balance's payments (`SettlementPrepaidFundingCandidates`).
+#[derive(Clone, Debug, Deserialize)]
+struct PrepaidLotPage {
+    revision: u64,
+    total_lot_count: usize,
+    refundable_total_amount: String,
+    items: Vec<PrepaidLot>,
+    next_cursor: Option<String>,
+}
+
+/// Every card payment the prepaid balance holds, at one version of the wallet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrepaidLots {
+    /// What refunds of all of them could ask for together, in cents. Less than their own amounts added
+    /// up when the account owes money.
+    pub refundable: i64,
+    pub lots: Vec<PrepaidLot>,
+}
+
+/// A read of every page, which counts only when each one shows the same wallet and none is missing.
+#[derive(Default)]
+struct PrepaidLotRead {
+    /// The first page's revision, payment count and total.
+    first: Option<(u64, usize, String)>,
+    lots: Vec<PrepaidLot>,
+}
+
+impl PrepaidLotRead {
+    /// The next page's address.
+    fn next(&self) -> String {
+        match self.first.as_ref().zip(self.lots.last()) {
+            Some(((revision, ..), last)) => {
+                format!("{PREPAID_LOTS}?limit=100&after={}&revision={revision}", segment(&last.funding_id))
+            }
+            None => format!("{PREPAID_LOTS}?limit=100"),
+        }
+    }
+
+    /// Takes a page: whether it was the last, or why the pages do not add up to the whole balance.
+    fn take(&mut self, page: PrepaidLotPage) -> Result<bool, &'static str> {
+        let head = (page.revision, page.total_lot_count, page.refundable_total_amount);
+        if *self.first.get_or_insert_with(|| head.clone()) != head {
+            return Err("the wallet changed between pages");
+        }
+        let last = page.items.last().map(|lot| lot.funding_id.clone());
+        for lot in page.items {
+            if self.lots.last().is_some_and(|last| last.funding_id >= lot.funding_id) {
+                return Err("a payment is repeated or out of order");
+            }
+            let money = |amount: &str| platform::money::cents(amount).is_some_and(|cents| cents >= 0);
+            if !money(&lot.refundable_amount) || !money(&lot.remaining_amount) {
+                return Err("a payment's amount is not money");
+            }
+            self.lots.push(lot);
+        }
+        match page.next_cursor {
+            None if self.lots.len() == head.1 => Ok(true),
+            None => Err("payments are missing"),
+            Some(cursor) if last.as_ref() != Some(&cursor) => Err("a page does not end at its cursor"),
+            Some(_) if self.lots.len() >= head.1 => Err("there are more payments than the balance holds"),
+            Some(_) => Ok(false),
+        }
+    }
+
+    fn done(self) -> Option<PrepaidLots> {
+        let refundable = platform::money::cents(&self.first?.2).filter(|cents| *cents >= 0)?;
+        Some(PrepaidLots { refundable, lots: self.lots })
+    }
+}
+
+/// Adding money by card, and asking for it back: Payments takes and refunds it, Settlement holds it.
 pub trait FundingCalls {
     /// Whether the account can add funds now, asked for no longer than `wait`.
     async fn funding_availability(&self, wait: std::time::Duration) -> Result<FundingAvailability, ApiError>;
@@ -9237,6 +9349,15 @@ pub trait FundingCalls {
     async fn funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;
     /// Whether the payment's money is in the prepaid balance.
     async fn funding_added(&self, id: &str) -> Result<bool, ApiError>;
+    /// Every payment the prepaid balance holds, or `None` when they could not all be read at one
+    /// version of the wallet. It is not read again by itself.
+    async fn prepaid_lots(&self) -> Result<Option<PrepaidLots>, ApiError>;
+    /// The account's newest payments as Payments last recorded them, up to 100.
+    async fn fundings(&self) -> Result<Vec<Funding>, ApiError>;
+    /// Ask for `amount` of the payment `id` back on its card, as the refund `refund`. Sent again it is
+    /// the same refund. An answer means the request is recorded, not that the card was refunded, and only
+    /// a `400` or `409` is a refusal.
+    async fn refund_funding(&self, id: &str, refund: &str, amount: &str) -> Result<(), ApiError>;
 }
 
 fn found<T>(read: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
@@ -9286,9 +9407,46 @@ impl FundingCalls for Caller<'_> {
     }
 
     async fn funding_added(&self, id: &str) -> Result<bool, ApiError> {
-        let path = format!("/api/settlement/wallet/prepaid-funding-candidates/{}", segment(id));
+        let path = format!("{PREPAID_LOTS}/{}", segment(id));
         let lot: Option<Accepted> = found(self.read(&path, SETTLEMENT).await)?;
         Ok(lot.is_some())
+    }
+
+    async fn prepaid_lots(&self) -> Result<Option<PrepaidLots>, ApiError> {
+        let mut read = PrepaidLotRead::default();
+        loop {
+            let page: PrepaidLotPage = match self.read(&read.next(), SETTLEMENT).await {
+                Ok(page) => page,
+                Err(error) if matches!(error.status(), Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    tracing::warn!("the prepaid balance's payments could not all be read: {error}");
+                    return Ok(None);
+                }
+            };
+            match read.take(page) {
+                Ok(true) => return Ok(read.done()),
+                Ok(false) => {}
+                Err(why) => {
+                    tracing::warn!("the prepaid balance's payments could not all be read: {why}");
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
+    async fn fundings(&self) -> Result<Vec<Funding>, ApiError> {
+        let body: Items<Funding> = self.read(WALLET_FUNDINGS, PAYMENTS).await?;
+        Ok(body.items)
+    }
+
+    async fn refund_funding(&self, id: &str, refund: &str, amount: &str) -> Result<(), ApiError> {
+        let path = format!("{WALLET_FUNDINGS}/{}/refunds", segment(id));
+        let body = serde_json::json!({ "refundId": refund, "amount": amount });
+        let req = self.request(Method::POST, &path, PAYMENTS).timeout(FUNDING_TIMEOUT).json(&body);
+        let (_, _): (Accepted, _) = self.write(req).await?;
+        Ok(())
     }
 }
 
