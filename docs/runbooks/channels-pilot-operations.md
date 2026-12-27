@@ -459,11 +459,15 @@ the client secret belongs to the Sandbox. The API and worker also refuse to star
 
 To turn it off, set the switch to `"false"` under `productionEbayEnv` in
 `infrastructure/helm/platform/runtime-values.json`, run
-`node scripts/render-platform-helm-values.mjs`, and release. While it is off, nobody can connect
-an eBay account, and connected accounts stop working when their current access runs out, because
-it is not renewed. Their connections stay stored and are used again once the switch is back on. A
-seller who disconnects while it is off is disconnected here only: tell them to remove access on
-eBay too. Account-deletion notices are still received and handled.
+`node scripts/render-platform-helm-values.mjs`, update the script tests that pin the switch and
+the digest of `values.production.yaml`, and release.
+
+While it is off, nobody can connect an eBay account, and connected accounts stop at once: their
+eBay orders are not read and their listings are not updated. eBay keeps showing the last quantity,
+so an item sold elsewhere can still sell there. Tell sellers before turning it off. A rollback to a
+release from before the switch does the same. Connections stay stored. A seller who disconnects
+while it is off is disconnected here only: tell them to remove access on eBay too.
+Account-deletion notices are still received and handled.
 
 ### Closed Chase Sets accounts
 
