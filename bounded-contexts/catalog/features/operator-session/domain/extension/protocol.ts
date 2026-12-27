@@ -58,11 +58,13 @@ export type OperatorCommand =
   | { action: "pair"; environment: OperatorEnvironment; grant: string }
   | { action: "status" | "unpair" | "recover" | "poll-now"; environment: OperatorEnvironment };
 
+/** The requests that read one set's products, and are answered in parts. */
+export type SetProductsRequestKind = "sealed-products" | "card-products";
 type ObservationRequestIdentity = Readonly<{ requestId: string; expiresAt: string }>;
 export type CatalogObservationRequest = ObservationRequestIdentity &
   (
     | Readonly<{ kind: "set-names"; productLineId: number }>
-    | Readonly<{ kind: "sealed-products"; productLineId: number; setNameId: number; searchName: string }>
+    | Readonly<{ kind: SetProductsRequestKind; productLineId: number; setNameId: number; searchName: string }>
   );
 export type OperatorObservationRequest =
   | CatalogObservationRequest
@@ -78,7 +80,7 @@ export function isCatalogObservationRequest(value: unknown): value is CatalogObs
   return (
     ((closed(value, [...requestIdentity, "productLineId"]) && value.kind === "set-names") ||
       (closed(value, [...requestIdentity, "productLineId", "setNameId", "searchName"]) &&
-        value.kind === "sealed-products" &&
+        (value.kind === "sealed-products" || value.kind === "card-products") &&
         providerId(value.setNameId) &&
         typeof value.searchName === "string" &&
         value.searchName.length <= 256 &&

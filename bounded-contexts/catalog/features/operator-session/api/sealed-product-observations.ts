@@ -1,14 +1,12 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
-import {
-  tcgplayerSealedProductObservationLimits,
-  type TcgplayerSealedProductObservationPost,
-} from "../domain/extension/sealed-products/contract";
+import { tcgplayerSealedProductObservationLimits } from "../domain/extension/sealed-products/contract";
 import {
   parseSealedAnswer,
   sealedPartHeader,
   type SealedAnswer,
+  type SetProductsPost,
 } from "../domain/extension/sealed-products/answer-contract";
 import { operatorEnvironments, operatorOrigins, type OperatorEnvironment } from "../domain/extension/protocol";
 import { setNameRequestHeader } from "../domain/extension/set-names/request";
@@ -21,11 +19,12 @@ export type TcgplayerSealedProductObservationResult = Readonly<{
   changed: number;
   unchanged: number;
   candidateCount: number;
-  exclusions: readonly Readonly<{ productId: number; code: string }>[];
+  /** What was left out and why. A card names itself, so an operator can find it. */
+  exclusions: readonly Readonly<{ productId: number; code: string; label?: string }>[];
 }>;
 export type TcgplayerSealedProductObservationRecorder = (
   input: Readonly<{
-    post: TcgplayerSealedProductObservationPost;
+    post: SetProductsPost;
     unitKey: string;
     provenance: ObservationGrant;
     context: EventStoreContext;
@@ -56,7 +55,7 @@ export type TcgplayerSealedRequestAnswer = (input: {
   backend?: PgTransactionalPool;
   record: (
     db: PgQueryable,
-    post: TcgplayerSealedProductObservationPost,
+    post: SetProductsPost,
     mapping: ProviderScopeMappingRow,
   ) => Promise<TcgplayerSealedProductObservationResult>;
 }) => Promise<SealedAnswerReceipt | null>;

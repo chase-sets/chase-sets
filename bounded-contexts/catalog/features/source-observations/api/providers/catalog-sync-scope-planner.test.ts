@@ -360,6 +360,69 @@ describe("server-unplannable provider units", () => {
     },
   );
 
+  it.each(["yugioh", "one-piece"])(
+    "asks the extension for a mapped %s set's cards, and for the game's set names at the product line",
+    async (productDomain) => {
+      const unitKey = `tcgplayer:${productDomain}:single-card:source-observation-import`;
+      const productLineId = productDomain === "yugioh" ? 2 : 68;
+      const profiles = catalogProviderIntegrationProfileVersions.filter(
+        (version) =>
+          version.active &&
+          version.providerKey === "tcgplayer" &&
+          unitKeyForCatalogProviderProfileVersion(version) === unitKey,
+      );
+      expect(profiles).toHaveLength(1);
+      const scopeRecordId = "scope_synthetic_cards";
+      const tcgplayer = realTcgplayerAdapter();
+      const plan = (kind: "set" | "product-line", coordinates: boolean) =>
+        previewCatalogSyncProviderParticipation({
+          scope: {
+            scopeVersion: "catalog-sync-scope-v2",
+            productDomain,
+            reference: { kind, scopeRecordId },
+            providerParticipation: { selectedUnitKeys: [unitKey] },
+          },
+          acceptedScopeMappings: [
+            acceptedMapping({
+              scopeRecordId,
+              providerKey: "tcgplayer",
+              unitKey,
+              productLineId: String(productLineId),
+              setName: "Synthetic Set",
+              sealedCoordinates: coordinates ? { productLineId, setNameId: 7, searchName: "Synthetic Set" } : null,
+            }),
+          ],
+          providerProfileVersions: profiles,
+          providerAdapterRegistry: new ProviderAdapterRegistry([tcgplayer.adapter]),
+          includeOperationalGates: true,
+        });
+      expect(await plan("set", true)).toMatchObject({
+        status: "ready",
+        units: [
+          {
+            role: "supplemental-marketplace-reference",
+            requirement: "optional",
+            childExecutionScope: {
+              execution: "extension-sealed-products",
+              productLineId: String(productLineId),
+              setId: "7",
+              setName: "Synthetic Set",
+            },
+          },
+        ],
+      });
+      // A set whose marketplace id is not known yet refreshes the set names that hold it.
+      expect(await plan("set", false)).toMatchObject({
+        status: "ready",
+        units: [{ role: "reference-data", childExecutionScope: { execution: "extension-set-names" }, blockers: [] }],
+      });
+      expect(await plan("product-line", false)).toMatchObject({
+        units: [{ role: "reference-data", childExecutionScope: { execution: "extension-set-names" } }],
+      });
+      expectNoAdapterCalls(tcgplayer.calls);
+    },
+  );
+
   const magicScopeRecordId = "scope_synthetic_magic_tsp";
   const magicProfiles = catalogProviderIntegrationProfileVersions.filter((version) =>
     [
@@ -486,7 +549,7 @@ describe("server-unplannable provider units", () => {
       expect.objectContaining({
         code: "sealed-request-coordinates-unavailable",
         severity: "error",
-        message: "The accepted sealed mapping does not resolve to one qualified TCGplayer set.",
+        message: "The accepted mapping does not resolve to one qualified TCGplayer set.",
       }),
     ]);
     expectNoAdapterCalls(tcgplayer.calls);
@@ -537,6 +600,7 @@ describe("server-unplannable provider units", () => {
           unitKey: TCGPLAYER_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
           productLineId: "68",
           setName: "Romance Dawn",
+          sealedCoordinates: { productLineId: 68, setNameId: 3188, searchName: "Romance Dawn" },
         }),
       ],
       providerProfileVersions: catalogProviderIntegrationProfileVersions,
@@ -564,7 +628,7 @@ describe("server-unplannable provider units", () => {
     }
     expect(preview.units.find((unit) => unit.providerKey === "tcgplayer")).toMatchObject({
       eligibility: "eligible",
-      childExecutionScope: { execution: "extension-set-names", productLineId: "68" },
+      childExecutionScope: { execution: "extension-sealed-products", productLineId: "68", setId: "3188" },
     });
     expect(preview.blockers).toContainEqual(expect.objectContaining({ code: "provider-credential-not-ready" }));
     expectNoAdapterCalls(tcgplayer.calls);

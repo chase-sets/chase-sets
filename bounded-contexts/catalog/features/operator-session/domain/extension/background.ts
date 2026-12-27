@@ -1,5 +1,6 @@
 import {
   closed,
+  type CatalogObservationRequest,
   isCommand,
   isFailureOf,
   isGrant,
@@ -63,7 +64,7 @@ const reportsFailure = (body: string) => {
   return answer.failure !== undefined || answer.kind === "failure";
 };
 // Tells Catalog the extension broke, in each answer's own closed form.
-const brokenAnswer = (kind: "set-names" | "sealed-products") =>
+const brokenAnswer = (kind: CatalogObservationRequest["kind"]) =>
   JSON.stringify(
     kind === "set-names"
       ? { failure: "extension-unavailable" satisfies SetNameAnswerFailure }
@@ -254,7 +255,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
           if (!recorded) delivery.failed = "refused";
           else if (partIndex === undefined) delivery.recorded = true;
           if (recorded && partIndex === undefined) collected = !reportsFailure(body);
-          if (recorded && kind === "sealed-products" && partIndex === undefined)
+          if (recorded && kind !== "set-names" && partIndex === undefined)
             await serial(environment, async (current) => {
               if (matches(current)) await write(current, { ...current.record, lastPushedAt: new Date().toISOString() });
             });
@@ -289,7 +290,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         return {
           kind: request.kind,
           finished:
-            request.kind === "sealed-products" && dispatchSealed
+            (request.kind === "sealed-products" || request.kind === "card-products") && dispatchSealed
               ? dispatchSealed(request, postAnswer, () => matches(current))
               : adapters.dispatchObservationRequest?.(environment, request, async (body) => {
                   await postAnswer(body);

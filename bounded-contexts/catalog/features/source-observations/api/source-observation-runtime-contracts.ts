@@ -422,6 +422,8 @@ export type SourceObservationIntegrationJobOutcome = Readonly<{
   providerUsageEvidence?: SourceObservationProviderUsageEvidence | null;
   /** Why an operator-extension child failed, value-free; absent on other jobs. */
   extensionFailure?: SourceObservationExtensionFailureDetail | null;
+  /** The marketplace cards a finished card request could not give to an Item, and why. */
+  unlinkedProducts?: readonly Readonly<{ productId: number; label: string; code: string }>[];
 }>;
 
 // The value-free detail an operator-extension child closes with: which path
