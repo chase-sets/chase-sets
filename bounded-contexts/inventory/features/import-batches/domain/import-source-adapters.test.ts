@@ -370,6 +370,7 @@ describe("inventory import source adapters", () => {
         "Back Room",
       ]);
       expect(place("shopify-csv", { Location: "123 Main St", "Storage Location": "" })).toEqual(["", "123 Main St"]);
+      expect(place("shopify-csv", { "Storage Location": "Back Room", storageLocation: "Front" })[1]).toBe("Back Room");
     });
 
     it.each([
