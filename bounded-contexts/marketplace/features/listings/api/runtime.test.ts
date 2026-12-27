@@ -653,7 +653,10 @@ describe("marketplace listing runtime", () => {
         listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_after_rollout" }),
         context,
       ),
-    ).rejects.toThrow("Active listing quantity caps cannot exceed current sellable inventory.");
+    ).rejects.toMatchObject({
+      code: "quantity-exceeds-stock",
+      message: "Active listing quantity caps cannot exceed current sellable inventory.",
+    });
   });
 
   it("suppresses the price-updated event when a recommendation resubmits the current price (no-op)", async () => {

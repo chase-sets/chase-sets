@@ -18066,6 +18066,7 @@ async fn time_away_says_which_side_is_hidden_until_when_and_ends_from_either() {
 }
 
 const RETRY: &str = "/api/marketplace/account/listings/batch/retry";
+const RETRY_NOTE: &str = "Trying again sends only the ones we couldn&#39;t confirm.";
 
 #[tokio::test]
 async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list_says_what_came_of_each() {
@@ -18109,10 +18110,10 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
     let recovered = calls.iter().rev().find(|c| c.path == recovered).expect("what came of the change is read");
     assert!(waits_for(&recovered.headers).is_none(), "without the receipt");
     let page = text(&html);
-    assert!(page.contains("1 of 3 listings changed. Trying again sends only the ones we couldn&#39;t confirm."), "{page}");
+    assert!(page.contains("1 of 3 listings changed. Charizard: changed") && page.contains(RETRY_NOTE), "{page}");
     // Each by its title, or that the page does not show it; never its id.
-    assert!(page.contains("Charizard: changed"), "{page}");
-    assert!(page.contains("A listing on another page: not changed"), "{page}");
+    let refused = "A listing on another page: not changed, because only a listing that&#39;s on sale can be paused";
+    assert!(page.contains(refused), "{page}");
     assert!(page.contains("A listing on another page: not confirmed, you can try it again"), "{page}");
     assert!(!page.contains("lst_"), "{page}");
     // The list's changes are off while it names a recorded change; Make another change leaves it.
@@ -22129,7 +22130,7 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains(r#"data-repricing-tier="preset""#), "{html}");
-    assert!(html.contains("We couldn&#39;t save this policy."), "{html}");
+    assert!(html.contains(NEEDS_MINIMUM) && !html.contains("We couldn&#39;t save this policy."), "{html}");
 
     // A currency no listing prices in and a category the list does not offer stay chosen.
     let mut fields = preset("apply", "EUR", "5.00");
@@ -22428,6 +22429,8 @@ async fn the_editor_previews_the_compiled_preset_and_activates_only_its_own_prev
     assert_eq!(serde_json::from_str::<Value>(sent).unwrap(), json!({ "dryRunId": "repricing-dry-run:new", "name": "Beat" }));
 }
 
+const NEEDS_MINIMUM: &str = "Enter a minimum price under Price floor.";
+
 #[tokio::test]
 async fn the_create_editor_opens_up_a_complete_preset_previews_its_body_and_activates_only_that() {
     let pilot = Pilot::new().await;
@@ -22439,7 +22442,7 @@ async fn the_create_editor_opens_up_a_complete_preset_previews_its_body_and_acti
         "intent=open-up&create=1&preset=track-market&from=track-market&currency=USD&floor=absolute&amount=&scope=all-listings";
     let (status, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", incomplete, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("We couldn&#39;t save this policy.") && !html.contains("data-repricing-tier"), "{html}");
+    assert!(html.contains(NEEDS_MINIMUM) && !html.contains("data-repricing-tier"), "{html}");
 
     // A one-rule preset opens in the structured controls: a form posted to this page, which can go
     // back to the preset, and no Save policy (its run activates).
@@ -22513,9 +22516,16 @@ async fn a_refused_preview_is_the_editor_again_with_pricings_details() {
         "intent=preview&create=1&preset=track-market&from=track-market&currency=USD&floor=absolute&amount=&scope=all-listings";
     let (status, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("We couldn&#39;t save this policy."), "{html}");
+    assert!(html.contains(NEEDS_MINIMUM) && !html.contains("Enter the currency"), "{html}");
     let sent = pricing_calls(&pilot);
     assert!(!sent[before..].iter().any(|(m, p, _)| *m == Method::POST && p.ends_with("/dry-runs")));
+    // Without a currency either, both are said.
+    let body = body.replace("currency=USD", "currency=");
+    let (_, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", &body, false)).await;
+    assert!(
+        html.contains(NEEDS_MINIMUM) && html.contains("Enter the currency your listings are priced in, such as USD."),
+        "{html}"
+    );
 }
 
 #[tokio::test]

@@ -354,7 +354,9 @@ export function createInventoryDraftListingConsumer(
         if (error instanceof InventoryDraftListingUnavailable) throw error;
         if (
           error instanceof MarketplaceListingDomainError &&
-          (error.code === "command-rejected" || error.code === "shipping-measure-missing")
+          (error.code === "command-rejected" ||
+            error.code === "quantity-exceeds-stock" ||
+            error.code === "shipping-measure-missing")
         )
           throw new InventoryDraftListingUnavailable("listing-rejected");
         throw new InventoryDraftListingUnavailable("unexpected-failure");

@@ -1516,6 +1516,8 @@
     "item_unverified": "Inventory item update could not be verified. Reload this page and try again."
   },
   "repricing": {
+    "needs_currency": "Enter the currency your listings are priced in, such as USD.",
+    "needs_minimum": "Enter a minimum price under Price floor.",
     "pages": "Repricing pages",
     "desk": "Seller Desk",
     "close": "Close",

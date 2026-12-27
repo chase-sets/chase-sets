@@ -2,7 +2,7 @@
 //! listings and a listing's page: its phase, each target's outcome by its title for a change to
 //! many, that the same form may be
 //! entered again while nothing is recorded, Retry for a bulk change's listings whose outcome is
-//! unknown, and Make another change (the page without the change) or, when nothing is
+//! unknown, with what it sends, and Make another change (the page without the change) or, when nothing is
 //! confirmed, Check the recorded result again.
 use corten::prelude::*;
 use platform::ui::{
@@ -15,10 +15,12 @@ use crate::{
     text::{ListingRecoveryMsg, listing_recovery_msg},
 };
 
-fn outcome(t: ListingRecoveryMsg, outcome: TargetOutcome) -> &'static str {
+/// `pausing` is a change that pauses listings, which Marketplace refuses only for one not on sale.
+fn outcome(t: ListingRecoveryMsg, outcome: TargetOutcome, pausing: bool) -> &'static str {
     match outcome {
         TargetOutcome::Succeeded => t.outcome_succeeded(),
         TargetOutcome::Conflict => t.outcome_conflict(),
+        TargetOutcome::Error if pausing => t.outcome_pause_refused(),
         TargetOutcome::Error => t.outcome_error(),
         TargetOutcome::Unknown => t.outcome_unknown(),
         TargetOutcome::Ambiguous => t.outcome_ambiguous(),
@@ -52,6 +54,7 @@ pub fn ListingRecoveryNotice<'a>(
     };
     // One listing's change is said by the title; a list of one would only repeat it.
     let many = recovery.items.len() > 1 || recovery.identity.as_ref().is_some_and(|identity| identity.bulk);
+    let pausing = recovery.identity.as_ref().is_some_and(|identity| identity.mutation_kind == "listing.pause");
     let name = |id: &str| names.iter().find(|(listing, _)| *listing == id).map_or(t.elsewhere(), |(_, title)| *title);
     let reenter = recovery.reentry.is_some() && !recovery.identity.as_ref().is_some_and(|identity| identity.bulk);
     let next = if recovery.phase == RecoveryPhase::Ambiguous {
@@ -71,7 +74,7 @@ pub fn ListingRecoveryNotice<'a>(
                             <li>
                                 {t.target(listing_recovery_msg::Target {
                                     target: name(&item.target_id),
-                                    outcome: outcome(t, item.outcome),
+                                    outcome: outcome(t, item.outcome, pausing),
                                 })}
                             </li>
                         }
@@ -79,6 +82,9 @@ pub fn ListingRecoveryNotice<'a>(
                 }
                 if reenter {
                     <p>{t.reenter()}</p>
+                }
+                if retry {
+                    <p>{t.retry_note()}</p>
                 }
             </Alert>
             if retry || next.is_some() {

@@ -33,6 +33,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.listingRecovery.outcome.succeeded": "changed",
   "marketplace.listingRecovery.outcome.conflict": "not changed, it conflicts with an earlier change",
   "marketplace.listingRecovery.outcome.error": "not changed",
+  "marketplace.listingRecovery.outcome.pauseRefused":
+    "not changed, because only a listing that's on sale can be paused",
   "marketplace.listingRecovery.outcome.unknown": "not confirmed, you can try it again",
   "marketplace.listingRecovery.outcome.ambiguous": "not confirmed",
   "marketplace.listingRecovery.reenter":
@@ -44,8 +46,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.listingRecovery.failedSafe": "Your change wasn't saved. Check what you entered, then try again.",
   "marketplace.listingRecovery.ambiguous":
     "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
-  "marketplace.listingRecovery.partial":
-    "{succeeded} of {total} listings changed. Trying again sends only the ones we couldn't confirm.",
+  "marketplace.listingRecovery.partial": "{succeeded} of {total} listings changed.",
+  "marketplace.listingRecovery.retryNote": "Trying again sends only the ones we couldn't confirm.",
   "marketplace.listingRecovery.retryUnknown": "Try the unconfirmed ones again",
   "marketplace.listingRecovery.attemptInvalid": "Something was missing from this form. Reload the page and try again.",
   "marketplace.listingRecovery.attemptConflict":
@@ -142,6 +144,8 @@ export const marketplaceEnglishTranslations = {
     "Add a certification number before publishing this Listing.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid":
     "Enter a certification number in the format Chase Sets accepts for this grading company.",
+  "marketplace.features.listings.api.route.error.quantityExceedsStock":
+    "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
