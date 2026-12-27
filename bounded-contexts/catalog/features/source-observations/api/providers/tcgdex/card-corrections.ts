@@ -33,27 +33,77 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "neo4",
 ]);
 
-export function correctTcgdexCard<
-  Card extends Readonly<{
-    rarity?: string;
-    variants?: Readonly<Record<string, boolean>>;
-    variants_detailed?: readonly Readonly<Record<string, unknown>>[];
-  }>,
->(card: Card, setId: string): Card {
-  if (blackStarPromoSetIds.has(setId)) {
-    return { ...card, rarity: "Promo" };
-  }
-  const variants = card.variants;
+/** Expansions whose reverse foil carries the expansion's logo. TCGdex lists it as a stamped version and marks none. */
+const setIdsWithLogoReverseFoils: ReadonlySet<string> = new Set(["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"]);
+
+type CorrectableCard = Readonly<{
+  rarity?: string;
+  variants?: Readonly<Record<string, boolean>>;
+  variants_detailed?: readonly Readonly<Record<string, unknown>>[];
+  pricing?: Readonly<Record<string, unknown>>;
+}>;
+
+export function correctTcgdexCard<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const printed = correctPrintings(card, setId);
+  return blackStarPromoSetIds.has(setId) ? { ...printed, rarity: "Promo" } : printed;
+}
+
+function correctPrintings<Card extends CorrectableCard>(card: Card, setId: string): Card {
+  const { variants, variants_detailed: details } = card;
   if (variants?.reverse && setIdsWithoutReverseFoils.has(setId)) {
     // The card itself is real, so unless it is a holo the mark stands for the ordinary printing.
     const normal = variants.normal === true || variants.holo !== true;
     return {
       ...card,
       variants: { ...variants, normal, reverse: false },
-      variants_detailed: card.variants_detailed?.map((detail) =>
-        detail.type === "reverse" ? { ...detail, type: "normal" } : detail,
-      ),
+      variants_detailed: details?.map((detail) => (detail.type === "reverse" ? { ...detail, type: "normal" } : detail)),
+    };
+  }
+  if (setIdsWithLogoReverseFoils.has(setId) && details?.some(isLogoReverseFoil)) {
+    return {
+      ...card,
+      variants: { ...variants, reverse: true },
+      variants_detailed: details.map((detail) => {
+        if (!isLogoReverseFoil(detail)) return detail;
+        const { stamp: _stamp, ...version } = detail;
+        return { ...version, type: "reverse" };
+      }),
+    };
+  }
+
+  const sold = soldPrintings(card.pricing);
+  if (!sold) return card;
+  if (details?.length && details.every((detail) => detail.variantId === "generated")) {
+    // TCGdex knows no version of this card and filled in an ordinary one, so the marks say nothing.
+    return { ...card, variants: { ...variants, ...sold }, variants_detailed: [] };
+  }
+  if (variants?.normal && !variants.holo && sold.holo && !sold.normal) {
+    return {
+      ...card,
+      variants: { ...variants, normal: false, holo: true },
+      variants_detailed: details?.map((detail) => (detail.type === "normal" ? { ...detail, type: "holo" } : detail)),
     };
   }
   return card;
+}
+
+function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {
+  const stamps = [detail.stamp ?? []].flat();
+  return stamps.length === 1 && stamps[0] === "set-logo";
+}
+
+/** The printings TCGplayer sells of a card, or null when its prices name none or tell editions apart. */
+function soldPrintings(
+  pricing: CorrectableCard["pricing"],
+): Readonly<Record<"normal" | "holo" | "reverse", boolean>> | null {
+  const sections = Object.entries((pricing?.tcgplayer ?? {}) as Record<string, { productId?: unknown } | null>)
+    .filter(([, section]) => typeof section === "object" && Boolean(section?.productId))
+    .map(([name]) => name);
+  if (sections.some((name) => /1st|unlimited/.test(name))) return null;
+  const sold = {
+    normal: sections.includes("normal"),
+    holo: sections.includes("holofoil"),
+    reverse: sections.includes("reverse-holofoil"),
+  };
+  return sold.normal || sold.holo || sold.reverse ? sold : null;
 }

@@ -111,6 +111,15 @@ The real-provider proof exercises this profile-backed unit with a redacted proof
 
 TCGdex variant expansion, corrections to facts TCGdex records wrongly for whole sets, marketplace reference extraction, Pokemon Reference Record hierarchy provisioning, and Pokemon Catalog Item promotion planning use reviewed named semantic helpers referenced by the executable mapping contract and provider profile data where generic profile interpretation cannot yet express the behavior safely. These helpers are clean launch extension points only when they are deterministic, fixture-backed, free of live provider calls, and covered by profile contract evidence; they are not retained compatibility branches.
 
+TCGdex records some printings wrongly for whole sets. The corrections, in `card-corrections.ts`, are:
+
+- Early sets that never had reverse foils: a reverse mark is dropped, and the card stays as its ordinary printing.
+- EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
+- A card whose only version TCGdex generated itself takes the printings its TCGplayer prices name.
+- A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
+
+The last two apply only when the prices name a printing and do not tell editions apart.
+
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport
 operations, and option DTO output selectors. Runtime supplies those operations
