@@ -709,7 +709,7 @@ pub(crate) async fn live(
             }
         })
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The most of its words the header search sends (`truncateDiscoverySearchSuggestionQuery`), in

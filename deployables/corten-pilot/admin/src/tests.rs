@@ -3466,7 +3466,7 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     assert!(html.contains("No admin sections available") && !html.contains("Admin sections</h1>"), "{html}");
     let main = &html[html.find("<main").unwrap()..html.find("</main>").unwrap()];
     assert!(
-        main.contains(r#"<form method="post" action="/access/sign-out">"#) && main.contains("Sign out"),
+        main.contains(r#"<form method="post" action="/access/sign-out" data-patch>"#) && main.contains("Sign out"),
         "the way to another account: {main}"
     );
     // Someone not signed in signs in first.
