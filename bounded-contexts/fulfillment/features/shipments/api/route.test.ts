@@ -931,6 +931,7 @@ describe("fulfillment shipment routes", () => {
     ],
     [new FulfillmentDomainError("Shipment not found."), "Shipment not found."],
   ])("answers a mistake in our code in plain words and a refusal in its own: %s", async (error, message) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const services = createServices();
     vi.mocked(services.purchaseUspsLabel).mockRejectedValueOnce(error);
     const app = buildSellerApp({
@@ -956,6 +957,8 @@ describe("fulfillment shipment routes", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({ error: { message } });
+    expect(logged.mock.calls.map((call) => call[1])).toEqual(error instanceof TypeError ? [error] : []);
+    logged.mockRestore();
   });
 
   it("leaves the USPS service to the package when the request names none", async () => {
