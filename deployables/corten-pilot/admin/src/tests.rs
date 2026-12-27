@@ -9702,7 +9702,7 @@ async fn a_refused_terms_write_keeps_its_sheet_and_what_was_sent() {
         "the sheet keeps what was sent: {html}"
     );
     // The sheet covers the page, so the refusal is in it, and once.
-    let sheet = &html[html.find("<dialog").unwrap()..html.find("</dialog>").unwrap()];
+    let sheet = page_body(&html).split_once("<dialog").unwrap().1.split_once("</dialog>").unwrap().0;
     assert!(sheet.contains("Effective until must be after effective from."), "{html}");
     assert_eq!(html.matches(r#"role="alert" tabindex="-1" autofocus>"#).count(), 1, "{html}");
     assert!(sheet.contains(r#"name="effectiveFrom" value="2026-11-01T00:00:00.000""#), "{html}");
