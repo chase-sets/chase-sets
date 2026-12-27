@@ -73,8 +73,9 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
 
   const sold = soldPrintings(card.pricing);
   if (!sold) return card;
-  if (details?.length && details.every((detail) => detail.variantId === "generated")) {
-    // TCGdex knows no version of this card and filled in an ordinary one, so the marks say nothing.
+  const onlyOrdinary = !variants?.holo && !variants?.reverse;
+  if (onlyOrdinary && details?.length && details.every((detail) => detail.variantId === "generated")) {
+    // TCGdex knows no version of this card and filled in an ordinary one, so that mark says nothing.
     return { ...card, variants: { ...variants, ...sold }, variants_detailed: [] };
   }
   if (variants?.normal && !variants.holo && sold.holo && !sold.normal) {

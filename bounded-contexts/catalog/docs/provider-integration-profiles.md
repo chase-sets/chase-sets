@@ -113,12 +113,12 @@ TCGdex variant expansion, corrections to facts TCGdex records wrongly for whole 
 
 TCGdex records some printings wrongly for whole sets. The corrections, in `card-corrections.ts`, are:
 
-- Early sets that never had reverse foils: a reverse mark is dropped, and the card stays as its ordinary printing.
+- Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
 - EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
-- A card whose only version TCGdex generated itself takes the printings its TCGplayer prices name.
+- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name.
 - A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
 
-The last two apply only when the prices name a printing and do not tell editions apart.
+The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

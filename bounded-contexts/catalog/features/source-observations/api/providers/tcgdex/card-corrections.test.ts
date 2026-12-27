@@ -35,6 +35,7 @@ describe("the printings TCGdex leaves out", () => {
       [["Standard Set Foil", "product:7"], reverseFoil],
     ],
     [["holofoil"], [["Standard Set Foil", "product:7"]]],
+    [["reverse-holofoil"], [["Parallel Set - Reverse Foil", "product:7"]]],
     [
       ["normal", "holofoil"],
       [
@@ -78,6 +79,11 @@ describe("the printings TCGdex leaves out", () => {
   const filledIn = { variants: ordinaryOnly, variants_detailed: generated };
   it.each<[string, string, Card]>([
     ["without TCGplayer prices", "xy4", filledIn],
+    [
+      "marked holo with a filled-in version",
+      "xy4",
+      { variants: { ...ordinaryOnly, holo: true }, variants_detailed: generated, pricing: sold(7, "normal") },
+    ],
     ["priced by edition", "ecard1", { ...filledIn, pricing: sold(7, "unlimited-holofoil") }],
     [
       "whose prices name no product",
