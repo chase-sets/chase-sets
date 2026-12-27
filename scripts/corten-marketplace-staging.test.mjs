@@ -159,6 +159,8 @@ describe("Corten marketplace staging, first slice", () => {
       CHASE_SETS_INTERNAL_API_ORIGIN: "",
       PLATFORM_API_ORIGIN: "",
       MARKETPLACE_WEB_ORIGIN: "https://marketplace.staging.chasesets.com",
+      // staging.chasesets.com is the marketplace's own host, where the policies and help are a 404.
+      PUBLIC_WEB_ORIGIN: "https://www.staging.chasesets.com",
       CHASE_SETS_MARKETPLACE_INDEXING: "false",
       DEPLOYMENT_ENVIRONMENT: "staging",
     });

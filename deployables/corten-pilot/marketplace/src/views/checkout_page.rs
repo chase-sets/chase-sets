@@ -20,9 +20,7 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{
-    on_marketplace, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper,
-};
+use super::{on_public, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
@@ -759,9 +757,9 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             }
             <section class={Policies} aria-label={t.policy_label()}>
                 <p class={Row}>
-                    <a href={on_marketplace("/terms")}>{t.policy_terms()}</a>
-                    <a href={on_marketplace("/privacy")}>{t.policy_privacy()}</a>
-                    <a href={on_marketplace("/refunds-and-returns")}>{t.policy_refunds()}</a>
+                    <a href={on_public("/terms")}>{t.policy_terms()}</a>
+                    <a href={on_public("/privacy")}>{t.policy_privacy()}</a>
+                    <a href={on_public("/refunds-and-returns")}>{t.policy_refunds()}</a>
                 </p>
                 <p class={Muted}>{t.policy_description()}</p>
                 if screen.guest {
@@ -1301,7 +1299,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
                         <p class={Strong}>{t.page_buyer_protection()}</p>
                         <p class={Muted}>
                             {t.page_order_protection_terms_summary()} " "
-                            <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
+                            <a href={on_public("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                         </p>
                     </li>
                 </ul>
@@ -1429,7 +1427,7 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                     <p class={Strong}>{t.page_buyer_protection()}</p>
                     <p class={Muted}>
                         {t.page_order_protection_terms_summary()} " "
-                        <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
+                        <a href={on_public("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                     </p>
                 </li>
                 <li>

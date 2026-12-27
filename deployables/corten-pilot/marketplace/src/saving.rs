@@ -185,13 +185,13 @@ pub enum SaveState {
 }
 
 /// What Add Product did, after the redirect: the list, its title when the read has it, the
-/// quantity added, whether it was merged into a line already there, and the collection's link.
+/// quantity added, and whether it was merged into a line already there. There is no link to the
+/// list: no app has a page for the collection yet.
 #[derive(Clone, Debug)]
 pub struct Saved {
     pub title: Option<String>,
     pub quantity: String,
     pub merged: bool,
-    pub collection: String,
 }
 
 /// After Add Product (`list` the list it added to, empty for none): the viewer's Add to List, read
@@ -309,7 +309,7 @@ fn kept(claim: SavedListClaim, intent: &str, from: &str) -> Kept {
 
 /// The page's notice after Add Product, from its address: the list's title from `save`'s lists.
 pub fn saved(first: impl Fn(&str) -> Option<String>, save: &SaveState) -> Option<Saved> {
-    let receipt = first(SAVED)?;
+    first(SAVED)?;
     let list = first(SAVED_LIST).unwrap_or_default();
     let title = match save {
         SaveState::Ready { lists } => lists.iter().find(|l| l.list_id == list).map(|l| l.title.clone()),
@@ -319,18 +319,7 @@ pub fn saved(first: impl Fn(&str) -> Option<String>, save: &SaveState) -> Option
         title,
         quantity: first(SAVED_QUANTITY).filter(|q| quantity(q).is_some()).unwrap_or_else(|| "1".into()),
         merged: first(SAVED_LINE).as_deref() == Some("merged"),
-        collection: collection_href(&list, &receipt),
     })
-}
-
-/// The list in the account's collection on marketplace, after the write whose receipt is
-/// `receipt` (empty for none).
-fn collection_href(list: &str, receipt: &str) -> String {
-    let mut path = format!("/account/collection?section=lists&list={}", segment(list));
-    if !receipt.is_empty() {
-        path.push_str(&format!("&afterWrite={}", segment(receipt)));
-    }
-    views::marketplace(&path).map(|u| u.to_string()).unwrap_or(path)
 }
 
 /// A tracked quantity as the API takes one: a whole number from 1 to a million.

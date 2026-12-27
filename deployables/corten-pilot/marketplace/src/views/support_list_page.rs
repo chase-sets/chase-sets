@@ -30,7 +30,7 @@ use platform::{
     },
 };
 
-use super::{on_marketplace, order_page::display_reference, product_options::options_text, support_page};
+use super::{on_marketplace, on_public, order_page::display_reference, product_options::options_text, support_page};
 use crate::{
     api::{CustomerRemedyStatus, RemedyState, ReturnEnding, ReturnNextStep, ReturnShipping, SupportCaseRow, SupportFlowSummary},
     app::url,
@@ -466,7 +466,7 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role,
                         <p class={(Small, Muted)}>{return_copy(t, status, role)}</p>
                         <p class={(Small, Muted)}>{refund_timing(t, status)}</p>
                     }
-                    <a class={(Link, Small)} href={&on_marketplace("/help/buying/order-protection#platform-covered-resolutions")}>
+                    <a class={(Link, Small)} href={&on_public("/help/buying/order-protection#platform-covered-resolutions")}>
                         {t.remedy_policy_link()}
                     </a>
                 </div>
@@ -790,7 +790,7 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                 <p class={Muted}>{t.list_open_post_delivery_window(days)}</p>
             }
             <p>
-                <a class={Link} href={&on_marketplace("/help/buying/order-protection")}>{t.list_order_protection_terms_link()}</a>
+                <a class={Link} href={&on_public("/help/buying/order-protection")}>{t.list_order_protection_terms_link()}</a>
             </p>
             <form class={Form} method="post" action={here.clone()} enctype="multipart/form-data">
                 <fieldset class={Plain} disabled={!screen.said.writes()}>

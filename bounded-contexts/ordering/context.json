@@ -988,6 +988,20 @@
     {
       "deployable": "marketplace-web",
       "slot": "bottom-nav",
+      "key": "account-purchases",
+      "label": "Purchases",
+      "icon": "bag",
+      "href": "/account/purchases",
+      "parentKey": "account-menu",
+      "order": 205,
+      "visibility": "signed-in",
+      "requiredPermissions": ["orders.view", "accounts.view"],
+      "excludedRoleKeys": ["guest-buyer"],
+      "packingPriority": 0
+    },
+    {
+      "deployable": "marketplace-web",
+      "slot": "bottom-nav",
       "key": "sales",
       "label": "Sales",
       "labelKey": "ordering.shell.sales.label",

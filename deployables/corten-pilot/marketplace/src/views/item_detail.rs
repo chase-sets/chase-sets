@@ -2236,7 +2236,6 @@ fn SaveToList<'a>(
                 } else {
                     <p>{t.saved_success_added(&saved.quantity)}</p>
                 }
-                <p><a class={outline()} href={&saved.collection}>{t.saved_view_collection()}</a></p>
             </div>
         }
     }
