@@ -1,17 +1,17 @@
-//! The market page, after Pricing's `market-price-history-page.tsx`: the breadcrumb, the item's
-//! title, then for each currency it has traded in its price history (the median, or last, price
-//! of each day, with the day's low to high as a band) and its market stats (last sold, the 30-
-//! and 90-day medians and their trades, active listings and the lowest asks, the 30-day
-//! sell-through), then links to buy or sell it on marketplace. An item with no trades yet shows
-//! one empty chart and empty stats, as public-web does. No script.
+//! The market page: the breadcrumb, the item's title, then for each currency it has traded in its
+//! price history (the median, or last, price of each day, with the day's low to high as a band) and
+//! its market stats (last sold, the 30- and 90-day medians and their trades, active listings and
+//! the lowest asks, the 30-day sell-through), then links to buy or sell it on marketplace. An item
+//! with no trades yet shows one empty chart and empty stats. No script.
 use corten::{
     i18n::{Currency, DateStyle, parse_timestamp},
     prelude::*,
 };
 use platform::{
     chart::{Chart, Point, TimeSeries},
+    heading::{PartTitle, ReadingTitle},
     ink_foil::{ActionRow, Density, FoilAction, FoilPanel},
-    numeric_value::MoneyDisplay,
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::ButtonVariant,
@@ -24,7 +24,7 @@ use crate::{
     text::{MarketMsg, Pilot},
 };
 
-/// What the page draws: Pricing's page data, public-web's home and the item's page on
+/// What the page draws: Pricing's page data, the public site's home and the item's page on
 /// marketplace (every Buy or sell link).
 pub struct Screen {
     pub page: std::sync::Arc<Page>,
@@ -49,7 +49,7 @@ fn percent(ratio: Option<&str>) -> Option<String> {
     Some(format!("{}%", (value * 100.0).round()))
 }
 
-/// One currency's chart and stats (public-web's `Fragment` per aggregate).
+/// One currency's chart and stats.
 struct Group {
     currency: Option<String>,
     history: String,
@@ -149,7 +149,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
             </nav>
             <header class={Head}>
                 <div class={Identity}>
-                    <h1 class={Title}>{&page.title}</h1>
+                    <h1 class={ReadingTitle {}}>{&page.title}</h1>
                     if let Some(subtitle) = page.subtitle.as_deref().filter(|s| !s.is_empty()) {
                         <p class={Subtitle}>{subtitle}</p>
                     }
@@ -169,7 +169,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                         class={(Section, FoilPanel { density: Density::Browse })}
                         aria-labelledby={format!("{}-heading", group.summary_id)}
                     >
-                        <h2 class={SectionTitle} id={format!("{}-heading", group.summary_id)}>{&group.history}</h2>
+                        <h2 class={PartTitle {}} id={format!("{}-heading", group.summary_id)}>{&group.history}</h2>
                         match &group.chart {
                             Chart::Plot(plot) => {
                                 <TimeSeries plot={plot} label={&label} summary={&group.summary} summary_id={&group.summary_id} />
@@ -185,23 +185,23 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                         aria-labelledby={format!("{}-stats", group.summary_id)}
                         data-currency={group.currency.as_deref()}
                     >
-                        <h2 class={SectionTitle} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
+                        <h2 class={PartTitle {}} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
                         <dl class={(KitStats { surface: StatsSurface::Plain }, StatsGrid)}>
                             <Stat
                                 label={t.page_last_sold()}
-                                value={&group.last_sold}
+                                value={html! { <StatValue value={&group.last_sold} /> }}
                                 note={group.last_sold_on.as_deref()}
                                 tone={StatTone::Neutral}
                             />
                             <Stat
                                 label={t.page_median_30_day()}
-                                value={&group.median30}
+                                value={html! { <StatValue value={&group.median30} /> }}
                                 note={group.trades30.as_str()}
                                 tone={StatTone::Neutral}
                             />
                             <Stat
                                 label={t.page_median_90_day()}
-                                value={&group.median90}
+                                value={html! { <StatValue value={&group.median90} /> }}
                                 note={group.trades90.as_str()}
                                 tone={StatTone::Neutral}
                             />
@@ -219,7 +219,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                 </div>
             }
             <section class={Section} aria-labelledby="buy-or-sell">
-                <h2 class={SectionTitle} id="buy-or-sell">{t.page_buy_or_sell()}</h2>
+                <h2 class={PartTitle {}} id="buy-or-sell">{t.page_buy_or_sell()}</h2>
                 <div class={(Actions, ActionRow {})}>
                     <a class={FoilAction { variant: ButtonVariant::Outline }} href={&screen.item}>
                         {t.page_create_a_price_alert()}
@@ -247,7 +247,7 @@ fn Empty<'a>(title: &'a str, text: &'a str) -> impl Render {
                     ></path>
                 </svg>
             </span>
-            <p class={EmptyTitle}>{title}</p>
+            <p class={PartTitle {}}>{title}</p>
             <p class={Muted}>{text}</p>
         </div>
     }

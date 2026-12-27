@@ -221,6 +221,43 @@ describe("the earnings read", () => {
     ]);
   });
 
+  it("adds the seller's own Chase Sets orders, with the postage and stock their record says", async () => {
+    const line = { itemId: "item-1", eventId: "evt-1", complete: true };
+    const own = {
+      orderNumber: "CS-1",
+      soldAt: "2026-12-02T10:00:00.000Z",
+      quantity: 1,
+      gross: 2150,
+      fees: 280,
+      refund: 0,
+      postage: 501,
+      lines: [line],
+    };
+    const readChaseSetsSales = vi.fn(async () => [
+      own,
+      // Paid but not shipped: nothing it still waits for is taken for a stamped letter or for free.
+      { ...own, orderNumber: "CS-2", soldAt: "2026-11-30T10:00:00.000Z", postage: null, lines: [null] },
+    ]);
+    const readOrderPostage = vi.fn(async ({ orders }: { orders: readonly unknown[] }) =>
+      orders.map(() => "none" as const),
+    );
+    const readSoldStockCosts = async () => new Map([["evt-1", { cents: "700", estimated: false }]]);
+    const view = await createSaleEarnings(
+      database([order()]) as never,
+      { readChaseSetsSales, readOrderPostage, readSoldStockCosts },
+      stamp(78),
+    ).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+    expect(readChaseSetsSales).toHaveBeenCalledWith({ accountId: "acc_1", days: 30, limit: 10_001 });
+    expect(view.items).toMatchObject([
+      { channel: "chase-sets", orderNumber: "CS-1", postage: "5.01", cost: "7.00", earned: "6.69", missing: [] },
+      { channel: "tcgplayer", orderNumber: "SHOP-1", postage: "0.78", stamped: true },
+      { channel: "chase-sets", orderNumber: "CS-2", stamped: false, earned: "18.70", missing: ["postage", "cost"] },
+    ]);
+    expect(view).toMatchObject({ orderCount: 3, completeCount: 2, stampCount: 1 });
+    // Fulfillment is asked about channel orders only.
+    expect(readOrderPostage.mock.calls[0]![0].orders).toHaveLength(2);
+  });
+
   it("without Inventory and Fulfillment, says those parts are not known", async () => {
     const view = await createSaleEarnings(database([order()]) as never, {}, stamp(78)).read({
       tenantId: "tnt_1",

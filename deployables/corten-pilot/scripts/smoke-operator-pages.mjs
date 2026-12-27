@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { looseFolds } from "./closed-folds.mjs";
+import { rivalActions } from "./leading-actions.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -243,6 +244,8 @@ async function review(browser, width, theme) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth);
     if (wide > width + 1) problems.push(`${at}: scrolls sideways to ${wide}`);
     for (const found of await page.evaluate(measure, { phone, scope })) problems.push(`${at}: ${found}`);
+    const rivals = await rivalActions(page, scope === "body" ? "main" : scope);
+    if (rivals.length) problems.push(`${at}: more than one filled button: ${rivals.join(" | ")}`);
     for (const [title, spare] of await looseFolds(page.locator(scope)))
       problems.push(`${at}: ${spare}px left under a closed fold: ${title}`);
     const picture = fileURLToPath(new URL(`operator-page-${name}-${theme}-${width}.png`, folder));

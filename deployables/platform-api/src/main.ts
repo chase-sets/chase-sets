@@ -191,7 +191,9 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       }
     },
   };
-  const postageLabelProvider = createPostageLabelProvider(config.postage);
+  const postageLabelProvider = createPostageLabelProvider(config.postage, {
+    liveChannelLabels: config.liveChannelLabelsEnabled,
+  });
   const postageWebhookGateway =
     config.postage.kind === "easypost"
       ? createEasyPostPostageWebhookGateway({

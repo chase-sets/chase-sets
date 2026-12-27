@@ -23,7 +23,8 @@ decided after six hours.
 - One the carrier takes closes the label's purchase and the holds of the orders it was
   combined with, so each order can have a new label.
 - Once the carrier has refunded a real label, its postage goes back to the seller's
-  wallet and the void is closed. A test label cost nothing and is closed at once.
+  wallet and the void is closed. What the label took from money the seller added by card
+  goes back to that money. A test label cost nothing and is closed at once.
 
 It buys no label and starts no void. A refund is only asked for after EasyPost says that
 none was asked for yet, and a wallet entry is named by the label's purchase, so a pass

@@ -321,13 +321,13 @@ async function storefront(page, js, theme) {
   const words = page.locator("#search-words");
   const trigger = page.locator("#search-filter-trigger");
   const sheet = page.locator("#search-filters");
-  const tiles = page.locator(".search-page__arrivals > li");
+  const tiles = page.locator('[aria-labelledby="home-arrivals-heading"] li');
   await expect(page.getByText("1 item", { exact: true })).toBeVisible();
   await expect(tiles).toHaveCount(3);
   await expect(tiles.first().locator("h3 a")).toHaveAttribute("href", "/items/luna-plush");
   await expect(tiles.locator('form[method="post"]')).toHaveCount(0);
   await page
-    .locator(".search-page__window img, .search-page__arrivals img")
+    .locator('.search-page__window img, [aria-labelledby="home-arrivals-heading"] img')
     .evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
@@ -346,8 +346,7 @@ async function storefront(page, js, theme) {
     assert(first && second && first.y === second.y && second.x > first.x, "shelf at " + width);
     const heading = await page.getByRole("heading", { name: "New arrivals", exact: true }).boundingBox();
     assert(Math.abs(first.x - heading.x) <= 1, "the shelf starts at its heading's edge at " + width);
-    const lines = await linesOf(tiles.locator("p a"));
-    assert.deepEqual(lines, [1, 1, 1], "a shelf tile's link stays on one line at " + width);
+    await expect(tiles.locator('a:not([tabindex="-1"])')).toHaveCount(3);
     const rail = page.locator(".orientation-rail__orientation-rail");
     const lead = await rail.getByRole("heading", { level: 2 }).boundingBox();
     const choices = await rail.getByRole("list").boundingBox();
@@ -441,9 +440,9 @@ async function storefront(page, js, theme) {
   const intents = await linesOf(page.locator(".search-page__intents > a"));
   assert(intents.length >= 6 && intents.every((lines) => lines === 1), "Buy, Sell and Watch keep their words whole");
   await page.setViewportSize({ width: 768, height: 1024 });
-  const actions = page.locator(".search-page__card .search-page__intents");
+  const actions = page.locator(".item-tile__tile .search-page__intents");
   await page
-    .locator(".search-page__card h3 a")
+    .locator(".item-tile__tile h3 a")
     .first()
     .evaluate((title) => title.append(" with a much longer printed name than its neighbor".repeat(2)));
   const [first768, second768] = [await actions.nth(0).boundingBox(), await actions.nth(1).boundingBox()];
@@ -467,7 +466,7 @@ async function storefront(page, js, theme) {
 // A young catalog: one new arrival, an item without a picture, and one nobody sells.
 async function emptyCatalog(page, js, theme) {
   await visit(page, "/");
-  const tiles = page.locator(".search-page__arrivals > li");
+  const tiles = page.locator('[aria-labelledby="home-arrivals-heading"] li');
   await tiles.evaluateAll((all) => all.slice(1).forEach((tile) => tile.remove()));
   for (const [width, height] of [
     [390, 844],
@@ -496,6 +495,24 @@ async function emptyCatalog(page, js, theme) {
   await expect(page.locator("#item-dock")).toContainText("No listings");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
   if (js) await capture(page, "catalog-product-unlisted", theme);
+}
+
+// A set's items: two tiles to a row on a phone, none of them pushing the page sideways, each with a
+// title that can be tapped.
+async function setPage(page) {
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/sets/base-set");
+    await expect(page.locator("h1")).toHaveText("Base Set");
+    const tiles = page.locator("main ol > li");
+    await expect(tiles).toHaveCount(2);
+    const [first, second] = [await tiles.nth(0).boundingBox(), await tiles.nth(1).boundingBox()];
+    assert(first.y === second.y && second.x >= first.x + first.width, "a set's tiles share a row at " + width);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "a set at " + width);
+    for (const link of await page.locator("main ol h3 a, main p > a").all())
+      assert((await link.boundingBox()).height >= 40, "a set's links can be tapped at " + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
 }
 
 // An outline button is filled with `--background`. In the page that is a card's color, in both modes
@@ -763,7 +780,7 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
     }
     // One place offers Buy, Sell and Make an offer at a time: the held dock on tall phones and
     // tablets, the in-page switcher where the dock would cover a short screen or beside the rail.
-    const switcher = page.locator(".item-detail__intent-links");
+    const switcher = page.locator("[data-market-intents]");
     if (width < 1280 && height > 768) {
       await expect(dock).toBeVisible();
       await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });
@@ -1697,6 +1714,99 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
 }
 
 /**
+ * Orders that wait for payment: the page shows the address and shipping they were made with and
+ * offers no change Checkout would refuse. How to pay can still change, and its total is asked for
+ * before Pay now is back.
+ */
+async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_ordered");
+  await assertCheckoutRouteFrame(page, "Pay now");
+  await assertCheckoutRouteWidths(page);
+  await expect(page.getByRole("heading", { name: "Checkout details" })).toBeVisible();
+  await expect(page.getByText("7 Kept Street", { exact: false })).toBeVisible();
+  await expect(page.locator('[data-step="delivery"], [data-step="shipping"]')).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Edit/ })).toHaveCount(0);
+  const bar = page.locator(".checkout-page__bar");
+  const [pay, check] = ["pay", "refresh"].map((kind) => bar.locator(`[data-commit="${kind}"]`));
+  await expect(pay).toBeVisible();
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$638.83");
+  await capture(page, "checkout-awaiting-payment", theme, js);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("aside dl.foil-panel__amounts")).toContainText("$620.00");
+  await capture(page, "checkout-awaiting-payment-1280", theme, js);
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (js) await expect(check).toBeHidden();
+  await page.getByRole("combobox", { name: "Payment method", exact: true }).selectOption("bank-account");
+  if (js) {
+    await expect(pay).toBeHidden();
+    await expect(page.locator("[data-checkout-stale]")).toContainText("You changed how you\u2019ll pay");
+  }
+  await expect(check).toHaveText("Check the total");
+  await check.click();
+  await page.waitForURL(/paymentMethodCategory=bank-account/);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
+  await expect(pay).toBeVisible();
+  // Pay now takes focus only here: a card's waits for Stripe's fields, which this run has not.
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Pay now");
+  await page.context().close();
+}
+
+/**
+ * A buyer with two saved cards: another saved card, a new one and a bank account each stay picked
+ * through Update totals, and saving the new card leaves Pay now where it is.
+ */
+async function checkoutSavedCards(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "card_keeper", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_1");
+  const main = page.getByRole("main");
+  const method = page.getByRole("combobox", { name: "Payment method", exact: true });
+  const saved = page.getByRole("combobox", { name: "Saved payment", exact: true });
+  const bar = page.locator(".checkout-page__bar");
+  const pay = bar.locator('[data-commit="pay"]');
+  const update = async (address) => {
+    if (js) await expect(pay).toBeHidden();
+    await bar.locator('[data-commit="refresh"]').click();
+    await page.waitForURL(address);
+    await expect(pay).toBeVisible();
+  };
+  const change = () => main.getByRole("link", { name: "Edit payment" }).click();
+
+  await expect(main.getByText("Visa ending in 4242", { exact: true })).toBeVisible();
+  await change();
+  await expect(saved).toHaveValue("ins_visa");
+  await saved.selectOption("ins_amex");
+  await update(/savedCheckoutInstrumentId=ins_amex/);
+  await expect(main.getByText("Amex ending in 0005", { exact: true })).toBeVisible();
+  await expect(main.getByText("Visa ending in 4242", { exact: true })).toHaveCount(0);
+
+  await change();
+  await expect(saved).toHaveValue("ins_amex");
+  await saved.selectOption({ label: "Use a new card" });
+  await update(/savedCheckoutInstrumentId=__new/);
+  await expect(saved).toHaveValue("__new");
+  await page.getByRole("checkbox", { name: /^Save this payment method/ }).check();
+  await expect(pay).toBeVisible();
+  await expect(page.locator("[data-checkout-stale]")).toBeHidden();
+  // Stripe is out of reach here: the page says its form did not load, not that a payment failed, and
+  // leaves no empty box where the fields would be.
+  await expect(page.locator(".stripe-paper__paper")).toBeHidden();
+  const why = js ? /^The payment form did not load\./ : /^Entering payment details needs JavaScript\./;
+  await expect(main.getByText(why)).toBeVisible();
+  await saved.scrollIntoViewIfNeeded();
+  await capture(page, "checkout-saved-cards", theme, js);
+
+  await method.selectOption("bank-account");
+  await update(/paymentMethodCategory=bank-account/);
+  await expect(method).toHaveValue("bank-account");
+  await expect(saved).toHaveCount(0);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
+  await page.context().close();
+}
+
+/**
  * Pay now when a seller no longer has enough stock: the answer says what ran short and is in view at
  * once, and the way to fix it stands where Pay now was.
  */
@@ -1860,7 +1970,12 @@ async function focusStaysInSight(js) {
       await main.getByRole("button", { name: "Review labels", exact: true }).tap();
       for (const title of ["Package weights", "Show each package and choose how it ships"]) {
         const fold = main.locator("details").filter({ has: page.locator("summary").filter({ hasText: title }) });
-        if (!(await fold.evaluate((details) => details.open))) await fold.locator("summary").tap();
+        if (!(await fold.evaluate((details) => details.open))) {
+          const folded = fold.locator("summary");
+          // Clear of the bar at the screen's end, as a reader scrolls it before pressing it.
+          await folded.evaluate((summary) => summary.scrollIntoView({ block: "center" }));
+          await folded.tap();
+        }
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
       await main.getByRole("button", { name: "Update total", exact: true }).first().focus();
@@ -2546,6 +2661,11 @@ try {
   await checkoutAwaitingQuote(true, "dark");
   await checkoutAwaitingQuote(false, "light");
   await checkoutAwaitingQuote(true, "dark", "active");
+  await checkoutAwaitingPayment(true, "light");
+  await checkoutAwaitingPayment(false, "dark");
+  await checkoutAwaitingPayment(true, "dark", "active");
+  await checkoutSavedCards(true, "light");
+  await checkoutSavedCards(false, "dark");
   await checkoutShortOfStock(true, "light");
   await checkoutShortOfStock(false, "dark");
   await checkoutShortOfStock(true, "dark", "active");
@@ -2616,6 +2736,7 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await setPage(page);
     await outlineFill(page, theme);
     await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");

@@ -44,7 +44,7 @@ export async function reserveOrderInventoryRequest(
   let holdId: InventoryHoldId;
   let holdPlan:
     | Awaited<ReturnType<InventoryHoldServices["planCreateHold"]>>
-    | Awaited<ReturnType<InventoryHoldServices["planConvertCheckoutHold"]>>;
+    | Awaited<ReturnType<InventoryHoldServices["planConvertCheckoutHold"]>> = { kind: "unavailable" };
   try {
     if (request.holdId) {
       holdPlan = await services.holds.planConvertCheckoutHold(
@@ -58,7 +58,9 @@ export async function reserveOrderInventoryRequest(
         },
         context,
       );
-    } else {
+    }
+    // A checkout hold can end before its order arrives. The order then takes free stock like any other.
+    if (holdPlan.kind === "unavailable") {
       holdPlan = await services.holds.planCreateHold(
         {
           holdId: orderReservationHoldId(request.reservationRequestId),
@@ -120,8 +122,21 @@ export async function reserveOrderInventoryRequest(
 
   const holdAppends = holdPlan.kind === "append" ? ("appends" in holdPlan ? holdPlan.appends : [holdPlan.append]) : [];
   const appends = [...holdAppends, reservationPlan.append];
-  const results = await services.appendToStreams(appends);
+  let results: readonly AppendToStreamsResult[];
+  try {
+    results = await services.appendToStreams(appends);
+  } catch (error) {
+    // Another writer changed the item or its hold after they were read. The order is decided again from what they are now.
+    if (isConcurrencyConflict(error)) {
+      throw createTransientProjectionError("The stock changed while an order was reserving it.", { cause: error });
+    }
+    throw error;
+  }
   recordCommittedEvents(results.flatMap((result) => result.storedEvents));
+}
+
+function isConcurrencyConflict(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict";
 }
 
 function isTerminalHoldPlacementFailure(error: unknown): error is InventoryHoldPlacementError {

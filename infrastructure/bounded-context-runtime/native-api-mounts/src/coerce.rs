@@ -3,6 +3,7 @@
 
 use chase_sets_projection_runner::js;
 use serde_json::Value;
+use std::fmt::Write as _;
 
 /// `JSON.parse` of a body's text: decoded as a `Response` does, with bad bytes replaced and a byte
 /// order mark dropped. Refused too: half of a surrogate pair, a number no double holds, and more
@@ -34,6 +35,19 @@ pub fn decode_uri_component(text: &str) -> Option<String> {
     }
     out.push_str(std::str::from_utf8(&run).ok()?);
     Some(out)
+}
+
+/// `encodeURIComponent`.
+pub fn encode_uri_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 /// `String(value)`. None where it throws: an object with a `toString` of its own, at any depth
@@ -231,6 +245,18 @@ mod tests {
             ("%ED%A0%80", None),
         ] {
             assert_eq!(decode_uri_component(text).as_deref(), decoded, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_escaped_as_in_javascript() {
+        for (text, escaped) in [
+            ("aZ09-_.!~*'()", "aZ09-_.!~*'()"),
+            ("a:b/c d%", "a%3Ab%2Fc%20d%25"),
+            ("\u{e9}\u{20ac}\0", "%C3%A9%E2%82%AC%00"),
+        ] {
+            assert_eq!(encode_uri_component(text), escaped);
+            assert_eq!(decode_uri_component(escaped).as_deref(), Some(text));
         }
     }
 }

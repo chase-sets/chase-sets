@@ -51,27 +51,21 @@ vi.mock("@chase-sets/payments/server", async () => {
   };
 });
 
-const {
-  mockBindGuestCheckoutContact,
-  mockCreateAuthRequestApiClient,
-  mockCreateInternalAuthRequestApiClient,
-  mockGetGuestCheckoutContact,
-} = vi.hoisted(() => {
-  const mockBindGuestCheckoutContact = vi.fn();
-  const mockGetGuestCheckoutContact = vi.fn();
-  return {
-    mockBindGuestCheckoutContact,
-    mockGetGuestCheckoutContact,
-    mockCreateAuthRequestApiClient: vi.fn(),
-    mockCreateInternalAuthRequestApiClient: vi.fn((_request: Request) => ({
-      bindGuestCheckoutContact: mockBindGuestCheckoutContact,
-      getGuestCheckoutContact: mockGetGuestCheckoutContact,
-    })),
-  };
-});
+const { mockBindGuestCheckoutContact, mockCreateInternalAuthRequestApiClient, mockGetGuestCheckoutContact } =
+  vi.hoisted(() => {
+    const mockBindGuestCheckoutContact = vi.fn();
+    const mockGetGuestCheckoutContact = vi.fn();
+    return {
+      mockBindGuestCheckoutContact,
+      mockGetGuestCheckoutContact,
+      mockCreateInternalAuthRequestApiClient: vi.fn((_request: Request) => ({
+        bindGuestCheckoutContact: mockBindGuestCheckoutContact,
+        getGuestCheckoutContact: mockGetGuestCheckoutContact,
+      })),
+    };
+  });
 
 vi.mock("@chase-sets/auth/server", () => ({
-  createAuthRequestApiClient: mockCreateAuthRequestApiClient,
   createInternalAuthRequestApiClient: mockCreateInternalAuthRequestApiClient,
 }));
 
@@ -99,6 +93,7 @@ import {
   readGuestContactAuthorityThroughAuth,
   releaseCheckoutInventoryReservations,
   requiresBoundGuestContact,
+  type CheckoutInventoryReservation,
 } from "./checkout-confirmation";
 import type { CheckoutSessionRow } from "../../features/sessions/read-model/queries";
 
@@ -120,10 +115,9 @@ describe("checkout confirmation request support", () => {
       fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
       checkout_reservations: [],
     });
-    mockCreateCheckoutReservation.mockResolvedValue({ holdId: "hld_first" });
-    const request = new Request("https://checkout.test");
-    await createCheckoutInventoryReservations(request, session);
-    await createCheckoutInventoryReservations(request, session);
+    mockCreateCheckoutReservation.mockResolvedValue(checkoutHold({ holdId: "hld_first" }));
+    await holdRecordedPreview(session);
+    await holdRecordedPreview(session);
     const attempts = mockCreateInventoryRequestApiClient.mock.calls
       .map((call) => call[1]?.mutationAttemptId)
       .filter(Boolean);
@@ -136,11 +130,12 @@ describe("checkout confirmation request support", () => {
       fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
       checkout_reservations: [],
     });
-    const first = { holdId: "hld_first", expiresAt: "2099-01-01T00:00:00.000Z" };
+    const first = checkoutHold({ holdId: "hld_first" });
     mockCreateCheckoutReservation.mockRejectedValue(new TypeError("response lost"));
     mockReadAttempt.mockResolvedValue({ version: 1, family: "hold-create", result: first });
-    expect(await createCheckoutInventoryReservations(new Request("https://checkout.test"), session)).toEqual({
+    expect(await holdRecordedPreview(session)).toEqual({
       reservations: [first],
+      ended: [],
       unavailableLines: [],
     });
     expect(mockCreateCheckoutReservation).toHaveBeenCalledTimes(1);
@@ -168,7 +163,7 @@ describe("checkout confirmation request support", () => {
     );
     vi.stubGlobal("fetch", fetch);
     mockReleaseCheckoutReservation.mockImplementationOnce(
-      actual.createInventoryRequestApiClient(request).releaseCheckoutReservation,
+      actual.createInventoryRequestApiClient(request, { mutationAttemptId: "attempt_1" }).releaseCheckoutReservation,
     );
     const released = await releaseCheckoutInventoryReservations(
       request,
@@ -628,18 +623,17 @@ describe("checkout confirmation request support", () => {
       checkout_reservations: [reservation],
     });
 
-    const result = await createCheckoutInventoryReservations(new Request("https://checkout.test"), session);
+    const result = await holdRecordedPreview(session);
 
-    expect(result).toEqual({ reservations: [reservation], unavailableLines: [] });
+    expect(result).toEqual({ reservations: [reservation], ended: [], unavailableLines: [] });
     expect(mockCreateInventoryRequestApiClient).not.toHaveBeenCalled();
     expect(mockCreateCheckoutReservation).not.toHaveBeenCalled();
   });
 
   it("holds an item once for all its units when their fees split it over several lines", async () => {
-    mockCreateCheckoutReservation.mockResolvedValue({ holdId: "hld_both" });
+    mockCreateCheckoutReservation.mockResolvedValue(checkoutHold({ holdId: "hld_both" }));
     const split = checkoutReservationPreviewLine("cli_1");
-    const result = await createCheckoutInventoryReservations(
-      new Request("https://checkout.test"),
+    const result = await holdRecordedPreview(
       checkoutSessionForReservationTests({
         fulfillment_preview_snapshot: checkoutReservationPreview([
           split,
@@ -681,13 +675,11 @@ describe("checkout confirmation request support", () => {
       }),
     );
 
-    const result = await createCheckoutInventoryReservations(
-      new Request("https://checkout.test"),
-      checkoutSessionForReservationTests(),
-    );
+    const result = await holdRecordedPreview(checkoutSessionForReservationTests());
 
     expect(result).toEqual({
       reservations: [reservation],
+      ended: [],
       unavailableLines: [
         {
           lineKey: "cli_2",
@@ -747,7 +739,7 @@ describe("checkout confirmation request support", () => {
       ],
     });
 
-    await createCheckoutInventoryReservations(new Request("https://checkout.test"), session);
+    await holdRecordedPreview(session);
 
     expect(mockCreateCheckoutReservation).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -757,7 +749,146 @@ describe("checkout confirmation request support", () => {
       }),
     );
   });
+
+  it("releases a hold for another quantity before it holds the right one", async () => {
+    mockReleaseCheckoutReservation.mockResolvedValue({ status: "released" });
+    mockCreateCheckoutReservation.mockResolvedValue(checkoutHold({ holdId: "hld_one" }));
+    const session = checkoutSessionForReservationTests({
+      fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
+      checkout_reservations: [checkoutHold({ holdId: "hld_two", quantity: 2 })],
+    });
+
+    const result = await holdRecordedPreview(session);
+
+    expect(result.reservations.map((hold) => hold.holdId)).toEqual(["hld_one"]);
+    expect(mockReleaseCheckoutReservation.mock.calls.map(([holdId]) => holdId)).toEqual(["hld_two"]);
+    expect(mockReleaseCheckoutReservation.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCreateCheckoutReservation.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("releases the hold of a line that is no longer ordered", async () => {
+    mockReleaseCheckoutReservation.mockResolvedValue({ status: "released" });
+    const kept = checkoutHold({ holdId: "hld_kept" });
+    const session = checkoutSessionForReservationTests({
+      fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
+      checkout_reservations: [
+        kept,
+        checkoutHold({ holdId: "hld_removed", lineKey: "cli_2", inventoryItemId: "inv_2" }),
+      ],
+    });
+
+    expect(await holdRecordedPreview(session)).toEqual({
+      reservations: [kept],
+      ended: [checkoutHold({ holdId: "hld_removed", lineKey: "cli_2", inventoryItemId: "inv_2", status: "released" })],
+      unavailableLines: [],
+    });
+    expect(mockReleaseCheckoutReservation.mock.calls.map(([holdId]) => holdId)).toEqual(["hld_removed"]);
+    expect(mockCreateCheckoutReservation).not.toHaveBeenCalled();
+  });
+
+  it("says what became of earlier holds when nothing takes their place", async () => {
+    mockReleaseCheckoutReservation.mockResolvedValue({ status: "released" });
+    mockCreateCheckoutReservation.mockRejectedValue(
+      Object.assign(new Error("None left."), {
+        status: 409,
+        body: { error: { code: "checkout_reservation_unavailable", message: "None left." } },
+      }),
+    );
+    const session = checkoutSessionForReservationTests({
+      fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
+      checkout_reservations: [
+        checkoutHold({ holdId: "hld_lapsed", expiresAt: "2000-01-01T00:00:00.000Z" }),
+        checkoutHold({ holdId: "hld_two", quantity: 2 }),
+      ],
+    });
+
+    const result = await holdRecordedPreview(session);
+
+    expect(result.reservations).toEqual([]);
+    expect(result.unavailableLines).toHaveLength(1);
+    expect(result.ended.map(({ holdId, status }) => [holdId, status])).toEqual([
+      ["hld_lapsed", "expired"],
+      ["hld_two", "released"],
+    ]);
+  });
+
+  it("follows the receipt of a lapsed hold with a new hold", async () => {
+    // The first confirm placed a hold and never saved it. The buyer came back after its time was up.
+    mockCreateCheckoutReservation
+      .mockResolvedValueOnce(checkoutHold({ holdId: "hld_lapsed", expiresAt: "2000-01-01T00:00:00.000Z" }))
+      .mockResolvedValueOnce(checkoutHold({ holdId: "hld_next" }));
+
+    const result = await holdRecordedPreview(
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
+      }),
+    );
+
+    expect(result.reservations.map((hold) => hold.holdId)).toEqual(["hld_next"]);
+    expect(mockCreateCheckoutReservation.mock.calls.map(([input]) => input.reservationAttempt)).toEqual([1, 2]);
+    const attempts = mockCreateInventoryRequestApiClient.mock.calls.map((call) => call[1]?.mutationAttemptId);
+    expect(new Set(attempts).size).toBe(2);
+  });
+
+  it("gives up when every answer is about a hold that has ended", async () => {
+    mockCreateCheckoutReservation.mockResolvedValue(checkoutHold({ status: "released" }));
+
+    const result = await holdRecordedPreview(
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
+      }),
+    );
+
+    expect(result).toMatchObject({
+      reservations: [],
+      failure: { error: expect.objectContaining({ message: "Checkout stock could not be held." }) },
+    });
+    expect(mockCreateCheckoutReservation).toHaveBeenCalledTimes(5);
+  });
+
+  it("says which holds stand when a later line fails", async () => {
+    const kept = checkoutHold({ holdId: "hld_kept", lineKey: "cli_3", inventoryItemId: "inv_3" });
+    const refused = Object.assign(new Error("Refused."), { status: 400, body: { error: { code: "bad_request" } } });
+    mockCreateCheckoutReservation
+      .mockResolvedValueOnce(checkoutHold({ holdId: "hld_placed" }))
+      .mockRejectedValueOnce(refused);
+
+    const result = await holdRecordedPreview(
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([
+          checkoutReservationPreviewLine("cli_1"),
+          checkoutReservationPreviewLine("cli_2", { inventoryItemId: "inv_2" }),
+          checkoutReservationPreviewLine("cli_3", { inventoryItemId: "inv_3" }),
+        ]),
+        checkout_reservations: [kept],
+      }),
+    );
+
+    expect(result.failure).toEqual({ error: refused });
+    expect(result.reservations.map((hold) => hold.holdId).sort()).toEqual(["hld_kept", "hld_placed"]);
+  });
 });
+
+function holdRecordedPreview(session: CheckoutSessionRow) {
+  const preview = session.fulfillment_preview_snapshot;
+  if (!preview) throw new Error("This session has no recorded preview.");
+  return createCheckoutInventoryReservations(new Request("https://checkout.test"), session, preview);
+}
+
+function checkoutHold(overrides: Partial<CheckoutInventoryReservation> = {}): CheckoutInventoryReservation {
+  return {
+    holdId: "hld_1",
+    lineKey: "cli_1",
+    sellerAccountId: "acc_seller",
+    inventoryItemId: "inv_1",
+    quantity: 1,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    extensionCount: 0,
+    status: "active",
+    ...overrides,
+  };
+}
 
 function checkoutSessionForReservationTests(overrides: Partial<CheckoutSessionRow> = {}): CheckoutSessionRow {
   return {
@@ -898,7 +1029,7 @@ describe("guest contact authority through Auth", () => {
     expect(requiresBoundGuestContact(null)).toBe(false);
   });
 
-  it("reads a bound contact through the internal Auth client and never the generic one", async () => {
+  it("reads a bound contact through the internal Auth client", async () => {
     mockGetGuestCheckoutContact.mockResolvedValue({ contactEmail: "guest@example.com", contactName: "Guest Buyer" });
     const request = new Request("https://checkout.test");
 
@@ -908,7 +1039,6 @@ describe("guest contact authority through Auth", () => {
       contactName: "Guest Buyer",
     });
     expect(mockCreateInternalAuthRequestApiClient).toHaveBeenCalledWith(request);
-    expect(mockCreateAuthRequestApiClient).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -976,7 +1106,6 @@ describe("guest contact authority through Auth", () => {
       email: "guest@example.com",
       displayName: "Guest Buyer",
     });
-    expect(mockCreateAuthRequestApiClient).not.toHaveBeenCalled();
   });
 
   it("refuses an empty name or email without spending Auth's contact limiter", async () => {

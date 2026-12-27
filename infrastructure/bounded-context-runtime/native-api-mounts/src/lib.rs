@@ -27,6 +27,9 @@ pub enum Access {
     /// Anyone. No credential is looked at. The handler applies the route's own limits before it
     /// reads the body.
     Open,
+    /// Anyone. The handler learns who calls where a current session or grant says so, and refuses
+    /// for itself: for a route that looks for what was asked before it looks at the caller.
+    Optional,
     /// A caller with a current session or grant, and an account.
     SignedIn,
     /// A signed-in caller whose current permissions include this one.
@@ -51,12 +54,22 @@ pub struct Rule {
     pub waits: Waits,
 }
 
+/// Requests the TypeScript API goes on answering although a rule of their own mount matches them:
+/// `/payouts/forecast` beside `/payouts/{id}`.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Relayed {
+    pub method: Method,
+    pub path: &'static str,
+}
+
 /// The routes one bounded context moves together, and the projections behind its reads.
 #[derive(Debug)]
 pub struct Mount {
     /// As `PLATFORM_API_NATIVE_CONTEXTS` names it.
     pub name: &'static str,
     pub rules: &'static [Rule],
+    /// These win over every rule. A request that no rule matches needs no entry.
+    pub relayed: &'static [Relayed],
     pub projections: &'static [Projection],
 }
 
@@ -108,14 +121,16 @@ impl Params {
 }
 
 impl Rule {
+    /// The host lets no escape through that stands for no text.
     pub fn params(&self, path: &str) -> Params {
+        let text = |given: &str| coerce::decode_uri_component(given).unwrap_or(given.to_owned());
         let named = self
             .path
             .split('/')
             .zip(path.split('/'))
             .filter_map(|(wanted, given)| {
                 let name = wanted.strip_prefix('{')?.strip_suffix('}')?;
-                Some((name, given.to_owned()))
+                Some((name, text(given)))
             });
         Params(named.collect())
     }
@@ -123,7 +138,7 @@ impl Rule {
     /// Whether this caller may go on, and what is said if not.
     pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
         let needed = match self.access {
-            Access::Open => return None,
+            Access::Open | Access::Optional => return None,
             Access::SignedIn => None,
             Access::Permission(permission) => Some(permission),
         };
@@ -339,8 +354,11 @@ mod tests {
 
     #[test]
     fn a_path_s_values_are_read_by_name() {
-        let params = RULE.params("/api/lists/svl_1/lines/7");
-        assert_eq!((params.get("listId"), params.get("lineId")), ("svl_1", "7"));
+        let params = RULE.params("/api/lists/svl_1/lines/a%3Ab%252F");
+        assert_eq!(
+            (params.get("listId"), params.get("lineId")),
+            ("svl_1", "a:b%2F")
+        );
         assert_eq!(params.get("other"), "");
     }
 
@@ -364,6 +382,16 @@ mod tests {
             ))
         );
         assert_eq!(told(Some(caller("acc_1", &["accounts.view"]))), None);
+    }
+
+    #[test]
+    fn a_route_that_refuses_for_itself_turns_nobody_away() {
+        let known = Rule {
+            access: Access::Optional,
+            ..RULE
+        };
+        assert_eq!(known.refuse(None), None);
+        assert_eq!(known.refuse(Some(&caller("", &[]))), None);
     }
 
     #[test]

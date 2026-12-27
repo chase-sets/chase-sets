@@ -203,6 +203,23 @@ describeDb("inventory capacity recovery through stored events and projections", 
     expect(await seen()).toEqual(["active", 4, 1]);
   });
 
+  it("keeps Listings on sale while an order's units ship, and counts those units once", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const statuses = () =>
+      Promise.all(["lst_a", "lst_b"].map(async (id) => (await f.listings.loadListingState(id)).status));
+    await f.create("lst_a", 1);
+    await f.create("lst_b", 1);
+    await f.hold("hold_order", 1);
+    expect(await statuses()).toEqual(["active", "active"]);
+    const before = await f.count();
+    await f.ship("hold_order", 1);
+    expect(await f.count()).toBe(before);
+    expect(await statuses()).toEqual(["active", "active"]);
+    // Two of three are left: the shipped unit is neither held nor for sale.
+    await f.hold("hold_next", 1);
+    expect(await statuses()).toEqual(["active", "paused"]);
+  });
+
   it("offers stock added or freed later on a Listing without a quantity, until its seller sets one", async () => {
     const f = await fixture(pools.marketplace, 2);
     const offered = async () => {
@@ -812,6 +829,19 @@ async function fixture(pool: PgTransactionalPool, total: number) {
         `inventory.hold-${id}`,
         runtime,
       ),
+    /** Inventory writes both facts together, the item's first. */
+    ship: async (id: string, quantity: number) => {
+      await emit(
+        "inventory.item.adjusted",
+        { itemId: "inv_shared", quantityDelta: -quantity, reason: "Stock consumed", reasonCode: "sale-consumed" },
+        "inventory.item-inv_shared",
+      );
+      await emit(
+        "inventory.hold.consumed",
+        { holdId: id, consumedAt: new Date().toISOString(), consumptionReason: "Order shipped" },
+        `inventory.hold-${id}`,
+      );
+    },
     adjust: async (totalQuantity: number) => {
       const current = await pool.query<{ total_quantity: number }>(
         "SELECT total_quantity FROM marketplace_supply_items WHERE item_id='inv_shared'",

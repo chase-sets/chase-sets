@@ -8,6 +8,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import { resolveActorFromRequest } from "@chase-sets/auth/server";
 import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import type { PlatformApiContextName } from "../../src/config";
@@ -36,6 +37,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     hostPorts: {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway: createFakePaymentProcessorGateway(),
+      moneyMovementGateway: createFakeMoneyMovementGateway(),
     },
   });
   const sync = async (context: PlatformApiContextName) => {
@@ -179,7 +181,7 @@ export async function nativeHosts(
     running.add(host);
     const deadline = Date.now() + 20_000;
     for (;;) {
-      const ready = await fetch(`http://127.0.0.1:${port}/health/ready`).then(
+      const ready = await fetch(`http://127.0.0.1:${port}/native-host/ready`).then(
         ({ ok }) => ok,
         () => false,
       );

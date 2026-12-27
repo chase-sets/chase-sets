@@ -15,6 +15,7 @@ use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     fold::Fold,
+    heading::{PartTitle, SubTitle},
     ui::table::{CellLabel, TableLayout},
 };
 use serde_json::Value;
@@ -576,7 +577,7 @@ fn dialogs<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, version: Option<u64>, bac
 pub fn ItemPage<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part}>
-            <h2 class={PartTitle}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             {children}
         </section>
     }
@@ -723,7 +724,7 @@ fn ReferenceDialogs<'a>(t: Cat, p: Pilot, rows: &'a [DetailRow<'a>]) -> impl Ren
                 close={t.item_close_reference_detail()}
             >
                 <KeyValues items={&about} />
-                <h3 class={SubTitle}>{t.item_reference_attributes()}</h3>
+                <h3 class={(SubTitle {}, Apart)}>{t.item_reference_attributes()}</h3>
                 if attributes.is_empty() {
                     <p class={Muted}>{t.item_reference_no_attributes()}</p>
                 } else {
@@ -734,7 +735,7 @@ fn ReferenceDialogs<'a>(t: Cat, p: Pilot, rows: &'a [DetailRow<'a>]) -> impl Ren
                         }
                     </dl>
                 }
-                <h3 class={SubTitle}>{t.item_reference_relationships()}</h3>
+                <h3 class={(SubTitle {}, Apart)}>{t.item_reference_relationships()}</h3>
                 if related.is_empty() {
                     <p class={Muted}>{t.item_reference_no_relationships()}</p>
                 } else {

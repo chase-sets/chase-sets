@@ -26,6 +26,18 @@ export const contextManifest = {
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:job:inventory.channel-sku-rematch.lane-{lane}",
     },
+    {
+      id: "inventory.checkout-hold-expiry",
+      schedule: {
+        kind: "interval",
+        intervalMs: 60_000,
+      },
+      runnerExport: "createInventoryCheckoutHoldExpiryRunners",
+      group: "scheduled",
+      order: 127,
+      runtimeProfiles: ["proof", "public"],
+      lockScope: "job:inventory.checkout-hold-expiry",
+    },
   ],
   contextName: "inventory",
   packageName: "@chase-sets/inventory",
@@ -1068,7 +1080,7 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose: "Provide reusable request-support assets shared by inventory-owned features and composition seams.",
-      expectedConsumers: ["recovered-items", "storage-locations"],
+      expectedConsumers: ["Checkout's confirmation, through server.ts"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {

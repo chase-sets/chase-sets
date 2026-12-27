@@ -1,11 +1,10 @@
+import { createHash } from "node:crypto";
 import {
-  canonicalMarketplaceRequest,
   marketplaceAcceptanceKeySchema,
   marketplaceAttemptIdSchema,
   marketplaceMutationRecoveryResultSchema,
-  marketplaceCanonicalRequest,
+  marketplaceOfferCanonicalRequest,
   marketplaceRecoveryTargetKind,
-  type MarketplaceMutationKind,
   type MarketplaceMutationRecoveryResult,
 } from "../domain/contracts";
 import {
@@ -13,10 +12,12 @@ import {
   getMutationResultCommandReceipt,
   encodeCommitReceipt,
 } from "@chase-sets/http/responses";
+import { hashMarketplaceRequest } from "./attempt";
 
-type MarketplaceCommandPhase = "editing" | "submitting" | "confirming" | "succeeded" | "failed-safe" | "ambiguous";
+/** The Offer commands another context sends and has to confirm when the answer is lost. */
+export type RecoverableOfferCommand = "offer.submit" | "offer.accept";
 
-export class MarketplaceCommandRecoveryError extends Error {
+class MarketplaceCommandRecoveryError extends Error {
   constructor(
     public readonly phase: "failed-safe" | "ambiguous",
     public readonly cause?: unknown,
@@ -30,51 +31,23 @@ export class MarketplaceCommandRecoveryError extends Error {
   }
 }
 
-export async function marketplaceRequestHash(value: unknown): Promise<string> {
-  return hashText(canonicalMarketplaceRequest(value));
-}
-
-async function hashText(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export async function recoverMarketplaceCommand<T>(input: {
   attemptId: string;
-  mutationKind: MarketplaceMutationKind;
+  mutationKind: RecoverableOfferCommand;
   target: string;
   request: Record<string, unknown>;
   send: () => Promise<T>;
   lookup: (requestHash: string) => Promise<unknown>;
   isCommandResponse: (error: unknown) => boolean;
-  resolveReceipt?: (receipt: { id: string; version: number }) => Promise<T>;
-  onPhase?: (phase: MarketplaceCommandPhase) => void;
-  onRecovered?: (recovery: MarketplaceMutationRecoveryResult, observed: unknown) => void;
+  onRecovered?: (observed: unknown) => void;
 }): Promise<T | { id: string; version: number }> {
   const parser = input.mutationKind === "offer.accept" ? marketplaceAcceptanceKeySchema : marketplaceAttemptIdSchema;
-  if (!parser.safeParse(input.attemptId).success) {
-    input.onPhase?.("failed-safe");
-    throw new MarketplaceCommandRecoveryError("failed-safe");
-  }
-  let requestHash: string;
+  if (!parser.safeParse(input.attemptId).success) throw new MarketplaceCommandRecoveryError("failed-safe");
+  const requestHash = hashMarketplaceRequest(marketplaceOfferCanonicalRequest(input.mutationKind, input.request));
   try {
-    requestHash = await marketplaceRequestHash(marketplaceCanonicalRequest(input.mutationKind, input.request));
+    return await input.send();
   } catch (error) {
-    input.onPhase?.("failed-safe");
-    throw new MarketplaceCommandRecoveryError("failed-safe", error);
-  }
-  input.onPhase?.("submitting");
-  try {
-    const result = await input.send();
-    input.onPhase?.("succeeded");
-    return result;
-  } catch (error) {
-    if (input.isCommandResponse(error)) {
-      input.onPhase?.("failed-safe");
-      throw error;
-    }
-    input.onPhase?.("confirming");
+    if (input.isCommandResponse(error)) throw error;
     let recovery: MarketplaceMutationRecoveryResult | null = null;
     let observed: unknown;
     try {
@@ -85,8 +58,8 @@ export async function recoverMarketplaceCommand<T>(input: {
     }
     const fingerprint = recovery
       ? input.mutationKind === "offer.accept"
-        ? await hashText(input.attemptId)
-        : await marketplaceRequestHash([
+        ? createHash("sha256").update(input.attemptId).digest("hex")
+        : hashMarketplaceRequest([
             recovery.actorBinding.accountId,
             input.mutationKind,
             recovery.target,
@@ -113,11 +86,9 @@ export async function recoverMarketplaceCommand<T>(input: {
             }),
           })
         : recovery.ownerReceipt;
-      input.onPhase?.("succeeded");
-      input.onRecovered?.(recovery, observed);
-      return input.resolveReceipt ? input.resolveReceipt(receipt) : receipt;
+      input.onRecovered?.(observed);
+      return receipt;
     }
-    input.onPhase?.("ambiguous");
     throw new MarketplaceCommandRecoveryError("ambiguous", error);
   }
 }

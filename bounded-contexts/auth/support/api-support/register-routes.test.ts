@@ -21,7 +21,6 @@ import type { AuthIdentityInvitationRow } from "../auth-support/identity-project
 import { registerRegistrationRoutes } from "./register-routes";
 import { qualifiesForFoundersWindow, requireRegistrationAdmission } from "./registration-gates";
 import type { AuthApiEnv } from "./support";
-import { createAuthApiClient } from "../../client";
 
 const { mockCreateIdentityAuthRequestClient, mockStartInteractiveAuth } = vi.hoisted(() => ({
   mockCreateIdentityAuthRequestClient: vi.fn(),
@@ -842,23 +841,27 @@ describe("registration auth routes", () => {
       return { app: buildApp(services), services };
     }
 
-    it("rejects a destructured raw auth client with the same code as an absent submission", async () => {
+    it("rejects a destructured raw client with the same code as an absent submission", async () => {
       const { app } = buildRejectingApp();
-      // Evasion A: never name the canonical client at the call site.
-      const { register } = createAuthApiClient({
-        baseUrl: "https://marketplace.test",
-        fetch: (async (input: URL | RequestInfo, init?: RequestInit) =>
-          app.request(String(input), {
-            ...init,
+      // Evasion A: never name a client or the route at the call site.
+      const { register } = {
+        register: (body: Record<string, string>) =>
+          app.request("/register", {
+            method: "POST",
             headers: registrationRequestHeaders("203.0.113.210"),
-          })) as typeof globalThis.fetch,
+            body: JSON.stringify(body),
+          }),
+      };
+
+      const response = await register({
+        email: "evasion-a@chasesets.test",
+        displayName: "Evasion A",
+        password: "hunter2hunter2",
       });
 
-      await expect(
-        register({ email: "evasion-a@chasesets.test", displayName: "Evasion A", password: "hunter2hunter2" }),
-      ).rejects.toMatchObject({
-        status: 400,
-        body: { error: { code: "registration_consent_not_server_minted", reason: "absent" } },
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "registration_consent_not_server_minted", reason: "absent" },
       });
       expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
     });

@@ -1,12 +1,12 @@
-//! A listing's public page, after discovery's `routes/public-listing.tsx`: the status, the item,
-//! its product's options and price; the purchase panel (`ListingPurchasePanel`) with Buy this
-//! listing and Compare market; the seller (`AccountTrustCard`); and Report Listing, folded until
-//! it is wanted. One column, two from 64rem. A seller away or at capacity shows a warning, and the
-//! page offers no Buy.
+//! A listing's public page: the status, the item, its product's options and price; the purchase
+//! panel (`ListingPurchasePanel`) with Buy this listing and Compare market; the seller
+//! (`AccountTrustCard`); and Report Listing, folded until it is wanted. One column, two from 64rem.
+//! A seller away or at capacity shows a warning, and the page offers no Buy.
 use corten::prelude::*;
 use platform::{
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle},
     ink_foil::{Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
     ui::{
@@ -261,7 +261,7 @@ pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> (
 pub fn ListingGone(t: ListingMsg) -> impl Render {
     html! {
         <header id={ListingHeadId} class={Head}>
-            <h1 class={Title}>{t.page_listing_not_found()}</h1>
+            <h1 class={PageTitle {}}>{t.page_listing_not_found()}</h1>
             <p class={Muted}>{t.page_this_listing_is_not_available_right()}</p>
         </header>
         <div id={ListingBuyId} class={Column} hidden></div>
@@ -279,7 +279,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
     html! {
         <header id={ListingHeadId} class={Head}>
             <div class={Identity}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if !s.can {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                         {t.page_unavailable()}
@@ -324,7 +324,9 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     html! {
         <div id={ListingBuyId} class={Column}>
             <section class={FoilPanel { density: Density::Browse }} aria-labelledby={ListingBuyHeadingId}>
-                <h2 id={ListingBuyHeadingId} tabindex="-1" class={CardTitle}>{t.page_ready_to_buy_this_listing()}</h2>
+                <h2 id={ListingBuyHeadingId} tabindex="-1" class={(PartTitle {}, CardTitle)}>
+                    {t.page_ready_to_buy_this_listing()}
+                </h2>
                 <p class={Muted}>{t.page_secure_checkout_reassurance()}</p>
                 <div>
                     <p class={PriceLabel}>{p.listing_price()}</p>
@@ -393,7 +395,7 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
         <section id={ListingSellerId} class={FoilPanel { density: Density::Browse }} aria-labelledby="listing-seller-heading">
             <div class={SellerHead}>
                 <div class={SellerName}>
-                    <h2 id="listing-seller-heading" class={CardTitle}>{s.seller}</h2>
+                    <h2 id="listing-seller-heading" class={(PartTitle {}, CardTitle)}>{s.seller}</h2>
                     <Rating
                         name=""
                         href={None}

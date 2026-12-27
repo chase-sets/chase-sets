@@ -10,6 +10,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { module as orderingModule } from "../../../index";
 import { context, createCheckpointStore, createOrderingOrderRuntimeForTest } from "../api/runtime-test-harness";
+import { readPaidSales } from "./paid-sales";
 import {
   getPendingPaymentOrderPastDeadline,
   getPurchase,
@@ -236,6 +237,33 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     });
   });
 
+  it("reads a seller's paid orders with the total their fees and payout add up to, newest first", async () => {
+    const db = pools.ordering;
+    for (const orderId of ["ord_1", "ord_2", "ord_old", "ord_unpaid", "ord_cancelled"]) {
+      await insertOrderPage(db, { orderId, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+      await insertOrderLine(db, { orderId, lineId: `${orderId}_1`, lineIndex: 0, itemTitle: "Charizard" });
+    }
+    await insertOrderLine(db, { orderId: "ord_1", lineId: "ord_1_2", lineIndex: 1, itemTitle: "Blastoise" });
+    await insertOrderPage(db, { orderId: "ord_other", buyerAccountId: "acc_buyer", sellerAccountId: "acc_other" });
+    await db.query(
+      `UPDATE ordering_order_pages
+       SET ready_for_fulfillment_at = now() - CASE order_id WHEN 'ord_1' THEN interval '2 days'
+             WHEN 'ord_old' THEN interval '31 days' ELSE interval '1 day' END,
+           status = CASE order_id WHEN 'ord_unpaid' THEN 'pending-payment' WHEN 'ord_cancelled' THEN 'cancelled'
+             ELSE 'ready-for-fulfillment' END,
+           protection_allowance_amount = '0.20', seller_payout_amount = '22.79', sales_tax_amount = '1.65'`,
+    );
+    await db.query(`UPDATE ordering_order_pages SET display_reference = 'ORD-1' WHERE order_id = 'ord_1'`);
+
+    const sales = await readPaidSales(db, { sellerAccountId: "acc_seller", days: 30, limit: 10 });
+    expect(sales).toMatchObject([
+      { orderId: "ord_2", orderNumber: "ord_2", quantity: 1, gross: 2499, fees: 220 },
+      { orderId: "ord_1", orderNumber: "ORD-1", quantity: 2, gross: 2499, fees: 220 },
+    ]);
+    expect(Date.parse(sales[0]!.paidAt)).toBeGreaterThan(Date.parse(sales[1]!.paidAt));
+    expect(await readPaidSales(db, { sellerAccountId: "acc_seller", days: 30, limit: 1 })).toHaveLength(1);
+  });
+
   it("orders item_titles by line_index for a multi-line purchase", async () => {
     await insertOrderPage(pools.ordering, {
       orderId: "ord_1",
@@ -267,6 +295,13 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     await db.query(
       `INSERT INTO ordering_order_hold_pages (hold_id, order_id, seller_account_id, inventory_item_id, quantity, status)
        VALUES ('hld_1', 'ord_1', 'acc_seller', 'inv_1', 1, 'active')`,
+    );
+    await db.query(
+      `INSERT INTO ordering_order_support_money_pages (
+         support_request_id, order_id, buyer_account_id, seller_account_id, flow_type, status, resolution_type,
+         refund_amount, active_hold, opened_at, resolved_at
+       ) VALUES ('sup_1', 'ord_1', 'acc_buyer', 'acc_seller', 'item-not-as-described', 'resolved', 'partial-refund',
+                 '5.00', TRUE, now(), now())`,
     );
 
     const purchase = await getPurchase(db, "ord_1", "acc_buyer");
@@ -321,7 +356,6 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     );
     expect(Object.keys(purchase?.lines[0] ?? {}).sort()).toEqual([
       "catalog_catalog_item_id",
-      "inventory_item_id",
       "item_subtitle",
       "item_title",
       "line_id",
@@ -334,6 +368,14 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       "selected_options",
       "unit_price_amount",
     ]);
+    expect(Object.keys(purchase?.money_timeline.support_cases[0] ?? {}).sort()).toEqual([
+      "opened_at",
+      "refund_amount",
+      "resolution_type",
+      "resolved_at",
+      "status",
+      "support_request_id",
+    ]);
 
     // The seller still reads all of it.
     await expect(getSale(db, "ord_1", "acc_seller")).resolves.toMatchObject({
@@ -343,7 +385,10 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       terms_schedule_id: "cts_1",
       shipping_origin_snapshot: { line1: "2 Main St" },
       inventory_holds: [{ hold_id: "hld_1" }],
-      lines: [{ marketplace_sales_fee_total_amount: "1.00", seller_net_total_amount: "9.00" }],
+      lines: [
+        { inventory_item_id: "inv_1", marketplace_sales_fee_total_amount: "1.00", seller_net_total_amount: "9.00" },
+      ],
+      money_timeline: { support_cases: [{ support_request_id: "sup_1", active_hold: true, released_at: null }] },
     });
   });
 

@@ -335,7 +335,7 @@ async function markPricingInventoryHoldTerminal(
   db: PgQueryable,
   params: Readonly<{
     holdId: string;
-    status: "released" | "expired";
+    status: "released" | "expired" | "consumed";
     releasedAt: string;
     recordedAt: string;
     streamVersion: number;
@@ -498,6 +498,19 @@ export function buildPricingInventoryInputProjectionHandlers(db: PgQueryable): P
         streamVersion: event.streamVersion,
       });
     },
+    ...defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "inventory.hold.consumed">>({
+      "inventory.hold.consumed": async (event) => {
+        const { data } = event;
+
+        await markPricingInventoryHoldTerminal(db, {
+          holdId: data.holdId,
+          status: "consumed",
+          releasedAt: data.consumedAt,
+          recordedAt: event.timing.recordedAt,
+          streamVersion: event.streamVersion,
+        });
+      },
+    }),
   };
 }
 

@@ -15,16 +15,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.35 var(--font-display);
-  overflow-wrap: anywhere;
-}
 .sub-title {
   margin: 0;
   font-size: 1rem;
@@ -56,6 +46,10 @@
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+}
+/* The one step a person acts on here. */
+.advice {
+  padding: clamp(var(--space-3), 2.5vw, var(--space-5));
 }
 .section {
   display: grid;

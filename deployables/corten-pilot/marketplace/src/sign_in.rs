@@ -1,5 +1,4 @@
-//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes, and
-//! its auth host's actions (bounded-contexts/auth/support/route-support/auth-host.ts).
+//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes.
 //!
 //! The page asks for an email or phone first, as marketplace's does. Marketplace's identifier form
 //! is a GET to the same page without JavaScript (`signInIdentifier`, and `signInMethod=password`);
@@ -260,7 +259,7 @@ impl SignInScreen {
     }
 }
 
-/// A sign-in's refusal in the page's words (`authApiActionError`), and the status the page has.
+/// A sign-in's refusal in the page's words, and the status the page has.
 pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, String) {
     let refused = Refusal::of(intent, error);
     let message = match refused {
@@ -282,8 +281,8 @@ fn secure(config: &Config, cookie: SetCookie) -> SetCookie {
     if config.proto == "https" { cookie } else { cookie.insecure() }
 }
 
-/// The browser signed in (`completeBrowserAuthentication`): the session's cookie and back to
-/// `return_to`, or the selection's cookie and the choice of account, which then goes there.
+/// The browser signed in: the session's cookie and back to `return_to`, or the selection's cookie
+/// and the choice of account, which then goes there.
 pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     // A token the API wrote that a cookie cannot carry is the API's mistake: 502, not a panic.
     let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;
@@ -301,7 +300,7 @@ pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Auth
 }
 
 /// A guest who saved its checkout to an account signed in: the same, with the guest checkout's
-/// cookie cleared (`clearGuestCheckoutCookie`), since Auth ended the guest's access.
+/// cookie cleared, since Auth ended the guest's access.
 pub(crate) fn complete_claim(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     let res = complete(req, config, return_to, result)?;
     Ok(res.with_cookie(secure(config, SetCookie::remove(GUEST_CHECKOUT_COOKIE))))

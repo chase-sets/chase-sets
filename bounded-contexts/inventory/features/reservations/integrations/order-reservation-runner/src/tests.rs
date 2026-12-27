@@ -194,7 +194,7 @@ fn the_rules_are_the_incumbent_text() {
             "\"fulfillment.inventory-fulfillment-restock-workflow\"",
             0xbb32_5f6e_3d9e_6327,
         ),
-        (workflow, "", "", 0x6a53_24c4_9aab_c0ad),
+        (workflow, "", "", 0x3e60_8e00_4beb_c0d1),
         (
             include_str!("../../../domain/domain.ts"),
             "",
@@ -205,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             holding,
             "  const planCreateHold = async",
             "    createHold: async",
-            0xa903_e55b_7dfd_453e,
+            0x4041_47dc_2753_49e8,
         ),
         (
             holding,
@@ -529,7 +529,9 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
         })
     };
     let checkout = || fact(PLACED, placed(json!({})));
-    let decided = convert(&[checkout()]).unwrap().unwrap();
+    let Ok(Convert::Append(decided)) = convert(&[checkout()]) else {
+        panic!("the checkout's hold converts");
+    };
     assert_eq!(decided.kind, CONVERTED);
     assert_eq!(
         decided.payload,
@@ -545,23 +547,23 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
         let payload = json!({ "holdId": "hld_1", "purpose": "order", "sourceRef": source, "expiresAt": null });
         [checkout(), fact(CONVERTED, payload)]
     };
-    assert_eq!(convert(&converted(&source)), Ok(None));
+    assert_eq!(convert(&converted(&source)), Ok(Convert::Converted));
     assert_eq!(
         convert(&converted(&decided.payload["sourceRef"])),
-        Err(Stop::Poison)
+        Ok(Convert::Unavailable)
     );
     let extended = [
         checkout(),
         fact("inventory.hold.extended", json!({ "expiresAt": "later" })),
     ];
-    assert!(matches!(convert(&extended), Ok(Some(_))));
+    assert!(matches!(convert(&extended), Ok(Convert::Append(_))));
     for ended in [
         HOLD_RELEASED,
         "inventory.hold.expired",
         "inventory.hold.consumed",
     ] {
         let history = [checkout(), fact(ended, json!({}))];
-        assert_eq!(convert(&history), Err(Stop::Poison), "{ended}");
+        assert_eq!(convert(&history), Ok(Convert::Unavailable), "{ended}");
     }
     for other in [
         json!({ "accountId": "acc_2" }),
@@ -570,9 +572,13 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
         json!({ "holdId": null }),
     ] {
         let history = [fact(PLACED, placed(other))];
-        assert_eq!(convert(&history), Err(Stop::Poison));
+        assert_eq!(convert(&history), Ok(Convert::Unavailable));
     }
-    assert_eq!(convert(&[]), Err(Stop::Poison));
+    assert_eq!(convert(&[]), Ok(Convert::Unavailable));
+    assert_eq!(
+        convert(&[fact("inventory.hold.unknown", json!({}))]),
+        Err(Stop::Poison)
+    );
 }
 
 #[test]

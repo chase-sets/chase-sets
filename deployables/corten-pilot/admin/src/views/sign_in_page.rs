@@ -8,6 +8,7 @@ use platform::callout::Callout;
 use platform::{
     auth::{Kind, Membership, Method, passkey},
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
 };
 
 use crate::{
@@ -23,7 +24,7 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a Wor
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.page_sign_in()}</h1>
+                <h1 class={PageTitle {}}>{t.page_sign_in()}</h1>
                 <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
             </header>
             if let Some(error) = screen.error {
@@ -225,7 +226,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.select_choose_account()}</h1>
+                <h1 class={PageTitle {}}>{t.select_choose_account()}</h1>
                 <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
             </header>
             if let Some(error) = error {
@@ -239,10 +240,10 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 >
                     <input type="hidden" name={f.account_id} value={&membership.account_id}>
                     <div class={Tight}>
-                        <h2 class={Name}>{&membership.account_name}</h2>
+                        <h2 class={PartTitle {}}>{&membership.account_name}</h2>
                         <p class={Muted}>{t.select_role(&membership.role_label)}</p>
                     </div>
-                    <button type="submit" class={primary()}>{t.select_continue()}</button>
+                    <button type="submit" class={outline()}>{t.select_continue()}</button>
                 </form>
             }
         </div>
@@ -255,7 +256,7 @@ pub fn MagicLinkFailed<'a>(t: SignInMsg, title: &'a str, description: &'a str, a
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </header>
             <p><a class={primary()} href={again}>{t.magic_request_new_link()}</a></p>

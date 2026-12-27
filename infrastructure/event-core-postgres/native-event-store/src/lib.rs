@@ -1,17 +1,19 @@
-//! The event store as an API command uses it: load one stream, decide, and append at the version
-//! that was read. Rows, ids, locks and refusals are those of `event-store.ts`, so a stream can be
-//! written from either runtime. README.md names what is not here.
+//! The event store as an API command uses it: load a stream, decide, and append at the version that
+//! was read. Rows, ids, locks and refusals are those of `event-store.ts`, so a stream can be written
+//! from either runtime. README.md names what is not here.
 
 mod id;
 #[cfg(test)]
 mod incumbent_tests;
 mod pool;
 mod store;
+mod wakes;
 
 pub use id::{create_id, is_id};
 pub use pool::{DbError, Limits, Param, Pool, Session, column};
 pub use store::{
-    Append, Context, Expected, NewEvent, StoreError, Stored, Trace, append, now, read_stream,
+    Append, Context, Expected, NewEvent, StoreError, Stored, Trace, append, append_all, now,
+    read_stream,
 };
 pub use tokio_postgres::{
     Row,

@@ -501,7 +501,7 @@ async fn a_market_page_draws_the_items_stats_and_links_with_a_private_theme() {
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/market/twilight""#), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/market/twilight""#), "{page}");
     assert!(!page.contains("noindex"), "{page}");
-    assert!(page.contains(r#"<h1 class="market-page__title">Twilight Masquerade Elite Trainer Box</h1>"#), "{page}");
+    assert!(page.contains(r#"<h1 class="page-title__reading-title">Twilight Masquerade Elite Trainer Box</h1>"#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     // The stats are a list, not headings, and say what public-web says.
     for text in [
@@ -520,8 +520,12 @@ async fn a_market_page_draws_the_items_stats_and_links_with_a_private_theme() {
     }
     // Price history, Market stats and Buy or sell: public-web's stat values are headings too.
     assert_eq!(page.matches("<h2").count(), 3, "{page}");
-    assert!(page.contains(r#"<dd class="stats__value"><span class="numeric-value__amount">$44.50</span></dd>"#));
-    assert_eq!(page.matches(r#"<dd class="stats__value">No data yet</dd>"#).count(), 2, "{page}");
+    assert!(page.contains(r#"<dd class="stats__value">$44.50</dd>"#));
+    assert_eq!(
+        page.matches(r#"<dd class="stats__value"><span class="numeric-value__words">No data yet</span></dd>"#).count(),
+        2,
+        "{page}"
+    );
     assert!(page.contains(r#"<dd class="stats__value">3</dd>"#), "{page}");
     assert!(page.contains("Starting at $43.25</li>"), "{page}");
     // No trades in the series: the empty chart.
@@ -563,6 +567,8 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
         "46% sell-through (30 days)",
         "10% sell-through (30 days)",
         "Price unavailable",
+        "3 trades",
+        "1 trade<",
     ] {
         assert!(page.contains(text), "{text} in {page}");
     }
@@ -573,7 +579,7 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
         "{page}"
     );
     assert!(page.contains("Charizard: 2 points, from $380.00 to $390.00."), "{page}");
-    assert_eq!(page.matches(r#"<span class="numeric-value__amount">$390.00</span>"#).count(), 2, "{page}");
+    assert_eq!(page.matches(r#"<dd class="stats__value">$390.00</dd>"#).count(), 2, "{page}");
     assert_eq!(page.matches("time-series__chart-band").count(), 1, "{page}");
     // CAD: one day.
     assert!(page.contains("Not enough data yet"), "{page}");
@@ -1569,8 +1575,8 @@ async fn the_developer_manifest_is_compressed_with_its_robots_header() {
     assert!(sent < 40_000, "{sent} bytes");
 }
 
-/// public-web's own files (`app/routes.ts`): the manifest, the favicon at both addresses and
-/// Chrome's probe, each with public-web's caching, and every page links the first two.
+/// The site's own files: the manifest, the favicon at both addresses and Chrome's probe, each with
+/// its caching, and every page links the first two.
 #[tokio::test]
 async fn the_site_files_are_public_webs_manifest_favicon_and_devtools_probe() {
     let site = Site::new(true, "https://chasesets.com").await;

@@ -10,7 +10,8 @@ use corten::{
 };
 use platform::callout::Callout;
 use platform::{
-    buttons::{outline, primary},
+    buttons::{ghost, outline, primary},
+    heading::{PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -175,7 +176,7 @@ fn JobPart<'a>(t: Gro, id: &'a str, job: Option<&'a Job>) -> impl Render {
         >
             <div class={Line}>
                 <div>
-                    <h2 class={Heading} id="gs-job">{t.gs_latest_job()}</h2>
+                    <h2 class={PartTitle {}} id="gs-job">{t.gs_latest_job()}</h2>
                     <p class={Muted}>{progress.message.clone().unwrap_or_else(|| t.gs_latest_job_waiting().to_owned())}</p>
                 </div>
                 <Badge
@@ -262,7 +263,7 @@ fn Detail<'a>(t: Gro, row: &'a Row, view: &'a url::View) -> impl Render {
             data-elevation-role="furniture"
         >
             <div class={Line}>
-                <h2 class={(Heading, Words)} id="gs-detail">{title}</h2>
+                <h2 class={PartTitle {}} id="gs-detail">{title}</h2>
                 <div class={Actions}>
                     <button type="button" class={small::outline()} disabled>{t.gs_targeted_retry_gated()}</button>
                     <a class={small::outline()} href={LIVE_GATE} target="_blank" rel="noreferrer">
@@ -290,7 +291,7 @@ fn Detail<'a>(t: Gro, row: &'a Row, view: &'a url::View) -> impl Render {
                     <dd>{row.remediation_owners.join(", ")}</dd>
                 </div>
             </dl>
-            <div class={Scroll}>
+            <div class={crate::views::TableSheet::PLAIN}>
                 <KitTable layout={TableLayout::Stack}>
                     <table class={Table}>
                         <thead>
@@ -469,7 +470,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.gs_eyebrow()}</p>
-                <h1>{t.gs_title()}</h1>
+                <h1 class={PageTitle {}}>{t.gs_title()}</h1>
                 <p class={Muted}>{t.gs_description()}</p>
             </header>
             <div class={Actions}>
@@ -520,7 +521,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 aria-labelledby="gs-readiness"
                 data-elevation-role="furniture"
             >
-                <h2 class={Heading} id="gs-readiness">{t.gs_title()}</h2>
+                <h2 class={PartTitle {}} id="gs-readiness">{t.gs_title()}</h2>
                 <span class={Pills}>
                     <Badge
                         words={&headline}
@@ -549,7 +550,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 aria-labelledby="gs-filters"
                 data-elevation-role="furniture"
             >
-                <h2 class={Heading} id="gs-filters">{t.gs_filters()}</h2>
+                <h2 class={PartTitle {}} id="gs-filters">{t.gs_filters()}</h2>
                 <form class={Filters} method="get" action={url::Shopping::default()}>
                     <label class={Field}>
                         <span>{t.gs_search()}</span>
@@ -582,9 +583,9 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         </select>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={primary()}>{t.gs_apply_filters()}</button>
+                        <button type="submit" class={outline()}>{t.gs_apply_filters()}</button>
                         if view.applied() {
-                            <a class={outline()} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
+                            <a class={ghost()} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
                         }
                     </div>
                 </form>
@@ -617,7 +618,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 data-elevation-role="furniture"
             >
                 <div>
-                    <h2 class={Heading} id="gs-rows">{t.gs_feed_rows()}</h2>
+                    <h2 class={PartTitle {}} id="gs-rows">{t.gs_feed_rows()}</h2>
                     <p class={Muted}>{t.gs_feed_rows_description()}</p>
                 </div>
                 if screen.feed.rows.is_empty() {
@@ -626,7 +627,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         <p class={Muted}>{t.gs_no_rows_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

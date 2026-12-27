@@ -17,9 +17,8 @@
   text-transform: uppercase;
   color: var(--color-text-secondary);
 }
-.page-title {
-  margin: 0 0 var(--space-2);
-  font: 600 1.75rem/1.25 var(--font-display);
+.apart {
+  margin-block-end: var(--space-2);
 }
 .lead {
   margin: 0 0 var(--space-5);
@@ -42,10 +41,6 @@
   gap: var(--space-2);
   align-items: center;
   justify-content: space-between;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -179,32 +174,6 @@
   gap: var(--space-2);
   justify-content: flex-end;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th {
-  padding: var(--space-2) var(--space-3);
-  text-align: start;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  background: var(--color-surface-2);
-  border-bottom: 1px solid var(--color-border);
-}
-.table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: top;
-}
-.table tr:last-child td {
-  border-bottom: 0;
-}
 .stack {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -254,10 +223,6 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-}
-.sub-title {
-  margin: 0;
-  font: 600 1rem/1.4 var(--font-display);
 }
 /* The bulk bar: the reason and Reject first in the form (Enter rejects), drawn under the buttons. */
 .bulk-bar {
@@ -310,42 +275,7 @@
   .part {
     padding: var(--space-3);
   }
-  /* Each row a card, each cell under its heading. */
-  .scroll {
-    overflow: visible;
-  }
-  .table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .table,
-  .table tbody,
-  .table tr,
-  .table td {
-    display: block;
-  }
-  .table tr {
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--color-border);
-  }
-  .table tr:last-child {
-    border-bottom: 0;
-  }
-  .table td {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-  }
-  .table td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--color-text-secondary);
-  }
-  .table td.blank {
+  .blank {
     display: none;
   }
   .stages {

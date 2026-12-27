@@ -17,8 +17,11 @@ countable reviews. Some facts move money:
 
 - A capture spends the wallet credit the buyer held, credits each seller their
   proceeds and their shipping, credits the authenticity fee to the platform, and
-  records each order's contribution to the protection reserve.
-- A failure or a cancellation releases the buyer's held credit.
+  records each order's contribution to the protection reserve. Of the money the buyer
+  added by card it spends what the hold set aside, and what it needs past the hold
+  comes from added funds nothing set aside and then from available balance.
+- A failure or a cancellation releases the buyer's held credit, each lot of added
+  funds included.
 - A refund debits its sellers. One with an authorization is paid as it says: the
   sellers' part from their wallets and the platform's from its reservation in the
   protection reserve. One whose evidence disagrees with its authorization moves
@@ -27,8 +30,10 @@ countable reviews. Some facts move money:
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so
-each rule has one native copy. A wallet nobody opened is opened by an append of its
-own before a posting or a capture, and a release does not open one.
+each rule has one native copy. That includes how a wallet takes back a lost card
+dispute, which any of these postings can do in its own append. A wallet nobody opened
+is opened by an append of its own before a posting or a capture, and a release does
+not open one.
 
 The appends commit with the fact's rows, its ledger row and the checkpoint. Its
 ledger row records no output position, because the incumbent registers a projection
@@ -114,6 +119,7 @@ and reserve events, stream heads, ledger, quarantine and the row count of every 
 through:
 
 - captures, refunds, disputes, failures and cancellations
+- added funds spent, released and taken back for a lost dispute
 - refunds paid as they were authorized, and each reason one is quarantined
 - handback in both directions with increasing fencing tokens, and the commit wakes
 - a replay with the rows kept and with the rows lost, and an operator's rebuild

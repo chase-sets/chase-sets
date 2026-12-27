@@ -14,6 +14,8 @@ use corten_ui::RequiredWhen;
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
+    numeric_value::NumericValue,
     ui::badge::{Badge, BadgeEmphasis},
 };
 
@@ -168,7 +170,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
         <header class={Header}>
             <div class={Tight}>
                 <p class={Eyebrow}>{t.page_eyebrow()}</p>
-                <h1 class={Title}>{&request.flow.title}</h1>
+                <h1 class={PageTitle {}}>{&request.flow.title}</h1>
                 <p class={Muted}>{reference}</p>
             </div>
             <a class={outline()} href={url::SupportList::default()}>{t.page_back()}</a>
@@ -186,7 +188,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
             }
             if let Some(recovery) = &said.recovery {
                 <div class={Callout::WARNING} data-support-recovery>
-                    <h2 class={PartTitle} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
+                    <h2 class={PartTitle {}} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
                     <p>{t.attempt_ambiguous()}</p>
                     <form method="post" action={url::SupportCase { id: &request.support_request_id, place: Default::default() }}>
                         <input type="hidden" name={SupportInput::FIELDS.intent} value="check-status">
@@ -200,7 +202,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
             }
         </div>
         <section class={(tone, Next)} aria-labelledby="support-next-title">
-            <h2 id="support-next-title" class={PartTitle}>{next_title(t, screen)}</h2>
+            <h2 id="support-next-title" class={PartTitle {}}>{next_title(t, screen)}</h2>
             if !over {
                 match &screen.countdown {
                     Some(c) => {
@@ -242,7 +244,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
         </section>
         if let Some(ending) = &request.return_ending {
             <section class={(Callout::WARNING, Next)} aria-labelledby="support-return-title">
-                <h2 id="support-return-title" class={PartTitle}>{ending_title(t, ending)}</h2>
+                <h2 id="support-return-title" class={PartTitle {}}>{ending_title(t, ending)}</h2>
                 <p>{ending_reason(t, clock, ending, screen.viewer_role)}</p>
                 if screen.viewer_role == Role::Buyer {
                     <p>{t.ending_buyer_refund_not_sent()}</p>
@@ -257,7 +259,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
             </section>
         }
         <section class={Section} aria-labelledby="support-overview-title">
-            <h2 id="support-overview-title" class={PartTitle}>{t.page_overview_title()}</h2>
+            <h2 id="support-overview-title" class={PartTitle {}}>{t.page_overview_title()}</h2>
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_overview_order()}</dt>
@@ -295,7 +297,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
         </section>
         if !screen.prompts.is_empty() {
             <section class={Section} aria-labelledby="support-prompts-title">
-                <h2 id={SupportPromptsTitleId} class={PartTitle} tabindex="-1">{t.page_prompts_title()}</h2>
+                <h2 id={SupportPromptsTitleId} class={PartTitle {}} tabindex="-1">{t.page_prompts_title()}</h2>
                 <p class={Muted}>{t.page_prompts_description()}</p>
                 for item in &screen.prompts {
                     <EvidencePrompt t={t} screen={screen} item={item} />
@@ -304,7 +306,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
         }
         if actions {
             <section class={Section} aria-labelledby="support-actions-title">
-                <h2 id={SupportActionsTitleId} class={PartTitle} tabindex="-1">{t.page_actions_title()}</h2>
+                <h2 id={SupportActionsTitleId} class={PartTitle {}} tabindex="-1">{t.page_actions_title()}</h2>
                 if let Some(offer) = request.pending_offer.as_ref().filter(|_| screen.offer_decision) {
                     <OfferDecision t={t} screen={screen} offer={offer} />
                 }
@@ -325,13 +327,13 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
         }
         if screen.cancel {
             <section class={Section} aria-labelledby="support-cancel-title">
-                <h2 id="support-cancel-title" class={PartTitle}>{t.page_cancel_section_title()}</h2>
+                <h2 id="support-cancel-title" class={PartTitle {}}>{t.page_cancel_section_title()}</h2>
                 <CancelForm t={t} screen={screen} />
             </section>
         }
         if let Some(resolution) = &request.resolution {
             <section class={Section} aria-labelledby="support-resolution-title">
-                <h2 id="support-resolution-title" class={PartTitle}>{t.page_resolution_title()}</h2>
+                <h2 id="support-resolution-title" class={PartTitle {}}>{t.page_resolution_title()}</h2>
                 <dl class={(Facts, Card)}>
                     <div>
                         <dt>{t.page_resolution_outcome()}</dt>
@@ -344,7 +346,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                     if let Some(refund) = &resolution.refund_amount {
                         <div>
                             <dt>{t.page_resolution_refund_amount()}</dt>
-                            <dd>{usd(t, refund)}</dd>
+                            <dd><NumericValue value={&usd(t, refund)} /></dd>
                         </div>
                         <div>
                             <dt>{t.page_resolution_refund_progress()}</dt>
@@ -355,7 +357,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
             </section>
         }
         <section class={Section} aria-labelledby="support-timeline-title">
-            <h2 id="support-timeline-title" class={PartTitle}>{t.page_timeline_title()}</h2>
+            <h2 id="support-timeline-title" class={PartTitle {}}>{t.page_timeline_title()}</h2>
             <p class={Muted}>{t.page_timeline_description()}</p>
             <ol class={Timeline} aria-label={t.page_timeline_aria_label()}>
                 for moment in &screen.timeline {
@@ -500,7 +502,7 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
                     <dt>{t.page_offer_amount()}</dt>
                     <dd>
                         match &offer.refund_amount {
-                            Some(amount) => { {usd(t, amount)} }
+                            Some(amount) => { <NumericValue value={&usd(t, amount)} /> }
                             None => { {t.page_not_applicable()} }
                         }
                     </dd>

@@ -9,11 +9,6 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.title {
-  margin: 0;
-  font: 700 1.75rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
 .names {
   display: flex;
   flex-wrap: wrap;
@@ -66,10 +61,6 @@
   min-width: 0;
   scroll-margin-top: calc(var(--shell-header-height, 0px) + var(--space-3));
 }
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
 .choice {
   justify-self: start;
 }
@@ -86,11 +77,6 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-}
-.listing-title {
-  margin: 0;
-  font: 600 1.0625rem/1.35 var(--font-display);
-  overflow-wrap: anywhere;
 }
 .price {
   margin: 0;

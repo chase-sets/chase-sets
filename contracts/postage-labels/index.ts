@@ -83,8 +83,8 @@ export class PostageRateChangedError extends PostageLabelProviderError {
 }
 
 /**
- * A purchase refused before buying because the provider, or the shipment it holds, is not in test
- * mode. Only test labels can be bought this way, so nothing was bought and no money was spent.
+ * A purchase refused before buying: it would have bought a live label where those are not turned on,
+ * or its shipment is not in its provider's mode. Nothing was bought and no money was spent.
  */
 export class PostageLiveModeError extends PostageLabelProviderError {
   constructor(input: { message: string; providerName?: string | null; providerMode?: PostageProviderMode | null }) {
@@ -296,14 +296,20 @@ export function createNoopPostageProviderWebhookGateway(): PostageProviderWebhoo
 export interface PostageLabelProvider {
   readonly providerName: string;
   readonly providerMode: PostageProviderMode;
+  /**
+   * Whether a provider in production mode quotes and buys shipments with a reviewed price, which
+   * spends real money. Without it those calls refuse, and only a test provider answers them.
+   */
+  readonly liveShipments?: boolean;
   verifyAddress?(request: VerifyPostageAddressRequest): Promise<AddressVerificationResult>;
-  /** Rate discovery only: never buys and never charges. */
+  /** What the label would cost, with any insurance asked for. Never buys and never charges. */
   quoteUspsLabel?(request: QuoteUspsLabelRequest): Promise<PostageQuote>;
-  /** Creates one package's shipment and buys nothing. Refuses unless provider and shipment are in test mode. */
+  /** Creates one package's shipment and buys nothing. Refuses a shipment that could not be bought. */
   createUspsShipment?(request: CreateUspsShipmentRequest): Promise<CreatedPostageShipment>;
   /**
    * Buys that shipment's label. The provider never buys one shipment twice: a shipment that is
-   * already bought answers with its label. Refuses before buying unless the shipment is in test mode.
+   * already bought answers with its label. Refuses before buying unless the shipment is in the
+   * provider's mode, and a live one unless `liveShipments`.
    */
   buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
   /**

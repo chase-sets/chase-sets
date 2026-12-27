@@ -6,6 +6,7 @@ import {
   createPostgresConfigurationEpochStore,
   initializeConfigurationConsumer,
   validateConfigurationGrantVectorInTransaction,
+  withConfigurationEpochTransaction,
 } from "./configuration-epoch";
 import { createPostgresEventStore } from "./event-store";
 import { createPgPool } from "./pool";
@@ -131,6 +132,31 @@ describeDb("A-S separate owner and consumer database protocol", () => {
         await end(admin);
       }
     }
+  });
+
+  it("lets the database end a transaction that is idle past the pool's limit", async () => {
+    const limited: PgTransactionalPool = {
+      query: ownerPool.query.bind(ownerPool),
+      connect: ownerPool.connect.bind(ownerPool),
+      idleInTransactionSessionTimeoutMillis: 1_000,
+    };
+    // Work may still choose its isolation level: setting the limit takes no snapshot.
+    const settings = await withConfigurationEpochTransaction(limited, async (client) => {
+      await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      return client.query(
+        "SELECT current_setting('transaction_isolation') AS isolation, current_setting('idle_in_transaction_session_timeout') AS idle",
+      );
+    });
+    expect(settings.rows).toEqual([{ isolation: "repeatable read", idle: "1s" }]);
+
+    await expect(
+      withConfigurationEpochTransaction(limited, async (client) => {
+        await client.query("CREATE TABLE idle_transaction_probe (id integer)");
+        await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+      }),
+    ).rejects.toThrow();
+    const probe = await ownerPool.query("SELECT to_regclass('idle_transaction_probe') AS found");
+    expect(probe.rows).toEqual([{ found: null }]);
   });
 
   it("serializes concurrent identical registrations without appending REGISTERED or advancing topology", async () => {

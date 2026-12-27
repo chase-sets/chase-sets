@@ -20,9 +20,12 @@ use crate::{
     text::{Acc, Pilot},
     views::{small, toned},
 };
-use platform::ui::{
-    badge::BadgeTone,
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::{PageTitle, PartTitle},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 /// A moment as admin-web's `formatDateTime` writes it, else the date's unavailable words.
@@ -101,7 +104,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
     html! {
         <crate::views::PageHeader eyebrow={t.home_eyebrow()} title={t.home_title()} description={t.home_description()} />
         <section class={Part}>
-            <h2 class={Title}>{t.home_attention()}</h2>
+            <h2 class={PartTitle {}}>{t.home_attention()}</h2>
             <p class={Muted}>{t.home_attention_description()}</p>
             if rows.is_empty() {
                 <div class={Empty}>
@@ -109,9 +112,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                     <p class={Muted}>{t.home_attention_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={t.home_attention()}>
+                        <table aria-label={t.home_attention()}>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.home_attention_type()}</th>
@@ -136,7 +139,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
             }
         </section>
         <section class={Part}>
-            <h2 class={Title}>{t.home_account_search()}</h2>
+            <h2 class={PartTitle {}}>{t.home_account_search()}</h2>
             <p class={Muted}>{t.home_account_search_description()}</p>
             <div class={Card}>
                 <form class={Filters} role="search" method="get" action={&home}>
@@ -145,7 +148,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <input type="search" name={f.search} value={&screen.search} placeholder={t.home_search_placeholder()}>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={small::primary()}>{t.home_search_action()}</button>
+                        <button type="submit" class={small::outline()}>{t.home_search_action()}</button>
                         if !screen.search.is_empty() {
                             <a class={Open} href={&home}>{t.home_search_clear()}</a>
                         }
@@ -158,9 +161,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <p class={Muted}>{t.home_accounts_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
-                            <table class={Table} aria-label={t.home_account_search()}>
+                            <table aria-label={t.home_account_search()}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.accounts_display_name()}</th>
@@ -241,7 +244,7 @@ fn ListFrame<'a, C: Render>(
     let next = (u64::from(read.offset + read.limit) < total).then(|| at(&read.at(read.offset + read.limit)));
     let filtered = !read.search.is_empty() || read.status.is_some() || read.account.is_some();
     html! {
-        <h1 class={PageTitle}>{words.title}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{words.title}</h1>
         <form class={(Card, Filters)} method="get" action={&clear} aria-label={words.filters}>
             if let Some(account) = &read.account {
                 <input type="hidden" name={f.account} value={account}>
@@ -260,32 +263,32 @@ fn ListFrame<'a, C: Render>(
                 </select>
             </label>
             <div class={Actions}>
-                <button type="submit" class={small::primary()}>{words.apply}</button>
+                <button type="submit" class={small::outline()}>{words.apply}</button>
                 <a class={Open} href={&clear}>{words.clear}</a>
             </div>
         </form>
         if filtered {
             <ul class={Chips} aria-label={words.filters}>
                 if !read.search.is_empty() {
-                    <li class={Chip}>{&words.search_chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{&words.search_chip}</li>
                 }
                 if let Some(chip) = &words.status_chip {
-                    <li class={Chip}>{chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                 }
                 if let Some(account) = &read.account {
-                    <li class={Chip}>{p.access_account_chip(account)}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{p.access_account_chip(account)}</li>
                 }
                 <li><a class={Open} href={&clear}>{words.clear}</a></li>
             </ul>
         }
         <section class={Part}>
-            <h2 class={Title}>{p.access_items(shown)}</h2>
+            <h2 class={PartTitle {}}>{p.access_items(shown)}</h2>
             if shown == 0 {
                 <p class={Muted}>{words.empty}</p>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={words.title}>
+                        <table aria-label={words.title}>
                             <thead>
                                 <tr>
                                     for heading in head {

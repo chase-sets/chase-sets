@@ -2630,7 +2630,7 @@
     },
     {
       "file": "bounded-contexts/inventory/features/holds/api/runtime.ts",
-      "symbol": "createInventoryHoldRuntime > expireDueCheckoutHolds > expire",
+      "symbol": "createInventoryHoldRuntime > expireCheckoutHold",
       "sink": "commandHandler",
       "ordinal": 1,
       "keys": ["stock"],

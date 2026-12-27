@@ -1,5 +1,8 @@
 use corten::{prelude::*, view::AttrValue};
-use platform::ui::table::{CellLabel, TableLayout};
+use platform::{
+    heading::{PageTitle, PartTitle},
+    ui::table::{CellLabel, TableLayout},
+};
 
 use super::{
     Draft, StatusPill,
@@ -27,7 +30,7 @@ pub fn DetailPage<'a, C: Render>(p: Pilot, list: &'a str, list_label: &'a str, n
                 <li aria-current="page">{name}</li>
             </ol>
         </nav>
-        <h1 class={Title}>{name}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{name}</h1>
         {children}
     }
 }
@@ -58,7 +61,7 @@ pub fn KeyValues<'a>(items: &'a [(&'a str, String)]) -> impl Render {
 pub fn Part<'a, C: Render>(title: &'a str, description: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part}>
-            <h2 class={PartTitle}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             if !description.is_empty() {
                 <p class={Muted}>{description}</p>
             }
@@ -67,7 +70,7 @@ pub fn Part<'a, C: Render>(title: &'a str, description: &'a str, children: C) ->
     }
 }
 
-/// A status change the record's status allows (`Transition` in lifecycle-controls.tsx).
+/// A status change the record's status allows.
 #[derive(Clone, Copy)]
 pub struct Transition {
     pub action: &'static str,
@@ -101,7 +104,7 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
                         {step.label}
                     </button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
-                        <h3>{&title}</h3>
+                        <h3 class={PartTitle {}}>{&title}</h3>
                         <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
                         <div class={Buttons}>
                             <button type="button" class={small::outline()} command="close" commandfor={&dialog}>

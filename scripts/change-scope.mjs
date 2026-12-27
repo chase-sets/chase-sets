@@ -212,16 +212,18 @@ const cortenPublicBrowserPatterns = [
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local
-// dependency manifests even though the Discovery service is packaged separately.
-const cortenReleaseCargoManifestPatterns = [
+// dependency manifests even though the Discovery service is packaged separately. The marketplace's
+// image also compiles the telemetry crate.
+const cortenReleaseCargoPatterns = [
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/Cargo\.toml$/,
   /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
+  /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
 // The Corten pilot check is required for the apps, their build and export files, the action,
 // and the sources that feed the marketplace route and analytics exports.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
-  ...cortenReleaseCargoManifestPatterns,
+  ...cortenReleaseCargoPatterns,
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
@@ -474,6 +476,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner",
   "bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner",
+  "bounded-contexts/pricing/features/economics/api/economics-resolver-native",
   "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
   "bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner",
   "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
@@ -488,8 +491,11 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner",
   "bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner",
+  "bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner",
+  "bounded-contexts/pricing/features/repricing-engine/domain/round-planner-native",
   "bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner",
   "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
+  "bounded-contexts/pricing/features/repricing-engine/read-model/round-inputs-native",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
   "bounded-contexts/pricing/support/runtime-support/native-js-math",
@@ -526,8 +532,29 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/ses-email/native",
   "infrastructure/stripe-connect/native",
 ]);
+// The api-host stage builds the platform API's native host the same way. These are the crates its
+// closure adds to the ones above.
+export const apiHostImageCrates = Object.freeze([
+  "bounded-contexts/auth/support/auth-support/request-actor",
+  "bounded-contexts/catalog/support/request-support/product-selection",
+  "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  "bounded-contexts/discovery/features/categories/read-model/category-list-backend",
+  "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  "bounded-contexts/discovery/features/item-detail/api/seller-overlay-backend",
+  "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend",
+  "bounded-contexts/discovery/support/market-support/account-detail-backend",
+  "bounded-contexts/discovery/support/market-support/listing-detail-backend",
+  "bounded-contexts/discovery/support/market-support/sitemap-backend",
+  "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+  "bounded-contexts/settlement/features/payouts/api/settlement-api",
+  "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
+  "deployables/platform-api/native",
+  "infrastructure/bounded-context-runtime/native-api-mounts",
+  "infrastructure/event-core-postgres/native-event-store",
+  "infrastructure/observability/native",
+]);
 // Any file in those crates except build output under a target directory.
-const categoryHostImagePatterns = categoryHostImageCrates.map(
+const nativeHostImagePatterns = [...categoryHostImageCrates, ...apiHostImageCrates].map(
   (dir) => new RegExp("^" + dir.replaceAll("/", "\\/") + "\\/(?!(?:[^/]+\\/)*target\\/)"),
 );
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
@@ -778,7 +805,7 @@ export function classifyChanges({
   let previewDeployTerraformChanged = false;
   let helmChanged = false;
   let dockerChanged = false;
-  let categoryHostChanged = false;
+  let nativeHostChanged = false;
   let imageAssetChanged = false;
   let rootRuntimeChanged = false;
   let rootTestTypecheckChanged = false;
@@ -797,9 +824,7 @@ export function classifyChanges({
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
   const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
-  const cortenReleaseCargoManifestChanged = normalizedFiles.some((file) =>
-    matchesAny(file, cortenReleaseCargoManifestPatterns),
-  );
+  const cortenReleaseCargoChanged = normalizedFiles.some((file) => matchesAny(file, cortenReleaseCargoPatterns));
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -864,8 +889,8 @@ export function classifyChanges({
       );
     }
 
-    // A category host input rebuilds the platform image even where the workspace excludes Rust.
-    categoryHostChanged ||= matchesAny(filePath, categoryHostImagePatterns);
+    // A native host input rebuilds the platform image even where the workspace excludes Rust.
+    nativeHostChanged ||= matchesAny(filePath, nativeHostImagePatterns);
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
     if (workspace) {
       nonDocumentationChanged = true;
@@ -952,11 +977,11 @@ export function classifyChanges({
     .filter((workspaceName) => runtimeAffectedWorkspaceSet.has(workspaceName));
 
   const runtimeChanged = runtimeAffectedWorkspaces.length > 0 || rootRuntimeChanged;
-  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || categoryHostChanged;
+  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || nativeHostChanged;
   const terraformRequired = terraformChanged || deploymentScriptChanged;
   const deployRequired =
     dockerImageRequired ||
-    cortenReleaseCargoManifestChanged ||
+    cortenReleaseCargoChanged ||
     deploymentScriptChanged ||
     previewDeployTerraformChanged ||
     helmChanged;
@@ -1133,26 +1158,36 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
+/**
+ * Reads both versions of the workflow, or returns undefined when it was not simply modified. The hosted
+ * checkout downloads old file contents on demand. A failed download throws, so that Change Scope fails:
+ * carrying on would leave out unit tests, and the full scope has no changed-file list for the guards.
+ */
+function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
+  if (!changedFiles.includes(platformPrWorkflow)) return undefined;
   const exec = options.execFileSync ?? execFileSync;
-  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  const git = (...args) =>
+    exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
+  const diffRef = `${comparisonBase}...${head}`;
+  // Refuse a narrower selection if Git quoted or split any path.
+  const names = git("diff", "--no-renames", "--name-only", "-z", diffRef);
+  if (names !== `${changedFiles.join("\0")}\0`) return undefined;
+  const status = git("diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow).trim();
+  if (status !== `M\t${platformPrWorkflow}`) return undefined;
+  return {
+    before: git("show", `${comparisonBase}:${platformPrWorkflow}`),
+    after: git("show", `${head}:${platformPrWorkflow}`),
+    readSetupAction: () => {
+      const before = git("show", `${comparisonBase}:${setupPnpmAction}`);
+      return before === git("show", `${head}:${setupPnpmAction}`) ? before : undefined;
+    },
+  };
+}
+
+function checkPlatformPrChange(change, check) {
+  if (!change) return false;
   try {
-    const diffRef = `${comparisonBase}...${head}`;
-    // Refuse a narrower selection if Git quoted or split any path.
-    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${changedFiles.join("\0")}\0`) return false;
-    const status = exec(
-      "git",
-      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
-      gitOptions,
-    ).trim();
-    if (status !== `M\t${platformPrWorkflow}`) return false;
-    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
-    const readSetupAction = () => {
-      const before = readBlob(comparisonBase, setupPnpmAction);
-      return before === readBlob(head, setupPnpmAction) ? before : undefined;
-    };
-    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
+    return check(change.before, change.after, { readSetupAction: change.readSetupAction });
   } catch {
     return false;
   }
@@ -1233,16 +1268,14 @@ export function resolveChangeScope(base, head, options = {}) {
       fallbackReason: reason,
     };
   }
+  const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
   // Selected browser steps run in their own jobs. Let the remaining paths
   // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    changedFiles.includes(platformPrWorkflow) &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
-      onlySelectedBrowserStepsChanged(before, after, scope),
-    )
+    checkPlatformPrChange(platformPrChange, (before, after) => onlySelectedBrowserStepsChanged(before, after, scope))
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
@@ -1269,7 +1302,7 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
+    checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.

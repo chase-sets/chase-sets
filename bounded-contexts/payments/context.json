@@ -568,6 +568,7 @@
       "proof": {
         "tests": [
           "bounded-contexts/checkout/support/request-support/checkout-confirmation.test.ts",
+          "bounded-contexts/checkout/support/request-support/checkout-payment-receipt.test.ts",
           "bounded-contexts/payments/support/request-support/api-client.test.ts"
         ]
       }

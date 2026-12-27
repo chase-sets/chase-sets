@@ -87,13 +87,26 @@ describe("ebay-sandbox-oauth-config-threading", () => {
   it("withholds each mapped value without diagnostics exposing the sentinel", () => {
     const values = buildPlatformHelmValues({ deploymentEnvironment: "staging" }),
       names = collectPlatformSecretKeys(values);
+    const applicationKeys = [mapping.EBAY_APPLICATION_CLIENT_ID, mapping.EBAY_APPLICATION_CLIENT_SECRET];
     for (const name of Object.values(mapping)) {
       const env = Object.fromEntries(names.map((key) => [key, ""]));
-      env[name] = "synthetic-private-sentinel";
+      const together = applicationKeys.includes(name) ? applicationKeys : [name];
+      for (const key of together) env[key] = "synthetic-private-sentinel";
       expect(Buffer.from(buildPlatformSecretManifest({ values, env }).data[name], "base64").toString()).toBe(env[name]);
       expect(JSON.stringify(summarizePlatformSecret({ values }))).not.toContain(env[name]);
-      env[name] = "";
+      for (const key of together) env[key] = "";
       expect(buildPlatformSecretManifest({ values, env }).data[name]).toBe("");
     }
   });
+  it.each([mapping.EBAY_APPLICATION_CLIENT_ID, mapping.EBAY_APPLICATION_CLIENT_SECRET])(
+    "refuses a staging Secret that sets only %s, without exposing it",
+    (name) => {
+      const values = buildPlatformHelmValues({ deploymentEnvironment: "staging" });
+      const env = Object.fromEntries(collectPlatformSecretKeys(values).map((key) => [key, ""]));
+      env[name] = "synthetic-private-sentinel";
+      expect(() => buildPlatformSecretManifest({ values, env })).toThrow(
+        /^EBAY_SANDBOX_APP_ID and EBAY_SANDBOX_CERT_ID are not a usable eBay application key pair\. The Kubernetes Secret was not changed\.$/,
+      );
+    },
+  );
 });

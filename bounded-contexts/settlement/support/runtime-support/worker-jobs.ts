@@ -1,6 +1,11 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import {
+  applyKeptWalletFundingFacts,
+  createKeptWalletFundingFactStore,
+  walletFundingRefundHoldOption,
+} from "../../features/wallets/integrations/wallet-funding-source/wallet-funding-source-projection";
 import type { SettlementServices } from "./services";
 
 export function createSettlementDurableJobRetentionTasks(
@@ -201,6 +206,50 @@ export function createSettlementSpendHoldSweepRunners({
   return runners;
 }
 
+/** Accounts with kept Wallet Funding facts that one scheduled pass catches up. */
+const KEPT_FUNDING_ACCOUNTS_PER_PASS = 100;
+
+/**
+ * Applies Wallet Funding facts that were kept while Prepaid Balance was off, for a bounded number
+ * of accounts. It rides Settlement's payout reconciliation schedule so a kept funding is credited
+ * within one interval of the setting being on, without waiting for a later fact or a worker
+ * restart. While the setting is off it reads nothing. It never throws: what it could not apply
+ * stays kept for the next pass and is logged, and the payout pass that follows still runs.
+ */
+async function applyKeptFundingFactsOnSchedule(
+  settlement: SettlementServices,
+  logger: Pick<WorkerJobInput<unknown>["logger"], "info" | "warn">,
+): Promise<void> {
+  try {
+    const result = await applyKeptWalletFundingFacts(
+      settlement.wallets,
+      createKeptWalletFundingFactStore(settlement.db),
+      {
+        limit: KEPT_FUNDING_ACCOUNTS_PER_PASS,
+        ...walletFundingRefundHoldOption(settlement.walletFundingRefundAttention),
+        onFailure: (accountId, error) =>
+          logger.warn("Could not apply an account's kept wallet funding facts; they stay kept.", {
+            type: "settlement.prepaid_balance.kept_facts_account_failed",
+            accountId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      },
+    );
+    if (result.applied > 0 || result.held > 0 || result.failed > 0) {
+      const log = result.held > 0 || result.failed > 0 ? logger.warn : logger.info;
+      log("Applied wallet funding facts kept while Prepaid Balance was off.", {
+        type: "settlement.prepaid_balance.kept_facts_applied",
+        ...result,
+      });
+    }
+  } catch (error) {
+    logger.warn("Could not apply wallet funding facts kept while Prepaid Balance was off.", {
+      type: "settlement.prepaid_balance.kept_facts_failed",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 type CreateSettlementPayoutReconciliationRunnersConfig = Readonly<{
   payoutReconciliationIntervalMs: number | null;
   workerId: string;
@@ -224,6 +273,7 @@ export function createSettlementPayoutReconciliationRunners({
         input.payoutReconciliationIntervalMs,
         controlPlane,
         async () => {
+          await applyKeptFundingFactsOnSchedule(settlement, logger);
           const result = await settlement.payouts.reconcilePayoutsNeedingAttention(
             {
               limit: 100,

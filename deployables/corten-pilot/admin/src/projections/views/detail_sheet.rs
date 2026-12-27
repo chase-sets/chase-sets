@@ -10,6 +10,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{LeadTitle, PartTitle},
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 use serde_json::Value;
@@ -26,6 +27,7 @@ use crate::{
         url,
     },
     text::Ops,
+    views::TableSheet,
 };
 
 /// The sheet's title, which names it.
@@ -322,7 +324,7 @@ pub(crate) fn DetailSheet<'a>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={ProjectionSheetTitleId}>{&shown.title}</h2>
+                    <h2 class={LeadTitle {}} id={ProjectionSheetTitleId}>{&shown.title}</h2>
                     <p>{t.projections_drawer_description()}</p>
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.projections_close_detail()}>"×"</a>
@@ -357,7 +359,7 @@ pub(crate) fn DetailSheet<'a>(
                 let problems = group_problems(console, group);
                 if !problems.is_empty() {
                     <section class={Problems} aria-labelledby="projections-group-problems">
-                        <h3 id="projections-group-problems">
+                        <h3 class={PartTitle {}} id="projections-group-problems">
                             {t.projections_blocked_streams()}" / "{t.projections_poison_events()}
                         </h3>
                         <ul>
@@ -414,7 +416,9 @@ fn Repairs<'a>(
                     </button>
                 </div>
                 <dialog id={RebuildGroupId} class={Confirm} aria-labelledby="projections-rebuild-group-title">
-                    <h3 id="projections-rebuild-group-title">{t.projections_confirm_rebuild_group_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-group-title">
+                        {t.projections_confirm_rebuild_group_title()}
+                    </h3>
                     <p>
                         {t.projections_confirm_rebuild_group_description(crate::text::ops::ProjectionsConfirmRebuildGroupDescription { context: &g.target_context_name, projection: &g.projection_name })}
                     </p>
@@ -431,7 +435,9 @@ fn Repairs<'a>(
                     </form>
                 </dialog>
                 <dialog id={RebuildContextId} class={Confirm} aria-labelledby="projections-rebuild-context-title">
-                    <h3 id="projections-rebuild-context-title">{t.projections_confirm_rebuild_context_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-context-title">
+                        {t.projections_confirm_rebuild_context_title()}
+                    </h3>
                     <p>{t.projections_confirm_rebuild_context_description(&g.target_context_name)}</p>
                     <p class={Muted}>{t.projections_confirm_rebuild_context_impact()}</p>
                     <form method="post" action={&rebuild_context}>
@@ -472,39 +478,41 @@ fn Repairs<'a>(
 #[component(css = DetailSheet)]
 fn PoisonTable<'a>(t: Ops, events: &'a [&'a PoisonEvent]) -> impl Render {
     html! {
-        <KitTable layout={TableLayout::Stack}>
-            <table class={Table}>
-                <thead>
-                    <tr>
-                        <th scope="col">{t.projections_event_type()}</th>
-                        <th scope="col">{t.projections_state()}</th>
-                        <th scope="col">{t.projections_position()}</th>
-                        <th scope="col">{t.projections_error()}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    for event in events {
+        <div class={TableSheet::PLAIN.tight()}>
+            <KitTable layout={TableLayout::Stack}>
+                <table class={Table}>
+                    <thead>
                         <tr>
-                            <td>
-                                <CellLabel>{t.projections_event_type()}</CellLabel>
-                                {&event.event_type}
-                            </td>
-                            <td>
-                                <CellLabel>{t.projections_state()}</CellLabel>
-                                <Pill hue={state_hue(&event.state)} label={&event.state} />
-                            </td>
-                            <td class={Number}>
-                                <CellLabel>{t.projections_position()}</CellLabel>
-                                {&event.global_position.0}
-                            </td>
-                            <td>
-                                <CellLabel>{t.projections_error()}</CellLabel>
-                                {&event.error_message}
-                            </td>
+                            <th scope="col">{t.projections_event_type()}</th>
+                            <th scope="col">{t.projections_state()}</th>
+                            <th scope="col">{t.projections_position()}</th>
+                            <th scope="col">{t.projections_error()}</th>
                         </tr>
-                    }
-                </tbody>
-            </table>
-        </KitTable>
+                    </thead>
+                    <tbody>
+                        for event in events {
+                            <tr>
+                                <td>
+                                    <CellLabel>{t.projections_event_type()}</CellLabel>
+                                    {&event.event_type}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.projections_state()}</CellLabel>
+                                    <Pill hue={state_hue(&event.state)} label={&event.state} />
+                                </td>
+                                <td class={Number}>
+                                    <CellLabel>{t.projections_position()}</CellLabel>
+                                    {&event.global_position.0}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.projections_error()}</CellLabel>
+                                    {&event.error_message}
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </KitTable>
+        </div>
     }
 }

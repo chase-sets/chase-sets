@@ -11,9 +11,11 @@ registers the group as `order-reserve`, off unless a worker selects it.
 
 - A created order (`ordering.order.created`) resolves each reservation it asks
   for. A request that names its checkout's hold converts that hold to the order.
-  Any other claims the item's stock and places a hold,
+  Any other, and one whose named hold was never placed, has ended, serves another
+  order or keeps other stock, claims the item's stock and places a hold,
   `hld_order_reservation_<request>`. Either confirms the reservation. Too little
-  stock, or an item the seller does not have, rejects it.
+  stock, or an item the seller does not have, rejects it. The receipts name the
+  hold the order asked for, the reservation the one it got.
 - A cancelled order (`ordering.order.cancelled`) releases the hold and the
   reservation of each request whose reservation Inventory confirmed. The seller,
   item, quantity and hold are the reservation's: an order can be cancelled before
@@ -65,10 +67,10 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
 
 - A stream that moves between the read and the append is transient: the page
   rolls back, nothing is quarantined, and the same pass decides again over what
-  the stream holds by then. The incumbent quarantines a created order on the
-  first such race. For a cancelled one it also tries again, when the hold's
-  status changed or the reservation is no longer confirmed, but it quarantines
-  the order when the race is on the restock decision of a consumed hold.
+  the stream holds by then. The incumbent also tries a created order again, on
+  its next pass. For a cancelled one it does when the hold's status changed or
+  the reservation is no longer confirmed, but it quarantines the order when the
+  race is on the restock decision of a consumed hold.
 - A request that holds an item's stock but has no terminal in Marketplace leaves
   the fact unapplied. The incumbent quarantines the order at once. This runner
   tries again for a minute and then quarantines it. Either way the order needs an
@@ -99,8 +101,9 @@ owner keys' reservations and invalidations, Marketplace's request outcomes, the
 row count of every Inventory table, the ledger, the checkpoint and the quarantine
 through:
 
-- holds placed and converted, and requests rejected for too little stock, an
-  unknown item and another seller's
+- holds placed and converted, a named hold that has expired, was never placed or
+  keeps another quantity, and requests rejected for too little stock, an unknown
+  item and another seller's
 - the same requests asked twice, and an order that asks for nothing
 - handback in both directions, and the commit notifications each side sends
 - cancellations of held, consumed, rejected and unknown reservations, one for a
@@ -115,7 +118,7 @@ through:
   appends and rolls them back
 - a fact that is no object, a hold time this port does not read, and their repair
 - the rejections, a retry that is still blocked, and ones that decide once the
-  fact, the hold or the stock is right, with the fact deferred behind one
+  fact or the stock is right, with the fact deferred behind one
 - an item whose history carries a Channels label, and histories where it may not
 
 A replay reserves nothing twice: each request finds its receipt, or the

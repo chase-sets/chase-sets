@@ -12,6 +12,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     search::{SearchBox, SearchGlyph},
     ui::{
         badge::BadgeTone,
@@ -217,7 +218,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.ri_eyebrow()}</p>
-                    <h1>{t.ri_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.ri_title()}</h1>
                     <p class={Muted}>{t.ri_description()}</p>
                 </div>
                 <div class={Connection} role="status" aria-live="polite">
@@ -241,7 +242,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             }
             if !open {
                 <section class={Card}>
-                    <h2 class={Heading}>{t.ri_choose_facility()}</h2>
+                    <h2 class={PartTitle {}}>{t.ri_choose_facility()}</h2>
                     <p class={Muted}>{t.ri_choose_facility_description()}</p>
                     <form class={Inline} method="get" action={url::Intake::default()}>
                         <label class={Field}>
@@ -272,7 +273,9 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         >
                     </span>
                 </label>
-                <button type="submit" class={primary()} disabled={!open}>{t.ri_resolve_package()}</button>
+                <button type="submit" class={if screen.resolved.is_none() { primary() } else { outline() }} disabled={!open}>
+                    {t.ri_resolve_package()}
+                </button>
             </form>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
                 <Stat
@@ -315,7 +318,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             if let Some(shipment) = &screen.resolved {
                 <div class={Workstation}>
                     <section class={Card}>
-                        <h2 class={Heading}>{t.ri_expected_package()}</h2>
+                        <h2 class={PartTitle {}}>{t.ri_expected_package()}</h2>
                         <p class={Muted}>{t.ri_expected_package_description()}</p>
                         <Summary t={t} shipment={shipment} />
                         if intake.is_some() {
@@ -332,7 +335,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                     </section>
                     if let Some(intake) = &intake {
                         <section class={Card}>
-                            <h2 class={Heading}>{t.ri_existing_result()}</h2>
+                            <h2 class={PartTitle {}}>{t.ri_existing_result()}</h2>
                             <p class={Muted}>{t.ri_existing_result_description()}</p>
                             if review {
                                 <span class={toned(BadgeTone::Warning)}>{t.ri_exception_routed()}</span>
@@ -373,7 +376,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         </section>
                     } else {
                         <section class={Card}>
-                            <h2 class={Heading}>{t.ri_record_custody()}</h2>
+                            <h2 class={PartTitle {}}>{t.ri_record_custody()}</h2>
                             <p class={Muted}>{t.ri_record_custody_description()}</p>
                             <form
                                 class={Form}
@@ -435,7 +438,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 </div>
             } else if open {
                 <section class={Card}>
-                    <h2 class={Heading}>{t.ri_unidentified_exception()}</h2>
+                    <h2 class={PartTitle {}}>{t.ri_unidentified_exception()}</h2>
                     <p class={Muted}>{t.ri_unidentified_exception_description()}</p>
                     <form class={Form} method="post" action={&here} enctype="multipart/form-data">
                         <input type="hidden" name={f.intent} value="unidentified">
@@ -457,14 +460,14 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <span>{t.ri_next_action()}</span>
                             <input type="text" name={f.next_action} value={t.ri_hold_for_review()} required>
                         </label>
-                        <button type="submit" class={primary()}>{t.ri_record_unidentified()}</button>
+                        <button type="submit" class={outline()}>{t.ri_record_unidentified()}</button>
                     </form>
                 </section>
             }
             <section class={Card}>
-                <h2 class={Heading}>{t.ri_queue()}</h2>
+                <h2 class={PartTitle {}}>{t.ri_queue()}</h2>
                 <p class={Muted}>{t.ri_queue_description()}</p>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <caption>{t.ri_queue_caption()}</caption>
@@ -508,9 +511,9 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 </div>
             </section>
             <section class={Card}>
-                <h2 class={Heading}>{t.ri_unidentified_packages()}</h2>
+                <h2 class={PartTitle {}}>{t.ri_unidentified_packages()}</h2>
                 <p class={Muted}>{t.ri_unidentified_description()}</p>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <caption>{t.ri_unidentified_caption()}</caption>

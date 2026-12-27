@@ -52,33 +52,66 @@ fold open when somebody has to act on what is inside, such as a refused form. Do
 that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
 the list's fold.
 
-Aim for one filled primary action on a page. Red is for the button that does what cannot be undone,
+Aim for one filled primary action on a page: the first thing the person should do there. The same
+action on every row of a list is `outline`, a search or filter button beside a list is `outline`, and
+a link that only opens the row is `ghost`. Red is for the button that does what cannot be undone,
 whether it confirms a question or acts at once. A control that only opens that question is not red,
 and neither is one that takes a row off a list it can be put back on. In Corten,
-`check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
+`check:corten-paint-drift` refuses a red link or summary, a red button that opens a dialog, and a filled
+button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
+dialog, that shows two different filled buttons at once.
+
+What is chosen never looks like that primary action. The current page, filter, sort, page number, or
+option is soft primary: `--color-primary-soft` with primary text and, where it has a border, a
+primary border. Two to four choices that swap one view are a segmented control, whose chosen part is
+raised instead. Say it in the markup with `aria-current`, `aria-pressed`, or a checked input; the
+paint follows from that. A filter or a choice drawn as a pill is the shared `Chip` in Corten, and a
+passive label is a `Badge`. `check:corten-paint-drift` refuses a page's own `.chip` and a solid fill
+on a chosen control.
 
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
 page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a
 card, field, or banner inside it reads the dark palette; `check:corten-paint-drift` fails without it.
-Work screens (payment, pricing, imports) do not use a spotlight. The step a person acts on there is
-`elevated`, and a running or reviewed operation is `process`.
+Work screens (payment, pricing, imports) use neither a spotlight nor an editorial surface, no artwork
+and no gradient of their own. The step a person acts on there is `elevated`, and a running or reviewed
+operation is `process`. `check:corten-paint-drift` names the few pages that may tell a story, and
+counts the gradients pages still mix themselves.
 
 A role with a border insets its contents: Corten's `editorial`, `spotlight`, and `process` bring their
 own padding, which a screen may replace but not remove. Put a form or a status straight on the surface
 instead of in a second bordered card. A section that only groups its own cards or a table is `flush`;
 `tinted` is for a short grouping that sets its own padding.
 
+A list of records in the admin app is the kit's `Table` on `TableSheet`: `FRAMED` on the page, `PLAIN` in
+a card, which is the box already. Its rows stack under their own headings on a phone.
+The two attention lists are the exception: each item is a card on a phone, with its action beside its
+name. `check:corten-paint-drift` refuses any other admin table off the sheet, and a page's own table
+borders; a page may still give one column its own width.
+
 ## Typography And Data
 
 - Lead with the human outcome, then the proof or next action.
 - Use the canonical type scale. Display headings use Space Grotesk; body, labels, and controls use
-  IBM Plex Sans. Use IBM Plex Mono with tabular numerals for prices, quantities, ratings, fees, and
-  totals.
+  IBM Plex Sans. A figure that stands alone (a price, quantity, rating, fee, or total in its own
+  cell, row, or tile) uses IBM Plex Mono with tabular numerals. An amount inside a sentence or a
+  button keeps the face of the words around it. Words where a figure would stand ("Not set", "None
+  scheduled") use the display face in a tile and the body face in a row, never mono.
+- In Corten, `NumericValue` draws the figure, `MoneyDisplay` keeps an amount apart from the words
+  that replace it, `StatValue` does both in a `Stat`, and `UnitValue` keeps the unit beside a figure
+  ("$10.00 each") in the words' own face.
+- A heading comes in five sizes, and its size says how loud it is, not how deep it sits in the
+  outline. `PageTitle` is what the page is, once per page. `LeadTitle` names what stands for the page,
+  such as a sheet or the state an order is in. `PartTitle` names a part, a panel or a list, and
+  `SubTitle` a group inside one or an item of a list. `ReadingTitle` is the title of a public page
+  that is read rather than worked in. In Corten they are classes from `platform::heading`. The
+  landing and Browse headlines are the brand's voice and keep a size of their own.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the
   underlying state requires them. Never turn missing data into zero.
+- Count in whole words. Give a sentence both forms ("1 result", "3 results") or put the count after a
+  plural label ("Results: 3"). `check:corten-paint-drift` refuses "result(s)".
 - Muted text is still read: hints, captions, and unselected choices. Primary, secondary, and muted
   text keep 4.5:1 on every surface in both color modes, and `text-status-contrast.test.ts` measures
   it. Use the disabled tone only for controls that cannot be used.
@@ -87,6 +120,12 @@ instead of in a second bordered card. A section that only groups its own cards o
 
 - Marketplace product imagery comes from promoted Catalog Product Asset Sets on the configured
   first-party asset origin. Render the source unchanged with `object-fit: contain`.
+- An item offered beside others is one tile everywhere: its picture on a plain stage, its title, what
+  tells it apart, then its price. In Corten that is `ItemTile`, in an `ItemShelf` or an `ItemGrid`.
+  The stage has one color for every item. A tint that changes from tile to tile says something about
+  the item that is not true.
+- The title is a tile's link. A second "View item" under it says nothing new. Search results
+  also carry actions; those are `outline` or `ghost`, since every result has them.
 - Marketing examples may use only approved, credited, same-origin media. Keep publisher credits
   and the independent-marketplace notice with the image; never imply endorsement.
 - Never hard-code provider URLs, copy seller photos into marketing assets, or use a stale face as

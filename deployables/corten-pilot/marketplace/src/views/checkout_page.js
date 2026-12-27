@@ -3,7 +3,7 @@
 // when a field changed since the totals were drawn. With it, the page says so as soon as a
 // delivery, shipping or payment field changes: it marks the page, whose stylesheet then shows
 // "Totals need refresh" and Update totals in place of Pay now (marketplace's markReviewStale). The
-// contact email does not change the totals.
+// contact email and saving the card change neither the totals nor the page.
 //
 // A new card: Stripe's fields mount in the payment step for the quoted amount, and Pay now turns
 // on once they are ready. Pressing it has Stripe check the card and turn it into a single-use
@@ -71,7 +71,7 @@ const kept = () =>
 export function stale(event) {
   const field = event.target;
   if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement)) return;
-  if (field.type === "hidden" || field.name === "shippingEmail") return;
+  if (field.type === "hidden" || field.name === "shippingEmail" || field.name === "savePaymentMethodForFuture") return;
   const page = field.closest("[data-checkout]");
   if (page instanceof HTMLElement && !page.hasAttribute("data-stale")) page.setAttribute("data-stale", "");
 }
@@ -117,17 +117,18 @@ function payNow(scope, off) {
 
 /**
  * When the card's place joins the page: load Stripe, mount its fields for the quoted amount with
- * the buyer's details, and turn Pay now on; a failure, or no answer within the deadline, says
- * Stripe could not complete it and Pay now stays off. Leaving the page unmounts them.
+ * the buyer's details, and turn Pay now on; a failure, or no answer within the deadline, says the
+ * form did not load and Pay now stays off. Leaving the page unmounts them.
  *
  * @param {HTMLDivElement} target
  * @param {Parts} parts
  * @param {HTMLElement} scope
  * @param {DeferredCard} card
+ * @param {string} couldNotLoad
  * @param {string} couldNotComplete
  * @param {AbortSignal} signal
  */
-export async function mount(target, parts, scope, card, couldNotComplete, signal) {
+export async function mount(target, parts, scope, card, couldNotLoad, couldNotComplete, signal) {
   const state = kept();
   unmount(state);
   state.parts = parts;
@@ -139,7 +140,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
   const deadline = setTimeout(() => {
     late = true;
     unmount(state);
-    failToLoad(parts, couldNotComplete);
+    failToLoad(parts, couldNotLoad);
   }, DEADLINE_MS);
   signal.addEventListener("abort", () => {
     clearTimeout(deadline);
@@ -167,7 +168,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
       if (abandoned()) return;
       clearTimeout(deadline);
       unmount(state);
-      failToLoad(parts, couldNotComplete);
+      failToLoad(parts, couldNotLoad);
     });
     element.on("ready", () => {
       if (abandoned() || state.element !== element) return;
@@ -181,7 +182,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
   } catch {
     clearTimeout(deadline);
     unmount(state);
-    if (!abandoned()) failToLoad(parts, couldNotComplete);
+    if (!abandoned()) failToLoad(parts, couldNotLoad);
   }
 }
 

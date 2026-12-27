@@ -59,11 +59,11 @@ pub struct Kpis {
     pub open_orders_to_ship: Option<u64>,
     /// `None` when the seller may not see payouts: the page leaves the money out.
     pub money: Option<DeskMoney>,
-    /// `None` when the seller may not see it, or sold nothing on TCGplayer or eBay in the period.
+    /// `None` when the seller may not see it, or sold nothing in the period.
     pub earnings: Option<EarningsFigure>,
 }
 
-/// What the last 30 days of TCGplayer and eBay sales earned, when Channels could say in time.
+/// What the last 30 days of sales earned, when Channels could say in time.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum EarningsFigure {

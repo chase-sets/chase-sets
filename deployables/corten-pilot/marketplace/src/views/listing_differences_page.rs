@@ -5,6 +5,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle, SubTitle},
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
@@ -37,7 +38,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
                     <Icon glyph={glyphs::CHEVRON_LEFT} />
                     {p.listing_differences_back(channel)}
                 </a>
-                <h1 class={Title}>{p.listing_differences_title(channel)}</h1>
+                <h1 class={PageTitle {}}>{p.listing_differences_title(channel)}</h1>
                 if let Some(at) = &compared {
                     <p class={Muted}>
                         if found.incomplete {
@@ -61,7 +62,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
             if shown > 0 && !screen.manage { <p class={Muted}>{p.listing_differences_read_only()}</p> }
             if !changed.is_empty() {
                 <section class={Group} aria-labelledby="differences-changed">
-                    <h2 id="differences-changed" class={PartTitle}>{p.listing_differences_changed(channel)}</h2>
+                    <h2 id="differences-changed" class={PartTitle {}}>{p.listing_differences_changed(channel)}</h2>
                     <p class={Muted}>{p.listing_differences_changed_hint()}</p>
                     if screen.manage && changed.len() > 1 {
                         <Answer
@@ -78,7 +79,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
             }
             if !sold.is_empty() {
                 <section class={Group} aria-labelledby="differences-sold">
-                    <h2 id="differences-sold" class={PartTitle}>{p.listing_differences_sold(channel)}</h2>
+                    <h2 id="differences-sold" class={PartTitle {}}>{p.listing_differences_sold(channel)}</h2>
                     <p class={Muted}>{p.listing_differences_sold_hint()}</p>
                     <Rows p={p} channel={channel} screen={screen} rows={&sold} />
                 </section>
@@ -103,7 +104,7 @@ fn Rows<'a>(p: Pilot, channel: &'a str, screen: &'a DifferencesScreen, rows: &'a
                 let name = row.title.as_deref().unwrap_or(p.listing_differences_untitled());
                 <li class={Listing}>
                     <div>
-                        <h3 class={Name}>{name}</h3>
+                        <h3 class={SubTitle {}}>{name}</h3>
                         if let Some(detail) = &row.detail { <p class={Muted}>{detail}</p> }
                     </div>
                     <dl class={Sides}>

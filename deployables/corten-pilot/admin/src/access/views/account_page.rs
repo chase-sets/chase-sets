@@ -16,6 +16,7 @@ use corten_ui::{CopyButton, Tab as UiTab, TabGroup};
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{self, destructive, outline, primary},
+    heading::PartTitle,
     theme::gap_3,
     ui::{
         badge::BadgeTone,
@@ -204,7 +205,7 @@ fn Confirmed<'a>(
                 for (name, value) in hidden {
                     <input type="hidden" name={*name} value={*value}>
                 }
-                <h3>{title}</h3>
+                <h3 class={PartTitle {}}>{title}</h3>
                 <p>{description}</p>
                 {note}
                 <div class={Buttons}>
@@ -301,7 +302,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
     let to_ship = html! { <ToShip p={p} orders={unshipped} /> };
     html! {
         <section class={Card}>
-            <h2 class={CardTitle}>{t.account_overview_profile()}</h2>
+            <h2 class={PartTitle {}}>{t.account_overview_profile()}</h2>
             <p class={Muted}>{t.account_overview_profile_description()}</p>
             <dl class={Facts}>
                 <div>
@@ -333,7 +334,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
             }
         </section>
         <section class={Card}>
-            <h2 class={CardTitle}>{t.account_overview_lifecycle()}</h2>
+            <h2 class={PartTitle {}}>{t.account_overview_lifecycle()}</h2>
             <p class={Muted}>{t.account_overview_lifecycle_description()}</p>
             <div class={Actions}>
                 <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
@@ -380,7 +381,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
             </div>
         </section>
         <section class={Card}>
-            <h2 class={CardTitle}>{t.account_detail_account_badges()}</h2>
+            <h2 class={PartTitle {}}>{t.account_detail_account_badges()}</h2>
             if badges.is_empty() {
                 <p class={Muted}>{t.account_detail_no_account_badges()}</p>
             } else {
@@ -426,7 +427,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
     let more_people = api::beyond(hub.users.len(), hub.user_total).filter(|_| cards.len() == hub.users.len());
     html! {
         <section class={Card}>
-            <h2 class={CardTitle}>{t.account_team()}</h2>
+            <h2 class={PartTitle {}}>{t.account_team()}</h2>
             <p class={Muted}>{t.team_manage_the_people_who_can_act()}</p>
             if manage {
                 <div>
@@ -437,7 +438,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                 <dialog class={Confirm} id={&invite} aria-label={t.account_invite_title()}>
                     <form class={(KitStack { gap: Gap::App }, gap_3())} method="post" action={action(id)}>
                         <input type="hidden" name={f.intent} value="create-invitation">
-                        <h3>{t.account_invite_title()}</h3>
+                        <h3 class={PartTitle {}}>{t.account_invite_title()}</h3>
                         <p>{t.account_invite_description(name)}</p>
                         <label class={Field}>
                             <span>{t.account_detail_invite_email()}</span>
@@ -466,7 +467,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                     <p class={Muted}>{t.account_team_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.account_team()}>
                             <thead>
@@ -498,11 +499,11 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
             }
         </section>
         <section class={Card}>
-            <h2 class={CardTitle}>{t.invitations_invitations()}</h2>
+            <h2 class={PartTitle {}}>{t.invitations_invitations()}</h2>
             if hub.invitations.is_empty() {
                 <p class={Muted}>{t.invitations_no_invitations_yet()}</p>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.invitations_invitations()}>
                             <thead>
@@ -684,7 +685,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
     let hidden = [(f.user_id.as_str(), user.user_id.as_str())];
     html! {
         <section class={Card}>
-            <h2 class={CardTitle}>{who}</h2>
+            <h2 class={PartTitle {}}>{who}</h2>
             <p class={Muted}><code>{&user.user_id}</code></p>
             <form class={Row} method="post" action={action(id)}>
                 <input type="hidden" name={f.intent} value="update-user-profile">
@@ -807,7 +808,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
     html! {
         if let Some(secret) = secret {
             <section class={(Callout::WARNING, Secret)} aria-labelledby="account-hub-secret">
-                <h2 class={CardTitle} id="account-hub-secret">
+                <h2 class={PartTitle {}} id="account-hub-secret">
                     {if secret.created { t.secret_created_title() } else { t.secret_rotated_title() }}
                 </h2>
                 <p>{t.secret_warning()}</p>
@@ -819,7 +820,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
             </section>
         }
         <section class={Card}>
-            <h2 class={CardTitle}>{t.account_api_access()}</h2>
+            <h2 class={PartTitle {}}>{t.account_api_access()}</h2>
             <p class={Muted}>{t.account_api_access_description()}</p>
             if !users.is_empty() {
                 <form class={Row} method="post" action={action(id)}>
@@ -850,7 +851,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                     <p class={Muted}>{t.account_api_access_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.account_api_access()}>
                             <thead>
@@ -1031,7 +1032,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
                 <dialog class={Confirm} id={&revoke} aria-label={&confirm_title}>
                     <form method="post" action={&action}>
                         <input type="hidden" name={f.intent} value="revoke">
-                        <h3>{&confirm_title}</h3>
+                        <h3 class={PartTitle {}}>{&confirm_title}</h3>
                         <p>
                             {t.session_detail_revoke_confirm_description(crate::text::acc::SessionDetailRevokeConfirmDescription { user, account })}
                         </p>

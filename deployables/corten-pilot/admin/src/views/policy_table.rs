@@ -2,9 +2,12 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    heading::PartTitle,
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
-use super::{StatusBadge, keep};
+use super::{StatusBadge, TableSheet, keep};
 use crate::{
     api::{Payload, Policy},
     app::{Screen, url},
@@ -47,16 +50,16 @@ pub fn PolicyTable<'a>(
 ) -> impl Render {
     html! {
         <section class={Group}>
-            <h2 class={Title}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             if policies.is_empty() {
                 <div class={Empty}>
                     <p class={EmptyTitle}>{empty_title}</p>
                     <p>{empty_description}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table}>
+                        <table>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.list_policy()}</th>

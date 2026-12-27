@@ -11,10 +11,6 @@
   align-content: start;
   overflow-wrap: anywhere;
 }
-.title {
-  margin: 0;
-  font: 600 1.75rem/1.2 var(--font-display);
-}
 .screen p {
   margin: 0;
 }
@@ -28,10 +24,6 @@
   border-radius: var(--radius-lg);
   padding: var(--space-4);
   background: var(--color-surface);
-}
-.panel h2 {
-  margin: 0;
-  font: 600 1.15rem/1.4 var(--font-display);
 }
 .test {
   margin: 0;

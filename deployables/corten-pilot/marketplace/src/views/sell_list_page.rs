@@ -18,6 +18,7 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::{Callout, CalloutBeside},
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -219,12 +220,12 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
                 if desk {
                     <p class={Eyebrow}>{t.page_seller_desk()}</p>
                 }
-                <h1 class={Title}>{if desk { t.page_offers_and_sell_list() } else { t.page_sell_list() }}</h1>
+                <h1 class={PageTitle {}}>{if desk { t.page_offers_and_sell_list() } else { t.page_sell_list() }}</h1>
                 <p class={Muted}>{t.page_simple_review_description()}</p>
             </div>
         </header>
         <div class={Notices}>
-            if !screen.account {
+            if !screen.account && !screen.lines.is_empty() {
                 <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_account_gate_title()}</p>
                     <p>{t.page_account_gate_description()}</p>
@@ -443,7 +444,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     </div>
                 }
                 <section class={Section} aria-labelledby="sell-list-items-title">
-                    <h2 id="sell-list-items-title" class={PartTitle}>{t.page_review_items()}</h2>
+                    <h2 id="sell-list-items-title" class={PartTitle {}}>{t.page_review_items()}</h2>
                     <ul class={Cards}>
                         for line in &screen.lines {
                             <LineCard
@@ -487,7 +488,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                                 </button>
                             </p>
                             <dialog id={DeclineDialogId} class={Dialog} aria-labelledby="decline-title">
-                                <h2 id="decline-title" class={PartTitle}>{t.page_decline_selected_title()}</h2>
+                                <h2 id="decline-title" class={PartTitle {}}>{t.page_decline_selected_title()}</h2>
                                 <p class={Muted}>{t.page_decline_selected_description()}</p>
                                 <p class={Row}>
                                     <button
@@ -536,7 +537,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
             </div>
             <aside class={Aside} aria-label={t.page_sale_checkout_summary()}>
                 <div class={Card}>
-                    <h2 class={PartTitle}>{t.page_sale_checkout_summary()}</h2>
+                    <h2 class={PartTitle {}}>{t.page_sale_checkout_summary()}</h2>
                     <Summary
                         t={t}
                         p={p}
@@ -1224,7 +1225,7 @@ fn ConfirmationPanel<'a>(t: SellListMsg, clock: Clock, confirmation: &'a SellLis
     html! {
         <section class={(Card, Latest)} aria-labelledby="sell-list-confirmation-title">
             <div class={Tight}>
-                <h2 id="sell-list-confirmation-title" class={PartTitle}>{t.page_latest_confirmation_title()}</h2>
+                <h2 id="sell-list-confirmation-title" class={PartTitle {}}>{t.page_latest_confirmation_title()}</h2>
                 <p class={Hint}>
                     {support_reference(&confirmation.confirmation_id)} " · " {clock.moment(&confirmation.confirmed_at)}
                 </p>

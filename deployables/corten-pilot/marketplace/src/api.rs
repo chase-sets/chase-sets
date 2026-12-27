@@ -24,7 +24,7 @@ pub struct LocationList {
     pub items: Vec<Location>,
 }
 
-/// `InventoryStorageLocation` (features/storage-locations/ui/contracts.ts), the fields shown.
+/// A storage location as Inventory lists it, the fields shown.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Location {
     pub storage_location_id: String,
@@ -73,7 +73,7 @@ pub struct DecisionList {
     pub total: u64,
 }
 
-/// `InventoryRestockDecision` (features/restock-decisions/api/contracts.ts), the fields shown.
+/// A restock decision as Inventory lists it, the fields shown.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Decision {
     pub decision_id: String,
@@ -2519,6 +2519,26 @@ pub struct Wallet {
     pub currency_code: String,
     #[serde(default)]
     pub pending_balance_amount: String,
+    /// Money the account added by card. Absent or zero for an account that never added any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepaid_balance_amount: Option<String>,
+    /// What a purchase can use: added money and available balance together, less what a checkout
+    /// already holds and less money owed. Settlement works it out; the pages never add balances up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spendable_balance_amount: Option<String>,
+}
+
+impl Wallet {
+    /// The one balance a buyer can spend. An answer without it means the available balance.
+    pub fn balance(&self) -> &str {
+        let spendable = self.spendable_balance_amount.as_deref().filter(|a| platform::money::cents(a).is_some());
+        spendable.unwrap_or(&self.available_balance_amount)
+    }
+
+    /// Money added by card, when the account has some. Nothing is shown for an account without any.
+    pub fn added_funds(&self) -> Option<&str> {
+        self.prepaid_balance_amount.as_deref().filter(|a| platform::money::cents(a).is_some_and(|c| c > 0))
+    }
 }
 
 /// A saved shipping address (`GET /account/sell-list/ship-from-addresses`, the address book).
@@ -4251,8 +4271,8 @@ const CENTER: &str = "/api/notifications/center";
 const PREFERENCES: &str = "/api/notifications/preferences";
 const PRODUCT_ALERTS: &str = "/api/marketplace/account/product-alerts";
 
-/// The notification center's calls (`notifications/client.ts`), and the account's Product alerts,
-/// which Discovery owns (its `/account/product-alerts` routes).
+/// The notification center's calls, and the account's Product alerts, which Discovery owns (its
+/// `/account/product-alerts` routes).
 pub trait Notifications {
     /// The newest 25 web notifications, read ones too, as marketplace's loader reads them.
     async fn feed(&self) -> Result<Feed, ApiError>;
@@ -5007,10 +5027,9 @@ pub struct LabelAddress {
 }
 
 impl LabelPurchase {
-    /// The body marketplace's route sends (`account-sale-shipment.tsx`): every address field as a
-    /// string (an empty country is `US`), the reason as typed (empty too), and each size as `Number()` reads
-    /// it, an empty one as the form's default (7, 5, 1 and 4) and one that is not a number as
-    /// `null`.
+    /// The body Fulfillment's API takes: every address field as a string (an empty country is
+    /// `US`), the reason as typed (empty too), and each size as `Number()` reads it, an empty one
+    /// as the form's default (7, 5, 1 and 4) and one that is not a number as `null`.
     pub fn body(&self) -> serde_json::Value {
         use serde_json::{Value, json};
         let mut body = serde_json::Map::new();
@@ -6354,9 +6373,9 @@ impl SessionCalls for Caller<'_> {
     }
 }
 
-/// Auth's UCP OAuth routes, which the connected agents pages call (marketplace's
-/// `createUcpOAuthRequestApiClient`). Each needs an interactive session and answers a refusal
-/// with `{ "error": .. }` or `{ "state": .. }`, so a refusal is read by its status.
+/// Auth's UCP OAuth routes, which the connected agents pages call. Each needs an interactive
+/// session and answers a refusal with `{ "error": .. }` or `{ "state": .. }`, so a refusal is read
+/// by its status.
 const UCP_OAUTH: &str = "/ucp/oauth";
 
 /// What a grant may spend (`AgentGrantSpendingMandate`): each cap in cents, none for no cap.
@@ -6482,9 +6501,9 @@ pub enum RevokeAnswer {
     Receipt(serde_json::Value),
 }
 
-/// An OAuth consent request (`GET /consent`, `AgentOAuthConsent`): who asks, where the answer goes,
-/// the account it would act for and the user's other accounts, and the authorize address that
-/// asks again (after Use another account).
+/// An OAuth consent request (`GET /consent`): who asks, where the answer goes, the account it would
+/// act for and the user's other accounts, and the authorize address that asks again (after Use
+/// another account).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentConsent {

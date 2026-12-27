@@ -7,10 +7,6 @@
   gap: var(--space-3);
   margin-block-end: var(--space-6);
 }
-.heading {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
 .filters {
   display: grid;
   gap: var(--space-3);
@@ -57,42 +53,11 @@
 .empty-title {
   font-weight: 600;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th {
-  padding: var(--space-3) 0.375rem;
-  text-align: start;
-  font-weight: 600;
-  white-space: normal;
-  vertical-align: bottom;
-  border-bottom: 1px solid var(--color-border);
-}
-.table td {
-  padding: var(--space-3) 0.375rem;
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: middle;
-}
-/* Eleven columns share the page: headings wrap, a status does not, and an id breaks last. */
-.table :is(th, td):first-child {
-  padding-inline-start: var(--space-4);
-}
 .table .words {
   min-inline-size: 5.5rem;
 }
 .whole {
   white-space: nowrap;
-}
-.table tr:last-child td {
-  border-bottom: 0;
 }
 .words {
   overflow-wrap: anywhere;
@@ -181,23 +146,10 @@
   }
 }
 
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
-}
-
 /* Stacked, a row's link is a full target's height: its label stands level with its words. */
 @media not (--wide) {
   .table tbody td {
     grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
-    padding-inline: var(--space-4);
   }
   .table td:has(> .open) {
     align-items: center;

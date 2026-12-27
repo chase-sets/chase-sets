@@ -797,9 +797,8 @@ pub mod url {
         }
     }
 
-    /// The account's notification center (Notifications' `routes/account-notifications.tsx`): the
-    /// feed, the delivery settings and the account's Product alerts. Every handler takes a `Member`
-    /// (`accounts.view`).
+    /// The account's notification center: the feed, the delivery settings and the account's Product
+    /// alerts. Every handler takes a `Member` (`accounts.view`).
     #[corten::routes(state = crate::app::Shared, area = Notifications, caller = crate::auth::Member)]
     pub mod notifications {
         /// The feed, or the settings (`view=settings`, at `section`), read after the write whose
@@ -2173,9 +2172,9 @@ const NETWORK_ONLY: [&str; 10] = [
     "/orders",
 ];
 
-/// marketplace-web's web app manifest (`routes/manifest.ts`), and its service worker as Corten's
-/// (`corten::pwa`): pages from the network, the offline page when there is none, and the static
-/// files from the cache. The description is in English, as marketplace's is.
+/// The web app manifest, and the service worker as Corten's (`corten::pwa`): pages from the
+/// network, the offline page when there is none, and the static files from the cache. The
+/// description is in English.
 fn pwa() -> corten::pwa::Pwa {
     use corten::{
         i18n::Messages as _,

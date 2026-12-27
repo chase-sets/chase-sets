@@ -1,13 +1,15 @@
 {
   "dir": "infrastructure/event-core-postgres/native-event-store",
-  "holds": "The native platform API's event store holds the pools of verified connections and the appends to one stream.",
-  "manifest": "f6ab4eb97f07e79a3fd6048d3ac2c87cb1cbaaf4b020c4f6c529c47bf516410b",
+  "holds": "The native platform API's event store holds the pools of verified connections and the appends to streams.",
+  "manifest": "8fd57d723756b7451b8bf36ee28aa7e83b9dabb7a077f13ee2fac7587820f468",
   "through": ["chase-sets-managed-postgres", "chase-sets-projection-runner"],
   "consumers": {
+    "examples/event_store_parity.rs": "2557cb05b2127907e5a763699efe4e5fb6b4816c28a10c4d3e01517f86c13666",
     "src/id.rs": "c36f060419bab83e9a77067de44b3b4478c57bfa349fde3470cdd70212a49da4",
-    "src/incumbent_tests.rs": "d589c9ff26a8fc7d15c07a7d4ccc2499c03a230069d03f3e53a0fca8f0c001f4",
-    "src/lib.rs": "770284482c2737bec6af3d6e40b94f4b82a0ad4d92f8cb4c6f4c73bbcacb0d41",
-    "src/pool.rs": "ee0302742050fe0b89eebb7f6cb2807b637be944e0d127e3f447bd23e425119d",
-    "src/store.rs": "62d91e95b221de48bb9097d8d088deb5e4e17628ae6098605dc69c8dcd30e96e"
+    "src/incumbent_tests.rs": "0e15839760359575944e4877ef53228273dc481aa6182dad377b61d24aaa3f3f",
+    "src/lib.rs": "e24321ca5152b90a1e3e412a46d3737bef1721944417c7fcee58e6f30a8ef666",
+    "src/pool.rs": "43c2bbcf98702e54c199b778eff97d923b8c05b2d32818725450fe1b22610b51",
+    "src/store.rs": "e7ecb177a474ab4d8b7ed9bc671e3a92dd262d098e54c7e51048285503129ac8",
+    "src/wakes.rs": "7833f39129274a697b27a5ece9478d50a8f09dbcdf31d3f207b6d6d78d8a322f"
   }
 }

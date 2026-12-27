@@ -1,13 +1,11 @@
-//! Save this order (Auth's `guest-payment-claim`, marketplace's
-//! `auth/routes/marketplace/guest-payment-claim.tsx`): `/checkout/claim/{id}`, where a paid guest
-//! checkout's payment page sends the guest (Save this order) and a claim link lands.
+//! Save this order: `/checkout/claim/{id}`, where a paid guest checkout's payment page sends the
+//! guest (Save this order) and a claim link lands.
 //!
-//! The page reads the payment after the write whose receipt it carries (Payments'
-//! `readGuestPaymentClaimability`). A paid one (`captured`) offers to save the order to an account:
-//! with a passkey for the guest's contact email (the shared passkey step, as registration creates
-//! one), or with a claim link Auth emails there. One not paid yet says it can be saved after payment,
-//! with a link back to its payment. Its forms post to the page, and each reads the payment again
-//! first:
+//! The page reads the payment after the write whose receipt it carries. A paid one (`captured`)
+//! offers to save the order to an account: with a passkey for the guest's contact email (the shared
+//! passkey step, as registration creates one), or with a claim link Auth emails there. One not paid
+//! yet says it can be saved after payment, with a link back to its payment. Its forms post to the
+//! page, and each reads the payment again first:
 //!
 //! | intent | Auth's call | then |
 //! | --- | --- | --- |
@@ -170,8 +168,8 @@ fn claim_refusal(req: &Req, intent: &str, error: &crate::api::ApiError) -> Strin
     }
 }
 
-/// A claim that signed the guest in (`completeBrowserAuthentication` to `/account/payments/{id}`):
-/// the account's payment, read after the claim, with the guest checkout's cookie cleared.
+/// A claim that signed the guest in: the account's payment (`/account/payments/{id}`), read after
+/// the claim, with the guest checkout's cookie cleared.
 fn claimed(req: &Req, config: &Shared, id: &str, result: Authenticated, receipt: Option<&Receipt>) -> HtmlResult {
     let to = url::BuyerPayment { id, place: Place { after_write: receipt.map(Receipt::param) } }.href();
     crate::sign_in::complete_claim(req, config, &to, result)

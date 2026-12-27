@@ -1,6 +1,6 @@
-/* The seller's command center. The cards are a
-   column on a phone and fill the width beside each other from 48rem. Every control is at least
-   2.75rem tall, and long references and notes wrap instead of widening the page. */
+/* The seller's command center. The cards are a column on a phone. From 48rem the channel orders' fill
+   the width beside each other, and from 64rem a shipment is one row across it. Every control is at
+   least 2.75rem tall, and long references and notes wrap instead of widening the page. */
 .page {
   display: grid;
   gap: var(--space-6);
@@ -20,15 +20,6 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.section-title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
-.card-title {
-  margin: 0;
-  font: 600 1rem/1.4 var(--font-display);
-  overflow-wrap: anywhere;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -42,7 +33,8 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.cards {
+.cards,
+.shipments {
   display: grid;
   gap: var(--space-3);
   margin: 0;
@@ -64,6 +56,20 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-sm);
+}
+
+/* The next action has a phone's whole width, the quiet ones share the line under it. */
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: start;
+}
+.card-actions > :is(form, a:not(:last-child)) {
+  flex: 1 1 100%;
+}
+.card-actions > .more[open] {
+  flex: 1 1 100%;
 }
 
 /* More actions: the summary is a button; the actions open below it. */
@@ -93,6 +99,37 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
+}
+
+/* A shipment as a row: what it is, whose it is, and what to do, with a problem across the row under
+   them. More actions then opens over the rows below, so no button moves under the pointer. */
+@media (min-width: 64rem) {
+  .shipments > .card {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) auto;
+    gap: var(--space-3) var(--space-5);
+  }
+  .shipments .trouble {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .shipments .card-actions {
+    grid-area: 1 / 3;
+    justify-content: end;
+  }
+  .card-actions > :is(form, a:not(:last-child), .more[open]) {
+    flex: none;
+  }
+  .more {
+    position: relative;
+  }
+  .more-actions {
+    position: absolute;
+    inset-block-start: calc(100% + var(--space-1));
+    inset-inline-end: 0;
+    z-index: 1;
+    width: 20rem;
+    background: var(--color-surface-elevated);
+    box-shadow: var(--shadow-lg);
+  }
 }
 
 .write {

@@ -14,6 +14,8 @@ use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::{Callout, CalloutApart, CalloutBeside},
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
@@ -68,15 +70,15 @@ pub(super) fn language(t: InventoryMsg, code: &str) -> String {
 }
 
 /// The acquisition cost (`displayCost`).
-fn cost(t: InventoryMsg, item: &InventoryItem) -> String {
+fn cost(t: InventoryMsg, item: &InventoryItem) -> MoneyDisplay {
     let Some(amount) = item.acquisition_cost_amount.as_deref().filter(|a| !a.is_empty()) else {
-        return t.list_not_set().to_owned();
+        return MoneyDisplay::Fallback(t.list_not_set().to_owned());
     };
     let currency = item.acquisition_cost_currency_code.as_deref().and_then(|c| Currency::parse(c.trim()));
     match (platform::money::decimal(amount), currency) {
-        (Some(decimal), Some(currency)) => t.money(decimal, currency).to_string(),
-        (_, Some(_)) => amount.to_owned(),
-        _ => t.list_acquisition_cost_currency_not_recorded(amount).to_string(),
+        (Some(decimal), Some(currency)) => MoneyDisplay::Formatted(t.money(decimal, currency).to_string()),
+        (_, Some(_)) => MoneyDisplay::Fallback(amount.to_owned()),
+        _ => MoneyDisplay::Fallback(t.list_acquisition_cost_currency_not_recorded(amount).to_string()),
     }
 }
 
@@ -100,7 +102,7 @@ pub fn InventoryPage<'a>(
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.list_seller()}</p>
-                <h1 class={Title}>{t.list_inventory()}</h1>
+                <h1 class={PageTitle {}}>{t.list_inventory()}</h1>
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
             <div class={Row}>
@@ -134,7 +136,7 @@ pub fn InventoryPage<'a>(
             aria-labelledby="inventory-items-title"
             data-surface-role="inventory-list"
         >
-            <h2 id="inventory-items-title" class={PartTitle}>{t.list_current_inventory_items()}</h2>
+            <h2 id="inventory-items-title" class={PartTitle {}}>{t.list_current_inventory_items()}</h2>
             if screen.items.total > 0 || screen.place.searching().is_some() || screen.place.bounds().1 > 0 {
                 <SearchForm p={p} screen={screen} />
             }
@@ -168,7 +170,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
                     </a>
                 } else if can_list {
                     <form method="post" action={url::UnlistedStock::default()}>
-                        <button class={primary()} type="submit" name={StockForm::FIELDS.intent} value="start">
+                        <button class={outline()} type="submit" name={StockForm::FIELDS.intent} value="start">
                             {p.unlisted_stock_banner_start()}
                         </button>
                     </form>
@@ -195,7 +197,7 @@ fn AddStock<'a>(
             aria-labelledby="create-item-title"
             data-surface-role="inventory-create"
         >
-            <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
+            <h2 id="create-item-title" class={PartTitle {}}>{t.list_create_inventory_item()}</h2>
             <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
         </section>
     }
@@ -296,7 +298,7 @@ pub fn CreateItemForm<'a>(
                         </label>
                     </div>
                     <p class={Row}>
-                        <button class={primary()} type="submit" disabled={create.ready().is_none()}>
+                        <button class={outline()} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
                         </button>
                         if screen.locations.is_empty() && !screen.locations_unread {
@@ -669,7 +671,7 @@ fn SaleDialog<'a>(
             on:corten:error={corten_ui::dialog::failed(event, target, said)}
         >
             <div class={DialogHead}>
-                <h2 id="sale-title" class={PartTitle}>{t.sale_title()}</h2>
+                <h2 id="sale-title" class={PartTitle {}}>{t.sale_title()}</h2>
                 <a ref={back} class={ghost()} href={close}>{t.sale_close()}</a>
             </div>
             <p id="sale-description" class={Muted}>{t.sale_sheet_description(label(item))}</p>
@@ -709,9 +711,13 @@ pub fn SaleForm<'a, A: AttrValue>(
         "card-show" => t.sale_channel_card_show(),
         _ => t.sale_channel_other(),
     };
+    let key = match &input.idempotency_key {
+        Some(sent) if draft.unconfirmed => sent.again(f.idempotency_key),
+        _ => SubmitKey::field(f.idempotency_key),
+    };
     html! {
         <form id={SaleFormId} class={Form} method="post" action={action} data-patch>
-            {SubmitKey::field(f.idempotency_key)}
+            {key}
             {errors.form_message()}
             <div class={Field}>
                 <label class={Field}>

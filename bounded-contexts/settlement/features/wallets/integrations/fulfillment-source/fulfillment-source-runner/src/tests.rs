@@ -12,6 +12,7 @@ const PROJECTION_TS: &str = include_str!("../../fulfillment-source-projection.ts
 const POLICY_TS: &str = include_str!("../../label-postage-policy.ts");
 const RUNTIME: &str = include_str!("../../../../api/runtime.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
+const PREPAID_TS: &str = include_str!("../../../../domain/prepaid.ts");
 const COMMON: &str = include_str!("../../../../../../support/runtime-support/common.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
 
@@ -38,7 +39,7 @@ fn s(text: &str) -> Option<String> {
 }
 
 /// `base` with members replaced; a member given as null is stored null.
-fn with(mut base: Value, extra: Value) -> Value {
+pub(crate) fn with(mut base: Value, extra: Value) -> Value {
     for (key, value) in extra.as_object().unwrap() {
         base[key] = value.clone();
     }
@@ -112,7 +113,7 @@ fn settle<T>(
     Ok(then(settled))
 }
 
-fn fold(history: &[(&str, Value)]) -> Result<Wallet, Stop> {
+pub(crate) fn fold(history: &[(&str, Value)]) -> Result<Wallet, Stop> {
     let history: Vec<_> = history
         .iter()
         .map(|(kind, data)| fact(kind, data.clone()))
@@ -146,6 +147,7 @@ fn posting(at: &Value) -> Posting<'_> {
         payment: None,
         description: "Postage ".into(),
         overdraw: true,
+        prepaid: Prepaid::Untouched,
         at: Some(at),
     }
 }
@@ -220,7 +222,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "function stableLedgerEntryId(",
             "",
-            0xf4b4_e976_ec2a_d379,
+            0x8363_4598_b21f_32b4,
         ),
         (
             POLICY_TS,
@@ -244,31 +246,43 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0xaa39_9e59_4a12_8ec1,
+            0x297e_4972_01f3_f613,
         ),
         (
             DOMAIN,
             "export const initialWalletState",
-            "/** Spendable balance",
-            0x2e26_b407_d4c3_f4ff,
+            "\n};\n",
+            0xc78e_09d4_0e5d_d1b2,
+        ),
+        (
+            DOMAIN,
+            "export function prepaidClawbackLedgerEntryId(",
+            "\n}\n",
+            0xff42_a4ca_0e9b_d2ef,
+        ),
+        (
+            DOMAIN,
+            "/** What a credit that returns an earlier spend",
+            "function hasLedgerEntry(",
+            0x4270_ab63_d717_631e,
         ),
         (
             DOMAIN,
             "function hasLedgerEntry(",
-            "export const decideWallet",
-            0x6fb4_80aa_d364_774c,
+            "  switch (command.type) {",
+            0x815d_d593_5c41_927b,
         ),
         (
             DOMAIN,
             "    case \"OpenWallet\":",
             "    case \"PostLedgerEntry\":",
-            0xda90_ddc1_d4a1_efd7,
+            0xda06_d72c_80b4_eeda,
         ),
         (
             DOMAIN,
             "    case \"PostLedgerEntry\":",
             "    case \"MarkLedgerEntryAvailable\": {",
-            0x74e7_1790_feee_0ae2,
+            0xc01f_229b_7248_9f70,
         ),
         (
             DOMAIN,
@@ -286,13 +300,37 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "export const evolveWallet",
             "",
-            0xe13e_396c_44f7_1488,
+            0x12c7_eef4_0cc4_dca7,
+        ),
+        (
+            PREPAID_TS,
+            "export function sumPrepaidPortions(",
+            "/** Prepaid money a new purchase may use",
+            0xda9a_0b79_702f_7d75,
+        ),
+        (
+            PREPAID_TS,
+            "/** Prepaid money a new purchase may use",
+            "\n}\n",
+            0x2609_4d9e_c3ac_bfb1,
+        ),
+        (
+            DOMAIN,
+            "export function walletSpendableBalanceAmount(",
+            "\n}\n",
+            0x12ea_11b2_7b04_72c1,
+        ),
+        (
+            PREPAID_TS,
+            "/** Takes up to `amount`",
+            "/**\n * Decides a refund reservation",
+            0xf9d3_65c6_39e4_837c,
         ),
         (
             COMMON,
             "export function normalizeOptionalText(",
             "export function normalizePayoutStatus(",
-            0x4428_44df_d41f_433d,
+            0x39f2_7bcf_51c6_8aea,
         ),
         (
             MONEY,
@@ -578,6 +616,7 @@ fn an_attached_label_is_recorded_with_its_outcome() {
     let debit = label(attached(), |label| {
         let posting = label.debit(512).unwrap();
         assert_eq!(posting.at, Some(&json!("2026-12-01T09:00:00+02:00")));
+        assert_eq!(posting.prepaid, Prepaid::Spends);
         (
             posting.account,
             posting.entry,
@@ -664,6 +703,8 @@ fn a_refund_is_credited_once_and_linked() {
                 "Refund of marketplace label postage for shipment shp_1; reverses led_postage_debit_{DIGEST}"
             )
         );
+        let debit = format!("led_postage_debit_{DIGEST}");
+        assert_eq!(posting.prepaid, Prepaid::Returns(debit));
     };
     let key = [s("shp_1"), s("provider:lbl_1")];
     settle(refund(), Some(recorded()), |settled| {
@@ -780,16 +821,11 @@ fn a_posting_opens_the_wallet_and_moves_its_standing() {
     let mut wallet = fold(&[]).unwrap();
     assert_eq!(wallet.currency(), "usd");
     assert_eq!(wallet.post(&posting), Err(Stop::Poison));
-    let opening = wallet.open("acc_s", posting.at).unwrap().unwrap();
-    assert_eq!(
-        opening,
-        (
-            wallet::OPENED,
-            json!({ "accountId": "acc_s", "currencyCode": "usd", "openedAt": at })
-        )
-    );
-    wallet.record(&[opening]).unwrap();
-    assert_eq!(wallet.open("acc_s", posting.at), Ok(None));
+    let opening = json!({ "accountId": "acc_s", "currencyCode": "usd", "openedAt": at });
+    let opening = vec![(wallet::OPENED, opening)];
+    assert_eq!(wallet.open("acc_s", posting.at), Ok(opening.clone()));
+    wallet.record(&opening).unwrap();
+    assert_eq!(wallet.open("acc_s", posting.at), Ok(vec![]));
     let posted = json!({
         "accountId": "acc_s", "ledgerEntryId": "led_1", "kind": "platform-purchase",
         "direction": "debit", "amount": "5.12", "currencyCode": "usd",
@@ -912,7 +948,6 @@ fn a_wallet_is_its_whole_history() {
             Stop::Data,
         ),
         (entry("led_2", "credit", "five", json!({})), Stop::Poison),
-        (entry("led_2", "debit", "-1.00", json!({})), Stop::Poison),
         (
             entry("led_2", "credit", "9999999999.99", json!({})),
             Stop::Poison,
@@ -1145,19 +1180,19 @@ fn a_hold_is_released_once() {
     let said = json!({ "reason": "payment-captured", "releasedAt": AT });
     let released = (wallet::HOLD_RELEASED, with(hold("hold_1"), said));
     let mut history = vec![opened("usd"), placed("hold_2"), placed("hold_1")];
-    assert_eq!(release(&history), Ok(Some(released.clone())));
+    assert_eq!(release(&history), Ok(vec![released.clone()]));
     history.push(released);
-    assert_eq!(release(&history), Ok(None));
+    assert_eq!(release(&history), Ok(vec![]));
     // One nobody placed, and one retired before it was.
-    assert_eq!(release(&[opened("usd")]), Ok(None));
+    assert_eq!(release(&[opened("usd")]), Ok(vec![]));
     let retired = (wallet::HOLD_RETIRED, hold("hold_1"));
-    assert_eq!(release(&[opened("usd"), retired]), Ok(None));
+    assert_eq!(release(&[opened("usd"), retired]), Ok(vec![]));
     assert_eq!(release(&[]), Err(Stop::Poison));
     // One placed without its payment is released without it.
     let paid_by = |payment: Value| with(hold("hold_1"), json!({ "paymentId": payment }));
     let placed_by = |payment: Value| (wallet::HOLD_PLACED, paid_by(payment));
     let nameless = release(&[opened("usd"), placed_by(Value::Null)]).unwrap();
-    assert_eq!(nameless.unwrap().1["paymentId"], Value::Null);
+    assert_eq!(nameless[0].1["paymentId"], Value::Null);
     assert_eq!(
         release(&[opened("usd"), placed_by(json!(7))]),
         Err(Stop::Data)

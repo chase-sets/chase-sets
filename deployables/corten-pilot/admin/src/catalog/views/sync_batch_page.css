@@ -18,9 +18,8 @@
   text-transform: uppercase;
   color: var(--color-text-secondary);
 }
-.title {
-  margin: 0 0 var(--space-2);
-  font: 600 1.75rem/1.25 var(--font-display);
+.apart {
+  margin-block-end: var(--space-2);
 }
 .lead {
   margin: 0;
@@ -39,10 +38,6 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -122,36 +117,14 @@
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
+.named {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .caption {
-  padding: var(--space-2) var(--space-3);
-  text-align: start;
+  margin: 0;
   font-weight: 600;
-}
-.table th {
-  padding: var(--space-2) var(--space-3);
-  text-align: start;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  background: var(--color-surface-2);
-  border-bottom: 1px solid var(--color-border);
-}
-.table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: top;
-}
-.table tr:last-child td {
-  border-bottom: 0;
 }
 
 @media not (--md) {
@@ -166,40 +139,5 @@
   .inline .field {
     flex: 1 1 100%;
     width: auto;
-  }
-  /* Each row a card, each cell under its heading. */
-  .scroll {
-    overflow: visible;
-    border: 0;
-  }
-  .table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .table,
-  .table .caption,
-  .table tbody,
-  .table tr,
-  .table td {
-    display: block;
-  }
-  .table tr {
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--color-border);
-  }
-  .table td {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-  }
-  .table td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    font-family: var(--font-body);
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--color-text-secondary);
   }
 }

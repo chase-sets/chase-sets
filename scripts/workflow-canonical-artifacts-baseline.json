@@ -2,7 +2,7 @@
   "version": 2,
   "discovery": {
     "scannedFiles": 95,
-    "scannedSurfaces": 49
+    "scannedSurfaces": 48
   },
   "playwrightUploadFence": {
     "trackedFiles": 95,
@@ -10,11 +10,6 @@
     "compositeActionFiles": 7
   },
   "surfaces": [
-    {
-      "workflowFile": ".github/workflows/backlog-roadmap-status.yml",
-      "outPath": "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-      "uploadPath": "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json"
-    },
     {
       "workflowFile": ".github/workflows/browser-boundary-diagnostics.yml",
       "outPath": "artifacts/browser-boundary-diagnostics/summary.json",

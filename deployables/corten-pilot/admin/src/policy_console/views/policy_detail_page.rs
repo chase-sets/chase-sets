@@ -7,6 +7,7 @@ use corten::{form::DrawZone, prelude::*};
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -51,13 +52,13 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{o.policy_detail_eyebrow(&overview.context_name).to_string()}</p>
-                <h1 class={Words}>{&overview.policy_key}</h1>
+                <h1 class={PageTitle {}}>{&overview.policy_key}</h1>
                 <p class={(Muted, Words)}>{&overview.schema_summary}</p>
             </header>
             <a class={outline()} href={RUNBOOK}>{o.policy_detail_publication_runbook()}</a>
             <div class={Panels}>
                 <section class={Card} aria-labelledby="policy-current">
-                    <h2 class={Heading} id="policy-current">{o.policy_detail_current_title()}</h2>
+                    <h2 class={PartTitle {}} id="policy-current">{o.policy_detail_current_title()}</h2>
                     <dl class={Pairs}>
                         <Pair term={o.policy_detail_source()} value={current.source.clone()} />
                         <Pair
@@ -76,7 +77,7 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                     <pre class={Json}>{pretty(&current.value)}</pre>
                 </section>
                 <section class={Card} aria-labelledby="policy-upcoming">
-                    <h2 class={Heading} id="policy-upcoming">{o.policy_detail_upcoming_title()}</h2>
+                    <h2 class={PartTitle {}} id="policy-upcoming">{o.policy_detail_upcoming_title()}</h2>
                     if overview.upcoming.is_empty() {
                         <p class={Muted}>{o.policy_detail_no_upcoming()}</p>
                     } else {
@@ -93,7 +94,7 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
             </div>
             if screen.can_manage {
                 <section class={Card} aria-labelledby="policy-revise">
-                    <h2 class={Heading} id="policy-revise">{o.policy_detail_revise_title()}</h2>
+                    <h2 class={PartTitle {}} id="policy-revise">{o.policy_detail_revise_title()}</h2>
                     <form class={Form} method="post" action={action}>
                         if let Some(refusal) = &screen.refusal {
                             <p class={Callout::DANGER} role="alert">{refusal}</p>
@@ -134,10 +135,10 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                 </section>
             }
             <section class={Card} aria-labelledby="policy-history">
-                <h2 class={Heading} id="policy-history">{o.policy_detail_history_title()}</h2>
-                <div class={Scroll}>
+                <h2 class={PartTitle {}} id="policy-history">{o.policy_detail_history_title()}</h2>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table}>
+                        <table>
                             <thead>
                                 <tr>
                                     <th scope="col">{o.policy_detail_history_event()}</th>

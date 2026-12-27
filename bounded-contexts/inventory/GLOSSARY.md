@@ -114,6 +114,7 @@ Notes:
 
 - Order and manual holds do not expire automatically.
 - Checkout holds use expiry so abandoned payment-step reservations can leave the held state without manual action.
+- A worker job ends lapsed checkout holds of every seller once a minute. A checkout that asks a seller for stock ends that seller's lapsed holds first.
 
 ## Expired Hold
 

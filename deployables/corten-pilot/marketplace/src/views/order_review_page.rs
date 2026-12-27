@@ -10,6 +10,7 @@
 use corten::{form::HintId, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
+    heading::PartTitle,
     section::Section,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -204,7 +205,7 @@ fn Resolve<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl R
             aria-labelledby={ResolveTitleId}
             on:connect={draft::shown(target, buyer, screen.intake_available)}
         >
-            <h3 id={ResolveTitleId} class={ResolveTitle} tabindex="-1" autofocus>{t.write_resolution_title()}</h3>
+            <h3 id={ResolveTitleId} class={PartTitle {}} tabindex="-1" autofocus>{t.write_resolution_title()}</h3>
             if screen.intake_available {
                 <p>{if buyer { p.reviews_resolve_about() } else { t.write_resolution_general_description() }}</p>
                 <div class={Cluster { gap: Gap::Sm }}>

@@ -9,6 +9,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::primary,
+    heading::{PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -95,15 +96,15 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.rr_inventory()}</p>
-                <h1>{t.rr_title()}</h1>
+                <h1 class={PageTitle {}}>{t.rr_title()}</h1>
                 <p class={Muted}>{t.rr_description()}</p>
             </header>
             if screen.catching_up {
                 <p class={Callout::INFO} role="status">{p.error_pending()}</p>
             }
             <section class={Card} aria-labelledby="rr-metrics">
-                <h2 class={Heading} id="rr-metrics">{t.rr_metrics()}</h2>
-                <div class={Scroll}>
+                <h2 class={PartTitle {}} id="rr-metrics">{t.rr_metrics()}</h2>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <thead>
@@ -125,14 +126,14 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 </p>
             </section>
             <section class={Card} aria-labelledby="rr-queue">
-                <h2 class={Heading} id="rr-queue">{t.rr_queue()}</h2>
+                <h2 class={PartTitle {}} id="rr-queue">{t.rr_queue()}</h2>
                 if screen.items.is_empty() {
                     <div class={Empty}>
                         <p class={Strong}>{t.rr_empty_title()}</p>
                         <p class={Muted}>{t.rr_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -186,7 +187,7 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 }
             </section>
             <section class={Card} aria-labelledby="rr-action">
-                <h2 class={Heading} id="rr-action">{t.rr_action_title()}</h2>
+                <h2 class={PartTitle {}} id="rr-action">{t.rr_action_title()}</h2>
                 <p class={Muted}>{t.rr_action_description()}</p>
                 if let Some(error) = &screen.error {
                     <p class={Callout::DANGER} role="alert">{error}</p>

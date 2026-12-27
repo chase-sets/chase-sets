@@ -4,10 +4,17 @@ What a bounded context gives the native platform API: a `Mount` with its rules a
 `Answers` with the handlers. The host in `deployables/platform-api/native` does the rest. A
 context's crate depends on this one and on no web framework, and the host depends on the context.
 
+A rule with a parameter also matches the fixed paths beside it: `/payouts/{id}` takes
+`/payouts/forecast`. `Mount::relayed` names the ones the context does not answer. The host looks
+there before all rules, so an entry wins over the most specific of them. An entry may have
+parameters, and one for `GET` counts for `HEAD` too. A request that no rule matches is relayed
+without an entry.
+
 When a handler runs, the host has already:
 
 1. Matched the request to one `Rule`.
-2. Resolved the caller and refused one who may not, unless the rule is `Access::Open`.
+2. Resolved the caller and refused one who may not, unless the rule is `Access::Open`. Under
+   `Access::Optional` it only resolves the caller, and the handler refuses for itself.
 3. Waited for the projections the rule names, if the request says which write it reads after.
 
 The body has not been read. `Body::read` applies the host's limit, so an open route can count a
@@ -26,5 +33,6 @@ About the wait:
    `caught-up`. The host reads checkpoints only, not the source's last position.
 2. A wait does not ask the workers to hurry (`platform_projection_wake_intents`). They poll every
    second, so a wait can last that long.
-3. Only plain projections can be waited for. A mount with a reaction among its projections cannot
-   move until its outputs are followed too.
+3. A reaction can be waited for by its own checkpoint, as `Waits::All` does. `Waits::On` must not
+   name one: TypeScript then also waits for what other projections make of the events it appended,
+   and that is not here.

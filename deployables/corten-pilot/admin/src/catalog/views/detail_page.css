@@ -16,10 +16,8 @@
   color: var(--color-text-secondary);
 }
 /* A draft's title is its id, one long word: it wraps rather than scrolls the page sideways. */
-.title {
-  margin: 0 0 var(--space-4);
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
+.apart {
+  margin-block-end: var(--space-4);
 }
 .action-bar {
   display: flex;
@@ -65,10 +63,6 @@
 .part + .part {
   margin-block-start: var(--space-6);
 }
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -104,7 +98,6 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .confirm p {
   margin: 0 0 var(--space-4);

@@ -12,6 +12,7 @@ use platform::{
     auth::{PASSKEY_LABEL, passkey},
     buttons::{outline, primary},
     callout::Callout,
+    heading::PageTitle,
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -31,7 +32,7 @@ pub fn GuestClaimPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a ClaimScreen) -> i
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{title(t, screen)}</h1>
+                    <h1 class={PageTitle {}}>{title(t, screen)}</h1>
                 </div>
             </header>
             if let Some(sent) = &screen.sent {

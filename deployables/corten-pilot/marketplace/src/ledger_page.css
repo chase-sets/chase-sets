@@ -6,18 +6,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.page h1,
-.page h2,
 .page p,
 .metrics,
 .metrics dd {
   margin: 0;
-}
-.page h1 {
-  font: 600 1.75rem/1.25 var(--font-display);
-}
-.page h2 {
-  font: 600 1.15rem/1.4 var(--font-display);
 }
 .panel,
 .row {

@@ -112,8 +112,9 @@ describe("the platform image's build context", () => {
     },
   );
 
-  it("leaves out the native platform API host and nothing else of that API", () => {
-    expect(excludedFromBuildContext(rules, "deployables/platform-api/native/src/main.rs")).toBe(true);
+  it("keeps the native platform API host's sources and leaves out its build output", () => {
+    expect(excludedFromBuildContext(rules, "deployables/platform-api/native/src/main.rs")).toBe(false);
+    expect(excludedFromBuildContext(rules, "deployables/platform-api/native/target/release/build.rs")).toBe(true);
     expect(excludedFromBuildContext(rules, "deployables/platform-api/src/main.ts")).toBe(false);
   });
 
@@ -126,6 +127,8 @@ describe("the platform image's build context", () => {
       "bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml",
       "infrastructure/event-core-postgres/native/src/lib.rs",
       "infrastructure/event-core-postgres/native/Cargo.toml",
+      "infrastructure/observability/native/src/lib.rs",
+      "infrastructure/observability/native/Cargo.toml",
       "bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json",
     ]) {
       expect(excludedFromBuildContext(standaloneRules, file), file).toBe(false);

@@ -87,9 +87,3 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
 }
-.resolve-title {
-  font: 600 1.125rem/1.4 var(--font-display);
-}
-.resolve-title:focus {
-  outline: none;
-}

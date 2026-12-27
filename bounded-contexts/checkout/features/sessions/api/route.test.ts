@@ -21,10 +21,12 @@ const {
   mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   mockSubmitPurchaseIntentThroughMarketplace,
   mockReleaseCheckoutInventoryReservations,
+  mockFindCheckoutOrdersThroughOrdering,
   mockReadGuestContactAuthority,
   mockRequiresBoundGuestContact,
 } = vi.hoisted(() => ({
   mockReleaseCheckoutInventoryReservations: vi.fn(),
+  mockFindCheckoutOrdersThroughOrdering: vi.fn(),
   mockReadGuestContactAuthority: vi.fn(),
   mockRequiresBoundGuestContact: vi.fn(),
   mockCreateCheckoutInventoryReservations: vi.fn(),
@@ -38,12 +40,14 @@ const {
 vi.mock("../../../support/request-support/checkout-confirmation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../support/request-support/checkout-confirmation")>()),
   createCheckoutInventoryReservations: mockCreateCheckoutInventoryReservations,
+  findUnrecordedCheckoutHolds: async () => [],
   createCheckoutOrdersThroughOrdering: mockCreateCheckoutOrdersThroughOrdering,
   createCheckoutPaymentThroughPayments: mockCreateCheckoutPaymentThroughPayments,
   previewCheckoutFulfillmentThroughOrdering: mockPreviewCheckoutFulfillmentThroughOrdering,
   previewBuyNowCheckoutSupplyThroughOrdering: mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   submitPurchaseIntentThroughMarketplace: mockSubmitPurchaseIntentThroughMarketplace,
   releaseCheckoutInventoryReservations: mockReleaseCheckoutInventoryReservations,
+  findCheckoutOrdersThroughOrdering: mockFindCheckoutOrdersThroughOrdering,
   readGuestContactAuthorityThroughAuth: mockReadGuestContactAuthority,
   requiresBoundGuestContact: mockRequiresBoundGuestContact,
   normalizeRequestedBalanceCreditAmount: (value: unknown) =>
@@ -61,6 +65,7 @@ beforeEach(async () => {
   );
   mockRequiresBoundGuestContact.mockReset().mockImplementation(actual.requiresBoundGuestContact);
   mockReadGuestContactAuthority.mockReset().mockResolvedValue(BOUND_GUEST_CONTACT);
+  mockFindCheckoutOrdersThroughOrdering.mockReset().mockResolvedValue([]);
 });
 import { createAccountCartRoutes } from "../../cart/api/route";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
@@ -290,7 +295,14 @@ function createServices(overrides: Partial<CheckoutSessionServices> = {}): Check
     }),
     getConfirmationBinding: vi.fn(async () => ({ orderHash: null, paymentHash: null })),
     selectOptimizationGoal: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
-    recordFulfillmentPreview: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
+    recordFulfillmentPreview: vi.fn<CheckoutSessionServices["recordFulfillmentPreview"]>(async (params) => ({
+      sessionId: params.sessionId,
+      session: createSession({
+        session_id: params.sessionId,
+        fulfillment_preview_revision: params.fulfillmentPreviewRevision,
+        fulfillment_preview_snapshot: params.fulfillmentPreviewSnapshot ?? null,
+      }),
+    })),
     selectShippingOption: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
     describeCatalogLine: vi.fn(async () => ({ itemTitle: "Charizard", itemSubtitle: null, productSummary: null })),
     firstPreviewShippingAddress: vi.fn(async () => null),
@@ -348,7 +360,7 @@ useMockReset(
 
 describe("checkout session routes", () => {
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
   });
@@ -1795,11 +1807,6 @@ describe("checkout session routes", () => {
         calculatedPreview: readyBuyNowSupplyPreview(),
         body: { fulfillmentPreviewSnapshot: callerSnapshot },
       },
-      {
-        rejection: "a supplied snapshot with review input and no revision",
-        calculatedPreview: readyBuyNowSupplyPreview(),
-        body: { fulfillmentPreviewSnapshot: callerSnapshot, shippingOption: "standard" },
-      },
     ])("rejects $rejection without recording a preview", async ({ calculatedPreview, body }) => {
       mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(calculatedPreview);
       const services = createServices();
@@ -1814,6 +1821,49 @@ describe("checkout session routes", () => {
         },
       });
       expect(services.recordFulfillmentPreview).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { field: "fulfillmentPreviewSnapshot", revision: undefined },
+      { field: "fulfillmentPreviewSnapshot", revision: "ordering_rev_calculated" },
+      { field: "fulfillmentPreview", revision: undefined },
+    ])(
+      "records Ordering's preview, not the $field a caller posts (revision $revision)",
+      async ({ field, revision }) => {
+        const calculatedPreview = { ...readyBuyNowSupplyPreview(), revision: "ordering_rev_calculated" };
+        mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(calculatedPreview);
+        const services = createServices();
+
+        const response = await postFulfillmentPreview(services, {
+          [field]: callerSnapshot,
+          fulfillmentPreviewRevision: revision,
+          shippingOption: "standard",
+        });
+
+        expect(response.status).toBe(200);
+        expect(services.recordFulfillmentPreview).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            fulfillmentPreviewRevision: "ordering_rev_calculated",
+            fulfillmentPreviewSnapshot: calculatedPreview,
+          }),
+          expect.any(Object),
+        );
+      },
+    );
+
+    it("records no preview lines when a caller posts a preview with only its revision", async () => {
+      const services = createServices();
+
+      const response = await postFulfillmentPreview(services, {
+        fulfillmentPreviewSnapshot: callerSnapshot,
+        fulfillmentPreviewRevision: callerSnapshot.revision,
+      });
+
+      expect(response.status).toBe(200);
+      expect(services.recordFulfillmentPreview).toHaveBeenCalledExactlyOnceWith(
+        { sessionId: "chk_1", accountId: "acc_buyer", fulfillmentPreviewRevision: "caller_snapshot_rev" },
+        expect.any(Object),
+      );
     });
 
     it("does not calculate a preview from stored session inputs when no review input or revision is posted", async () => {
@@ -2008,6 +2058,7 @@ describe("checkout session routes", () => {
     } as const;
     mockCreateCheckoutInventoryReservations.mockResolvedValue({
       reservations: [reservation],
+      ended: [],
       unavailableLines: [unavailableLine],
     });
     const services = createServices({
@@ -2067,6 +2118,40 @@ describe("checkout session routes", () => {
     expect(services.recordPaymentStarted).not.toHaveBeenCalled();
   });
 
+  it("records the holds it placed before it answers that a later line failed", async () => {
+    const reservation = {
+      holdId: "hld_1",
+      lineKey: "cli_1",
+      sellerAccountId: "acc_seller",
+      inventoryItemId: "inv_1",
+      quantity: 1,
+      expiresAt: "2026-04-22T00:15:00.000Z",
+      extensionCount: 0,
+      status: "active",
+    } as const;
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({
+      reservations: [reservation],
+      ended: [],
+      unavailableLines: [],
+      failure: { error: new Error("Inventory did not answer.") },
+    });
+    const services = createServices({ getSession: vi.fn(async () => createSession()) });
+
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(services.recordCheckoutReservations).toHaveBeenCalledWith(
+      { sessionId: "chk_1", accountId: "acc_buyer", reservations: [reservation] },
+      expect.any(Object),
+    );
+    expect(mockCreateCheckoutOrdersThroughOrdering).not.toHaveBeenCalled();
+  });
   it("confirms a multi-seller buy checkout with one payment action and support-safe group references", async () => {
     const checkoutObservabilityTelemetry = { recordCheckoutEvent: vi.fn() };
     const multiSellerSession = createSession({
@@ -2190,6 +2275,7 @@ describe("checkout session routes", () => {
           ]),
         }),
       }),
+      expect.any(Object),
       expect.any(Object),
     );
     expect(services.recordOrdersCreated).toHaveBeenCalledWith(
@@ -2500,11 +2586,16 @@ describe("checkout session routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledWith(expect.any(Request), expect.any(Object), {
-      fulfillmentPreviewRevision: "fulfillment-rev-2",
-      acknowledgedMaterialChanges: true,
-      checkoutReservations: [],
-    });
+    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.any(Object),
+      expect.objectContaining({ readyLineKeys: expect.any(Array) }),
+      {
+        fulfillmentPreviewRevision: "fulfillment-rev-2",
+        acknowledgedMaterialChanges: true,
+        checkoutReservations: [],
+      },
+    );
     expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
   });
 
@@ -3018,6 +3109,7 @@ describe("checkout session routes", () => {
     const orderedSession = createSession({
       order_ids: ["ord_1"],
       order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+      updated_at: new Date().toISOString(),
       payment_id: null,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -3613,6 +3705,7 @@ describe("checkout session routes", () => {
       expect.any(Request),
       expect.objectContaining({ shipping_address: unverifiedAddress }),
       expect.any(Object),
+      expect.any(Object),
     );
     expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledWith(
       expect.any(Request),
@@ -3694,6 +3787,7 @@ describe("checkout session routes", () => {
     const orderedSession = createSession({
       order_ids: ["ord_1"],
       order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+      updated_at: new Date().toISOString(),
       payment_id: null,
       fulfillment_preview_revision: "fulfillment_preview_1",
     });
@@ -3770,6 +3864,37 @@ describe("checkout session routes", () => {
         tenantId: "tnt_identity",
       }),
     );
+  });
+
+  it("does not make a later retry wait for orders Payments has had time to read", async () => {
+    const services = createServices({
+      getSession: vi.fn(async () =>
+        createSession({
+          order_ids: ["ord_1"],
+          order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+          updated_at: new Date(Date.now() - 60_000).toISOString(),
+          payment_id: null,
+          fulfillment_preview_revision: "fulfillment_preview_1",
+        }),
+      ),
+      recordPaymentStarted: vi.fn(async () => ({
+        sessionId: "chk_1" as never,
+        session: createSession({ order_ids: ["ord_1"], payment_id: "pay_existing" }),
+      })),
+    });
+    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_existing"));
+
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marketplaceCheckoutFeeQuoteFingerprint: "quote_1", paymentMethodCategory: "card" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledOnce();
+    expect(mockCreateCheckoutPaymentThroughPayments.mock.calls[0]?.[10]).toBeUndefined();
   });
 });
 
@@ -4017,8 +4142,11 @@ describe("HTTP union cleanup caller closure", () => {
       }),
     });
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockReset().mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations
+      .mockReset()
+      .mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockCreateCheckoutOrdersThroughOrdering.mockReset();
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockReset().mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutPaymentThroughPayments.mockReset().mockResolvedValue({ payment_id: "pay_union" });
   });
 
@@ -4509,7 +4637,8 @@ describe("confirmation bound-hash conflict", () => {
   }
 
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
       readyLineKeys: ["cli_1"],
@@ -4633,6 +4762,10 @@ describe("confirmation bound-hash conflict", () => {
    * write cleared it. The orders keep that revision, which the page posts back to resume their payment.
    */
   async function ordersBoundToRevision(acknowledgedMaterialChanges = false) {
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue({
+      ...readyBuyNowSupplyPreview(),
+      revision: "rev_1",
+    });
     const first = createServices();
     expect(
       (await confirm(first, { ...confirmBody, fulfillmentPreviewRevision: "rev_1", acknowledgedMaterialChanges }))
@@ -5114,7 +5247,7 @@ describe("guest contact confirm guard", () => {
   }
 
   function guestServices() {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({

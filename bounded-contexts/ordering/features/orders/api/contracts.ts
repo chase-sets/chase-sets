@@ -1,31 +1,7 @@
 import type { CheckoutOrderingSourceType } from "@chase-sets/checkout-order-source";
 import type { SourceCommitPosition } from "@chase-sets/http/responses";
 
-export type {
-  AcceptedOfferOrder,
-  OrderingOrderProjection,
-  OrderingOrderProjectionDetail,
-  OrderingOrderProjectionHold,
-  OrderingOrderProjectionLine,
-  OrderingOrderMoneyTimeline,
-  OrderingOrderRefundTimelineItem,
-  OrderingOrderSupportMoneyItem,
-  OrderingOrderReviewOpportunity,
-  OrderListSummary,
-  PurchaseDetail,
-  PurchaseListItem,
-  SaleDetail,
-  SaleListItem,
-} from "../ui/contracts";
-
-/**
- * N8 request body. Exactly one field: the durable instant the caller's
- * evidence window opened, captured before its first product mutation. No
- * buyer, Order, or source identity travels in the body.
- */
-export type ObserveOrderCleanupAuthorityRequest = Readonly<{ windowOpenedAt: string }>;
-
-export type OrderingCheckoutLineSnapshot = Readonly<{
+type OrderingCheckoutLineSnapshot = Readonly<{
   listingId: string | null;
   cartLineId: string | null;
   catalogItemId: string;
@@ -43,7 +19,7 @@ export type OrderingCheckoutLineSnapshot = Readonly<{
   sellerPreferenceId?: string | null;
 }>;
 
-export type OrderingCheckoutReservationInput = Readonly<{
+type OrderingCheckoutReservationInput = Readonly<{
   holdId: string;
   sellerAccountId: string;
   inventoryItemId: string;
@@ -87,6 +63,11 @@ export type PreviewCheckoutFulfillmentRequest = Omit<CreateCheckoutOrdersRequest
   Readonly<{
     shippingAddress?: CreateCheckoutOrdersRequest["shippingAddress"] | null;
   }>;
+
+export type FindCheckoutOrdersRequest = Pick<CreateCheckoutOrdersRequest, "checkoutSessionId" | "sourceType">;
+
+/** The orders a checkout already became; none while they are still being created. */
+export type FindCheckoutOrdersResponse = Readonly<{ orderIds: string[] }>;
 
 export type CheckoutFulfillmentPreview = Readonly<{
   revision: string;

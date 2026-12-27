@@ -7,9 +7,11 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
+    callout::{Callout, CalloutApart},
+    heading::PartTitle,
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -110,6 +112,8 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
     let here = url::Feedback { filters: chosen.filters(), after_write: None };
     let export = url::Export { filters: chosen.filters() };
     let m = &screen.metrics;
+    let rating =
+        m.average_rating.clone().map_or_else(|| MoneyDisplay::Fallback(t.fb_not_set().to_owned()), MoneyDisplay::Formatted);
     html! {
         <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={t.fb_title()} description={t.fb_description()} />
         if let Some(refusal) = &screen.refusal {
@@ -124,13 +128,13 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
             <Stat label={t.fb_reviewed()} value={m.reviewed_count} note="" tone={StatTone::Neutral} />
             <Stat
                 label={t.fb_average_rating()}
-                value={m.average_rating.as_deref().unwrap_or(t.fb_not_set())}
+                value={html! { <StatValue value={&rating} /> }}
                 note=""
                 tone={StatTone::Neutral}
             />
         </dl>
         <section class={Part}>
-            <h2 class={Heading}>{t.fb_filters()}</h2>
+            <h2 class={PartTitle {}}>{t.fb_filters()}</h2>
             <form class={Filters} method="get" action={url::Feedback::default()}>
                 <label class={Field}>
                     <span>{t.fb_status()}</span>
@@ -160,7 +164,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                     </select>
                 </label>
                 <div class={Actions}>
-                    <button type="submit" class={primary()}>{t.fb_apply_filters()}</button>
+                    <button type="submit" class={outline()}>{t.fb_apply_filters()}</button>
                     if screen.can_export {
                         <a class={outline()} href={&export}>{t.fb_export()}</a>
                     }
@@ -168,7 +172,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
             </form>
         </section>
         <section class={Part}>
-            <h2 class={Heading}>{t.fb_review_queue()}</h2>
+            <h2 class={PartTitle {}}>{t.fb_review_queue()}</h2>
             if screen.entries.items.is_empty() {
                 <div class={Empty}>
                     <p class={EmptyTitle}>{t.fb_empty_title()}</p>
@@ -186,7 +190,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                             </button>
                         </div>
                     }
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table} aria-label={t.fb_review_queue()}>
                                 <thead>
@@ -299,7 +303,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
         }
         <div class={Panels}>
             <section class={Panel}>
-                <h2 class={Heading}>{t.fb_feedback()}</h2>
+                <h2 class={PartTitle {}}>{t.fb_feedback()}</h2>
                 <p class={Inline}>
                     <StatusPill t={t} value={&entry.status} />
                     <Stars value={entry.rating} />
@@ -315,14 +319,14 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
             </section>
             <div class={Column}>
                 <section class={Panel}>
-                    <h2 class={Heading}>{t.fb_operator_notes()}</h2>
+                    <h2 class={PartTitle {}}>{t.fb_operator_notes()}</h2>
                     if screen.can_manage {
                         <form class={NoteForm} method="post" action={&here}>
                             <label class={Field}>
                                 <span>{t.fb_operator_note()}</span>
                                 <textarea name={f.body} rows="4" required>{&screen.note}</textarea>
                             </label>
-                            <button type="submit" class={primary()} name={f.intent} value="record-note">
+                            <button type="submit" class={outline()} name={f.intent} value="record-note">
                                 {t.fb_record_note()}
                             </button>
                         </form>
@@ -343,7 +347,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                     }
                 </section>
                 <section class={Panel}>
-                    <h2 class={Heading}>{t.fb_attribution()}</h2>
+                    <h2 class={PartTitle {}}>{t.fb_attribution()}</h2>
                     <dl class={Facts}>
                         <Fact label={t.fb_user()} value={&entry.user_id} />
                         <Fact label={t.fb_account()} value={&entry.account_id} />
@@ -353,7 +357,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                     </dl>
                 </section>
                 <section class={Panel}>
-                    <h2 class={Heading}>{t.fb_related_entities()}</h2>
+                    <h2 class={PartTitle {}}>{t.fb_related_entities()}</h2>
                     if screen.related.is_empty() {
                         <p class={Muted}>{t.fb_no_related_entities()}</p>
                     } else {

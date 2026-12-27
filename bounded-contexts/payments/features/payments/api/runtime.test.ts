@@ -2141,7 +2141,7 @@ describe("payment runtime", () => {
     { scenario: "cancelled PI", providerStatus: 502, hit: { processorStatus: "canceled", outcome: "cancelled" } },
     { scenario: "pending PI", providerStatus: 502, hit: { processorStatus: "requires_action", outcome: "pending" } },
     { scenario: "missing PI", providerStatus: 429, hit: null },
-  ] as const)("payment-create-inline-response-loss: keeps the hold for $scenario", async ({ providerStatus, hit }) => {
+  ] as const)("payment-create-inline-response-loss: sends once for $scenario", async ({ providerStatus, hit }) => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const processorGateway = {
       ...createProcessorGateway(),
@@ -2227,11 +2227,23 @@ describe("payment runtime", () => {
           status: "pending-confirmation",
         });
         expect(balanceCreditResolver.setSpendHoldExpiry).toHaveBeenCalledOnce();
+      } else if (hit) {
+        await expect(services.createAccountPayment(paymentInput, context)).resolves.toMatchObject({
+          payment_id: original.paymentId,
+          processor_payment_reference: "pi_synthetic_recovered",
+          processor_client_secret: null,
+          status: hit.outcome,
+        });
+        await expect(services.getCheckoutPaymentStart("chk_1", input.accountId)).resolves.toEqual({
+          state: "recorded",
+          paymentId: original.paymentId,
+        });
       } else {
         expect(readAllEvents()).toHaveLength(1);
         expect(balanceCreditResolver.setSpendHoldExpiry).not.toHaveBeenCalled();
       }
       expect(processorGateway.createPaymentSession).toHaveBeenCalledOnce();
+      // Settlement releases the hold of a payment that ended, from the payment's own event.
       expect(balanceCreditResolver.releaseSpendHold).not.toHaveBeenCalled();
     } finally {
       clock.mockRestore();

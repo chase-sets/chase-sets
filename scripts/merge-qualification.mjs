@@ -1430,12 +1430,12 @@ export async function readHistoricalProducerPolicy({
   throw new Error("producer_policy_landing_evidence_unavailable");
 }
 
-async function inventoryWorkflowRuns({ repository, workflowPath, requestJson, windowStart, kind, event }) {
+async function inventoryWorkflowRuns({ repository, workflowPath, requestJson, created, kind, event }) {
   const runs = [];
   let total;
   for (let page = 1; page <= RUN_SEARCH_RESULT_CEILING / 100; page += 1) {
     const payload = await requestJson(
-      `repos/${repository}/actions/workflows/${workflowPath}/runs?created=%3E%3D${windowStart}${event ? `&event=${event}` : ""}&per_page=100&page=${page}`,
+      `repos/${repository}/actions/workflows/${workflowPath}/runs?created=${created}${event ? `&event=${event}` : ""}&per_page=100&page=${page}`,
     );
     if (
       !Number.isSafeInteger(payload?.total_count) ||
@@ -1495,6 +1495,11 @@ export async function inventoryMergeQualificationProducerAttempts({
   const windowStartMs = inventoryWindowStartMs(now);
   if (!Number.isFinite(windowStartMs)) return refused("producer_window_invalid");
   const windowStart = new Date(windowStartMs).toISOString().replace(/\.000Z$/, "Z");
+  // A younger producer cannot have completed a tick ago. Leaving it out keeps the
+  // total stable when a merge group starts while the pages are read.
+  const producerWindowEndMs =
+    windowStartMs + MERGE_QUALIFICATION_INVENTORY_HORIZON_HOURS * 3_600_000 - MERGE_QUALIFICATION_PRODUCER_TICK_MS;
+  const producerWindowEnd = new Date(producerWindowEndMs).toISOString().replace(/\.000Z$/, "Z");
   if (
     sharedAdvisoryRuns !== null &&
     (!Array.isArray(sharedAdvisoryRuns) || sharedAdvisoryRuns.length >= RUN_SEARCH_RESULT_CEILING)
@@ -1512,7 +1517,7 @@ export async function inventoryMergeQualificationProducerAttempts({
         repository,
         workflowPath: "platform-pr.yml",
         requestJson,
-        windowStart,
+        created: `${windowStart}..${producerWindowEnd}`,
         kind: "producer",
         event: "merge_group",
       }),
@@ -1521,7 +1526,7 @@ export async function inventoryMergeQualificationProducerAttempts({
           repository,
           workflowPath: "platform-merge-qualification.yml",
           requestJson,
-          windowStart,
+          created: `%3E%3D${windowStart}`,
           kind: "advisory",
         }),
     ]);

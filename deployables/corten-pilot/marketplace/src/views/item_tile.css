@@ -1,0 +1,122 @@
+.tile {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  position: relative;
+  min-width: 0;
+  gap: var(--space-2);
+  scroll-margin-top: calc(var(--shell-header-height, 0px) + var(--space-3));
+}
+/* Artwork sets the width; what is under it stays attached to its tile. */
+.stage {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 6/7;
+  min-width: 0;
+  overflow: hidden;
+  text-decoration: none;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+.stage > * {
+  width: 85%;
+  height: 82%;
+  min-height: 0;
+  object-fit: contain;
+}
+/* Only a picture stands off its tile. The outline for a missing one is a frame, not a print. */
+.stage > img {
+  filter: drop-shadow(0 0.25rem 0.375rem color-mix(in srgb, var(--color-spotlight-background) 32%, transparent));
+}
+.stage > :not(img) {
+  width: auto;
+}
+@media (hover: hover) {
+  .stage:hover {
+    box-shadow: inset 0 0 0 1px var(--color-border-strong);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .stage img {
+    transition: transform var(--motion-settle) var(--motion-ease);
+  }
+  .stage:hover img {
+    transform: translateY(-2%) scale(1.045);
+  }
+}
+/* A column as tall as its tile, so the buttons of a row line up whatever stands above them. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* The title's touch target covers the note under it. */
+.title a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding-block: 0.625rem;
+  margin-block: -0.625rem;
+  color: var(--color-text);
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .title a:hover {
+    text-decoration: underline;
+  }
+}
+.note {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.shelf,
+.grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6) var(--space-3);
+}
+@media (--md) {
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: var(--space-6) var(--space-4);
+  }
+}
+.shelf {
+  display: flex;
+  gap: var(--space-4);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--space-1);
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
+}
+/* Tiles share the shelf's width up to a largest size: a few keep a tile's shape on a wide screen
+   and leave the rest of the row empty instead of stretching across it. */
+.shelf > .tile {
+  flex: 1 0 clamp(9rem, 41vw, 13rem);
+  max-inline-size: min(23rem, 75%);
+  scroll-snap-align: start;
+}
+.shelf .stage {
+  aspect-ratio: 1;
+}
+@media (min-width: 64rem) {
+  .shelf .stage {
+    aspect-ratio: 3 / 2;
+  }
+}

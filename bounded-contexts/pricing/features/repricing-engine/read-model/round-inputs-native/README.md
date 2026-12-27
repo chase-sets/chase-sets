@@ -2,8 +2,8 @@
 
 `postgres::load` is `loadRepricingRoundInputsPage` of `read-model/queries.ts` in
 Rust: what the rounds of up to 500 products are planned from, read for one capture
-in the caller's transaction. It writes nothing. No host calls it yet, so the
-TypeScript still loads every round.
+in the caller's transaction. It writes nothing. `api/evaluation-jobs-runner` calls it,
+in a lane that no environment lists yet, so the TypeScript still loads every round.
 
 A round has the listings a policy prices, with their stock's cost and their rules,
 the competing asks, the market estimate and the recent sales. Where a rule needs them

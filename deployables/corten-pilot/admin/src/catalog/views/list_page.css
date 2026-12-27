@@ -6,10 +6,6 @@
   justify-content: space-between;
   margin-block-end: var(--space-5);
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -44,43 +40,7 @@
 .apply {
   justify-self: start;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th {
-  text-align: start;
-  padding: var(--space-3) var(--space-4);
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  background: var(--color-surface-2);
-  border-bottom: 1px solid var(--color-border);
-}
-.table td {
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: middle;
-}
-.table tr:last-child td {
-  border-bottom: 0;
-}
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table td {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
-}
+
 /* A number column (`align: "right"`): the category list's display order. Stacked, it starts
    where the other values do. */
 .table .number {

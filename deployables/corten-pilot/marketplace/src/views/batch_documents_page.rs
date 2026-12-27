@@ -27,6 +27,7 @@ use corten_ui::PrintButton;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
 };
 
 use super::{Fold, channels_page::provider_word, pick_page::card_details};
@@ -145,7 +146,7 @@ pub fn BatchDocumentsPage<'a>(
         <div class={Page}>
             <div class={Screen}>
                 <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_back()}</a>
-                <h1 class={Title}>{t.postage_docs_title()}</h1>
+                <h1 class={PageTitle {}}>{t.postage_docs_title()}</h1>
                 if let Some(notice) = notice { <ShipNotice t={t} documents={documents} notice={notice} /> }
                 <p role="status">{status}</p>
                 if shipped > 0 {
@@ -161,7 +162,7 @@ pub fn BatchDocumentsPage<'a>(
                     <p class={Muted}>{t.postage_docs_omitted(documents.omitted_count)}</p>
                 }
                 <section class={Panel}>
-                    <h2>{t.postage_docs_labels()}</h2>
+                    <h2 class={PartTitle {}}>{t.postage_docs_labels()}</h2>
                     if !documents.sheets.is_empty() {
                         <div class={Actions}>
                             for link in &sheets {
@@ -266,7 +267,7 @@ pub fn BatchDocumentsPage<'a>(
                     </Fold>
                 </section>
                 <section class={Panel}>
-                    <h2>{t.postage_docs_slips()}</h2>
+                    <h2 class={PartTitle {}}>{t.postage_docs_slips()}</h2>
                     if documents.card_details_incomplete {
                         <p class={Attention}>{t.postage_docs_cards_missing()}</p>
                     }
@@ -299,7 +300,7 @@ pub fn BatchDocumentsPage<'a>(
                 </section>
                 if !to_ship.is_empty() {
                     <section id={ShipPackagesId} class={(Panel, Ship)}>
-                        <h2>{t.postage_docs_ship()}</h2>
+                        <h2 class={PartTitle {}}>{t.postage_docs_ship()}</h2>
                         <p>{t.postage_docs_ship_ready(to_ship.len() as u64)}</p>
                         <p class={Muted}>{t.postage_docs_ship_hint()}</p>
                         <form class={ShipForm} method="post" action={&here}>

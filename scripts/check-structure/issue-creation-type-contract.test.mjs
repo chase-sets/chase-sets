@@ -48,7 +48,7 @@ const reviewedSites = {
   // Both calls read the literal main ref; the production workflow cannot create issues.
   ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 2,
+  ".github/workflows/platform-production.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
   // Reads the production ref and the kept picture artifacts; its token cannot write.
@@ -78,8 +78,8 @@ const reviewedSites = {
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
   "scripts/release-lock-monitor.mjs": 2,
   "scripts/review-cadence-digest.mjs": 1,
-  "scripts/roadmap-authority-probe.mjs": 2,
-  "scripts/roadmap-status.mjs": 1,
+  // Registers an uninvited address on the marketplace, which must refuse it; it never calls GitHub.
+  "scripts/served-marketplace-smoke.mjs": 1,
   "scripts/staging-evidence-authority.mjs": 1,
   "scripts/staging-evidence-window.mjs": 3,
   "scripts/staging-projection-operations.mjs": 2,
@@ -109,7 +109,7 @@ const reviewedSiteContexts = {
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
-  ".github/workflows/platform-production.yml": "cffe105373a5058ca478cd26e37ffd43eb23c0cf51ced76357c3439737406a7f",
+  ".github/workflows/platform-production.yml": "954bab9b413d65fc1932a00ec573b65d50a676ee250327dc03b908fee6eb7a66",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
@@ -124,7 +124,7 @@ const reviewedSiteContexts = {
   "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
-  "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
+  "scripts/label-registry.mjs": "46c313eb294da7b9b35da564bff14ec0a94987b53c8c15a6b297cdf265ddf23c",
   "scripts/lib/synthetic-account-invitations.mjs": "39497c2c3996892252430b8a4eafd95bb35a48cb7a172fc1247c06e7def35069",
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
@@ -139,11 +139,10 @@ const reviewedSiteContexts = {
   "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
   "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
-    "914dc8a58f92785bf4a8aea33a29199ba66bc508a386caa968f3bbb50b7d9a14",
+    "2f693946381c20c605a2683dbfa9b0d79b693845131c74c8191198da0eeca0ea",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
   "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
-  "scripts/roadmap-authority-probe.mjs": "0788fe241a83e2fde60540d0d6727d95d3fcf9cf72cb125aba7083182844412c",
-  "scripts/roadmap-status.mjs": "39641ce5a8455bd4fe932b71f42f91781ee770faf818c9ef880a63f377bbbe37",
+  "scripts/served-marketplace-smoke.mjs": "e38a01c10745303740db6c043d394dc2b0279e90f4b6734bc7053c56528b5f06",
   "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",
   "scripts/staging-evidence-window.mjs": "7dce45794b45e8378c1b25e2f5165d061e0777f10fd7b3c11185e53d7a5df816",
   "scripts/staging-projection-operations.mjs": "ab2d69296083f225b19579adce4156c0155bbd77d8959222321fb77cc6074d74",
@@ -181,7 +180,7 @@ const sharedCallers = [
 const incidentScript = "scripts/file-incident.sh";
 const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update advisory evidence incident"],
-  [".github/workflows/platform-production.yml", "Create, update, or resolve incident issue"],
+  [".github/workflows/platform-production.yml", "Create or update incident issue"],
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
   [".github/workflows/platform-staging-advisory-evidence.yml", "Create, update, or resolve advisory evidence incident"],
 ];
@@ -218,7 +217,6 @@ function shellProbe(path, name, type, { script = read(incidentScript), openIssue
         GITHUB_REPOSITORY: "synthetic/synthetic",
         RELEASE_COMMIT: "a".repeat(40),
         ADVISORY_RESULT: "failure",
-        DEPLOY_INCIDENT_ACTION: "create",
         ROOT_CAUSE_SIGNATURE: "synthetic",
         SYNTHETIC_RETURNED_TYPE: type?.is_enabled === true ? type.name : "",
         SYNTHETIC_OPEN_ISSUE: openIssue,

@@ -17,6 +17,8 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -161,7 +163,7 @@ pub fn SellerListingPage<'a>(
     html! {
         <header class={Header}>
             <div class={Heading}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -546,7 +548,9 @@ fn Fact<'a, V: Render>(label: &'a str, value: V, note: Option<&'a str>) -> impl 
 fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerListing) -> impl Render {
     let l = listing;
     let currency = l.price_currency_code.as_deref();
-    let or_not_set = |amount: Option<String>| amount.unwrap_or_else(|| p.listing_page_not_set().to_owned());
+    let or_not_set = |amount: Option<String>| {
+        amount.map_or_else(|| MoneyDisplay::Fallback(p.listing_page_not_set().to_owned()), MoneyDisplay::Formatted)
+    };
     let contribution = l
         .shipping_allowance_percentage_bps
         .filter(|bps| *bps > 0)
@@ -565,7 +569,7 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerL
     let priced = net.is_some();
     html! {
         <section class={Panel} aria-labelledby="listing-summary">
-            <h2 id="listing-summary" class={PartTitle}>{p.listing_page_summary()}</h2>
+            <h2 id="listing-summary" class={PartTitle {}}>{p.listing_page_summary()}</h2>
             <dl class={Facts}>
                 <Fact
                     label={p.listing_page_price()}
@@ -789,7 +793,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
     let gallery: Vec<&GalleryImage> = readiness.public_gallery.iter().filter(|image| !image.assets.is_empty()).collect();
     html! {
         <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
-            <h2 id="photos-heading" class={PartTitle}>{p.listing_page_photos()}</h2>
+            <h2 id="photos-heading" class={PartTitle {}}>{p.listing_page_photos()}</h2>
             if l.status != "withdrawn" {
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
@@ -1073,13 +1077,13 @@ fn FeeHistory<'a>(
                                 }
                                 <dl class={Facts}>
                                     if let Some(price) = money(t, e.price_amount.as_deref().or(Some(&listing.price_amount)), currency(e)) {
-                                        <Fact label={p.listing_page_price()} value={price} note={None} />
+                                        <Fact label={p.listing_page_price()} value={MoneyDisplay::from(price)} note={None} />
                                     }
                                     if let Some(fee) = money(t, e.marketplace_sales_fee_unit_amount.as_deref(), currency(e)) {
-                                        <Fact label={p.listing_page_sales_fee()} value={fee} note={None} />
+                                        <Fact label={p.listing_page_sales_fee()} value={MoneyDisplay::from(fee)} note={None} />
                                     }
                                     if let Some(net) = money(t, e.seller_net_unit_amount.as_deref(), currency(e)) {
-                                        <Fact label={p.listing_page_you_get()} value={net} note={None} />
+                                        <Fact label={p.listing_page_you_get()} value={MoneyDisplay::from(net)} note={None} />
                                     }
                                     if let Some(cap) = e.quantity_cap {
                                         <Fact label={p.listing_page_quantity()} value={cap} note={None} />
@@ -1099,7 +1103,7 @@ fn FeeHistory<'a>(
 #[component(css = SellerListingPage)]
 pub fn ListingPreparing<'a>(t: SellerListingMsg, p: Pilot, again: &'a str) -> impl Render {
     html! {
-        <header class={Header}><h1 class={Title}>{t.route_listing_preparing()}</h1></header>
+        <header class={Header}><h1 class={PageTitle {}}>{t.route_listing_preparing()}</h1></header>
         <div role="status">
             <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.listing_page_preparing()}</p></Alert>
         </div>

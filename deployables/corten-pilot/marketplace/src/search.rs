@@ -1,8 +1,8 @@
-//! Marketplace search (discovery's `routes/search.tsx`): `/search` and `/categories/{slug}`, to
-//! anyone. Every choice is in the address: the words (`q`), the category (the path), the
-//! filters and the sort are one GET form, each filter chip is a link without its filter, and Load
-//! more is a link that shows more of the same results. The page works without a script; with
-//! one, a filter applies as soon as it changes (`search.js`).
+//! Marketplace search: `/search` and `/categories/{slug}`, to anyone. Every choice is in the
+//! address: the words (`q`), the category (the path), the filters and the sort are one GET form,
+//! each filter chip is a link without its filter, and Load more is a link that shows more of the
+//! same results. The page works without a script; with one, a filter applies as soon as it changes
+//! (`search.js`).
 //!
 //! As marketplace's loader does, the page moves an old address for good: `page` is dropped, and
 //! `category=..` or a category's id, key, name or old slug moves to `/categories/{slug}`. A name

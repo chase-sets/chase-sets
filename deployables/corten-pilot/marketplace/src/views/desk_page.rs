@@ -9,6 +9,8 @@
 //! figures and the places move beside the queue.
 use corten::prelude::*;
 use platform::{
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -291,25 +293,29 @@ fn Unchecked<'a>(t: DeskMsg, missing: &'a [&'a AttentionSource], all: bool) -> i
 }
 
 /// The next payout's value and its note.
-fn payout(clock: Clock, t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String, String) {
+fn payout(clock: Clock, t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (MoneyDisplay, String) {
     match next {
-        PayoutFigure::Unavailable => (t.kpis_unavailable().to_owned(), String::new()),
-        PayoutFigure::NoneScheduled => (m.page_none_scheduled().to_owned(), String::new()),
+        PayoutFigure::Unavailable => (MoneyDisplay::Fallback(t.kpis_unavailable().to_owned()), String::new()),
+        PayoutFigure::NoneScheduled => (MoneyDisplay::Fallback(m.page_none_scheduled().to_owned()), String::new()),
         PayoutFigure::Next(next) => (
-            money(m, &next.amount, &next.currency_code),
+            MoneyDisplay::Formatted(money(m, &next.amount, &next.currency_code)),
             m.page_estimated_by(&clock.calendar_day(&next.estimated_arrival_at)).to_string(),
         ),
     }
 }
 
-/// What the last 30 days of TCGplayer and eBay sales earned, and what that figure leaves out.
-fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (String, String) {
+/// What the last 30 days of sales earned, and what that figure leaves out.
+fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (MoneyDisplay, String) {
     let EarningsFigure::Known(recent) = earnings else {
-        return (t.kpis_unavailable().to_owned(), String::new());
+        return (MoneyDisplay::Fallback(t.kpis_unavailable().to_owned()), String::new());
     };
     let counted = recent.complete_count > 0;
     let left_out = recent.order_count.saturating_sub(recent.complete_count);
-    let value = if counted { result(p, &recent.earned) } else { p.earnings_unknown().to_owned() };
+    let value = if counted {
+        MoneyDisplay::Fallback(result(p, &recent.earned))
+    } else {
+        MoneyDisplay::Fallback(p.earnings_unknown().to_owned())
+    };
     let note = [
         recent.limited.then(|| p.earnings_limited(recent.order_count).to_string()),
         counted.then(|| p.earnings_recent_from(recent.complete_count).to_string()),
@@ -322,32 +328,51 @@ fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (String, String) {
 /// The seller's figures; the money only for a seller who may see payouts.
 #[component(css = DeskPage)]
 fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, kpis: &'a Kpis) -> impl Render {
-    let count = |value: Option<u64>| value.map_or_else(|| t.kpis_unavailable().to_owned(), |n| t.number(n).to_string());
-    let balance = |held: &DeskMoney| {
-        held.wallet
-            .as_ref()
-            .map_or_else(|| t.kpis_unavailable().to_owned(), |w| money(m, &w.available_balance_amount, &w.currency_code))
+    let unknown = move || MoneyDisplay::Fallback(t.kpis_unavailable().to_owned());
+    let count = move |value: Option<u64>| value.map_or_else(unknown, |n| t.number(n).to_string().into());
+    let balance = move |held: &DeskMoney| {
+        held.wallet.as_ref().map_or_else(unknown, |w| money(m, &w.available_balance_amount, &w.currency_code).into())
     };
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-kpis-title">
-            <h2 id="desk-kpis-title" class={PartTitle}>{t.kpis_title()}</h2>
+            <h2 id="desk-kpis-title" class={PartTitle {}}>{t.kpis_title()}</h2>
             <dl class={Stats { surface: StatsSurface::Plain }}>
                 <Stat
                     label={t.kpis_open_orders_to_ship()}
-                    value={count(kpis.open_orders_to_ship)}
+                    value={html! { <StatValue value={&count(kpis.open_orders_to_ship)} /> }}
                     note=""
                     tone={StatTone::Neutral}
                 />
-                <Stat label={t.kpis_active_listings()} value={count(kpis.active_listings)} note="" tone={StatTone::Neutral} />
+                <Stat
+                    label={t.kpis_active_listings()}
+                    value={html! { <StatValue value={&count(kpis.active_listings)} /> }}
+                    note=""
+                    tone={StatTone::Neutral}
+                />
                 if let Some(held) = &kpis.money {
                     let (value, note) = payout(clock, t, m, &held.next_payout);
                     // The figure and the page it comes from, by the names the Money page gives them.
-                    <Stat label={p.money_balance()} value={balance(held)} note="" tone={StatTone::Neutral} />
-                    <Stat label={t.kpis_next_payout()} value={value} note={note} tone={StatTone::Neutral} />
+                    <Stat
+                        label={p.money_balance()}
+                        value={html! { <StatValue value={&balance(held)} /> }}
+                        note=""
+                        tone={StatTone::Neutral}
+                    />
+                    <Stat
+                        label={t.kpis_next_payout()}
+                        value={html! { <StatValue value={&value} /> }}
+                        note={note}
+                        tone={StatTone::Neutral}
+                    />
                 }
                 if let Some(earnings) = &kpis.earnings {
                     let (value, note) = earned(t, p, earnings);
-                    <Stat label={p.earnings_recent_label()} value={value} note={note} tone={StatTone::Neutral} />
+                    <Stat
+                        label={p.earnings_recent_label()}
+                        value={html! { <StatValue value={&value} /> }}
+                        note={note}
+                        tone={StatTone::Neutral}
+                    />
                 }
             </dl>
         </section>
@@ -364,7 +389,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
     let rows = u64::try_from(rest.len()).unwrap_or(u64::MAX);
     html! {
         <header class={Header}>
-            <h1 class={Title}>{t.title()}</h1>
+            <h1 class={PageTitle {}}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>
         <div class={Desk}>
@@ -374,7 +399,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
                 aria-labelledby="desk-queue-title"
             >
                 <div class={Heading}>
-                    <h2 id="desk-queue-title" class={PartTitle}>{t.queue_title()}</h2>
+                    <h2 id="desk-queue-title" class={PartTitle {}}>{t.queue_title()}</h2>
                     if queue.rollup.total > 0 {
                         <span class={Badge { tone: tone(highest(queue)), emphasis: BadgeEmphasis::Soft }}>
                             {t.queue_count(queue.rollup.total)}
@@ -414,7 +439,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
             <div class={Side}>
                 <Glance t={t} m={m} p={p} clock={clock} kpis={&screen.kpis} />
                 <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-surfaces-title">
-                    <h2 id="desk-surfaces-title" class={PartTitle}>{t.surfaces_title()}</h2>
+                    <h2 id="desk-surfaces-title" class={PartTitle {}}>{t.surfaces_title()}</h2>
                     <nav class={Places} aria-labelledby="desk-surfaces-title">
                         <a href={url::Sales::default()}>{t.surfaces_sales()}</a>
                         if screen.may_view_earnings {

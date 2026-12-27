@@ -1,7 +1,7 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
-use chase_sets_api_mounts::{Context, Mount, Rule};
+use chase_sets_api_mounts::{Context, Mount, Rule, coerce};
 use corten::http::Method;
 use std::fmt;
 
@@ -95,10 +95,11 @@ impl Ownership {
     }
 
     /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
-    /// the TypeScript API. A path written any other way than plainly (an escape, a backslash, an
-    /// empty or dot segment, a trailing slash) has none: the TypeScript API decides what it means.
+    /// the TypeScript API. A path the two could read differently has none: the TypeScript API
+    /// decides what it means.
     pub fn route(&self, method: &Method, path: &str) -> Option<Owned> {
-        if !plain(path) {
+        let segments = path.strip_prefix('/')?;
+        if !segments.split('/').all(is_plain) {
             return None;
         }
         let method = if method == Method::HEAD {
@@ -106,6 +107,13 @@ impl Ownership {
         } else {
             method
         };
+        let mut relayed = self
+            .contexts
+            .iter()
+            .flat_map(|context| context.mount.relayed);
+        if relayed.any(|one| one.method == *method && matches(one.path, path)) {
+            return None;
+        }
         let serves = |route: &&Route| {
             let rule = route.owned.rule;
             rule.method == *method && matches(rule.path, path)
@@ -120,14 +128,20 @@ impl Ownership {
     }
 }
 
-fn plain(path: &str) -> bool {
-    path.strip_prefix('/').is_some_and(|rest| {
-        rest.split('/').all(|segment| {
-            !matches!(segment, "" | "." | "..")
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'%' | b'\\'))
-        })
+/// Whether a segment of a path can be read in one way only. Escapes have to be those
+/// `encodeURIComponent` writes. Such a segment holds a character no fixed segment of a route has,
+/// so it can only be a parameter, to the TypeScript API too, which looks for a route after it has
+/// decoded the path.
+fn is_plain(segment: &str) -> bool {
+    if !segment.contains('%') {
+        return !matches!(segment, "" | "." | "..")
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && byte != b'\\');
+    }
+    coerce::decode_uri_component(segment).is_some_and(|text| {
+        !text.contains(char::is_control)
+            && coerce::encode_uri_component(&text).eq_ignore_ascii_case(segment)
     })
 }
 
@@ -156,7 +170,7 @@ fn matches(template: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Access, Refusals, Waits};
+    use chase_sets_api_mounts::{Access, Refusals, Relayed, Waits};
 
     const fn rule(method: Method, path: &'static str) -> Rule {
         Rule {
@@ -179,6 +193,22 @@ mod tests {
                 rule(Method::GET, "/api/lists/{listId}"),
                 rule(Method::GET, "/api/lists/recent"),
                 rule(Method::POST, "/api/lists/{listId}/lines"),
+                rule(Method::DELETE, "/api/lists/{listId}/lines/{lineId}"),
+                rule(Method::DELETE, "/api/lists/recent/lines/last"),
+            ],
+            relayed: &[
+                Relayed {
+                    method: Method::GET,
+                    path: "/api/lists/forecast",
+                },
+                Relayed {
+                    method: Method::POST,
+                    path: "/api/lists/recent/lines",
+                },
+                Relayed {
+                    method: Method::DELETE,
+                    path: "/api/lists/recent/lines/{lineId}",
+                },
             ],
             projections: &[],
         },
@@ -189,6 +219,7 @@ mod tests {
         mount: &Mount {
             name: "other",
             rules: &[rule(Method::POST, "/api/other")],
+            relayed: &[],
             projections: &[],
         },
         reads: &[],
@@ -216,6 +247,9 @@ mod tests {
             (Method::HEAD, "/api/lists", "/api/lists"),
             (Method::GET, "/api/lists/svl_1", "/api/lists/{listId}"),
             (Method::GET, "/api/lists/recent", "/api/lists/recent"),
+            (Method::GET, "/api/lists/a:b", "/api/lists/{listId}"),
+            (Method::GET, "/api/lists/a%3Ab", "/api/lists/{listId}"),
+            (Method::GET, "/api/lists/%c3%A9%2F", "/api/lists/{listId}"),
             (
                 Method::POST,
                 "/api/lists/svl_1/lines",
@@ -242,6 +276,63 @@ mod tests {
     }
 
     #[test]
+    fn a_relayed_path_is_not_taken_by_the_parameter_beside_it() {
+        let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        for (method, given, owned) in [
+            (Method::GET, "/api/lists/forecast", None),
+            (Method::HEAD, "/api/lists/forecast", None),
+            (Method::POST, "/api/lists/recent/lines", None),
+            (Method::DELETE, "/api/lists/recent/lines/7", None),
+            // It wins over a rule that is more specific than itself.
+            (Method::DELETE, "/api/lists/recent/lines/last", None),
+            // Only the method and the whole path that are listed.
+            (
+                Method::GET,
+                "/api/lists/forecasts",
+                Some("/api/lists/{listId}"),
+            ),
+            (
+                Method::GET,
+                "/api/lists/Forecast",
+                Some("/api/lists/{listId}"),
+            ),
+            (
+                Method::POST,
+                "/api/lists/forecast/lines",
+                Some("/api/lists/{listId}/lines"),
+            ),
+            (
+                Method::DELETE,
+                "/api/lists/svl_1/lines/last",
+                Some("/api/lists/{listId}/lines/{lineId}"),
+            ),
+        ] {
+            assert_eq!(path(&ownership, method, given), owned, "{given}");
+        }
+        // It is no route of the context, so there is nothing to hand back.
+        assert_eq!(
+            Ownership::new(&[&LISTS], "lists", "GET /api/lists/forecast").unwrap_err(),
+            OwnershipRefused::UnknownRoute("GET /api/lists/forecast".into())
+        );
+    }
+
+    /// An entry that no rule would answer for says nothing, so it is a mistake.
+    #[test]
+    fn a_known_context_relays_only_what_its_rules_would_take() {
+        for context in crate::CONTEXTS {
+            let Mount { rules, relayed, .. } = context.mount;
+            for Relayed { method, path } in *relayed {
+                let mut same = rules.iter().filter(|rule| rule.method == *method);
+                assert!(
+                    same.clone().any(|rule| matches(rule.path, path)),
+                    "{method} {path}"
+                );
+                assert!(same.all(|rule| rule.path != *path), "{method} {path}");
+            }
+        }
+    }
+
+    #[test]
     fn a_path_two_servers_could_read_differently_is_never_native() {
         let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
         for odd in [
@@ -249,6 +340,14 @@ mod tests {
             "//api/lists",
             "/api//lists",
             "/api/lists/%73vl_1",
+            "/api/lists/rec%65nt",
+            "/api/lists/a:b%3A",
+            "/api/lists/%2E",
+            "/api/lists/%2e%2e",
+            "/api/lists/a%00",
+            "/api/lists/a%0D",
+            "/api/lists/%ff",
+            "/api/lists/%3",
             "/api/list%73",
             "/api/lists/a\\b",
             "/api/lists/.",

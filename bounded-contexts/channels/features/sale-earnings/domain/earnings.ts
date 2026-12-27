@@ -1,4 +1,5 @@
-export type SaleChannel = "tcgplayer" | "ebay";
+/** Where an order was sold: a connected channel, or Chase Sets itself. */
+export type SaleChannel = "tcgplayer" | "ebay" | "chase-sets";
 
 /** One order as its channel reported it. Money is in US cents, and null when the channel did not say. */
 export type ChannelSale = Readonly<{
@@ -35,7 +36,7 @@ export type SaleEarnings = ChannelSale &
     /** What is left after every part that is known. Null when the channel did not say what the order came to. */
     earned: number | null;
     missing: readonly EarningsPart[];
-    /** A cost or postage the seller estimated, or a refund, whose fees the channel may have returned since. */
+    /** A cost or postage the seller estimated, or a refund, after which fees or cards may have come back. */
     estimated: boolean;
     uncostedItemId: string | null;
   }>;

@@ -31,7 +31,9 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     money::cents,
+    numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -155,7 +157,7 @@ pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Paymen
 pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
     let (title, says) = heading(t, screen);
-    let total = money(t, &payment.amount, &payment.currency_code);
+    let total = MoneyDisplay::from(money(t, &payment.amount, &payment.currency_code));
     let closed = matches!(payment.status.as_str(), "failed" | "cancelled");
     let watching = screen.watch.as_ref().map(crate::payment::Watching::route);
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
@@ -164,7 +166,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{title}</h1>
+                    <h1 class={PageTitle {}}>{title}</h1>
                     if let Some(says) = says {
                         <p>{says}</p>
                     }
@@ -215,7 +217,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         </div>
                     }
                     if screen.awaits_buyer() {
-                        <PaymentEntry t={t} screen={screen} total={&total} />
+                        <PaymentEntry t={t} screen={screen} total={total.text()} />
                     }
                     // The claim's options (`guestClaimSection`), read after the write this page was. The
                     // page cannot tell whether Auth can claim the order, so the link promises nothing.
@@ -231,7 +233,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         aria-labelledby="payment-timeline-title"
                         data-surface-role="payment-timeline"
                     >
-                        <h2 id="payment-timeline-title" class={PartTitle}>{t.event_timeline()}</h2>
+                        <h2 id="payment-timeline-title" class={PartTitle {}}>{t.event_timeline()}</h2>
                         <ol class={(Card, Timeline)}>
                             for (says, tone, at) in history(clock, t, screen) {
                                 <li class={Step} data-tone={tone}>
@@ -251,7 +253,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         aria-labelledby="payment-purchases-title"
                         data-surface-role="payment-purchases"
                     >
-                        <h2 id="payment-purchases-title" class={PartTitle}>{t.purchases()}</h2>
+                        <h2 id="payment-purchases-title" class={PartTitle {}}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
                                 <Purchase
@@ -291,18 +293,18 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
             <dl class={Breakdown}>
                 <div class={Total}>
                     <dt>{t.total()}</dt>
-                    <dd>{money(t, &payment.amount, currency)}</dd>
+                    <dd><NumericValue value={&money(t, &payment.amount, currency)} /></dd>
                 </div>
                 if some(&payment.marketplace_checkout_fee_amount) {
                     <div>
                         <dt>{t.includes_marketplace_checkout_fee()}</dt>
-                        <dd>{money(t, &payment.marketplace_checkout_fee_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.marketplace_checkout_fee_amount, currency)} /></dd>
                     </div>
                 }
                 if some(&payment.balance_credit_amount) {
                     <div>
                         <dt>{t.wallet_balance_used()}</dt>
-                        <dd>{money(t, &payment.balance_credit_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.balance_credit_amount, currency)} /></dd>
                     </div>
                 }
                 if some(&payment.processor_amount) {
@@ -310,13 +312,13 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
                         <dt>
                             {if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() }}
                         </dt>
-                        <dd>{money(t, &payment.processor_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.processor_amount, currency)} /></dd>
                     </div>
                 }
                 if some(&payment.refunded_amount) {
                     <div>
                         <dt>{t.payment_refund_amount()}</dt>
-                        <dd>{money(t, &payment.refunded_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.refunded_amount, currency)} /></dd>
                     </div>
                 }
             </dl>
@@ -359,7 +361,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
             data-payment-entry
             data-surface-role="payment-entry"
         >
-            <h2 id="payment-entry-title" class={PartTitle}>{t.payment_details()}</h2>
+            <h2 id="payment-entry-title" class={PartTitle {}}>{t.payment_details()}</h2>
             match stripe {
                 Some((secret, key)) => {
                     <div class={Body}>
@@ -399,7 +401,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                             <div class={Bar} role="group" aria-label={t.payment_actions()}>
                                 <p class={BarTotal}>
                                     <span class={Muted}>{bar_label}</span>
-                                    <span class={Strong}>{&bar_amount}</span>
+                                    <span class={Strong}><NumericValue value={&bar_amount} /></span>
                                 </p>
                                 <button
                                     type="button"
@@ -440,11 +442,11 @@ fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) 
     let count = payment.provider_events.len().to_string();
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Editorial })}
+            class={(Section, Surface { elevation: Elevation::Process })}
             aria-labelledby="payment-support-title"
             data-surface-role="payment-support"
         >
-            <h2 id="payment-support-title" class={PartTitle}>{t.support_details()}</h2>
+            <h2 id="payment-support-title" class={PartTitle {}}>{t.support_details()}</h2>
             <details class={Fold} open={payment.failure_code.is_some()}>
                 <summary>
                     <span class={Strong}>{t.support_details()}</span>
@@ -520,7 +522,7 @@ fn Purchase<'a>(t: PaymentMsg, p: Pilot, order: &'a PaymentOrder, currency: &'a 
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>
-                <p class={Strong}>{money(t, &order.total_amount, currency)}</p>
+                <p class={Strong}><NumericValue value={&money(t, &order.total_amount, currency)} /></p>
             </div>
             if !guest {
                 <p>
@@ -568,7 +570,7 @@ pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'stati
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{title}</h1>
+                    <h1 class={PageTitle {}}>{title}</h1>
                 </div>
                 if next == NoticeNext::Purchases {
                     <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>

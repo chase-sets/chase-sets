@@ -29,6 +29,7 @@ import {
   sessionGenerationCapabilityReport,
 } from "../bounded-contexts/auth/features/sessions/domain/session-generation.ts";
 import { classifyDeploymentRootCause, DEPLOY_ROOT_CAUSE_CODES } from "./platform-deploy-incident.mjs";
+import { describeProductionOutcome } from "./production-release-outcome.mjs";
 import { module as authModule } from "../bounded-contexts/auth/index.ts";
 import { SESSION_GENERATION_CAPABILITY_VERSION as COMPILED_SESSION_GENERATION_CAPABILITY_VERSION } from "../bounded-contexts/auth/server.ts";
 import { readSessionGenerationCapability } from "../deployables/platform-api/scripts/report-session-generation-capability.mts";
@@ -1654,13 +1655,11 @@ function causeViolations(document) {
     if (scenario.terminal) {
       const state = job.steps.find((step) => step.name === "Resolve terminal release state");
       const context = { env: base.env, inputs: {}, steps: result.steps };
-      // The step's shell branches: rollback success, then marker update, then failure.
-      const terminal =
-        stepEnvValue(state, "PRODUCTION_ROLLBACK_RESULT", context) === "success"
-          ? "rolled-back"
-          : stepEnvValue(state, "PRODUCTION_MARKER_UPDATED", context) === "true"
-            ? "promoted"
-            : "failed";
+      const outcomeInputs = ["PRODUCTION_ROLLBACK_RESULT", "PRODUCTION_MARKER_UPDATED"].map((name) => [
+        name,
+        stepEnvValue(state, name, context),
+      ]);
+      const terminal = describeProductionOutcome(Object.fromEntries(outcomeInputs)).at(-1).type;
       if (terminal !== scenario.terminal) violations.push(`${label}: terminal ${terminal}`);
     }
   }

@@ -1048,6 +1048,50 @@ describe("producer dispatch-loss reconciliation", () => {
     expect(replay).toMatchObject({ state: "idempotent", event: null });
   });
 
+  it("reads a complete inventory while new merge groups start between its pages", async () => {
+    const minutesAgo = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString().replace(".000Z", "Z");
+    const started = (id, minutes) =>
+      producer({
+        id,
+        created_at: minutesAgo(minutes),
+        run_started_at: minutesAgo(minutes),
+        updated_at: minutesAgo(minutes),
+      });
+    const runs = [started(6500, 15), ...Array.from({ length: 149 }, (_, index) => started(6000 + index, 120))];
+    const windows = new Set();
+    const result = await inventoryMergeQualificationProducerAttempts({
+      repository: "chase-sets/chase-sets",
+      now: () => now,
+      advisoryRuns: [],
+      // GitHub lists the newest run first and filters on the creation time.
+      requestJson: async (endpoint) => {
+        const query = new URL(endpoint, "https://api.invalid").searchParams;
+        const page = Number(query.get("page"));
+        windows.add(query.get("created"));
+        const [from, to] = query
+          .get("created")
+          .split("..")
+          .map((value) => Date.parse(value.replace(">=", "")));
+        const matching = runs.filter((run) => {
+          const created = Date.parse(run.created_at);
+          return created >= from && !(created > to);
+        });
+        runs.unshift(started(7000 + page, 0));
+        return { total_count: matching.length, workflow_runs: matching.slice((page - 1) * 100, page * 100) };
+      },
+      readHistoricalPolicyContent: async () => ({
+        revision: policyRevision,
+        content: enabledPolicy,
+        decision: { enabled: true, reasonCode: "policy_enabled" },
+      }),
+      readProducerImageEligibility: async () => true,
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.attempts).toHaveLength(150);
+    expect(result.attempts[0].run_id).toBe("6500");
+    expect([...windows]).toEqual(["2026-07-19T12:00:00Z..2026-07-21T11:45:00Z"]);
+  });
+
   it("refuses producer page drift, the search ceiling, and matrix overflow", async () => {
     const drift = await inventoryMergeQualificationProducerAttempts({
       repository: "chase-sets/chase-sets",

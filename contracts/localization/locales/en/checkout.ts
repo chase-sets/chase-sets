@@ -237,7 +237,7 @@ export const checkoutEnglishTranslations = {
     "We couldn't load this checkout's contact. Reload the page in a few minutes to continue. Nothing was reserved or ordered.",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate": "Delivery estimate",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary":
-    "{shippingOption}: {window}. {packageCount} package(s), {serviceLevel}.",
+    "{shippingOption}: {window}. Packages: {packageCount}, {serviceLevel}.",
   "checkout.features.sessions.ui.checkoutPage.delivery.expected": "Expected {window}",
   "checkout.features.sessions.ui.checkoutPage.delivery.window": "{earliest} to {latest}",
   "checkout.features.sessions.ui.checkoutPage.delivery.packagesOne": "{count} package",
@@ -661,7 +661,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.remove": "Remove",
   "checkout.features.sellList.ui.sellListPage.registration.return.merge.issue.title": "Sell List needs review",
   "checkout.features.sellList.ui.sellListPage.registration.return.merged.description":
-    "{count} Sell List line(s) moved to your account. Review final seller terms, payout setup, and ship-from details before continuing.",
+    "Sell List lines moved to your account: {count}. Review final seller terms, payout setup, and ship-from details before continuing.",
   "checkout.features.sellList.ui.sellListPage.registration.return.merged.title": "Sell List saved to your account",
   "checkout.features.sellList.ui.sellListPage.registration.return.review.description":
     "Your account is ready. Review final seller terms, payout setup, and ship-from details before continuing.",
@@ -729,7 +729,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.sign.in.to.review.sale.checkout":
     "Create an account or sign in to review sale checkout, confirm inventory, accept offers, create listings, and continue payout setup.",
   "checkout.features.sellList.ui.sellListPage.smart.match.ready.detail":
-    "{count} ready Smart Match offer(s) can be used before seller checkout.",
+    "Smart Match offers you can use before seller checkout: {count}.",
   "checkout.features.sellList.ui.sellListPage.smart.match.seller.net": "Smart Match seller net",
   "checkout.features.sellList.ui.sellListPage.some.items.need.action": "Some items need your attention",
   "checkout.features.sellList.ui.sellListPage.standard": "Standard",
@@ -970,7 +970,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.product.line": "Product",
   "checkout.features.sellList.ui.sellListPage.use.smart.match.offer": "Use {buyer} offer",
   "checkout.features.sellList.ui.sellListPage.use.smart.match.offer.description":
-    "{quantity} item(s), estimated seller payout {sellerNet}.",
+    "Quantity {quantity}, estimated seller payout {sellerNet}.",
   "checkout.features.sellList.ui.sellListPage.sales.fee.change": "Sales fee change",
   "checkout.features.sellList.ui.sellListPage.shipping.allowance.change": "Shipping allowance change",
   "checkout.features.sellList.ui.sellListPage.unavailable": "Unavailable",

@@ -10,22 +10,12 @@
   display: grid;
   gap: var(--space-3);
 }
-.header h1 {
-  margin: 0;
-  font: 600 1.75rem/1.25 var(--font-display);
-}
 /* Daily work has its own review and activity links. Other integration surfaces keep their header. */
 .page:has(> [data-catalog-work-links]) > .header {
   padding: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(
-      ellipse 85% 200% at 110% 10%,
-      color-mix(in srgb, var(--color-primary) 22%, transparent),
-      transparent 72%
-    ),
-    var(--color-surface);
+  background: var(--color-surface);
 }
 .page:has(> [data-catalog-work-links]) > .header .eyebrow {
   color: var(--color-primary);

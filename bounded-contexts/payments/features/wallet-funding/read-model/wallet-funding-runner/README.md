@@ -11,7 +11,7 @@ text. This crate has no worker selection, grant, readiness, wake, session or
 serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
-and quarantine. Each of the twelve `payments.wallet-funding-*` facts becomes
+and quarantine. Each of the thirteen `payments.wallet-funding-*` facts becomes
 the incumbent `buildWalletFundingProjectionHandlers`' work, in the pass's
 transaction:
 
@@ -24,7 +24,8 @@ transaction:
    semantics: object spreads, `undefined` members dropped from the stored
    JSON, strict equality, truthiness, computed property keys,
    `Object.values`, `refundAttentionKey`'s `JSON.stringify` and
-   `addMoney` from `contracts/primitives/money.ts`.
+   `addMoney` and `subtractMoney` from `contracts/primitives/money.ts`. An
+   operator's acknowledgement of a recorded matter is kept once, on its entry.
 4. A state with no truthy quote or status throws.
 5. The guarded upsert binds the funding id, the quote's account, the provider
    reference, the status, the state as `JSON.stringify` text and the stream
@@ -33,7 +34,7 @@ transaction:
 Every throw in the fold (a `TypeError` from a null spread target or
 `Object.values(null)`, `.some` of a value that is not an array, a malformed
 attention entry, an amount that is not a two-place decimal string at most
-9999999999.99, a sum above it) and every permanent PostgreSQL rejection (a
+9999999999.99, a sum or difference beyond it) and every permanent PostgreSQL rejection (a
 quote with no account) quarantines the stream on both sides and writes
 nothing. A transient SQLSTATE retries, as the incumbent's does. The plan is
 `plan` in `src/lib.rs`; the read and write run in `src/postgres.rs`.

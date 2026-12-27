@@ -53,10 +53,6 @@
 :not([role="tabpanel"]) > .card + .card {
   margin-block-start: var(--space-4);
 }
-.card-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -131,29 +127,6 @@
   border: 1px dashed var(--color-border);
   border-radius: var(--radius-lg);
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9375rem;
-}
-.table th,
-.table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-  text-align: start;
-  vertical-align: middle;
-}
-.table th {
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
 /* A row's actions share one line where the table has columns; stacked on a phone, they wrap. */
 @media (--md) {
   .table .actions,
@@ -174,9 +147,6 @@
   .table .inline select {
     flex: 1 1 7rem;
   }
-}
-.table tbody tr:last-child td {
-  border-bottom: 0;
 }
 .methods {
   display: grid;
@@ -215,7 +185,6 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 /* No more weight than the class, so a notice in the dialog keeps its own color and spacing. */
 .confirm :where(p) {
@@ -240,16 +209,4 @@
   display: grid;
   gap: var(--space-1);
   overflow-wrap: anywhere;
-}
-
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
 }

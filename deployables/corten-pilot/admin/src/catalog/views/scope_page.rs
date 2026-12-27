@@ -7,10 +7,12 @@ use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::outline,
+    heading::{PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         stack::{Gap, Stack as KitStack},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::CellLabel,
     },
 };
 
@@ -36,7 +38,7 @@ use crate::{
         },
     },
     text::{Cat, Pilot},
-    views::small,
+    views::{SheetRows, TableSheet, small},
 };
 
 /// Propose mapping's dialog.
@@ -137,26 +139,6 @@ fn ScopeHeader<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen, refused: Option<&'
     }
 }
 
-/// A table whose rows are cards on a phone, each cell under its heading (`data-label`), so a row's
-/// commands are never scrolled out of sight.
-#[component(css = ScopePage)]
-pub fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> impl Render {
-    html! {
-        <div class={Scroll}>
-            <table class={Table} aria-label={label}>
-                <thead>
-                    <tr>
-                        for heading in head {
-                            <th scope="col">{*heading}</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>{children}</tbody>
-            </table>
-        </div>
-    }
-}
-
 /// The import-to-promotion section: the daily surface for the scope (`ScopeScreen::context`), its
 /// banners and stages; their commands post to the daily workbench's routes with the working set,
 /// whose `home` lands them back here. A refused one's message is patched into the section's
@@ -165,7 +147,7 @@ pub fn Rows<'a, C: Render>(label: &'a str, head: &'a [&'a str], children: C) -> 
 fn WorkspacePart<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a ScopeScreen, href: &'a str) -> impl Render {
     html! {
         <section class={Part} aria-labelledby="scope-workspace" data-scope-workspace>
-            <h2 class={PartTitle} id="scope-workspace">{p.scope_workspace_title()}</h2>
+            <h2 class={PartTitle {}} id="scope-workspace">{p.scope_workspace_title()}</h2>
             match &screen.workspace {
                 Some(workspace) => {
                     <div id={super::DailyRefusalId}></div>
@@ -304,7 +286,7 @@ fn HealthPart<'a>(t: Cat, p: Pilot, id: &'a str, model: Option<&'a Daily>, conte
     html! {
         <section class={Part} aria-labelledby="scope-health" data-catalog-scope-health="true">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-health">{t.health_facts_scope_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-health">{t.health_facts_scope_title()}</h2>
                 <TonePill text={&status} tone={Tone::Neutral} />
             </div>
             for (key, facts, href, label) in &unit_rows {
@@ -393,7 +375,7 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
     html! {
         <section class={Part} aria-labelledby="scope-journey">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-journey">{t.scope_detail_journey_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-journey">{t.scope_detail_journey_title()}</h2>
                 <TonePill text={status} tone={tone} />
             </div>
             <p class={Muted}>{t.scope_detail_journey_description()}</p>
@@ -524,7 +506,7 @@ pub fn CoveragePart<'a>(
     html! {
         <section class={Part} aria-labelledby="scope-coverage">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-coverage">{t.coverage_coverage_matrix()}</h2>
+                <h2 class={PartTitle {}} id="scope-coverage">{t.coverage_coverage_matrix()}</h2>
                 <span class={Pills}>
                     <TonePill text={&mapped_text} tone={if mapped > 0 { Tone::Info } else { Tone::Neutral }} />
                     <TonePill text={&synced_text} tone={if synced > 0 { Tone::Info } else { Tone::Neutral }} />
@@ -569,7 +551,7 @@ pub fn CoveragePart<'a>(
                     if rows.is_empty() {
                         <Empty title={t.coverage_no_coverage_yet()} description="" />
                     } else {
-                        <Rows label={t.coverage_coverage_matrix()} head={&head}>
+                        <SheetRows sheet={TableSheet::PLAIN} label={t.coverage_coverage_matrix()} head={&head}>
                             for row in rows {
                                 <CoverageRowView
                                     t={t}
@@ -579,7 +561,7 @@ pub fn CoveragePart<'a>(
                                     manage={manage}
                                 />
                             }
-                        </Rows>
+                        </SheetRows>
                     }
                 }
             }
@@ -600,17 +582,30 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
     let no_equivalent = manage && row.unit_key.is_some() && !reviewable;
     html! {
         <tr>
-            <td data-label={t.coverage_provider()}>{&row.provider_key}</td>
-            <td data-label={t.coverage_coverage()}><TonePill text={&row.state} tone={coverage_tone(&row.state)} /></td>
-            <td data-label={t.coverage_confidence()}>
+            <td>
+                <CellLabel>{t.coverage_provider()}</CellLabel>
+                {&row.provider_key}
+            </td>
+            <td>
+                <CellLabel>{t.coverage_coverage()}</CellLabel>
+                <TonePill text={&row.state} tone={coverage_tone(&row.state)} />
+            </td>
+            <td>
+                <CellLabel>{t.coverage_confidence()}</CellLabel>
                 {mapping.map_or("\u{2014}", |m| match m.disposition.as_deref() {
                     Some("no-equivalent") => t.coverage_disposition_no_equivalent(),
                     Some(disposition) => disposition,
                     None => m.confidence.as_str(),
                 })}
             </td>
-            <td data-label={t.coverage_synced_observations()}>{row.synced_observations.to_string()}</td>
-            <td data-label={t.coverage_settled_observations()}>{row.promoted_observations.to_string()}</td>
+            <td>
+                <CellLabel>{t.coverage_synced_observations()}</CellLabel>
+                {row.synced_observations.to_string()}
+            </td>
+            <td>
+                <CellLabel>{t.coverage_settled_observations()}</CellLabel>
+                {row.promoted_observations.to_string()}
+            </td>
             <td class={(!commands && !no_equivalent).then_some(Blank)}>
                 if let Some(m) = mapping.filter(|_| manage) {
                     <div class={RowActions}>
@@ -795,7 +790,7 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
         .map(|c| url::ScopePage { id, at: ScopeAt { jobs: Some(c.to_owned()), ..ScopeAt::default() } }.href());
     html! {
         <section class={Part} aria-labelledby="scope-jobs" data-catalog-candidate-review-jobs>
-            <h2 class={PartTitle} id="scope-jobs">{t.scope_detail_candidate_review_jobs_title()}</h2>
+            <h2 class={PartTitle {}} id="scope-jobs">{t.scope_detail_candidate_review_jobs_title()}</h2>
             <p class={Muted}>{t.scope_detail_candidate_review_jobs_description()}</p>
             match jobs {
                 None => {
@@ -811,11 +806,11 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
                             description={t.scope_detail_candidate_review_jobs_empty_description()}
                         />
                     } else {
-                        <Rows label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
+                        <SheetRows sheet={TableSheet::PLAIN} label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
                             for job in jobs.active.iter().chain(&jobs.failed).chain(&jobs.completed) {
                                 <JobRow t={t} id={id} job={job} manage={manage} />
                             }
-                        </Rows>
+                        </SheetRows>
                     }
                 }
             }
@@ -878,7 +873,8 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
         .then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
         <tr data-candidate-review-job-id={&job.job_id}>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_job()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_job()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <span>{kind}</span>
                     <span class={Muted}>{&job.job_id}</span>
@@ -895,7 +891,8 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
                     }
                 </span>
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_status()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_status()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <TonePill text={&job.status} tone={job_tone(&job.status)} />
                     <span class={Muted}>{&progress}</span>
@@ -906,14 +903,16 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
                     }
                 </span>
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_counts()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_counts()}</CellLabel>
                 match &counts {
                     Some(text) => { {text} }
                     None if failed || cancelled.is_some() => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
                     None => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_pending()}</span>,
                 }
             </td>
-            <td data-label={t.scope_detail_candidate_review_jobs_column_catalog_items()}>
+            <td>
+                <CellLabel>{t.scope_detail_candidate_review_jobs_column_catalog_items()}</CellLabel>
                 if items.is_empty() {
                     <span class={Muted}>{t.scope_detail_candidate_review_jobs_catalog_items_none()}</span>
                 } else {
@@ -957,7 +956,7 @@ fn EditionsPart<'a>(t: Cat, action: &'a str, editions: &'a [Edition], manage: bo
     html! {
         <section class={Part} aria-labelledby="scope-editions">
             <div class={Head}>
-                <h2 class={PartTitle} id="scope-editions">{t.scope_detail_language_editions_title()}</h2>
+                <h2 class={PartTitle {}} id="scope-editions">{t.scope_detail_language_editions_title()}</h2>
                 <TonePill text={&status} tone={if pending > 0 { Tone::Warning } else { Tone::Success }} />
             </div>
             <p class={Muted}>{t.scope_detail_language_editions_description()}</p>
@@ -1067,12 +1066,12 @@ pub fn AliasReviewPart<'a>(
                     </summary>
                     <div class={Inner}>
                         <div class={Head}>
-                            <h2 class={PartTitle}>{t.alias_review_title()}</h2>
+                            <h2 class={PartTitle {}}>{t.alias_review_title()}</h2>
                             <TonePill text={&count} tone={status} />
                         </div>
                         <p class={Muted}>{t.alias_review_description()}</p>
                         <Counts items={&metrics} />
-                        <h3 class={SubTitle}>{t.alias_coverage_title()}</h3>
+                        <h3 class={SubTitle {}}>{t.alias_coverage_title()}</h3>
                         <p class={Muted}>{t.alias_coverage_description()}</p>
                         if counts.total > 0 {
                             <Counts items={&covered} />
@@ -1106,7 +1105,7 @@ pub fn AliasReviewPart<'a>(
                                 <div class={Actions}>
                                     <button
                                         type="submit"
-                                        class={small::primary()}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.accept"
                                         formnovalidate
@@ -1288,15 +1287,9 @@ pub fn CandidateView<'a>(
                             <form method="post" action={action} data-language-edition-command={intent.as_str()}>
                                 <input type="hidden" name={f.intent} value={intent.as_str()}>
                                 <input type="hidden" name={f.alias_hashes} value={&candidate.alias_hash}>
-                                if intent == "alias.accept" {
-                                    <button type="submit" class={small::primary()} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                } else {
-                                    <button type="submit" class={small::outline()} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                }
+                                <button type="submit" class={small::outline()} disabled={!manage}>
+                                    {alias_label(t, intent)}
+                                </button>
                             </form>
                         }
                         _ => {}
@@ -1343,7 +1336,7 @@ pub enum InboxTone {
 pub fn InboxHeader<'a>(t: Cat, summary: &'a str, tone: InboxTone) -> impl Render {
     let tone = if tone == InboxTone::Warning { Callout::WARNING } else { Callout::SUCCESS };
     html! {
-        <h1 class={PageTitle}>{t.inbox_unmapped_scope_inbox()}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{t.inbox_unmapped_scope_inbox()}</h1>
         <p class={Lead}>{t.inbox_description()}</p>
         <div class={(tone, CalloutApart {})} role="status">
             <p class={BannerTitle}>{t.inbox_summary_title()}</p>
@@ -1369,12 +1362,30 @@ pub fn InboxRow<'a>(t: Cat, group: &'a crate::catalog::coverage::Group) -> impl 
     };
     html! {
         <tr>
-            <td data-label={t.inbox_scope()}><strong>{&group.scope_name}</strong></td>
-            <td data-label={t.inbox_product_domain()}>{&group.product_domain}</td>
-            <td data-label={t.inbox_scope_kind()}>{&group.scope_kind}</td>
-            <td data-label={t.inbox_official_code()}>{group.official_set_code.as_deref().unwrap_or("\u{2014}")}</td>
-            <td data-label={t.inbox_status()}><TonePill text={status} tone={tone} /></td>
-            <td data-label={t.inbox_pending_proposals()}>{&pending}</td>
+            <td>
+                <CellLabel>{t.inbox_scope()}</CellLabel>
+                <strong>{&group.scope_name}</strong>
+            </td>
+            <td>
+                <CellLabel>{t.inbox_product_domain()}</CellLabel>
+                {&group.product_domain}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_scope_kind()}</CellLabel>
+                {&group.scope_kind}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_official_code()}</CellLabel>
+                {group.official_set_code.as_deref().unwrap_or("\u{2014}")}
+            </td>
+            <td>
+                <CellLabel>{t.inbox_status()}</CellLabel>
+                <TonePill text={status} tone={tone} />
+            </td>
+            <td>
+                <CellLabel>{t.inbox_pending_proposals()}</CellLabel>
+                {&pending}
+            </td>
             <td><a class={Link} href={&review}>{t.inbox_review()}</a></td>
         </tr>
     }

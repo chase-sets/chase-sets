@@ -1574,7 +1574,8 @@ async fn a_signed_out_visitor_signs_in_through_the_pilot() {
     assert!(pilot.policy_calls().is_empty(), "nothing is read for a visitor who is not signed in");
 }
 
-/// A form a browser posts without a session, with `cookie` when it has one.
+/// A form a browser posts without a session, with `cookie` when it has one and its address, as a
+/// connection gives one.
 fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     let mut req = Request::post(uri)
         .header(header::HOST, "localhost:7790")
@@ -1583,7 +1584,10 @@ fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     if let Some(cookie) = cookie {
         req = req.header(header::COOKIE, cookie);
     }
-    req.body(Body::from(body.to_owned())).unwrap()
+    let mut req = req.body(Body::from(body.to_owned())).unwrap();
+    let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    req.extensions_mut().insert(corten::PeerAddr(peer));
+    req
 }
 
 /// The cookies an answer sets.
@@ -1648,8 +1652,15 @@ async fn a_password_starts_the_session_and_goes_back_to_the_page() {
     let at = "/access/sign-in?returnTo=%2F%2Fevil.example";
     let (_, headers, _) = pilot.send(visitor_post(at, None, "intent=password&email=staff%40example.test&password=right")).await;
     assert!(!headers[header::LOCATION].to_str().unwrap().contains("evil"), "{headers:?}");
-    let sent = pilot.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/password-sign-in").count();
-    assert_eq!(sent, 3);
+    let addresses: Vec<String> = pilot
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.path == "/api/auth/password-sign-in")
+        .map(|c| c.headers["x-forwarded-for"].to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(addresses, ["203.0.113.7"; 3], "the browser's address, for the API's limit");
 
     let (status, headers, html) =
         pilot.send(visitor_post(at, None, "intent=password&email=staff%40example.test&password=wrong")).await;
@@ -2063,7 +2074,7 @@ async fn the_list_renders_for_staff_and_data_clients_get_the_screen() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<h1>Postage Policies</h1>"), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Postage Policies</h1>"#), "{html}");
     assert!(html.contains("Default postage policy"), "{html}");
     assert!(marks_current(&html, "/commerce/postage-policies"), "{html}");
 
@@ -3377,13 +3388,13 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     // Catalog and Commerce, in admin-web's order, each a card whose Open is the pilot's section home.
     let (status, _, html) = pilot.send(get("/", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("<h1>Admin sections</h1>"), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Admin sections</h1>"#), "{html}");
     let main = &html[html.find("<main ").unwrap()..];
     let (catalog, commerce) = (main.find(r#"href="/catalog""#).unwrap(), main.find(r#"href="/commerce""#).unwrap());
     assert!(catalog < commerce, "{main}");
     assert!(
         main.contains(r#"aria-describedby="home-catalog""#)
-            && main.contains(r#"id="home-commerce" class="index-page__name">Commerce</h2>"#),
+            && main.contains(r#"id="home-commerce" class="page-title__part-title">Commerce</h2>"#),
         "{main}"
     );
     assert!(
@@ -3528,7 +3539,7 @@ async fn a_dimension_shows_its_options_and_the_changes_its_status_allows() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_seed", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<h1 class="detail-page__title">Condition</h1>"#), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title detail-page__apart">Condition</h1>"#), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-deprecate">Deprecate</button>"#), "{html}");
     assert!(
         html.contains(r#"id="catalog-lifecycle-deprecate" role="alertdialog""#),
@@ -4910,7 +4921,7 @@ async fn the_scopes_list_asks_the_api_and_shows_each_scopes_promotion_and_sync()
         "{calls:?}"
     );
     assert!(html.contains("<strong>Paldean Fates</strong>") && html.contains(">PAF</span>"), "{html}");
-    assert!(html.contains(&labelled_cell("Domain", "pokemon · expansion")) && html.contains("2 edition(s): en, ja"), "{html}");
+    assert!(html.contains(&labelled_cell("Domain", "pokemon · expansion")) && html.contains("Editions (2): en, ja"), "{html}");
     assert!(html.contains(">Live</span>") && html.contains(">Fresh</span>"), "an active scope, changed lately: {html}");
     assert!(
         html.contains("No editions yet") && html.contains(">Unpublished</span>") && html.contains(">Stale sync</span>"),
@@ -5576,7 +5587,8 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
     let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<title>Attention Queue | Chase Sets Admin</title>") && html.contains("<h1>What needs you</h1>"),
+        html.contains("<title>Attention Queue | Chase Sets Admin</title>")
+            && html.contains(r#"<h1 class="page-title__page-title">What needs you</h1>"#),
         "{html}"
     );
     for (label, count) in [("Total", 5), ("Critical", 2), ("Warning", 2), ("Info", 1)] {
@@ -6111,7 +6123,7 @@ async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
         html.contains("Paldean Fates") && html.contains("New canonical record") && html.contains("2 pending (1 high-confidence)")
     );
     assert!(html.contains(r#"href="/catalog/scope-coverage/scp_paf""#), "Review opens its coverage: {html}");
-    assert!(html.contains(r#"data-label="Pending proposals""#), "a row is a card on a phone: {html}");
+    assert!(html.contains(r#"aria-hidden="true">Pending proposals</span>"#), "a row is a card on a phone: {html}");
 
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage?product_domain=magic", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -6495,7 +6507,7 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     let (status, _, html) = pilot.send(get("/platform/projections", Some("projections-operator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<h1>Projection Operations</h1>")
+        html.contains(r#"<h1 class="page-title__page-title">Projection Operations</h1>"#)
             && html.contains("<title>Projection Operations | Chase Sets Admin</title>"),
         "{html}"
     );
@@ -6510,7 +6522,7 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     // The counts: three attention items, the source lag grouped, the API's worker counts.
     assert!(html.contains(r#"<dt>Attention</dt><dd class="stats__value">3</dd>"#), "{html}");
     assert!(html.contains("12,345"), "grouped as admin-web's formatDecimalCount: {html}");
-    assert!(html.contains("1 active · 0 stale"), "{html}");
+    assert!(html.contains(r#"<span class="numeric-value__words">1 active · 0 stale</span>"#), "{html}");
     assert!(html.contains("16 expired heartbeats in the last 7 days"), "{html}");
     // The API's repair queue in its order, and the operations most urgent first.
     let failed = html.find("rebuild-context").unwrap();
@@ -6683,7 +6695,7 @@ async fn the_reference_page_lists_groups_subscriptions_workers_wake_signals_and_
     let (status, _, html) = pilot.send(get("/platform/projections/reference", Some("ops"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<h1>Projection settings and reference</h1>")
+        html.contains(r#"<h1 class="page-title__page-title">Projection settings and reference</h1>"#)
             && html.contains("<title>Projection Settings and Reference | Chase Sets Admin</title>"),
         "{html}"
     );
@@ -6840,7 +6852,7 @@ async fn accesss_home_shows_each_attention_kind_and_searches_accounts() {
     assert!(!html.contains("localhost:7752/access/accounts"), "nothing opens admin-web's workspace: {html}");
     assert!(html.contains("39 accounts found") && html.contains(r#"value="acme""#), "{html}");
     let section = pilot.stylesheet(&html, "sections/access").await.unwrap();
-    assert!(section.contains(".access-page__table") && !section.contains(".list-page__"), "{section}");
+    assert!(section.contains(".access-page__filters") && !section.contains(".list-page__"), "{section}");
 
     let mut req = get("/access", Some("access-staff"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
@@ -7576,7 +7588,7 @@ async fn the_csat_dashboard_reads_customer_feedback_with_the_filters_admin_web_o
         "what admin-web does not offer is left out"
     );
     for text in [
-        r#"<dd class="stats__value">Insufficient sample</dd>"#,
+        r#"<dd class="stats__value"><span class="numeric-value__words">Insufficient sample</span></dd>"#,
         r#"<dd class="stats__value">86%</dd>"#,
         r#"<dd class="stats__value">25%</dd>"#,
         r#"<dd class="stats__value">7</dd>"#,
@@ -11527,7 +11539,7 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
     let (title, triage) = (wrapped.find("Audit timeline"), wrapped.find("Integration health triage"));
     assert!(title.is_some() && title < triage, "around the audit timeline, not the triage: {html}");
     assert!(html.contains(">1/2<") && html.contains("Pokemon singles") && html.contains("tcgplayer / pokemon/card"), "{html}");
-    assert!(html.contains("2 error(s), 1 warning(s), 0 info") && html.contains("12 Source Observation fact(s)"), "{html}");
+    assert!(html.contains("Errors: 2. Warnings: 1. Info: 0.") && html.contains("Source Observation facts: 12"), "{html}");
     assert!(html.contains(">Preview promotion<"), "the unit's primary action: {html}");
     assert!(
         html.contains("40 of 100 credits") && html.contains("Usage is older than its window."),
@@ -11924,7 +11936,7 @@ async fn preview_promotion_sends_the_reads_selection_and_confirmation_and_the_co
     assert!(last_daily_read(&pilot).contains("promotionPreviewId=tok_1"), "the read previews the held token");
     assert!(html.contains(r#"data-catalog-promotion-preview="fresh""#), "{html}");
     assert!(html.contains("Validated every eligible observation (1) before any Catalog write."), "{html}");
-    assert!(html.contains("I confirm this will promote 1 eligible observation(s) from Scarlet &amp; Violet."), "{html}");
+    assert!(html.contains("I confirm this will promote the eligible observations from Scarlet &amp; Violet (1)."), "{html}");
     assert!(html.contains(r#"value="execute">"#), "the commit is not disabled: {html}");
     assert!(html.contains(r#"href="/catalog/catalog-items?source=tcgplayer""#), "the Catalog Items handoff: {html}");
 
@@ -11965,7 +11977,7 @@ async fn preview_promotion_sends_the_reads_selection_and_confirmation_and_the_co
     // An identity the preview cannot resolve blocks the commit.
     let (_, _, html) =
         pilot.send(get(&stale.replace("/promotion?", "?").replace("tok_stale", "tok_blocked"), Some("staff"))).await;
-    assert!(html.contains(r#"value="execute" disabled"#) && html.contains("1 observation(s) blocked"), "{html}");
+    assert!(html.contains(r#"value="execute" disabled"#) && html.contains("identity can&#39;t be resolved: 1."), "{html}");
 
     // The create stage's Preview: the working set's selection with the draft choice, or the scope.
     let (status, headers, _) = pilot.send(post(&held, "phase=preview&draft=true", false)).await;
@@ -11974,7 +11986,7 @@ async fn preview_promotion_sends_the_reads_selection_and_confirmation_and_the_co
     assert!(to.ends_with("&selectedObservationIds=obs_1&promotionPreviewId=tok_draft&promoteAsDraft=true"), "{to}");
     assert_eq!(last_write(&pilot, "/bulk-promote/preview")["observationIds"], json!(["obs_1"]));
     let (_, _, html) = pilot.send(get(&to, Some("staff"))).await;
-    assert!(html.contains("1 observation(s) will be written as draft"), "{html}");
+    assert!(html.contains("unresolved display identity: 1."), "{html}");
     let (status, headers, _) = pilot
         .send(post(
             &to.replace("/catalog/integrations?", "/catalog/integrations/promotion?"),
@@ -12376,7 +12388,7 @@ async fn the_jobs_stage_draws_a_loading_line_and_its_import_preflight_comes_once
         r#"data-catalog-import-preview-unit="tcgplayer:pokemon:card""#,
         r#"data-catalog-import-preview-scope="en:sv1""#,
         r#"data-catalog-import-preview-strategy="bulk-first""#,
-        "2 target(s)",
+        "Targets: 2",
         "Bulk first strategy",
         "Checked usage check",
         "<dd>150</dd>",
@@ -12412,7 +12424,7 @@ async fn without_javascript_the_import_preflights_link_is_the_page_with_the_pref
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("<title>Catalog Integrations") && html.contains(r#"name="wb-stage""#), "the daily page: {html}");
     assert!(
-        html.contains(r#"data-catalog-import-preview="ready""#) && html.contains("2 target(s)") && html.contains("<dd>150</dd>"),
+        html.contains(r#"data-catalog-import-preview="ready""#) && html.contains("Targets: 2") && html.contains("<dd>150</dd>"),
         "the preflight, drawn in the page: {html}"
     );
     assert!(!html.contains("/catalog/integrations/import-preview?") && !html.contains("Loading import preflight"), "{html}");
@@ -12830,7 +12842,7 @@ async fn a_candidates_evidence_is_its_detail_sheet_from_the_row_the_read_gave() 
         "tcgplayer:111",
         "name: Sprigatito",
         "Rarity differs between sources.",
-        "Split: catalog-merge-candidate-split from 2 source(s), 0 Product reference(s)",
+        "Split: catalog-merge-candidate-split. Sources: 2. Product references: 0.",
     ] {
         assert!(sheet.contains(text), "{text}: {sheet}");
     }

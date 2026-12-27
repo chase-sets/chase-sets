@@ -1,18 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkChosenFill,
+  checkFigureFace,
+  checkBareTables,
+  checkFilterSubmits,
   checkLocalBadges,
+  checkLocalChips,
   checkLocalPhoneSummaries,
+  checkLocalTables,
+  checkPluralMarks,
   checkQuietOpeners,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
+  checkStorySurfaces,
   checkSurfaceRoles,
   checkTouchHover,
   collectLocalButtonCounts,
+  collectLocalHeadingCounts,
   collectLocalNoticeCounts,
+  collectLocalWashCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
+  compareLocalHeadingCounts,
   compareLocalNoticeCounts,
+  compareLocalWashCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
@@ -159,6 +171,35 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("refuses an admin page's own table look", () => {
+    const table = ".rows {\n  border-collapse: collapse;\n}";
+    const file = (path) => ({ [`deployables/corten-pilot/${path}.css`]: table });
+    expect(checkLocalTables(file("admin/src/growth/views/promo_page"))).toEqual([
+      "deployables/corten-pilot/admin/src/growth/views/promo_page.css:2: lay the table on crate::views::TableSheet instead of a page's own rules.",
+    ]);
+    expect(checkLocalTables(file("admin/src/views/table_sheet"))).toEqual([]);
+    expect(checkLocalTables(file("marketplace/src/views/repricing_page"))).toEqual([]);
+  });
+
+  it("refuses an admin table that is not on the shared sheet", () => {
+    const views = "deployables/corten-pilot/admin/src/growth/views/";
+    const table = (around) => `html! {\n    ${around}\n            <table aria-label="Rows">\n}`;
+    const kit = "<KitTable layout={TableLayout::Stack}>";
+    const sheet = "<div class={crate::views::TableSheet::PLAIN.tight()}>";
+    expect(
+      checkBareTables({
+        [`${views}promo_page.rs`]: table(`${sheet}\n        ${kit}`),
+        "deployables/corten-pilot/admin/src/operations/views/attention_page.rs": table(""),
+        "deployables/corten-pilot/marketplace/src/views/repricing_page.rs": table(kit),
+      }),
+    ).toEqual([]);
+    for (const around of [kit, sheet, `<div class={Rows}>\n        ${kit}`]) {
+      expect(checkBareTables({ [`${views}promo_page.rs`]: table(around) })).toEqual([
+        `${views}promo_page.rs:${around.split("\n").length + 2}: put crate::views::TableSheet and the kit's Table around the table.`,
+      ]);
+    }
+  });
+
   it("holds the marketplace's statuses and tags to the kit's badge", () => {
     const views = "deployables/corten-pilot/marketplace/src/views/";
     expect(
@@ -197,6 +238,72 @@ describe("Corten paint drift guard", () => {
       `${views}policy_console/views/policy_console_page.css:1: draw .tag with platform::ui::badge::Badge instead of a page's own rule.`,
       `${views}views/market_nav.css:1: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
     ]);
+  });
+
+  it("holds a page's filter pills to the platform's chip", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkLocalChips({
+        [page]: ".chips {\n  display: flex;\n}\n/* .chip is the platform's */",
+        "deployables/corten-pilot/platform/src/ui/chip.css": ".chip { display: inline-flex; }",
+      }),
+    ).toEqual([]);
+    expect(checkLocalChips({ [page]: ".row {\n  gap: 0;\n}\n.chip:hover {\n  color: green;\n}" })).toEqual([
+      `${page}:4: draw .chip with platform::ui::chip::Chip instead of a page's own rule.`,
+    ]);
+  });
+
+  it("keeps a button's solid fill off what is only chosen", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkChosenFill({
+        [page]: [
+          '.tab[aria-current="page"] { background: var(--color-primary-soft); }',
+          '.option[aria-selected="true"] { background: var(--color-surface); }',
+          '.steps [aria-current="step"]::before { background: var(--primary); }',
+          '.step[aria-current="step"] .number { background: var(--color-primary); }',
+          '.tab[aria-current="page"]::after { background: var(--color-primary); }',
+          ".pick:has(input:checked) { background: var(--color-primary-soft); }",
+          ".buy { background: var(--color-primary); }",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+    expect(
+      checkChosenFill({
+        [page]: [
+          ".row { gap: 0; }",
+          '.tab[aria-current="page"] { color: red; background: var(--color-primary); }',
+          '.page[aria-pressed="true"] { background-color: var(--primary); }',
+          '.option[aria-selected="true"] { background: var(--color-text); }',
+          ".pick:has(> input:checked) { background: var(--color-primary, #333); }",
+          ".tab.current { background: var(--color-primary); }",
+          '.steps [aria-current="step"], .tab[aria-current="page"] { background: var(--color-primary); }',
+        ].join("\n"),
+      }),
+    ).toEqual(
+      [2, 3, 4, 5, 6, 7].map(
+        (line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`,
+      ),
+    );
+  });
+
+  it("sets figures in the figure face and leaves words to the headings'", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkFigureFace({
+        [page]: [
+          ".total { font: 600 1rem/1 var(--font-mono); font-variant-numeric: tabular-nums; }",
+          ".title { font: 600 1rem/1 var(--font-display); /* tabular-nums */ }",
+          ".facts { font-variant-numeric: tabular-nums; }",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+    const rule = ".total { font: 600 1rem/1 var(--font-display); font-variant-numeric: tabular-nums; }";
+    expect(checkFigureFace({ [page]: [rule, ".row { gap: 0; }", rule].join("\n") })).toEqual(
+      [1, 3].map(
+        (line) => `${page}:${line}: set a figure in --font-mono; words in --font-display need no tabular-nums.`,
+      ),
+    );
   });
 
   it("holds the public site's statuses and tags to the kit's badge", () => {
@@ -289,6 +396,87 @@ describe("Corten paint drift guard", () => {
     ]);
     expect(compareLocalNoticeCounts(counts, {})).toEqual([
       `${page}: 2 notice rules, 0 allowed; use platform::callout::Callout.`,
+    ]);
+  });
+
+  it("lets the headings pages size themselves only go down", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/page.css";
+    const counts = collectLocalHeadingCounts({
+      [page]:
+        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }",
+      "deployables/corten-pilot/platform/src/page_title.css": ".page-title { font-family: var(--font-display); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalHeadingCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 heading rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalHeadingCounts(counts, {})).toEqual([
+      `${page}: 2 heading rules, 0 allowed; use a size from platform::heading.`,
+    ]);
+  });
+
+  it("lets the gradients pages mix themselves only go down", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/page.css";
+    const counts = collectLocalWashCounts({
+      [page]:
+        "/* linear-gradient(red) */\n.a { background: linear-gradient(120deg, var(--a), var(--b)); }\n@media (--md) {\n  .b { background-image: repeating-radial-gradient(circle, var(--a), var(--b)), linear-gradient(var(--a), var(--b)); }\n}\n.gradient { color: var(--a); }",
+      "deployables/corten-pilot/platform/src/surface.css":
+        ".editorial { background: linear-gradient(var(--a), var(--b)); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalWashCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalWashCounts(counts, {})).toEqual([
+      `${page}: 2 gradient rules, 0 allowed; use a role from platform::surface.`,
+    ]);
+  });
+
+  it("keeps the story surfaces off work screens", () => {
+    const loud = (role) => `html! {\n<section class={(Panel, Surface { elevation: Elevation::${role} })}></section>\n}`;
+    const page = "deployables/corten-pilot/marketplace/src/views/imports_page.rs";
+    expect(
+      checkStorySurfaces({
+        "deployables/corten-pilot/public/src/views/home_page.rs": loud("Editorial"),
+        "deployables/corten-pilot/marketplace/src/views/search_page.rs": loud("Spotlight"),
+        [page]: loud("Elevated") + loud("Process"),
+      }),
+    ).toEqual([]);
+    for (const role of ["Editorial", "Spotlight"]) {
+      expect(checkStorySurfaces({ [page]: loud(role) })).toEqual([
+        `${page}:2: ${role} is for a page that tells a story; use Elevated for the step a person acts on, or Process, Outlined, Tinted or Flush.`,
+      ]);
+    }
+  });
+
+  it("keeps the filled button for what a page is for, not for its filters", () => {
+    const page = "deployables/corten-pilot/admin/src/views/list_page.rs";
+    const form = (tag, tone, words) =>
+      `html! {\n<form ${tag} action={url::List { page: Some(1) }}>\n<button type="submit" class={${tone}}>{${words}}</button>\n</form>\n}`;
+    expect(
+      checkFilterSubmits({
+        [page]:
+          form('method="get"', "outline()", "t.apply_filters()") +
+          form('method="get"', "primary()", "t.lookup_find()") +
+          form('method="post"', "primary()", "t.apply_price()"),
+      }),
+    ).toEqual([]);
+    for (const refused of [
+      form('method="get"', "primary()", "t.apply_filters()"),
+      form('action="/items"', "primary()", "t.apply_filters()"),
+      form('role="search" method="get"', "small::primary()", "t.search()"),
+      form('method="get"', "Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }", "t.apply()"),
+    ]) {
+      expect(checkFilterSubmits({ [page]: refused })).toEqual([
+        `${page}:3: draw a filter form's button as outline; the page's main action is the filled one.`,
+      ]);
+    }
+  });
+
+  it("refuses a plural the reader has to finish", () => {
+    const file = "deployables/corten-pilot/admin/locales/pilot.en.json";
+    expect(checkPluralMarks({ [file]: '{\n  "a": "Sources: {count}",\n  "b": "Open (soon)"\n}' })).toEqual([]);
+    expect(checkPluralMarks({ [file]: '{\n  "a": "{count} source(s)"\n}' })).toEqual([
+      `${file}:2: write "Results: {count}" or both plural forms instead of "result(s)".`,
     ]);
   });
 });

@@ -1,5 +1,8 @@
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    heading::PageTitle,
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{SelectAll, SelectRow, StatusPill, dialog::format_target};
 use crate::{
@@ -23,7 +26,7 @@ use crate::{
 pub fn ListPage<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
         <header class={Header}>
-            <h1 class={Title}>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <div class={Actions}>{children}</div>
         </header>
     }
@@ -36,7 +39,7 @@ pub fn Filters<'a, C: Render>(t: Cat, action: &'a str, children: C) -> impl Rend
     html! {
         <form class={Filters} role="search" method="get" action={action} aria-label={t.list_filters()}>
             {children}
-            <button type="submit" class={(small::primary(), Apply)}>{t.list_apply_filters()}</button>
+            <button type="submit" class={(small::outline(), Apply)}>{t.list_apply_filters()}</button>
         </form>
     }
 }
@@ -110,7 +113,7 @@ pub fn Table<'a, C: Render>(
     children: C,
 ) -> impl Render {
     html! {
-        <div class={Scroll}>
+        <div class={crate::views::TableSheet::FRAMED}>
             <KitTable layout={layout}>
                 <table class={Table} aria-label={label}>
                     <thead>
