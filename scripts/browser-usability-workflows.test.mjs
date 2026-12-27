@@ -7,6 +7,7 @@ const root = new URL("../", import.meta.url);
 const sources = execFileSync("git", ["ls-files", "-z", "deployables/corten-pilot/*.rs"], {
   cwd: root,
   encoding: "utf8",
+  maxBuffer: 10 * 1024 * 1024,
 })
   .split("\0")
   .filter(Boolean)
