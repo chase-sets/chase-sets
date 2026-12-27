@@ -807,6 +807,37 @@ describe("planCatalogProviderPromotionCommands", () => {
     );
   });
 
+  it.each([
+    ["Alternate Art", [{ type: "SetCatalogItemFieldValue", fieldId: "field_finish", value: "Alternate Art" }]],
+    [undefined, []],
+  ])("writes a One Piece printing of %s beside the card type", async (cardVariantLabel, expected) => {
+    const mapping = onePieceCardPrintCatalogMapping();
+    const finish = "field_finish" as FieldId;
+    const normalized = onePieceCardPrintObservation(cardVariantLabel ? { cardVariantLabel } : {});
+    const result = await planPromotion({
+      profile: scrydexOnePieceCardPrintProviderProfile,
+      profileKey: "scrydex-one-piece-card-print",
+      profileVersion: "2026.06.22",
+      providerKey: "scrydex",
+      externalKey: "card:op01-003",
+      mode: "create",
+      catalogItemId: "cat_one_piece_001" as CatalogItemId,
+      normalized,
+      catalog: { ...mapping, fieldIds: { ...mapping.fieldIds, finish } },
+      setReferenceId: "ref_scrydex_one_piece_op01" as ReferenceRecordId,
+      metadata: { title: "Monkey.D.Luffy", subtitle: "Romance Dawn Leader" },
+      productAssetSet: null,
+    });
+
+    const commands = result.plan?.commands ?? [];
+    expect(commands.filter((command) => "fieldId" in command && command.fieldId === finish)).toEqual(expected);
+    expect(commands).toContainEqual({
+      type: "SetCatalogItemFieldValue",
+      fieldId: mapping.fieldIds.cardVariant,
+      value: normalized.cardType,
+    });
+  });
+
   it("plans One Piece sealed-product Catalog Item promotion without price or inventory facts", async () => {
     const result = await planPromotion({
       profile: scrydexOnePieceSealedProductProviderProfile,

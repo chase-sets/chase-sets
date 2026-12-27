@@ -203,15 +203,21 @@ function scrydexOnePieceSourceObservationContract(
   }>,
 ): CatalogProviderSourceObservationContract {
   const externalId = scrydexOnePiecePathExpression(input.idPath, "external-reference", ["external-reference"]);
+  // Only a card is printed more than once under one id.
+  const keyExpression =
+    input.externalKeyPrefix === "card"
+      ? scrydexOnePiecePrintingKeyExpression
+      : (template: string, _separator: string, values: Parameters<typeof scrydexOnePieceTemplateExpression>[1]) =>
+          scrydexOnePieceTemplateExpression(template, values);
 
   return {
-    observationId: scrydexOnePieceTemplateExpression(observationTemplate, {
+    observationId: keyExpression(observationTemplate, "_", {
       languageCode: scrydexOnePieceLanguageExpression(),
       cardId: externalId,
       setId: externalId,
       sealedProductId: externalId,
     }),
-    externalKey: scrydexOnePieceTemplateExpression(`${input.externalKeyPrefix}:{externalId}`, { externalId }),
+    externalKey: keyExpression(`${input.externalKeyPrefix}:{externalId}`, ":", { externalId }),
     sourceUrl: scrydexOnePiecePathExpression("sourceUrl", "operations", ["source-payload"]),
     sourceUpdatedAt: scrydexOnePieceOptionalPathExpression(input.sourceUpdatedAtPath, "catalog-truth", [
       "normalized-observation",
@@ -253,6 +259,13 @@ function scrydexOnePieceCardNormalizedObservation(): ScrydexOnePieceExecutableMa
         "hash-material",
       ]),
       rarity: scrydexOnePieceOptionalPathExpression("card.rarity", "catalog-truth", [
+        "normalized-observation",
+        "hash-material",
+      ]),
+      cardVariantKey: scrydexOnePieceOptionalPathExpression("cardVariantKey", "catalog-truth", [
+        "normalized-observation",
+      ]),
+      cardVariantLabel: scrydexOnePieceOptionalPathExpression("cardVariantLabel", "catalog-truth", [
         "normalized-observation",
         "hash-material",
       ]),
@@ -299,6 +312,9 @@ function scrydexOnePieceCardNormalizedObservation(): ScrydexOnePieceExecutableMa
           setId: scrydexOnePiecePathExpression("card.expansion.id", "external-reference", ["hash-material"]),
           setName: scrydexOnePiecePathExpression("card.expansion.name", "catalog-truth", ["hash-material"]),
           rarity: scrydexOnePieceOptionalPathExpression("card.rarity", "catalog-truth", ["hash-material"]),
+          cardVariantLabel: scrydexOnePieceOptionalPathExpression("cardVariantLabel", "catalog-truth", [
+            "hash-material",
+          ]),
           cardType: scrydexOnePieceOptionalPathExpression("card.type", "catalog-truth", ["hash-material"]),
           printings: scrydexOnePieceOptionalPathExpression("card.printings", "catalog-merge-evidence", [
             "hash-material",
@@ -672,16 +688,38 @@ function scrydexOnePieceCoalesceExpression(
   };
 }
 
+/** A record's plain key, or that key ended with the printing's own when it is not the card's ordinary printing. */
+function scrydexOnePiecePrintingKeyExpression(
+  template: string,
+  separator: ":" | "_",
+  values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
+): CatalogProviderMappingValueExpression {
+  const cardVariantKey = scrydexOnePieceOptionalPathExpression("cardVariantKey", "external-reference", [
+    "external-reference",
+  ]);
+  const plain = scrydexOnePieceTemplateExpression(template, values);
+  const printing = scrydexOnePieceTemplateExpression(
+    `${template}${separator}{cardVariantKey}`,
+    { ...values, cardVariantKey },
+    false,
+  );
+  return {
+    ...plain,
+    selector: { kind: "coalesce", selectors: [printing.selector, plain.selector], required: true },
+  };
+}
+
 function scrydexOnePieceTemplateExpression(
   template: string,
   values: Readonly<Record<string, CatalogProviderMappingValueExpression>>,
+  required = true,
 ): CatalogProviderMappingValueExpression {
   return {
     selector: {
       kind: "template",
       template,
       values,
-      required: true,
+      required,
     },
     owner: "external-reference",
     uses: ["external-reference"],

@@ -22,6 +22,7 @@ import {
 } from "../../../../scope-sync-batches/domain/count-acquisition";
 
 import { t } from "../../../ui/localization/translator";
+import { scrydexOnePiecePrintings } from "./one-piece-printings";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogProviderIntegrationProfileVersionReader } from "../../source-observation-runtime-contracts";
 import {
@@ -199,6 +200,8 @@ export type ScrydexOnePieceProviderPayload =
   | Readonly<{
       kind: "one-piece-card";
       card: ScrydexOnePieceCard;
+      cardVariantKey?: string;
+      cardVariantLabel?: string;
       sourceUrl: string;
     }>
   | Readonly<{
@@ -474,15 +477,22 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
             `Scrydex ${productLabel} card payload fetch requires cardId.`,
           );
           const sourceUrl = scrydexUrl(`cards/${encodeURIComponent(cardId)}`, {}, options, productDomain);
-          const card = mapScrydexImportCard(await fetchScrydexJson(sourceUrl, options), productDomain, plan.scope);
-          yield scrydexEnvelope({
-            unitKey: plan.unitKey,
-            externalKey: `card:${requireString(card.id ?? cardId, `Scrydex ${productLabel} card payload is missing id.`)}`,
-            payload: { kind: productDomain === "lorcana" ? "lorcana-card" : "one-piece-card", card, sourceUrl },
+          const value = await fetchScrydexJson(sourceUrl, options);
+          const card = mapScrydexImportCard(value, productDomain, plan.scope);
+          for (const record of scrydexCardRecords(
+            { ...card, id: card.id ?? cardId },
+            value,
             sourceUrl,
-            sourceUpdatedAt: card.expansion?.release_date,
-            fetchedAt,
-          });
+            productDomain,
+          )) {
+            yield scrydexEnvelope({
+              unitKey: plan.unitKey,
+              ...record,
+              sourceUrl,
+              sourceUpdatedAt: card.expansion?.release_date,
+              fetchedAt,
+            });
+          }
           await fetchOptions?.onProgress?.({
             phase: "fetching",
             completed: 1,
@@ -508,25 +518,23 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
         );
         await cacheScrydexCardObservation(plan.scope, pages, validatedPagination, options);
         const cards = pages.flatMap((page) =>
-          page.items.map((card) => ({
-            card: mapScrydexImportCard(card, productDomain, plan.scope),
+          page.items.map((value) => ({
+            card: mapScrydexImportCard(value, productDomain, plan.scope),
+            value,
             sourceUrl: page.sourceUrl,
           })),
         );
         for (let index = 0; index < cards.length; index += 1) {
           const current = cards[index]!;
-          yield scrydexEnvelope({
-            unitKey: plan.unitKey,
-            externalKey: `card:${requireString(current.card.id, `Scrydex ${productLabel} card payload is missing id.`)}`,
-            payload: {
-              kind: productDomain === "lorcana" ? "lorcana-card" : "one-piece-card",
-              card: current.card,
+          for (const record of scrydexCardRecords(current.card, current.value, current.sourceUrl, productDomain)) {
+            yield scrydexEnvelope({
+              unitKey: plan.unitKey,
+              ...record,
               sourceUrl: current.sourceUrl,
-            },
-            sourceUrl: current.sourceUrl,
-            sourceUpdatedAt: current.card.expansion?.release_date,
-            fetchedAt,
-          });
+              sourceUpdatedAt: current.card.expansion?.release_date,
+              fetchedAt,
+            });
+          }
           await fetchOptions?.onProgress?.({
             phase: "fetching",
             completed: index + 1,
@@ -2324,6 +2332,44 @@ function mapScrydexImportCard(
     ...card,
     language_code: card.expansion?.language_code ?? scope.values.languageCode ?? scope.values.language ?? "en",
   };
+}
+
+/** The records one card is imported as: one per printing for One Piece, one per card for Lorcana. */
+function scrydexCardRecords(
+  card: ScrydexOnePieceCard,
+  value: JsonValue,
+  sourceUrl: string,
+  productDomain: ScrydexProductDomain,
+): readonly Readonly<{ externalKey: string; payload: ScrydexOnePieceProviderPayload }>[] {
+  const externalKey = `card:${requireString(
+    card.id,
+    `Scrydex ${scrydexProductLabel(productDomain)} card payload is missing id.`,
+  )}`;
+  if (productDomain === "lorcana") {
+    return [{ externalKey, payload: { kind: "lorcana-card", card, sourceUrl } }];
+  }
+
+  const { variants } = jsonRecord(value);
+  const printings = scrydexOnePiecePrintings(
+    card,
+    (Array.isArray(variants) ? variants : []).map((entry) => {
+      const variant = jsonRecord(entry);
+      return {
+        name: stringValue(variant.name) ?? "",
+        printings: stringArrayValue(variant.printings),
+        imageUrls: scrydexImageUrls(variant.images),
+      };
+    }),
+  );
+  return printings.map(({ imageUrls, ...printing }) => ({
+    externalKey: printing.cardVariantKey ? `${externalKey}:${printing.cardVariantKey}` : externalKey,
+    payload: {
+      kind: "one-piece-card",
+      ...printing,
+      card: compactRecord({ ...card, imageUrls: imageUrls.length > 0 ? imageUrls : null }),
+      sourceUrl,
+    },
+  }));
 }
 
 function sanitizeScrydexCard(value: JsonValue, productDomain: ScrydexProductDomain): ScrydexOnePieceCard {

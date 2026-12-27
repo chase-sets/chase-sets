@@ -1026,7 +1026,10 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
    * The seeded print as Scrydex publishes a card: printed number, name, type and expansion. `id`
    * defaults to Scrydex's standard-print id, the lowercased printed number.
    */
-  function scrydexObservation(item: SeededItem, overrides: Readonly<{ name?: string; id?: string }> = {}) {
+  function scrydexObservation(
+    item: SeededItem,
+    overrides: Readonly<{ name?: string; id?: string; printing?: string }> = {},
+  ) {
     const value = (key: string) => item.field_values.find((entry) => entry.fieldId === fieldId(key))?.value;
     const cardNumber = String(value("card-number"));
     const cardName = (value("card-name") as { values: { en: string } }).values.en;
@@ -1035,6 +1038,7 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
       observedAt: "2026-12-16T00:00:00Z",
       payload: {
         kind: "one-piece-card",
+        ...(overrides.printing ? { cardVariantKey: overrides.printing, cardVariantLabel: overrides.printing } : {}),
         card: {
           id: overrides.id ?? cardNumber.toLowerCase(),
           name: overrides.name ?? cardName,
@@ -1206,6 +1210,67 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
         diagnosticText: expect.stringContaining("card:op01-003-p1, not card:op01-003"),
       });
     }
+  });
+
+  describe("when the card has several printings in its set", () => {
+    // Scrydex writes its ids and variant names in mixed case; the Catalog Item projection lowercases both.
+    const id = "OP01-003";
+    const holding = (item: SeededItem, catalogItemId: string, key: string): SeededItem => ({
+      ...withoutScrydexReference(item),
+      catalog_item_id: catalogItemId,
+      product_references: [{ providerKey: "scrydex", externalKey: `en:${key}`.toLowerCase() }],
+    });
+
+    it("passes over the Items of the card's other printings, whichever was promoted first", async () => {
+      const item = await seededLuffy();
+      const ordinary = holding(item, "cat_ordinary", "card:OP01-003");
+      const altArt = holding(item, "cat_alt_art", "card:OP01-003:altArt");
+      const print = (printing?: string) => scrydexObservation(item, { id, ...(printing ? { printing } : {}) });
+
+      expect(print("altArt").externalKey).toBe("card:OP01-003:altArt");
+      expect(await resolve(ordinary, print("altArt"))).toMatchObject({ status: "none" });
+      expect(await resolve(altArt, print())).toMatchObject({ status: "none" });
+      expect(await resolve(altArt, print("mangaAltArt"))).toMatchObject({ status: "none" });
+      expect(await resolve([ordinary, altArt], print())).toMatchObject({
+        status: "matched",
+        catalogItemId: "cat_ordinary",
+      });
+      expect(await resolve([ordinary, altArt], print("altArt"))).toMatchObject({
+        status: "matched",
+        catalogItemId: "cat_alt_art",
+      });
+    });
+
+    it("passes over an Item that holds another printing's card reference", async () => {
+      const item = await seededLuffy();
+      expect(item.item_references).toContainEqual({ providerKey: "scrydex", externalKey: "card:op01-003" });
+      expect(await resolve(item, scrydexObservation(item, { id, printing: "altArt" }))).toMatchObject({
+        status: "none",
+      });
+    });
+
+    it("still blocks an Item that holds another card's key, or two printings of this one", async () => {
+      const item = await seededLuffy();
+      const anotherCard = holding(item, "cat_other", "card:OP01-0031:altArt");
+      const both = {
+        ...holding(item, "cat_both", "card:OP01-003:altArt"),
+        item_references: [{ providerKey: "scrydex", externalKey: "card:op01-003" }],
+      };
+
+      expect(await resolve(anotherCard, scrydexObservation(item, { id }))).toMatchObject({
+        status: "blocked",
+        candidateCatalogItemIds: ["cat_other"],
+      });
+      for (const observation of [
+        scrydexObservation(item, { id }),
+        scrydexObservation(item, { id, printing: "altArt" }),
+      ]) {
+        expect(await resolve(both, observation)).toMatchObject({
+          status: "blocked",
+          candidateCatalogItemIds: ["cat_both"],
+        });
+      }
+    });
   });
 
   it("names the contradicting candidate instead of reporting plain ambiguity when several items match", async () => {

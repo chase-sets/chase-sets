@@ -120,13 +120,16 @@ export async function resolveCatalogProviderDuplicatePrevention(input: {
         rule.matchKind !== "deterministic-one-piece-catalog-item-field-match" &&
         normalizedInput.normalized.kind === "one-piece-card-print"
       ) {
-        const contradiction = await onePiecePrintIdentityContradiction(normalizedInput.db, {
-          guard: printGuard,
-          providerKey: normalizedInput.providerKey,
-          externalKey: normalizedInput.externalKey,
-          normalized: normalizedInput.normalized,
-          candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
-        });
+        const contradiction = onePiecePrintContradiction(
+          normalizedInput,
+          await onePiecePrintIdentityDisputes(normalizedInput.db, {
+            guard: printGuard,
+            providerKey: normalizedInput.providerKey,
+            externalKey: normalizedInput.externalKey,
+            normalized: normalizedInput.normalized,
+            candidateCatalogItemIds: ruleResult.candidateCatalogItemIds,
+          }),
+        );
         if (contradiction) {
           return {
             status: "blocked",
@@ -293,20 +296,29 @@ async function evaluateDuplicatePreventionRule(
       return null;
     }
 
-    const candidateCatalogItemIds = await findCatalogItemIdsForDeterministicOnePieceCatalogItemFields(input.db, {
+    let candidateCatalogItemIds = await findCatalogItemIdsForDeterministicOnePieceCatalogItemFields(input.db, {
       normalized: input.normalized,
       catalog: input.catalog,
       rule,
       setReferenceId,
     });
     if (rule.printIdentity && input.normalized.kind === "one-piece-card-print" && candidateCatalogItemIds.length > 0) {
-      const contradiction = await onePiecePrintIdentityContradiction(input.db, {
+      const print = { providerKey: input.providerKey, externalKey: input.externalKey };
+      const disputes = await onePiecePrintIdentityDisputes(input.db, {
+        ...print,
         guard: rule.printIdentity,
-        providerKey: input.providerKey,
-        externalKey: input.externalKey,
         normalized: input.normalized,
         candidateCatalogItemIds,
       });
+      // The card's other printings share every printed field, and each is its own Item.
+      const otherPrintings = new Set(
+        disputes.filter((entry) => entry.otherPrinting).map((entry) => entry.catalogItemId),
+      );
+      candidateCatalogItemIds = candidateCatalogItemIds.filter((id) => !otherPrintings.has(id));
+      const contradiction = onePiecePrintContradiction(
+        print,
+        disputes.filter((entry) => !entry.otherPrinting),
+      );
       if (contradiction) {
         // Fails closed whatever the candidate count: a contradiction is never downgraded to review.
         return {
@@ -598,12 +610,19 @@ type OnePiecePrintIdentityRow = Readonly<{
   art_variant?: JsonValue;
 }>;
 
+type OnePiecePrintDispute = Readonly<{
+  catalogItemId: string;
+  /** Every print key the Item holds names another printing of the observed card. */
+  otherPrinting: boolean;
+  reason: string;
+}>;
+
 /**
- * A review diagnostic naming every field-matched candidate that may not be this provider print and
- * why, or null when every candidate is confirmed by its own provider reference or carries no print
- * evidence at all. See CatalogProviderOnePiecePrintIdentityGuard.
+ * Every candidate that may not be this provider print, and why. A candidate confirmed by its own
+ * provider reference, or carrying no print evidence at all, is not disputed. See
+ * CatalogProviderOnePiecePrintIdentityGuard.
  */
-async function onePiecePrintIdentityContradiction(
+async function onePiecePrintIdentityDisputes(
   db: CatalogProviderDuplicatePreventionDb,
   input: {
     guard: NonNullable<CatalogProviderDeterministicOnePieceCatalogItemFieldMatchRule["printIdentity"]>;
@@ -612,11 +631,16 @@ async function onePiecePrintIdentityContradiction(
     normalized: SourceObservationOnePieceCardPrintNormalized;
     candidateCatalogItemIds: readonly CatalogItemId[];
   },
-): Promise<string | null> {
-  const observed = normalizeExternalReferenceKeys({ providerKey: input.providerKey, externalKey: input.externalKey });
+): Promise<readonly OnePiecePrintDispute[]> {
+  const { cardVariantKey, languageCode } = input.normalized;
+  const observed = normalizeExternalReferenceKeys(input);
   const referencePrefix = input.guard.referenceKeyPrefix.trim().toLowerCase();
-  const linkKey = sourceObservationLinkExternalKey(input.normalized.languageCode, input.externalKey);
-  const linkPrefix = sourceObservationLinkExternalKey(input.normalized.languageCode, referencePrefix);
+  const link = (key: string) => sourceObservationLinkExternalKey(languageCode, key).toLowerCase();
+  const linkKey = link(input.externalKey);
+  const linkPrefix = link(referencePrefix);
+  // The card's plain key, which its ordinary printing holds and every other printing's key extends.
+  const cardKey = cardVariantKey ? observed.externalKey.slice(0, -`:${cardVariantKey}`.length) : observed.externalKey;
+  const isPrintingOf = (card: string) => (key: string) => key === card || key.startsWith(`${card}:`);
   const result = await db.query<OnePiecePrintIdentityRow>(
     `SELECT print_candidate.catalog_item_id,
        ARRAY(
@@ -655,8 +679,8 @@ async function onePiecePrintIdentityContradiction(
     ],
   );
 
-  const reasons: string[] = [];
-  for (const row of result.rows) {
+  return result.rows.flatMap((row): readonly OnePiecePrintDispute[] => {
+    const catalogItemId = row.catalog_item_id;
     const itemKeys = row.provider_item_keys ?? [];
     const linkKeys = row.provider_link_keys ?? [];
     // Every retained print key must be the observation's own; one matching key does not outvote another.
@@ -665,23 +689,39 @@ async function onePiecePrintIdentityContradiction(
       ...linkKeys.filter((key) => key !== linkKey),
     ];
     if (conflicting.length > 0) {
-      reasons.push(
-        `Catalog Item ${row.catalog_item_id} holds ${observed.providerKey} print ${conflicting.join(", ")}, not ${observed.externalKey}`,
-      );
-      continue;
-    }
-    if (itemKeys.length > 0 || linkKeys.length > 0) {
-      continue;
+      return [
+        {
+          catalogItemId,
+          otherPrinting:
+            conflicting.length === itemKeys.length + linkKeys.length &&
+            itemKeys.every(isPrintingOf(cardKey)) &&
+            linkKeys.every(isPrintingOf(link(cardKey))),
+          reason: `Catalog Item ${catalogItemId} holds ${observed.providerKey} print ${conflicting.join(", ")}, not ${observed.externalKey}`,
+        },
+      ];
     }
     const artVariant = row.art_variant ?? null;
-    if (artVariant !== null) {
-      reasons.push(
-        `Catalog Item ${row.catalog_item_id} records ${input.guard.artVariantFieldKey} ${JSON.stringify(artVariant)} but holds no ${observed.providerKey} print reference, so the printed fields cannot show it is ${observed.externalKey}; link its ${observed.providerKey} card reference to reuse it`,
-      );
+    if (itemKeys.length > 0 || linkKeys.length > 0 || artVariant === null) {
+      return [];
     }
-  }
-  return reasons.length > 0
-    ? `Review before promoting ${observed.providerKey} ${observed.externalKey}: ${reasons.join("; ")}.`
+    return [
+      {
+        catalogItemId,
+        otherPrinting: false,
+        reason: `Catalog Item ${catalogItemId} records ${input.guard.artVariantFieldKey} ${JSON.stringify(artVariant)} but holds no ${observed.providerKey} print reference, so the printed fields cannot show it is ${observed.externalKey}; link its ${observed.providerKey} card reference to reuse it`,
+      },
+    ];
+  });
+}
+
+/** The review diagnostic naming every disputed candidate, or null when none is. */
+function onePiecePrintContradiction(
+  print: Readonly<{ providerKey: string; externalKey: string }>,
+  disputes: readonly OnePiecePrintDispute[],
+): string | null {
+  const { providerKey, externalKey } = normalizeExternalReferenceKeys(print);
+  return disputes.length > 0
+    ? `Review before promoting ${providerKey} ${externalKey}: ${disputes.map(({ reason }) => reason).join("; ")}.`
     : null;
 }
 

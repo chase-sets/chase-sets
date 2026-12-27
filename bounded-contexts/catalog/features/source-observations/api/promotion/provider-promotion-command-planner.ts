@@ -1634,6 +1634,9 @@ function onePieceCardPrintFieldCommands(
   if (normalized.cardType) {
     commands.push({ type: "SetCatalogItemFieldValue", fieldId: fieldIds.cardVariant, value: normalized.cardType });
   }
+  if (fieldIds.finish && normalized.cardVariantLabel) {
+    commands.push({ type: "SetCatalogItemFieldValue", fieldId: fieldIds.finish, value: normalized.cardVariantLabel });
+  }
   if (normalized.releaseYear !== null) {
     commands.push({ type: "SetCatalogItemFieldValue", fieldId: fieldIds.releaseYear, value: normalized.releaseYear });
   }
