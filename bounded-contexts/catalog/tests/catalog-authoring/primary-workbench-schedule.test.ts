@@ -57,6 +57,9 @@ describe("Catalog authoring workbench composition", () => {
         acceptCanonicalScopeRecordProposal: async () => {
           throw new Error("Unexpected command");
         },
+        createScopesFromProposals: async () => {
+          throw new Error("Unexpected command");
+        },
       },
       providerIntegrationProfiles: mutableProfileStore(),
       sourceObservations: {

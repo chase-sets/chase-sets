@@ -26,6 +26,7 @@ import { queryProviderIntegrationOptions } from "../../source-observations/api/p
 import { createYgojsonProviderAdapter } from "../../source-observations/api/providers/ygojson/adapter";
 import { createYgoprodeckProviderAdapter } from "../../source-observations/api/providers/ygoprodeck/adapter";
 import { acceptedReferenceRecordIdForProposal } from "./proposal-acceptance";
+import { createScopesFromProposals } from "./proposal-bulk-creation";
 import type { ProviderRefreshCadenceConfig } from "./provider-refresh-cadence";
 import { providerScopeDiscoveryRoutes } from "./route";
 import { createProviderScopeDiscoveryRuntime, type ProviderScopeDiscoveryPorts } from "./runtime";
@@ -197,6 +198,14 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         });
         const text = await response.text();
         return { status: response.status, body: text.startsWith("{") ? (JSON.parse(text) as JsonObject) : {} };
+      },
+      async createMany(proposals: unknown, extra: JsonObject = {}): Promise<AcceptResponse> {
+        const response = await app.request("/canonical-scope-record-proposals/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ proposals, ...extra }),
+        });
+        return { status: response.status, body: (await response.json()) as JsonObject };
       },
       async listProposals(): Promise<readonly CanonicalScopeRecordProposalRecord[]> {
         const response = await app.request("/canonical-scope-record-proposals");
@@ -620,19 +629,19 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       ]);
     });
 
-    it("refuses a key another Reference Record of the type already holds", async () => {
+    it("refuses a key another set of the same game already holds", async () => {
       const harness = await buildHarness();
       await harness.authorProductLine("yugioh");
-      await harness.authorProductLine("magic");
       await harness.refreshYgoprodeck([await ygoprodeckSet()]);
       const proposal = await onlyProposal(harness);
+      // A Japanese edition is no candidate for the English proposal, but its key is taken all the same.
       await harness.authorScopeRecord({
-        id: "ref_test_magic_key_holder",
+        id: "ref_test_key_holder",
         typeKey: "set",
         key: "sdy-en",
-        name: "Some Magic Set",
-        parent: PRODUCT_LINE.magic,
-        attributes: { "release-date": "2001-01-01", "official-set-code": "SMS", "language-editions": ["en"] },
+        name: "Another Set",
+        parent: PRODUCT_LINE.yugioh,
+        attributes: { "release-date": "2001-01-01", "official-set-code": "ANS", "language-editions": ["ja"] },
       });
       const eventsBefore = await referenceRecordEvents();
 
@@ -641,7 +650,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         body: {
           error: {
             code: "scope_record_proposal_key_unavailable",
-            details: { referenceRecordKey: "sdy-en", reason: "taken", referenceRecordId: "ref_test_magic_key_holder" },
+            details: { referenceRecordKey: "sdy-en", reason: "taken", referenceRecordId: "ref_test_key_holder" },
           },
         },
       });
@@ -806,6 +815,245 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         body: { error: { code: "scope_record_proposal_not_found" } },
       });
       expect(await referenceRecordEvents()).toHaveLength(2);
+    });
+  });
+
+  describe("creating several at once", () => {
+    const METAL_RAIDERS = { set_name: "Metal Raiders", set_code: "MRD", num_of_cards: 144, tcg_date: "2002-06-26" };
+    const METAL_RAIDERS_EU = { ...METAL_RAIDERS, set_name: "Metal Raiders (Worldwide)", tcg_date: "2002-06-27" };
+
+    async function proposalIdsByCode(harness: Awaited<ReturnType<typeof buildHarness>>) {
+      const proposals = await harness.listProposals();
+      return new Map(proposals.map((proposal) => [proposal.officialSetCode, proposal]));
+    }
+
+    function targetMappingStream(proposalId: string) {
+      return providerScopeMappingStreamId({
+        scopeRecordId: acceptedReferenceRecordIdForProposal(proposalId),
+        providerKey: "ygoprodeck",
+        unitKey: YGOPRODECK_UNIT,
+      });
+    }
+
+    it("creates each set it can, accepts its own mapping, names every other answer, and a repeat changes nothing", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.authorProductLine("magic");
+      await harness.authorScopeRecord({
+        id: "ref_test_magic_mrd",
+        typeKey: "set",
+        key: "mrd-en",
+        name: "Mirrodin",
+        parent: PRODUCT_LINE.magic,
+        attributes: { "release-date": "2003-10-02", "official-set-code": "MRD", "language-editions": ["en"] },
+      });
+      await harness.refreshYgoprodeck([await ygoprodeckSet(), METAL_RAIDERS, METAL_RAIDERS_EU]);
+      await harness.refreshYgojson([(await fixture("ygojson-yugioh-set-reference-data/normal.json")).set]);
+      const proposals = await proposalIdsByCode(harness);
+      const sdy = proposals.get("SDY")!;
+      const metalRaiders = proposals.get("MRD")!;
+      const withoutCode = proposals.get(null)!;
+      const ownName = metalRaiders.name;
+      const otherName = [METAL_RAIDERS, METAL_RAIDERS_EU].find((set) => set.set_name !== ownName)!.set_name;
+      const request = [
+        { proposalId: "missing-proposal" },
+        { proposalId: withoutCode.proposalId },
+        { proposalId: sdy.proposalId },
+        { proposalId: metalRaiders.proposalId },
+      ];
+
+      const answer = await harness.createMany(request);
+
+      const created = [
+        expect.objectContaining({ proposalId: "missing-proposal", name: null, outcome: "refused" }),
+        {
+          proposalId: withoutCode.proposalId,
+          name: withoutCode.name,
+          outcome: "refused",
+          error: {
+            code: "scope_record_proposal_attribute_missing",
+            message: "A required Scope Record attribute is missing after the request values are applied.",
+            details: expect.objectContaining({ attributeKey: "official-set-code" }),
+          },
+        },
+        {
+          proposalId: sdy.proposalId,
+          name: sdy.name,
+          outcome: "created",
+          scopeRecordId: acceptedReferenceRecordIdForProposal(sdy.proposalId),
+          mappingsAccepted: 1,
+          mappingsNeedingReview: [],
+          otherNames: [],
+        },
+        {
+          proposalId: metalRaiders.proposalId,
+          name: ownName,
+          outcome: "created",
+          scopeRecordId: acceptedReferenceRecordIdForProposal(metalRaiders.proposalId),
+          mappingsAccepted: 1,
+          mappingsNeedingReview: [],
+          otherNames: [otherName],
+        },
+      ];
+      expect(answer).toEqual({
+        status: 200,
+        body: {
+          items: created,
+          counts: { created: 2, "already-created": 0, refused: 2, failed: 0, "not-started": 0 },
+        },
+      });
+      const mapping = await streamEvents(targetMappingStream(metalRaiders.proposalId));
+      expect(mapping.map((event) => event.event_type)).toEqual([
+        "catalog.provider-scope-mapping.proposed",
+        "catalog.provider-scope-mapping.accepted",
+      ]);
+      expect(mapping[0]!.payload.coordinates).toMatchObject({ setName: ownName });
+
+      await harness.drain();
+      expect((await activeScopeRecords("yugioh", "set")).map((scope) => scope.reference_record_key).sort()).toEqual([
+        "sdy-en",
+        "yugioh-mrd-en",
+      ]);
+
+      const events = async () =>
+        (await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM event_store_events")).rows[0]!.count;
+      const before = await events();
+      const repeated = await harness.createMany(request);
+      expect(repeated.body.items).toEqual(
+        created.map((item) => ("scopeRecordId" in item ? { ...item, outcome: "already-created" } : item)),
+      );
+      expect(await events()).toBe(before);
+    });
+
+    it("stops after an unexpected failure, and sending the same proposals again finishes them", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.refreshYgoprodeck([await ygoprodeckSet(), METAL_RAIDERS]);
+      const request = (await harness.listProposals()).map(({ proposalId }) => ({ proposalId }));
+      harness.crashes.push("PublishReferenceRecord");
+
+      const stopped = await harness.createMany(request);
+
+      expect(stopped).toMatchObject({
+        status: 200,
+        body: {
+          items: [
+            { outcome: "failed", error: { code: "scope_record_proposal_creation_failed" } },
+            { outcome: "not-started" },
+          ],
+        },
+      });
+      expect((await harness.createMany(request)).body.counts).toMatchObject({ created: 2 });
+      harness.crashes.push("AcceptProviderScopeMapping");
+      expect(await harness.createMany(request)).toMatchObject({ body: { counts: { "already-created": 2 } } });
+      // Both mappings were accepted already, so the queued crash found no acceptance to stop.
+      expect(harness.crashes).toEqual(["AcceptProviderScopeMapping"]);
+    });
+
+    it("leaves a mapping for review when another set already uses the same provider set", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.refreshYgoprodeck([METAL_RAIDERS]);
+      const proposal = await onlyProposal(harness);
+      await harness.authorScopeRecord({
+        id: "ref_test_other_set",
+        typeKey: "set",
+        key: "other-en",
+        name: "Another Set",
+        parent: PRODUCT_LINE.yugioh,
+        attributes: { "release-date": "2002-01-01", "official-set-code": "OTH", "language-editions": ["en"] },
+      });
+      const mapping = { providerKey: "ygoprodeck", unitKey: YGOPRODECK_UNIT };
+      const observed = (
+        await streamEvents(providerScopeMappingStreamId({ scopeRecordId: proposal.scopeRecordId, ...mapping }))
+      )[0]!.payload as { coordinates: Parameters<typeof buildProviderScopeMappingCandidate>[0]["coordinates"] };
+      const candidate = buildProviderScopeMappingCandidate({
+        scopeRecordId: "ref_test_other_set",
+        ...mapping,
+        coordinates: observed.coordinates,
+        confidence: "manual",
+        reviewStatus: "accepted",
+        provenance: { source: "operator" },
+      });
+      await harness.services.providerScopeMappings.commandHandler({
+        streamId: providerScopeMappingStreamId(candidate),
+        command: { type: "ProposeProviderScopeMapping", candidate, actor: "user:test" },
+        context: TEST_CONTEXT,
+      });
+      await harness.drain();
+
+      const answer = await harness.createMany([{ proposalId: proposal.proposalId }]);
+
+      expect(answer.body.items).toEqual([
+        expect.objectContaining({
+          outcome: "created",
+          mappingsAccepted: 0,
+          mappingsNeedingReview: [
+            expect.objectContaining({
+              ...mapping,
+              reason: "provider-set-used-elsewhere",
+              otherScopeRecordIds: ["ref_test_other_set"],
+            }),
+          ],
+        }),
+      ]);
+      expect((await streamEvents(targetMappingStream(proposal.proposalId))).map((event) => event.event_type)).toEqual([
+        "catalog.provider-scope-mapping.proposed",
+      ]);
+    });
+
+    it("answers that another creation is running, with nothing changed, and starts nothing past its deadline", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.refreshYgoprodeck([METAL_RAIDERS]);
+      const { proposalId } = await onlyProposal(harness);
+      const eventsBefore = await referenceRecordEvents();
+      const late = await createScopesFromProposals(
+        { db: pool, eventStore: createPostgresEventStore({ pool }) },
+        {
+          referenceRecordCommandHandler: harness.services.referenceData.referenceRecordCommandHandler,
+          providerScopeMappingCommandHandler: harness.services.providerScopeMappings.commandHandler,
+        },
+        {
+          items: [{ proposalId, officialSetCode: null, releaseDate: null }],
+          actor: "user:test",
+          context: TEST_CONTEXT,
+        },
+        { deadlineMs: 0 },
+      );
+      expect(late).toEqual([{ proposalId, name: "Metal Raiders", outcome: "not-started" }]);
+      await pool.query(
+        `INSERT INTO catalog_sync_fanout_leases (lease_key, holder_id, expires_at)
+         VALUES ('catalog-scope-creation', 'another-request', now() + interval '1 minute')`,
+      );
+
+      const answers = await Promise.all([
+        harness.createMany([{ proposalId }]),
+        harness.accept(proposalId, { create: {} }),
+      ]);
+
+      for (const answer of answers) {
+        expect(answer).toMatchObject({
+          status: 409,
+          body: { error: { code: "scope_record_proposal_creation_busy" } },
+        });
+      }
+      expect(await referenceRecordEvents()).toEqual(eventsBefore);
+    }, 20_000);
+
+    it("guards the route: manage permission and nothing but proposals", async () => {
+      const viewer = await buildHarness({ permissions: ["catalog.view"] });
+      expect((await viewer.createMany([{ proposalId: "anything" }])).status).toBe(403);
+      const harness = await buildHarness();
+      for (const answer of [
+        await harness.createMany([]),
+        await harness.createMany([{ proposalId: "anything" }], { force: true }),
+      ]) {
+        expect(answer).toMatchObject({
+          status: 400,
+          body: { error: { code: "scope_record_proposal_create_invalid_request" } },
+        });
+      }
     });
   });
 

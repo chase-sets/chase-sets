@@ -7,6 +7,7 @@ import type {
   CanonicalScopeRecordProposalAcceptRefusal,
   CanonicalScopeRecordProposalAcceptRequest,
 } from "./proposal-acceptance";
+import { SCOPE_CREATION_BATCH_LIMIT, type ScopeCreationItem } from "./proposal-bulk-creation";
 import type { ProviderScopeDiscoveryServices } from "./runtime";
 import type { ProviderScopeObservationRecord } from "./refresh-schedule-store";
 import type {
@@ -128,18 +129,39 @@ export function providerScopeDiscoveryRoutes(services: ProviderScopeDiscoverySer
       context: c.get("context"),
     });
     if (!result.ok) {
+      return c.json({ error: refusalError(result.refusal) }, result.refusal.status);
+    }
+    return c.json(result.acceptance);
+  });
+
+  app.post("/canonical-scope-record-proposals/create", async (c) => {
+    const permissionError = requirePermission(c, "catalog.manage");
+    if (permissionError) {
+      return permissionError;
+    }
+
+    const body = await optionalJsonBody(c);
+    const items = body && onlyKeys(body, ["proposals"]) ? parseScopeCreationItems(body.proposals) : null;
+    if (!items) {
       return c.json(
         {
           error: {
-            code: result.refusal.code,
-            message: t(acceptRefusalMessageKeys[result.refusal.code]),
-            details: result.refusal.details,
+            code: "scope_record_proposal_create_invalid_request",
+            message: t("catalog.features.providerScopeDiscovery.api.route.create.invalid.request"),
           },
         },
-        result.refusal.status,
+        400,
       );
     }
-    return c.json(result.acceptance);
+
+    const result = await services.createScopesFromProposals({
+      items,
+      actor: actorLabel(c),
+      context: c.get("context"),
+    });
+    return result.ok
+      ? c.json(scopeCreationResponse(result.items))
+      : c.json({ error: refusalError(result.refusal) }, result.refusal.status);
   });
 
   return app;
@@ -164,7 +186,62 @@ const acceptRefusalMessageKeys = {
     "catalog.features.providerScopeDiscovery.api.route.accept.field.not.fillable",
   scope_record_proposal_parent_ineligible: "catalog.features.providerScopeDiscovery.api.route.accept.parent.ineligible",
   scope_record_proposal_attribute_missing: "catalog.features.providerScopeDiscovery.api.route.accept.attribute.missing",
+  scope_record_proposal_creation_busy: "catalog.features.providerScopeDiscovery.api.route.create.busy",
 } as const satisfies Record<CanonicalScopeRecordProposalAcceptRefusal["code"], string>;
+
+function refusalError(refusal: Pick<CanonicalScopeRecordProposalAcceptRefusal, "code" | "details">) {
+  return { code: refusal.code, message: t(acceptRefusalMessageKeys[refusal.code]), details: refusal.details };
+}
+
+type ScopeCreationOutcomes = Extract<
+  Awaited<ReturnType<ProviderScopeDiscoveryServices["createScopesFromProposals"]>>,
+  { ok: true }
+>["items"];
+
+/** The answer for each set, in the order asked, with the words to show for one that was not created. */
+export function scopeCreationResponse(outcomes: ScopeCreationOutcomes) {
+  const counts = { created: 0, "already-created": 0, refused: 0, failed: 0, "not-started": 0 };
+  const items = outcomes.map((item) => {
+    counts[item.outcome] += 1;
+    if (item.outcome === "refused") {
+      const { refusal, ...rest } = item;
+      return { ...rest, error: refusalError(refusal) };
+    }
+    if (item.outcome === "failed") {
+      const code = "scope_record_proposal_creation_failed";
+      return {
+        ...item,
+        error: { code, message: t("catalog.features.providerScopeDiscovery.api.route.create.failed") },
+      };
+    }
+    return item;
+  });
+  return { items, counts };
+}
+
+/**
+ * One to fifty different proposals, each
+ * `{ "proposalId", "officialSetCode"?, "releaseDate"? }`; anything else is null.
+ */
+export function parseScopeCreationItems(value: unknown): readonly ScopeCreationItem[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > SCOPE_CREATION_BATCH_LIMIT) {
+    return null;
+  }
+  const items: ScopeCreationItem[] = [];
+  for (const entry of value as readonly unknown[]) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return null;
+    }
+    const { proposalId: id, ...create } = entry as Record<string, unknown>;
+    const proposalId = requestText(id);
+    const request = "parentScopeRecordId" in create ? null : parseScopeRecordProposalAcceptRequest({ create });
+    if (!proposalId || request?.mode !== "create" || items.some((item) => item.proposalId === proposalId)) {
+      return null;
+    }
+    items.push({ proposalId, officialSetCode: request.officialSetCode, releaseDate: request.releaseDate });
+  }
+  return items;
+}
 
 /**
  * Exactly one mode: `{ "bind": { "scopeRecordId" } }` or

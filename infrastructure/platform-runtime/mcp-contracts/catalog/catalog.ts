@@ -779,6 +779,27 @@ const tools: readonly McpToolDescriptor[] = [
     "scope-record-proposal",
   ),
   opWrite(
+    "create-scopes-from-proposals",
+    "Create Scopes From Proposals",
+    "catalog.manage",
+    {
+      proposals: arrayProperty("1 to 50 different proposals to create Scope Records from.", {
+        ...objectSchema(
+          {
+            proposalId: stringProperty("Scope Record proposal identifier."),
+            officialSetCode: stringProperty("Official set code, only when the proposal has none."),
+            releaseDate: stringProperty("Release date (YYYY-MM-DD), only when the proposal has none."),
+          },
+          ["proposalId"],
+        ),
+        description: "A proposal and the facts it lacks.",
+      }),
+      ...writeFields,
+    },
+    ["proposals", ...writeRequired],
+    "scope-record-proposal",
+  ),
+  opWrite(
     "create-reference-record",
     "Create Reference Record",
     "catalog.manage",
@@ -983,6 +1004,8 @@ const tools: readonly McpToolDescriptor[] = [
 const workflowGuidance: Readonly<Record<string, string>> = {
   "catalog.publish-reference-record":
     "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
+  "catalog.create-scopes-from-proposals":
+    "Create and publish a Scope Record from each proposal and accept its own provider mappings. The answer names what happened to each; send the same proposals again to finish any that failed or did not start. New Scope Records appear after projection.",
   "catalog.propose-scope-mapping":
     "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
   "catalog.cancel-scope-sync-batch":

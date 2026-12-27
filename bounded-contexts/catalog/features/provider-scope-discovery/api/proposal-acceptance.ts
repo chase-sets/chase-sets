@@ -18,11 +18,13 @@ import {
   providerScopeMappingStreamId,
   type ProviderScopeMappingCommand,
   type ProviderScopeMappingEvent,
+  type ProviderScopeMappingProposedEvent,
   type ProviderScopeMappingState,
 } from "../../provider-scope-mapping/domain/domain";
 import {
   buildProviderScopeMappingCandidate,
   isProviderScopeMappingAccepted,
+  type ProviderScopeMappingCoordinates,
   type ProviderScopeMappingReviewStatus,
 } from "../../provider-scope-mapping/domain/mapping";
 import { listProviderScopeMappingsByScopeRecord } from "../../provider-scope-mapping/read-model/queries";
@@ -37,11 +39,13 @@ import {
 import {
   catalogScopeProductDomainContracts,
   catalogScopeUnqualifiedLanguageCode,
+  extractCatalogScopeRecordAttributes,
   type CatalogScopeProductDomain,
   type CatalogScopeRecordKind,
 } from "../../scope-registry/domain/contract";
 import { getCatalogScopeRecord, type CatalogScopeRecordRow } from "../../scope-registry/read-model/queries";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
+import { listUnprojectedAcceptedScopes } from "../read-model/proposal-queries";
 import { listProviderScopeDiscoveryTargets } from "./discovery-targets";
 import {
   classifyProviderScopeDiscoveryTarget,
@@ -78,7 +82,8 @@ export type CanonicalScopeRecordProposalAcceptRefusal = Readonly<{
     | "scope_record_proposal_kind_not_creatable"
     | "scope_record_proposal_field_not_fillable"
     | "scope_record_proposal_parent_ineligible"
-    | "scope_record_proposal_attribute_missing";
+    | "scope_record_proposal_attribute_missing"
+    | "scope_record_proposal_creation_busy";
   details: JsonObject;
 }>;
 
@@ -147,7 +152,8 @@ type CreateFields = Readonly<{
 type CreatePlan = Readonly<{
   referenceRecordId: ReferenceRecordId;
   typeKey: CatalogScopeRecordKind;
-  key: string;
+  /** The key to use, then the one to use when a set of another game already holds it. */
+  keys: readonly [string, string];
   parentReferenceRecordId: string;
   attributes: Readonly<Record<string, CatalogValue>>;
 }>;
@@ -161,6 +167,10 @@ type CandidateScopeRecordRow = Readonly<{
   language_editions: readonly string[];
   lifecycle_status: string;
 }>;
+
+/** A created Scope Record the read models do not show yet, with its facts taken from its own events. */
+export type UnprojectedScope = CandidateScopeRecordRow &
+  Readonly<{ product_domain: CatalogScopeProductDomain; scope_kind: CatalogScopeRecordKind }>;
 
 const MAX_CONCURRENCY_ATTEMPTS = 2;
 class ReferenceRecordAcceptanceProgress extends Error {}
@@ -182,6 +192,8 @@ export async function acceptCanonicalScopeRecordProposal(
     request: CanonicalScopeRecordProposalAcceptRequest;
     actor: string;
     context: EventStoreContext;
+    /** Facts of created Scope Records already read; a caller accepting several proposals keeps one map. */
+    knownScopes?: Map<string, UnprojectedScope | null>;
   }>,
 ): Promise<CanonicalScopeRecordProposalAcceptResult> {
   for (let attempt = 1; ; attempt += 1) {
@@ -260,8 +272,17 @@ async function acceptOnce(
   if (!history) {
     return historyConflict(referenceRecordId);
   }
+  // Read before the read models, so a Scope Record they start to show meanwhile is seen twice, never missed.
+  const unprojected =
+    history.version === 0 ? await readUnprojectedScopes(deps, input.knownScopes ?? new Map<string, null>()) : [];
   if (history.version === 0) {
-    const candidates = await listCreateCandidates(deps.db, proposal, fields.officialSetCode, referenceRecordId);
+    const candidates = await listCreateCandidates(
+      deps.db,
+      proposal,
+      fields.officialSetCode,
+      referenceRecordId,
+      unprojected,
+    );
     if (candidates.length > 0) {
       return refuse(409, "scope_record_proposal_candidates_exist", { proposalId: proposal.proposalId, candidates });
     }
@@ -275,9 +296,9 @@ async function acceptOnce(
   let version = history.version;
   let created = false;
   if (version === 0) {
-    const keyRefusal = await keyRefusalForCreate(deps.db, proposal, plan);
-    if (keyRefusal) {
-      return keyRefusal;
+    const available = await availableKeyForCreate(deps.db, proposal, plan, unprojected);
+    if (!available.ok) {
+      return available;
     }
     const result = await dispatchAcceptanceReferenceRecord(deps, ports, plan, {
       streamId: referenceRecordStreamId(plan.referenceRecordId),
@@ -285,7 +306,7 @@ async function acceptOnce(
         type: "CreateReferenceRecord",
         referenceRecordId: plan.referenceRecordId,
         typeKey: plan.typeKey,
-        key: plan.key,
+        key: available.key,
         name: localizedTextMapFromEnglish(proposal.name),
         attributes: plan.attributes,
         relationships: [
@@ -513,16 +534,17 @@ async function planCreate(
     }
   }
 
+  const key = acceptedReferenceRecordKey({
+    officialSetCode: fields.officialSetCode,
+    name: proposal.name,
+    languageEditions: proposal.languageEditions,
+  });
   return {
     ok: true,
     plan: {
       referenceRecordId,
       typeKey: fields.typeKey,
-      key: acceptedReferenceRecordKey({
-        officialSetCode: fields.officialSetCode,
-        name: proposal.name,
-        languageEditions: proposal.languageEditions,
-      }),
+      keys: [key, `${proposal.productDomain}-${key}`],
       parentReferenceRecordId: parent.referenceRecordId,
       attributes,
     },
@@ -570,39 +592,111 @@ async function resolveCreateParent(
 }
 
 /**
- * An empty key, or a key another Reference Record of the type already holds,
+ * Reference Record keys are unique across games, and games reuse set codes. A
+ * key held by a set of another game gives way to one prefixed with this game;
+ * an empty key, or one held within this game or by a record of no known game,
  * is refused rather than authored beside it.
  */
-async function keyRefusalForCreate(
+async function availableKeyForCreate(
   db: PgQueryable,
   proposal: CanonicalScopeRecordProposalRecord,
   plan: CreatePlan,
-): Promise<Refused | null> {
-  if (!plan.key) {
+  unprojected: readonly UnprojectedScope[],
+): Promise<Readonly<{ ok: true; key: string }> | Refused> {
+  const [key, keyWithGame] = plan.keys;
+  if (!key) {
     return refuse(409, "scope_record_proposal_key_unavailable", {
       proposalId: proposal.proposalId,
-      referenceRecordKey: plan.key,
+      referenceRecordKey: key,
       reason: "empty",
     });
   }
-  const taken = await db.query<{ reference_record_id: string }>(
-    `SELECT reference_record_id
-     FROM catalog_reference_records
-     WHERE type_key = $1
-       AND key = $2
-       AND reference_record_id <> $3
-     LIMIT 1`,
-    [plan.typeKey, plan.key, plan.referenceRecordId],
-  );
-  if (taken.rows[0]) {
-    return refuse(409, "scope_record_proposal_key_unavailable", {
+  const taken = (referenceRecordKey: string, referenceRecordId: string) =>
+    refuse(409, "scope_record_proposal_key_unavailable", {
       proposalId: proposal.proposalId,
-      referenceRecordKey: plan.key,
+      referenceRecordKey,
       reason: "taken",
-      referenceRecordId: taken.rows[0].reference_record_id,
+      referenceRecordId,
     });
+  const holder = await findKeyHolder(db, plan, key, unprojected);
+  if (!holder) {
+    return { ok: true, key };
   }
-  return null;
+  if (!holder.productDomain || holder.productDomain === proposal.productDomain) {
+    return taken(key, holder.referenceRecordId);
+  }
+  const holderWithGame = await findKeyHolder(db, plan, keyWithGame, unprojected);
+  return holderWithGame ? taken(keyWithGame, holderWithGame.referenceRecordId) : { ok: true, key: keyWithGame };
+}
+
+async function findKeyHolder(
+  db: PgQueryable,
+  plan: CreatePlan,
+  key: string,
+  unprojected: readonly UnprojectedScope[],
+): Promise<Readonly<{ referenceRecordId: string; productDomain: string | null }> | null> {
+  const created = unprojected.find(
+    (scope) =>
+      scope.scope_kind === plan.typeKey &&
+      scope.reference_record_key === key &&
+      scope.reference_record_id !== plan.referenceRecordId,
+  );
+  if (created) {
+    return { referenceRecordId: created.reference_record_id, productDomain: created.product_domain };
+  }
+  const result = await db.query<{ reference_record_id: string; product_domain: string | null }>(
+    `SELECT records.reference_record_id, scopes.product_domain
+     FROM catalog_reference_records records
+     LEFT JOIN catalog_scope_records scopes ON scopes.reference_record_id = records.reference_record_id
+     WHERE records.type_key = $1
+       AND records.key = $2
+       AND records.reference_record_id <> $3
+     LIMIT 1`,
+    [plan.typeKey, key, plan.referenceRecordId],
+  );
+  const holder = result.rows[0];
+  return holder
+    ? { referenceRecordId: holder.reference_record_id, productDomain: holder.product_domain ?? null }
+    : null;
+}
+
+/** Sets created moments ago are not in the read models yet, so their names, codes and keys come from their events. */
+async function readUnprojectedScopes(
+  deps: Pick<CatalogRuntimeDeps, "db" | "eventStore">,
+  known: Map<string, UnprojectedScope | null>,
+): Promise<readonly UnprojectedScope[]> {
+  const scopes: UnprojectedScope[] = [];
+  for (const row of await listUnprojectedAcceptedScopes(deps.db)) {
+    const id = row.accepted_scope_record_id as ReferenceRecordId;
+    if (!known.has(id)) {
+      const history = await readReferenceRecordHistory(deps, id);
+      known.set(id, history?.state.key ? unprojectedScope(id, row, history.state) : null);
+    }
+    const scope = known.get(id);
+    if (scope) {
+      scopes.push(scope);
+    }
+  }
+  return scopes;
+}
+
+function unprojectedScope(
+  id: ReferenceRecordId,
+  row: Pick<UnprojectedScope, "product_domain" | "scope_kind">,
+  state: ReferenceRecordState,
+): UnprojectedScope {
+  const attributes = extractCatalogScopeRecordAttributes(state.attributes);
+  return {
+    scope_record_id: id,
+    reference_record_id: id,
+    reference_record_key: state.key ?? "",
+    product_domain: row.product_domain,
+    scope_kind: row.scope_kind,
+    name: state.name?.values[state.name.defaultLocale] ?? "",
+    official_set_code: attributes.officialSetCode,
+    language_editions: attributes.languageEditions,
+    lifecycle_status: state.status,
+  };
 }
 
 /**
@@ -610,13 +704,16 @@ async function keyRefusalForCreate(
  * the matcher's identity keys or a non-empty normalized name, and whose
  * language editions are empty or overlap the proposal's, is a candidate the
  * operator must bind instead of creating beside it. The language rule only
- * avoids false conflicts; it never pairs editions.
+ * avoids false conflicts; it never pairs editions. As in the matcher, names
+ * are compared for the unqualified language only: the match key keeps Latin
+ * letters and digits, so different Japanese names can share one.
  */
 async function listCreateCandidates(
   db: PgQueryable,
   proposal: CanonicalScopeRecordProposalRecord,
   officialSetCode: string | null,
   referenceRecordId: ReferenceRecordId,
+  unprojected: readonly UnprojectedScope[],
 ): Promise<readonly JsonObject[]> {
   const result = await db.query<CandidateScopeRecordRow>(
     `SELECT scope_record_id,
@@ -636,8 +733,18 @@ async function listCreateCandidates(
   );
 
   const proposalKeys = new Set(scopeValueIdentityKeys([officialSetCode, ...proposalEvidenceExternalIds(proposal)]));
-  const proposalName = normalizeScopeMatchKey(proposal.name);
-  return result.rows
+  const matchesByName = proposal.languageEditions.every((language) => language === catalogScopeUnqualifiedLanguageCode);
+  const proposalName = matchesByName ? normalizeScopeMatchKey(proposal.name) : "";
+  const projectedIds = new Set(result.rows.map((row) => row.scope_record_id));
+  const created = unprojected.filter(
+    (scope) =>
+      scope.product_domain === proposal.productDomain &&
+      scope.scope_kind === proposal.scopeKind &&
+      (scope.lifecycle_status === "draft" || scope.lifecycle_status === "active") &&
+      scope.scope_record_id !== referenceRecordId &&
+      !projectedIds.has(scope.scope_record_id),
+  );
+  return [...result.rows, ...created]
     .map((row) => {
       const matchedBy = scopeRecordIdentityKeys(row).some((key) => proposalKeys.has(key))
         ? "identity"
@@ -661,8 +768,8 @@ async function listCreateCandidates(
 
 /**
  * Re-points every live mapping on the proposal's `proposed-scope-*` id onto the
- * accepted Scope Record as `proposed`, with identical coordinates and
- * provenance, then rejects (or revokes, when it was accepted) the old one with a
+ * accepted Scope Record as `proposed`, with the coordinates and provenance
+ * observed under the proposal's own name, then rejects (or revokes, when it was accepted) the old one with a
  * reason naming the target. Rejected and revoked mappings stay where they are.
  * Mappings are found through persisted discovery profiles (including historical
  * units), the mapping read model, and proposal evidence. Each deterministic
@@ -719,18 +826,24 @@ async function repointProposalMappings(
 
     const targetStreamId = providerScopeMappingStreamId({ scopeRecordId: input.targetScopeRecordId, ...unit });
     const target = await readMapping(deps, targetStreamId);
+    const own = ownMappingObservation(source.events, input.proposal.name).proposed ?? {
+      coordinates: sourceState.coordinates,
+      confidence: sourceState.confidence ?? "generated",
+      provenance: sourceState.provenance,
+      evidence: sourceState.evidence,
+    };
     const retiredAs = isProviderScopeMappingAccepted(sourceState.reviewStatus) ? "revoked" : "rejected";
     if (!target.state.mappingId) {
       const candidate = buildProviderScopeMappingCandidate({
         scopeRecordId: input.targetScopeRecordId,
         providerKey: unit.providerKey,
         unitKey: unit.unitKey,
-        coordinates: sourceState.coordinates,
-        confidence: sourceState.confidence ?? "generated",
+        coordinates: own.coordinates,
+        confidence: own.confidence,
         reviewStatus: "proposed",
-        provenance: sourceState.provenance,
+        provenance: own.provenance,
         evidence: {
-          ...sourceState.evidence,
+          ...own.evidence,
           proposedCanonicalScopeRecord: false,
           canonicalScopeRecordProposalId: input.proposal.proposalId,
           repointedFromScopeRecordId: sourceScopeRecordId,
@@ -803,24 +916,58 @@ function historyRepresentsPlan(state: ReferenceRecordState, plan: CreatePlan): b
   const parents = state.relationships.filter((relationship) => relationship.relationshipType === "part-of");
   return (
     state.typeKey === plan.typeKey &&
-    state.key === plan.key &&
+    state.key !== null &&
+    plan.keys.includes(state.key) &&
     parents.length === 1 &&
     parents[0]!.referenceId === plan.parentReferenceRecordId &&
     (state.status === "draft" || state.status === "active")
   );
 }
 
-async function readMapping(
+export async function readMapping(
   deps: Pick<CatalogRuntimeDeps, "eventStore">,
   streamId: string,
-): Promise<Readonly<{ state: ProviderScopeMappingState; version: number }>> {
+): Promise<
+  Readonly<{ state: ProviderScopeMappingState; version: number; events: readonly ProviderScopeMappingEvent[] }>
+> {
   const history = await readCompleteStream(deps.eventStore, { streamId });
   const codec = createPassthroughDomainEventCodec<ProviderScopeMappingEvent>();
-  const state = history.reduce(
-    (folded, stored) => evolveProviderScopeMapping(folded, codec.decode(stored)),
-    initialProviderScopeMappingState,
-  );
-  return { state, version: history[history.length - 1]?.streamVersion ?? 0 };
+  const events = history.map((stored) => codec.decode(stored));
+  const state = events.reduce(evolveProviderScopeMapping, initialProviderScopeMappingState);
+  return { state, version: history[history.length - 1]?.streamVersion ?? 0, events };
+}
+
+/**
+ * Provider sets that share a code land on one proposal, and each observation
+ * replaces the coordinates of the one before it in the mapping. This finds the
+ * coordinates observed under the proposal's own name, and names the others.
+ * `proposed` is null when the names do not settle it.
+ */
+export function ownMappingObservation(
+  events: readonly ProviderScopeMappingEvent[],
+  proposalName: string,
+): Readonly<{ proposed: ProviderScopeMappingProposedEvent["data"] | null; otherNames: readonly string[] }> {
+  const bySet = new Map<string, ProviderScopeMappingProposedEvent["data"]>();
+  for (const event of events) {
+    if (event.type === "catalog.provider-scope-mapping.proposed") {
+      bySet.set(providerSetCoordinate(event.data.coordinates) ?? "", event.data);
+    }
+  }
+  const observed = [...bySet.values()];
+  const own = observed.length === 1 ? observed : observed.filter((data) => observedName(data) === proposalName);
+  const proposed = own.length === 1 ? own[0]! : null;
+  return { proposed, otherNames: observed.filter((data) => data !== proposed).map(observedName) };
+}
+
+/** The coordinate that identifies one provider set (or series) within a provider unit. */
+export function providerSetCoordinate(coordinates: ProviderScopeMappingCoordinates): string | null {
+  return coordinates.setId ?? coordinates.setName ?? coordinates.seriesId;
+}
+
+function observedName(data: ProviderScopeMappingProposedEvent["data"]): string {
+  return typeof data.evidence.label === "string"
+    ? data.evidence.label
+    : (providerSetCoordinate(data.coordinates) ?? data.mappingId);
 }
 
 /**
@@ -905,6 +1052,6 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isConcurrencyConflict(error: unknown): boolean {
+export function isConcurrencyConflict(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "concurrency_conflict";
 }
