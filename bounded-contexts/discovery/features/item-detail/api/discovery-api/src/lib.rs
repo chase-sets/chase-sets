@@ -9,7 +9,6 @@ mod incumbent_tests;
 mod items;
 mod market;
 mod routes;
-mod rows;
 
 pub use routes::CONTEXT;
 

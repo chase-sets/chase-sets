@@ -64,8 +64,8 @@ gives each statement what those views stand for, and a test holds it to the view
 3. A category without items is not told of. An alert keeps the options that name both halves.
 4. A database that fails and a row that cannot be read are 500.
 5. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
-   Discovery's. The TypeScript API waits for those of the context that
-   `Chase-Sets-Read-Target-Context` names, and without it for those of all eight on the prefix.
+   Discovery's. The TypeScript API waits for the same ones, unless
+   `Chase-Sets-Read-Target-Context` names another context: then it waits for that context's.
 
 ## Proof
 

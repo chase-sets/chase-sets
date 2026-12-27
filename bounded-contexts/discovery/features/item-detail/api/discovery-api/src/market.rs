@@ -1,10 +1,10 @@
 //! What anyone may see of a listing and of a seller, and the pages a sitemap names.
 
-use crate::{
+use crate::told;
+use chase_sets_api_mounts::{
+    Answer, Failed, Query, coerce,
     rows::{self, Bind, PAST_EVERY_ROW, unread, whole},
-    told,
 };
-use chase_sets_api_mounts::{Answer, Failed, Query, coerce};
 use chase_sets_discovery_account_detail as seller;
 use chase_sets_discovery_listing_detail::{listing_detail_query, listing_detail_response};
 use chase_sets_discovery_sitemap as sitemap;

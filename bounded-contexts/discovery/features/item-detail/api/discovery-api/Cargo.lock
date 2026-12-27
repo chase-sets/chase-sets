@@ -109,6 +109,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "http",
  "ryu-js",
+ "serde",
  "serde_json",
  "tokio",
 ]

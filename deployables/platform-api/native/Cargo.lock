@@ -127,6 +127,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "http",
  "ryu-js",
+ "serde",
  "serde_json",
  "tokio",
 ]
@@ -270,6 +271,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-public-gallery"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-native-fresh-policy-window"
 version = "0.1.0"
 dependencies = [
@@ -304,6 +314,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-ordering-review-opportunity-runner",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-ordering-review-opportunity-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
@@ -314,6 +345,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-notifications-api",
  "chase-sets-observability",
+ "chase-sets-ordering-api",
  "chase-sets-projection-runner",
  "chase-sets-settlement-api",
  "corten-run",

@@ -8,12 +8,17 @@ mod freshness;
 #[cfg(test)]
 mod incumbent_tests;
 mod limits;
+mod page;
 mod query;
+mod reaction;
+pub mod rows;
 
 pub use commits::Commits;
 pub use freshness::{Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waits, wait};
 pub use limits::{Limit, Limiter, Limits};
+pub use page::Page;
 pub use query::Query;
+pub use reaction::{Reaction, Reader};
 
 use bytes::Bytes;
 use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
@@ -34,6 +39,8 @@ pub enum Access {
     SignedIn,
     /// A signed-in caller whose current permissions include this one.
     Permission(&'static str),
+    /// A signed-in caller whose current permissions include at least one of these.
+    AnyOf(&'static [&'static str]),
 }
 
 /// What a caller who is turned away reads beside the code. It is not the same on every route.
@@ -77,20 +84,43 @@ pub struct Mount {
 #[derive(Debug)]
 pub struct Context {
     pub mount: &'static Mount,
-    /// The other contexts whose databases its handlers read. Its own is always there.
+    /// The other contexts whose databases its handlers or its waits read. Its own is always there.
     pub reads: &'static [&'static str],
+    pub settings: &'static [Setting],
     pub answers: fn(&Hosted) -> Arc<dyn Answers>,
+}
+
+/// A variable of the environment that a context's handlers read. None holds a secret.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Setting {
+    pub name: &'static str,
+    /// The host does not start without it when the context is enabled.
+    pub is_needed: bool,
 }
 
 /// What the host has for a context's handlers.
 pub struct Hosted {
     databases: HashMap<&'static str, Pool>,
+    settings: HashMap<&'static str, String>,
     pub limits: Arc<Limits>,
 }
 
 impl Hosted {
-    pub fn new(databases: HashMap<&'static str, Pool>, limits: Arc<Limits>) -> Self {
-        Self { databases, limits }
+    pub fn new(
+        databases: HashMap<&'static str, Pool>,
+        settings: HashMap<&'static str, String>,
+        limits: Arc<Limits>,
+    ) -> Self {
+        Self {
+            databases,
+            settings,
+            limits,
+        }
+    }
+
+    /// What the environment says for a [`Setting`], trimmed. None when it is unset or empty.
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.settings.get(name).map(String::as_str)
     }
 
     /// The database of a context, by its name.
@@ -137,10 +167,11 @@ impl Rule {
 
     /// Whether this caller may go on, and what is said if not.
     pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
-        let needed = match self.access {
+        let needed = match &self.access {
             Access::Open | Access::Optional => return None,
-            Access::SignedIn => None,
-            Access::Permission(permission) => Some(permission),
+            Access::SignedIn => &[],
+            Access::Permission(permission) => std::slice::from_ref(permission),
+            Access::AnyOf(permissions) => *permissions,
         };
         let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
             return Some(Answer::refused(
@@ -149,15 +180,14 @@ impl Rule {
                 self.refusals.signed_out,
             ));
         };
-        needed
-            .is_some_and(|permission| !caller.may(permission))
-            .then(|| {
-                Answer::refused(
-                    StatusCode::FORBIDDEN,
-                    "authorization_forbidden",
-                    self.refusals.forbidden,
-                )
-            })
+        let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
+        (!may).then(|| {
+            Answer::refused(
+                StatusCode::FORBIDDEN,
+                "authorization_forbidden",
+                self.refusals.forbidden,
+            )
+        })
     }
 }
 
@@ -382,6 +412,24 @@ mod tests {
             ))
         );
         assert_eq!(told(Some(caller("acc_1", &["accounts.view"]))), None);
+    }
+
+    #[test]
+    fn one_of_several_permissions_is_enough() {
+        let either = Rule {
+            access: Access::AnyOf(&["orders.view", "guest-checkout.manage"]),
+            ..RULE
+        };
+        let status = |permissions: &[&'static str]| {
+            either
+                .refuse(Some(&caller("acc_1", permissions)))
+                .map(|answer| answer.status)
+        };
+        assert_eq!(status(&["guest-checkout.manage"]), None);
+        assert_eq!(status(&["orders.view", "accounts.view"]), None);
+        assert_eq!(status(&["accounts.view"]), Some(StatusCode::FORBIDDEN));
+        let nobody = either.refuse(None).map(|answer| answer.status);
+        assert_eq!(nobody, Some(StatusCode::UNAUTHORIZED));
     }
 
     #[test]

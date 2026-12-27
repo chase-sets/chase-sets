@@ -213,6 +213,7 @@ mod tests {
             projections: &[],
         },
         reads: &[],
+        settings: &[],
         answers: |_| unreachable!("nothing is answered here"),
     };
     static OTHER: Context = Context {
@@ -223,6 +224,7 @@ mod tests {
             projections: &[],
         },
         reads: &[],
+        settings: &[],
         answers: |_| unreachable!("nothing is answered here"),
     };
 

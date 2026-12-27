@@ -3,10 +3,10 @@
 
 use crate::{
     Stop, count, list, not_found, objects, one,
-    page::{Page, id, invalid},
+    page::{id, invalid, strict},
     wallet,
 };
-use chase_sets_api_mounts::{Answer, Query};
+use chase_sets_api_mounts::{Answer, Page, Query};
 use chase_sets_event_store::{DbError, Session, Type};
 use serde_json::Value;
 
@@ -99,7 +99,7 @@ pub struct Asked<'a> {
 impl<'a> Asked<'a> {
     /// `GET /wallet-adjustments`
     pub fn among_all(query: &'a Query) -> Result<Self, Answer> {
-        let (page, status) = (Page::strict(query)?, status(query)?);
+        let (page, status) = (strict(query)?, status(query)?);
         let account = match query.get("targetAccountId") {
             None | Some("") => None,
             Some(account) => Some(id(account, "acc", "accountId")?),
@@ -115,7 +115,7 @@ impl<'a> Asked<'a> {
     pub fn of_one(account: &'a str, query: &'a Query) -> Result<Self, Answer> {
         Ok(Self {
             account: Some(id(account, "acc", "accountId")?),
-            page: Page::strict(query)?,
+            page: strict(query)?,
             status: status(query)?,
         })
     }

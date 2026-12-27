@@ -1,10 +1,10 @@
 //! The categories a visitor can browse. One without items is not told of.
 
-use crate::{
+use crate::told;
+use chase_sets_api_mounts::{
+    Answer, Failed, Query,
     rows::{self, Bind},
-    told,
 };
-use chase_sets_api_mounts::{Answer, Failed, Query};
 use chase_sets_discovery_category_list::{
     category_list_query, category_list_response,
     detail::{category_detail_query, category_detail_response},

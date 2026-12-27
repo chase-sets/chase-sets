@@ -49,21 +49,24 @@ export async function applied(
   }
 }
 
+/** The last event of a source, and the ids of those a caller was told of. */
+export type Seen = number | Readonly<{ position: number; events: readonly string[] }>;
+
 /** A read that names the last event it must see of each source. */
 export const after = (
   { at }: Bench,
   path: string,
-  sources: Readonly<Record<string, number>>,
+  sources: Readonly<Record<string, Seen>>,
   caller: CallerName = "owner",
 ) =>
   at(path, caller, {
     headers: {
       [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
         observedAtMs: Date.now(),
-        sources: Object.entries(sources).map(([sourceContextName, position]) => ({
+        sources: Object.entries(sources).map(([sourceContextName, seen]) => ({
           sourceContextName,
-          maxGlobalPosition: String(position),
-          eventIds: [],
+          maxGlobalPosition: String(typeof seen === "number" ? seen : seen.position),
+          eventIds: typeof seen === "number" ? [] : [...seen.events],
         })),
       }),
     },

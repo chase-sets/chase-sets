@@ -1,10 +1,13 @@
-//! The wait a read makes for the write its caller has just made: `attachReadConsistencyMiddleware`
-//! over plain projections, whose checkpoints are the whole answer.
+//! The wait a read makes for the write its caller has just made: `attachReadConsistencyMiddleware`.
+//! A plain projection's checkpoint is the whole answer. A reaction is followed to what it appended.
 //!
 //! A receipt is only a hint about timing. It names positions, never data, and one that is malformed,
 //! too old or from the future is no receipt, so the read answers with what is there.
 
-use crate::{Answer, Failed, Mount, Rule, coerce};
+use crate::{
+    Answer, Failed, Hosted, Mount, Rule, coerce,
+    reaction::{Following, Reaction, Seen},
+};
 use chase_sets_event_store::{Pool, Type};
 use http::{HeaderMap, Method, StatusCode};
 use serde_json::{Value, json};
@@ -38,8 +41,8 @@ pub struct Subscription {
     pub checkpoint: &'static str,
 }
 
-/// A projection, or a reaction as far as its own checkpoint. Waits::On must not name a reaction:
-/// TypeScript then also waits for what other projections make of the events it appended.
+/// A projection, or a reaction as far as its own checkpoint, which is all `Waits::All` waits for.
+/// `Waits::On` must not name a reaction. `Waits::Through` does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Projection {
     /// `targetContextName`
@@ -55,6 +58,12 @@ pub enum Waits {
     None,
     /// `exact-dependency`: these projections of the mount.
     On(&'static [&'static str]),
+    /// The same with one reaction among them: also for what those projections make of the events it
+    /// appended.
+    Through {
+        on: &'static [&'static str],
+        reaction: &'static Reaction,
+    },
     /// `target-context`: every projection of the mount.
     All,
 }
@@ -69,22 +78,75 @@ pub struct Patience {
 /// Why a read did not go on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unfresh {
-    /// Not in time. The caller is told what is behind and may ask again.
-    Behind(Answer),
+    /// Not in time, or an event it needs was refused. The caller is told which projection it is.
+    Told(Answer),
     Failed(Failed),
 }
 
+/// What a receipt says of one context's events.
 #[derive(Debug, Eq, PartialEq)]
-struct Source {
-    context: String,
+pub(crate) struct Source {
+    pub context: String,
     /// Decimal text without a leading zero.
-    position: String,
+    pub position: String,
+    /// Empty when the write was too large to list them.
+    pub events: Vec<String>,
 }
 
-#[derive(Debug)]
-struct Status {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Status {
     position: String,
     degraded: bool,
+}
+
+impl Status {
+    pub fn has_reached(&self, position: &str) -> bool {
+        compare(&self.position, position) != Ordering::Less
+    }
+}
+
+/// By checkpoint.
+#[derive(Debug, Default)]
+pub(crate) struct Statuses(HashMap<String, Status>);
+
+impl Statuses {
+    /// A checkpoint that was never written has applied nothing.
+    pub fn of(&self, checkpoint: &str) -> Status {
+        self.0.get(checkpoint).cloned().unwrap_or(Status {
+            position: "0".into(),
+            degraded: false,
+        })
+    }
+}
+
+/// One projection a read waits for, as its caller is told of it.
+#[derive(Debug)]
+pub(crate) struct Item {
+    pub context: &'static str,
+    pub projection: &'static str,
+    pub source: &'static str,
+    pub required: String,
+    pub status: Status,
+}
+
+impl Item {
+    fn json(&self) -> Value {
+        // A reaction may be past an event and still not have recorded what it made of it.
+        let state = match self.status.has_reached(&self.required) {
+            _ if self.status.degraded => "degraded",
+            true => "caught-up",
+            false => "behind",
+        };
+        json!({
+            "targetContextName": self.context,
+            "projectionName": self.projection,
+            "sourceContextName": self.source,
+            "requiredGlobalPosition": self.required,
+            "lastGlobalPosition": self.status.position,
+            "state": state,
+            "lastError": null,
+        })
+    }
 }
 
 /// Returns once every projection the rule names has applied what the request's receipt names.
@@ -92,7 +154,7 @@ pub async fn wait(
     mount: &Mount,
     rule: &Rule,
     headers: &HeaderMap,
-    db: &Pool,
+    hosted: &Hosted,
     patience: Patience,
 ) -> Result<(), Unfresh> {
     if rule.method != Method::GET || rule.waits == Waits::None {
@@ -103,22 +165,44 @@ pub async fn wait(
         .and_then(|text| sources(&text, now_ms()))
         .unwrap_or_default();
     let wanted = wanted(mount, rule.waits, &sources);
-    if wanted.is_empty() {
+    let mut following = match rule.waits {
+        Waits::Through { reaction, .. } => Following::of(mount.name, reaction, &sources),
+        Waits::None | Waits::On(_) | Waits::All => None,
+    };
+    if wanted.is_empty() && following.is_none() {
         return Ok(());
     }
+    let db = hosted.database(mount.name);
     let mut keys: Vec<&str> = wanted.iter().map(|one| one.checkpoint).collect();
+    keys.extend(following.iter().flat_map(Following::checkpoints));
     keys.sort_unstable();
     keys.dedup();
     let started = Instant::now();
     loop {
-        let statuses = read(db, &keys).await.map_err(Unfresh::Failed)?;
-        let pending = pending(&wanted, &statuses);
+        let statuses = read(&db, &keys).await.map_err(Unfresh::Failed)?;
+        let seen = match &mut following {
+            Some(following) => following
+                .look(hosted, &db, &statuses)
+                .await
+                .map_err(Unfresh::Failed)?,
+            None => Seen::default(),
+        };
+        if !seen.failed.is_empty() {
+            return Err(Unfresh::Told(REFUSED.answer(
+                mount,
+                rule.waits,
+                &seen.failed,
+            )));
+        }
+        let mut pending = seen.reaction;
+        pending.extend(behind(&wanted, &statuses));
+        pending.extend(seen.readers);
         if pending.is_empty() {
             return Ok(());
         }
         let left = patience.timeout.saturating_sub(started.elapsed());
         if left.is_zero() {
-            return Err(Unfresh::Behind(behind(mount, rule.waits, pending)));
+            return Err(Unfresh::Told(LATE.answer(mount, rule.waits, &pending)));
         }
         tokio::time::sleep(patience.poll.min(left)).await;
     }
@@ -126,6 +210,7 @@ pub async fn wait(
 
 struct Wanted<'a> {
     projection: &'static Projection,
+    subscribed: &'static str,
     checkpoint: &'static str,
     source: &'a Source,
 }
@@ -135,6 +220,9 @@ fn wanted<'a>(mount: &Mount, waits: Waits, sources: &'a [Source]) -> Vec<Wanted<
     let counts = |projection: &Projection| match waits {
         Waits::None => false,
         Waits::On(names) => names.contains(&projection.name),
+        Waits::Through { on, reaction } => {
+            on.contains(&projection.name) && projection.name != reaction.name
+        }
         Waits::All => true,
     };
     let mut wanted = Vec::new();
@@ -144,6 +232,7 @@ fn wanted<'a>(mount: &Mount, waits: Waits, sources: &'a [Source]) -> Vec<Wanted<
                 if subscription.source == source.context {
                     wanted.push(Wanted {
                         projection,
+                        subscribed: subscription.source,
                         checkpoint: subscription.checkpoint,
                         source,
                     });
@@ -154,7 +243,7 @@ fn wanted<'a>(mount: &Mount, waits: Waits, sources: &'a [Source]) -> Vec<Wanted<
     wanted
 }
 
-async fn read(db: &Pool, keys: &[&str]) -> Result<HashMap<String, Status>, Failed> {
+async fn read(db: &Pool, keys: &[&str]) -> Result<Statuses, Failed> {
     let mut db = db.session().await?;
     let rows = db.query(STATUS, &[(&keys, Type::TEXT_ARRAY)]).await?;
     rows.iter()
@@ -167,49 +256,63 @@ async fn read(db: &Pool, keys: &[&str]) -> Result<HashMap<String, Status>, Faile
             Some((row.try_get(0).ok()?, status))
         })
         .collect::<Option<_>>()
+        .map(Statuses)
         .ok_or_else(|| Failed("a projection checkpoint is unreadable".into()))
 }
 
-fn pending(wanted: &[Wanted<'_>], statuses: &HashMap<String, Status>) -> Vec<Value> {
+fn behind(wanted: &[Wanted<'_>], statuses: &Statuses) -> Vec<Item> {
     let behind = wanted.iter().filter_map(|one| {
-        let status = statuses.get(one.checkpoint);
-        let applied = status.map_or("0", |status| &status.position);
-        if compare(applied, &one.source.position) != Ordering::Less {
-            return None;
-        }
-        let degraded = status.is_some_and(|status| status.degraded);
-        Some(json!({
-            "targetContextName": one.projection.context,
-            "projectionName": one.projection.name,
-            "sourceContextName": one.source.context,
-            "requiredGlobalPosition": one.source.position,
-            "lastGlobalPosition": applied,
-            "state": if degraded { "degraded" } else { "behind" },
-            "lastError": null,
-        }))
+        let status = statuses.of(one.checkpoint);
+        (!status.has_reached(&one.source.position)).then(|| Item {
+            context: one.projection.context,
+            projection: one.projection.name,
+            source: one.subscribed,
+            required: one.source.position.clone(),
+            status,
+        })
     });
     behind.collect()
 }
 
-fn behind(mount: &Mount, waits: Waits, pending: Vec<Value>) -> Answer {
-    let (mode, dependencies) = match waits {
-        Waits::On(names) => {
-            let named = |name: &&str| {
-                let of = mount.projections.iter().find(|one| one.name == *name)?;
-                Some(json!({ "targetContextName": of.context, "projectionName": name }))
-            };
-            ("exact-dependency", names.iter().filter_map(named).collect())
-        }
-        Waits::None | Waits::All => ("target-context", Vec::new()),
-    };
-    let body = json!({ "error": {
-        "code": "projection_freshness_timeout",
-        "message": "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
-        "pending": pending,
-        "waitMode": mode,
-        "dependencies": dependencies,
-    }});
-    Answer::new(StatusCode::SERVICE_UNAVAILABLE, body)
+/// How a wait ends without what it waited for.
+struct Ending {
+    status: StatusCode,
+    code: &'static str,
+    message: &'static str,
+}
+
+const LATE: Ending = Ending {
+    status: StatusCode::SERVICE_UNAVAILABLE,
+    code: "projection_freshness_timeout",
+    message: "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
+};
+const REFUSED: Ending = Ending {
+    status: StatusCode::INTERNAL_SERVER_ERROR,
+    code: "internal_error",
+    message: "A required event application failed.",
+};
+
+impl Ending {
+    fn answer(&self, mount: &Mount, waits: Waits, items: &[Item]) -> Answer {
+        let (mode, dependencies) = match waits {
+            Waits::On(names) | Waits::Through { on: names, .. } => {
+                let named = |name: &&str| {
+                    let of = mount.projections.iter().find(|one| one.name == *name)?;
+                    Some(json!({ "targetContextName": of.context, "projectionName": name }))
+                };
+                ("exact-dependency", names.iter().filter_map(named).collect())
+            }
+            Waits::None | Waits::All => ("target-context", Vec::new()),
+        };
+        let body = json!({ "error": {
+            "code": self.code,
+            "message": self.message,
+            "pending": items.iter().map(Item::json).collect::<Vec<_>>(),
+            "waitMode": mode,
+            "dependencies": dependencies,
+        }});
+        Answer::new(self.status, body)
+    }
 }
 
 /// `decodeFreshWriteReceipt`, and of the receipt only what a wait needs.
@@ -234,11 +337,17 @@ fn sources(text: &str, now: f64) -> Option<Vec<Source>> {
 
 fn source(value: &Value) -> Option<Source> {
     let context = value.get("sourceContextName")?.as_str()?;
-    let events = value.get("eventIds")?.as_array()?;
-    let named = |event: &Value| event.as_str().is_some_and(|id| !id.is_empty());
-    (!context.is_empty() && events.iter().all(named)).then_some(Source {
+    let named = |event: &Value| Some(event.as_str().filter(|id| !id.is_empty())?.to_owned());
+    let events: Option<_> = value
+        .get("eventIds")?
+        .as_array()?
+        .iter()
+        .map(named)
+        .collect();
+    (!context.is_empty()).then_some(Source {
         context: context.to_owned(),
         position: decimal(value.get("maxGlobalPosition")?)?.to_owned(),
+        events: events?,
     })
 }
 
@@ -264,7 +373,8 @@ fn now_ms() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Access, Refusals};
+    use crate::{Access, Limits, Refusals};
+    use std::sync::Arc;
 
     const MOUNT: Mount = Mount {
         name: "lists",
@@ -308,6 +418,7 @@ mod tests {
             Some(vec![Source {
                 context: "lists".into(),
                 position: "12".into(),
+                events: vec!["evt_1".into()],
             }])
         };
         for (observed, given) in [
@@ -371,6 +482,7 @@ mod tests {
         let of = |context: &str| Source {
             context: context.into(),
             position: "5".into(),
+            events: Vec::new(),
         };
         let both = [of("pricing"), of("lists")];
         assert_eq!(
@@ -385,6 +497,19 @@ mod tests {
             names(Waits::On(&["lists-names"]), &both),
             ["lists-names:lists:v1"]
         );
+        // A reaction is waited for through what it wrote.
+        static REACTION: Reaction = Reaction {
+            name: "lists-page",
+            source: "pricing",
+            checkpoint: "lists-page:pricing:v1",
+            handles: &[],
+            readers: &[],
+        };
+        let through = Waits::Through {
+            on: &["lists-page", "lists-names"],
+            reaction: &REACTION,
+        };
+        assert_eq!(names(through, &both), ["lists-names:lists:v1"]);
         assert_eq!(names(Waits::All, &[of("ordering")]), [""; 0]);
         assert_eq!(names(Waits::None, &both), [""; 0]);
     }
@@ -394,6 +519,7 @@ mod tests {
         let sources = [Source {
             context: "lists".into(),
             position: "12".into(),
+            events: Vec::new(),
         }];
         let waits = Waits::On(&["lists-page", "lists-names"]);
         let wanted = wanted(&MOUNT, waits, &sources);
@@ -401,11 +527,11 @@ mod tests {
             position: position.into(),
             degraded,
         };
-        let mut statuses = HashMap::from([
+        let mut statuses = Statuses(HashMap::from([
             ("lists-page:lists:v1".to_owned(), at("11", true)),
             ("lists-names:lists:v1".to_owned(), at("12", false)),
-        ]);
-        let answer = behind(&MOUNT, waits, pending(&wanted, &statuses));
+        ]));
+        let answer = LATE.answer(&MOUNT, waits, &behind(&wanted, &statuses));
         assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             answer.body["error"]["pending"],
@@ -426,10 +552,26 @@ mod tests {
                 { "targetContextName": "lists", "projectionName": "lists-names" },
             ])
         );
-        statuses.insert("lists-page:lists:v1".into(), at("12", true));
-        assert!(pending(&wanted, &statuses).is_empty());
+        statuses
+            .0
+            .insert("lists-page:lists:v1".into(), at("12", true));
+        assert!(behind(&wanted, &statuses).is_empty());
         // A checkpoint that was never written has applied nothing.
-        assert_eq!(pending(&wanted, &HashMap::new()).len(), 2);
+        assert_eq!(behind(&wanted, &Statuses::default()).len(), 2);
+        for (position, degraded, state) in [
+            ("11", false, "behind"),
+            ("12", false, "caught-up"),
+            ("12", true, "degraded"),
+        ] {
+            let item = Item {
+                context: "lists",
+                projection: "lists-page",
+                source: "lists",
+                required: "12".into(),
+                status: at(position, degraded),
+            };
+            assert_eq!(item.json()["state"], state);
+        }
     }
 
     /// The pool has no database behind it, so any wait would fail.
@@ -442,6 +584,8 @@ mod tests {
             idle_transaction: None,
         };
         let db = Pool::new("postgresql://nobody@localhost:1/none", limits);
+        let kept = Arc::new(Limits::new(db.clone()));
+        let hosted = Hosted::new(HashMap::from([("lists", db)]), HashMap::new(), kept);
         let patience = Patience {
             timeout: Duration::ZERO,
             poll: Duration::ZERO,
@@ -456,20 +600,29 @@ mod tests {
         let now = now_ms().to_string();
         let mut headers = HeaderMap::new();
         let read = rule(Method::GET, Waits::All);
-        assert_eq!(wait(&MOUNT, &read, &headers, &db, patience).await, Ok(()));
+        assert_eq!(
+            wait(&MOUNT, &read, &headers, &hosted, patience).await,
+            Ok(())
+        );
         headers.insert(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         for passes in [
             rule(Method::POST, Waits::All),
             rule(Method::GET, Waits::None),
         ] {
-            assert_eq!(wait(&MOUNT, &passes, &headers, &db, patience).await, Ok(()));
+            assert_eq!(
+                wait(&MOUNT, &passes, &headers, &hosted, patience).await,
+                Ok(())
+            );
         }
         assert!(matches!(
-            wait(&MOUNT, &read, &headers, &db, patience).await,
+            wait(&MOUNT, &read, &headers, &hosted, patience).await,
             Err(Unfresh::Failed(_))
         ));
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
-        assert_eq!(wait(&MOUNT, &read, &headers, &db, patience).await, Ok(()));
+        assert_eq!(
+            wait(&MOUNT, &read, &headers, &hosted, patience).await,
+            Ok(())
+        );
     }
 }
