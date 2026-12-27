@@ -43,21 +43,25 @@ export const payload = {
   },
 };
 export const path = "/ebay/account-deletion";
-export function signedHeader(value: unknown = payload, scalar = 1, kid = "synthetic-kid") {
+export function signedHeader(value: unknown = payload, scalar = 1, kid = "synthetic-kid", digest = "SHA1") {
   return Buffer.from(
     JSON.stringify({
       alg: "ECDSA",
-      digest: "sha256",
+      digest,
       kid,
-      signature: sign("sha256", Buffer.from(JSON.stringify(value)), syntheticKey(scalar).privateKey).toString("base64"),
+      signature: sign(
+        digest.replace("-", ""),
+        Buffer.from(JSON.stringify(value)),
+        syntheticKey(scalar).privateKey,
+      ).toString("base64"),
     }),
   ).toString("base64");
 }
-export function keyFetcher(publicKey = syntheticKey().publicKey) {
+export function keyFetcher(publicKey = syntheticKey().publicKey, digest = "SHA1") {
   return vi.fn<typeof fetch>(async (url) =>
     String(url).includes("/oauth2/token")
       ? Response.json({ access_token: "synthetic-access-token-marker", expires_in: 7200 })
-      : Response.json({ algorithm: "ECDSA", digest: "sha256", key: publicKey }),
+      : Response.json({ algorithm: "ECDSA", digest, key: publicKey }),
   );
 }
 export function signedApp(overrides: Partial<EbayAccountDeletionOptions> = {}, fetcher = keyFetcher()) {
