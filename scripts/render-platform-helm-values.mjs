@@ -497,12 +497,29 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 
 // The contexts the API's native host answers, each with the other contexts whose databases it reads
 // (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
-export const nativeApiContexts = { collections: ["catalog"], discovery: [], notifications: [], settlement: [] };
+export const nativeApiContexts = {
+  checkout: [],
+  collections: ["catalog"],
+  discovery: [],
+  notifications: [],
+  ordering: ["marketplace"],
+  payments: ["commercial-terms", "settlement"],
+  settlement: [],
+};
+
+// The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
+const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
+const nativeApiContextSettings = {
+  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  ordering: listingPhotoSettings,
+  payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+};
 
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts) {
   // Sessions, permissions and rate limits, whichever context answers.
   const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
+  const own = new Set(Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []));
   return [
     "DEPLOYMENT_ENVIRONMENT",
     "NODE_ENV",
@@ -515,6 +532,7 @@ function nativeApiSettings(contexts) {
     "DATABASE_POOL_MAX",
     "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    ...[...own].sort(),
     ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
   ];
 }

@@ -15,18 +15,29 @@ use url::Url;
 /// Where the environment says listing photos are served from.
 pub const PHOTO_BASE: &str = "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL";
 pub const PHOTO_STORAGE: &str = "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND";
+/// Where Catalog's pictures are served from. Production keeps listing photos there as well, unless it
+/// names a storage of their own.
+pub const CATALOG_BASE: &str = "CATALOG_ASSET_PUBLIC_BASE_URL";
 pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+pub const PROFILE: &str = "CHASE_SETS_RUNTIME_PROFILE";
 
 /// Where listing photos are served from, without a slash at the end.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Base(String);
 
 impl Base {
-    /// What the environment says. Photos kept in files, as they are unless it says otherwise, are
-    /// served from this machine only on a developer's.
+    /// What the environment says, as the TypeScript API reads it. Photos kept in files, as they are
+    /// outside production unless it says otherwise, are served from this machine only on a developer's.
     pub fn configured<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
-        let in_files = setting(PHOTO_STORAGE).is_none_or(|kind| kind == "filesystem");
-        let is_developer_s = matches!(setting(ENVIRONMENT), Some("dev" | "local"));
+        let storage = setting(PHOTO_STORAGE);
+        let environment = setting(ENVIRONMENT);
+        let is_production =
+            environment == Some("production") && setting(PROFILE) != Some("landing");
+        if storage.is_none() && is_production {
+            return Self::of(setting(CATALOG_BASE)?, false);
+        }
+        let in_files = storage.is_none_or(|kind| kind == "filesystem");
+        let is_developer_s = matches!(environment, Some("dev" | "local"));
         Self::of(setting(PHOTO_BASE)?, in_files && is_developer_s)
     }
 
@@ -449,6 +460,7 @@ mod tests {
                     PHOTO_STORAGE => storage,
                     ENVIRONMENT => environment,
                     PHOTO_BASE => base,
+                    PROFILE | CATALOG_BASE => "",
                     _ => panic!("{name}"),
                 };
                 Some(value).filter(|value| !value.is_empty())
@@ -463,5 +475,40 @@ mod tests {
         assert!(!base("s3", "dev", local));
         assert!(base("s3", "production", hosted));
         assert!(!base("s3", "production", ""));
+    }
+
+    #[test]
+    fn production_serves_photos_beside_catalog_s_pictures_unless_told_otherwise() {
+        let base = |environment: &str, profile: &str, storage: &str| {
+            let base = Base::configured(|name| {
+                let value = match name {
+                    PHOTO_BASE => "https://photos.example.com",
+                    PHOTO_STORAGE => storage,
+                    CATALOG_BASE => "https://assets.example.com",
+                    ENVIRONMENT => environment,
+                    PROFILE => profile,
+                    _ => panic!("{name}"),
+                };
+                Some(value).filter(|value| !value.is_empty())
+            });
+            base.unwrap().0
+        };
+        for profile in ["", "public", "proof"] {
+            assert_eq!(
+                base("production", profile, ""),
+                "https://assets.example.com"
+            );
+        }
+        for (environment, profile, storage) in [
+            ("production", "public", "s3"),
+            ("production", "landing", ""),
+            ("staging", "public", ""),
+            ("preview", "public", ""),
+        ] {
+            assert_eq!(
+                base(environment, profile, storage),
+                "https://photos.example.com"
+            );
+        }
     }
 }
