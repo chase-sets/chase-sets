@@ -7651,7 +7651,12 @@ async fn a_target_read_after_an_action_that_is_not_readable_yet_is_read_without_
     let at = format!("/support/reported-content/listing/lst_1?afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&at, Some("moderator-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(main_of(&html).contains(r#"role="status""#) && html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN), "{html}");
+    assert!(
+        main_of(&html).contains(r#"role="status""#)
+            && html.contains("This page shows it in a moment.")
+            && html.contains(READS_AGAIN),
+        "{html}"
+    );
     let reads = pilot.calls_to(REPORTED);
     assert_eq!(reads.len(), 2, "with the receipt, then without it");
     assert!(!reads[1].headers.contains_key("chase-sets-read-after-write"));
@@ -8006,7 +8011,12 @@ async fn a_feedbacks_writes_are_sent_and_its_page_is_read_after_them() {
     let lagging = format!("{at}?afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&lagging, Some("feedback-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(main_of(&html).contains(r#"role="status""#) && html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN), "{html}");
+    assert!(
+        main_of(&html).contains(r#"role="status""#)
+            && html.contains("This page shows it in a moment.")
+            && html.contains(READS_AGAIN),
+        "{html}"
+    );
 }
 
 #[tokio::test]
@@ -8183,7 +8193,10 @@ async fn a_case_action_is_sent_and_the_sheet_is_read_after_it() {
     let lagging = format!("/support/requests?requestId=req_1&action=note&afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&lagging, Some("support-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Called the carrier.") && html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN), "read without the receipt: {html}");
+    assert!(
+        html.contains("Called the carrier.") && html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN),
+        "read without the receipt: {html}"
+    );
 }
 
 #[tokio::test]
@@ -9565,7 +9578,10 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     // The new override is not readable yet: the page says so and leaves its sheet closed.
     let (status, _, html) = pilot.send(get(&location, Some("terms-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN) && !page_body(&html).contains("<dialog"), "{html}");
+    assert!(
+        html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN) && !page_body(&html).contains("<dialog"),
+        "{html}"
+    );
 
     // Review on the save form re-opens the sheet on the account chosen, writing nothing.
     let posts = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).count();
