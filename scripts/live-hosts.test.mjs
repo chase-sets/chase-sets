@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { CORTEN_HEALTH_URLS, checkStagingLiveHosts } from "./staging-live-hosts.mjs";
+import { CORTEN_HEALTH_URLS, checkLiveHosts } from "./live-hosts.mjs";
 
 const outputs = {
   landing_domain: "www.example.test",
@@ -22,14 +22,21 @@ const socialLogin = {
 
 async function check(
   mode,
-  { env = { INHERITED: "yes" }, values = outputs, exits = {}, cdn = [403], root = "/release" } = {},
+  {
+    environment = "staging",
+    env = { INHERITED: "yes" },
+    values = outputs,
+    exits = {},
+    cdn = [403],
+    root = "/release",
+  } = {},
 ) {
   const started = [];
   const requests = [];
   const sleeps = [];
   const lines = [];
   let error = null;
-  await checkStagingLiveHosts(mode, env, {
+  await checkLiveHosts(environment, mode, env, {
     root,
     run: (command, args, { cwd, env: commandEnv, capture }) => {
       expect(cwd).toBe(root);
@@ -175,28 +182,107 @@ describe("staging live hosts", () => {
   });
 
   it.each([
-    [undefined, "/release"],
-    ["other", "/release"],
-    ["wait", ""],
-  ])("refuses mode %s with workspace '%s'", async (mode, root) => {
-    const result = await check(mode, { root });
+    ["staging", undefined, "/release"],
+    ["staging", "other", "/release"],
+    ["staging", "wait", ""],
+    ["production", "wait", "/release"],
+    ["preview", "smoke", "/release"],
+  ])("refuses %s %s with workspace '%s'", async (environment, mode, root) => {
+    const result = await check(mode, { environment, root });
 
     expect(result.error).toContain("Usage:");
     expect(result.started).toEqual([]);
   });
 });
 
-describe("Deploy Staging's live host steps", () => {
-  const { steps } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8")).jobs[
-    "deploy-staging"
-  ];
-  const step = (name) => steps.find((candidate) => candidate.name === name);
+describe("production live hosts", () => {
+  // Production has no staging root, so the script must not ask Terraform for it.
+  const { staging_root_marketplace_domains: _, ...values } = outputs;
+  const smoke = (options = {}) => check("smoke", { environment: "production", values, ...options });
+
+  it("smokes the platform with its marketplace signed in, then the protected CDN root", async () => {
+    const result = await smoke({ cdn: [200, 403] });
+
+    expect(result.error).toBeNull();
+    expect(result.started).toEqual([
+      {
+        command: [
+          ...["pnpm", "run", "smoke:platform", "--"],
+          ...["https://www.example.test", "https://admin.example.test", "https://marketplace.example.test"],
+        ],
+        env: {
+          INHERITED: "yes",
+          SMOKE_REQUIRE_NATIVE_MCP: "false",
+          SMOKE_REQUIRE_FULFILLMENT_POSTAGE: "false",
+          SMOKE_ADMIN_TOPOLOGY: "public-marketplace",
+          SMOKE_REQUIRE_MARKETPLACE: "true",
+          SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN: "true",
+        },
+      },
+    ]);
+    expect(result.requests).toEqual(Array(2).fill(["HEAD", "https://assets.example.test/"]));
+  });
+
+  it("smokes only the landing and admin hosts when production serves no marketplace", async () => {
+    const result = await smoke({ values: { ...values, marketplace_domains: [] } });
+
+    expect(result.error).toBeNull();
+    expect(result.started[0].command.slice(4)).toEqual(["https://www.example.test", "https://admin.example.test"]);
+    expect(result.started[0].env).toEqual({
+      INHERITED: "yes",
+      SMOKE_REQUIRE_NATIVE_MCP: "false",
+      SMOKE_REQUIRE_FULFILLMENT_POSTAGE: "false",
+      SMOKE_ADMIN_TOPOLOGY: "production-platform-disabled",
+    });
+  });
+
+  it.each([
+    ["", "", "false", "false"],
+    ["landing", "false", "false", "false"],
+    ["proof", "true", "true", "true"],
+    ["public", "false", "true", "false"],
+  ])("with runtime profile '%s' and postage approval '%s'", async (profile, approved, nativeMcp, postage) => {
+    const env = {
+      TF_VAR_production_runtime_profile: profile,
+      TF_VAR_production_fulfillment_postage_approved: approved,
+    };
+    expect((await smoke({ env })).started[0].env).toMatchObject({
+      SMOKE_REQUIRE_NATIVE_MCP: nativeMcp,
+      SMOKE_REQUIRE_FULFILLMENT_POSTAGE: postage,
+    });
+  });
+
+  it("stops when the platform smoke fails or the CDN root is open", async () => {
+    const failed = await smoke({ exits: { pnpm: 1 } });
+    expect(failed.error).toBe("Production platform smoke failed (exit 1).");
+    expect(failed.requests).toEqual([]);
+    expect((await smoke({ cdn: [200] })).error).toBe(
+      "Catalog asset CDN root must stay protected; expected 403, got 200.",
+    );
+  });
+
+  it.each([
+    ["landing_domain", "Required production domains were not present in Terraform outputs."],
+    ["admin_domain", "Required production domains were not present in Terraform outputs."],
+    ["catalog_asset_public_base_url", "The catalog asset address was not present in Terraform outputs."],
+  ])("smokes nothing without %s", async (name, message) => {
+    const result = await smoke({ values: { ...values, [name]: "" } });
+
+    expect(result.error).toBe(message);
+    expect(result.started).toEqual([]);
+  });
+});
+
+describe("Platform Deploy's live host steps", () => {
+  const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
+  const { steps } = jobs["deploy-staging"];
+  const step = (name, job = "deploy-staging") => jobs[job].steps.find((candidate) => candidate.name === name);
 
   // The stand-in commands are shell scripts, which Windows cannot start by these names.
   it.skipIf(process.platform === "win32")(
     "takes the script from the workflow's commit and stops on a failure of the deployed release's tools",
     () => {
-      const root = mkdtempSync(join(tmpdir(), "staging-live-hosts-"));
+      const root = mkdtempSync(join(tmpdir(), "live-hosts-"));
       try {
         // The release checkout does not hold the script, as in a recovery to an older release.
         const release = join(root, "release");
@@ -210,7 +296,7 @@ describe("Deploy Staging's live host steps", () => {
         // Only the workflow's own script runs on the real Node; the release's tool is recorded.
         stub(
           "node",
-          'case "$1" in scripts/staging-live-hosts.mjs) exec "$STUB_NODE" "$@" ;; esac; echo "$PWD node $1" >> "$STUB_CALLS"',
+          'case "$1" in scripts/live-hosts.mjs) exec "$STUB_NODE" "$@" ;; esac; echo "$PWD node $1" >> "$STUB_CALLS"',
         );
         const env = {
           PATH: `${bin}:${process.env.PATH}`,
@@ -221,18 +307,23 @@ describe("Deploy Staging's live host steps", () => {
           STUB_CALLS: calls,
           STUB_NODE: process.execPath,
         };
-        const runStep = (name) =>
-          spawnSync("bash", ["-e", "-c", step(name).run], { cwd: release, env, encoding: "utf8" });
+        const runStep = (name, job) =>
+          spawnSync("bash", ["-e", "-c", step(name, job).run], { cwd: release, env, encoding: "utf8" });
 
         const wait = runStep("Wait for staging ingress URLs");
         expect(wait.status, wait.stderr).toBe(0);
         const smoke = runStep("Smoke check");
         expect(smoke.status, smoke.stderr).toBe(1);
         expect(smoke.stderr).toContain("Staging platform smoke failed (exit 1).");
+        // Deploy Production runs on its own runner, so its step extracts the script itself.
+        rmSync(join(root, "live-hosts"), { recursive: true });
+        const production = runStep("Smoke check", "deploy-production");
+        expect(production.status, production.stderr).toBe(1);
+        expect(production.stderr).toContain("Production platform smoke failed (exit 1).");
         expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
           `${release} node ./scripts/platform-ingress-wait.mjs`,
           `${release} node ./scripts/platform-ingress-wait.mjs`,
-          `${release} pnpm run smoke:platform --${" https://d.example.test".repeat(3)}`,
+          ...Array(2).fill(`${release} pnpm run smoke:platform --${" https://d.example.test".repeat(3)}`),
         ]);
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -243,9 +334,13 @@ describe("Deploy Staging's live host steps", () => {
   it("waits before it smokes, on every deploy, and ignores neither result", () => {
     const names = steps.map(({ name }) => name);
     expect(names.indexOf("Wait for staging ingress URLs")).toBeLessThan(names.indexOf("Smoke check"));
-    for (const name of ["Wait for staging ingress URLs", "Smoke check"]) {
-      expect(step(name).if, name).toBe("env.SHOULD_DEPLOY != 'false'");
-      expect(step(name), name).not.toHaveProperty("continue-on-error");
+    for (const checked of [
+      step("Wait for staging ingress URLs"),
+      step("Smoke check"),
+      step("Smoke check", "deploy-production"),
+    ]) {
+      expect(checked.if, checked.name).toBe("env.SHOULD_DEPLOY != 'false'");
+      expect(checked, checked.name).not.toHaveProperty("continue-on-error");
     }
   });
 });

@@ -261,7 +261,8 @@ describe("Deploy Production wiring for the Corten public app", () => {
     expect(steps["Verify production DOKS live hosts and certificate"]).toContain("--url https://chasesets.com/");
     expect(steps["Verify production DOKS live hosts and certificate"]).toContain("--url https://www.chasesets.com/");
     expect(steps["Stage 1 production canary"]).toContain('canary_urls=("https://${public_domain}"');
-    expect(steps["Smoke check"]).toContain('smoke_urls=("https://${public_domain}"');
+    // live-hosts.test.mjs covers that the script smokes the landing host first.
+    expect(steps["Smoke check"]).toContain('node scripts/live-hosts.mjs production smoke "$GITHUB_WORKSPACE"');
     // The Smoke check's landing smoke walks the derived public routes on the apex, as staging's does on www.staging.
     const platformSmoke = read("scripts/platform-smoke.mjs");
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_LANDING", true)');

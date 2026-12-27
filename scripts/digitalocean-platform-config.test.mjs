@@ -3847,7 +3847,11 @@ describe("DigitalOcean platform configuration", () => {
       "Smoke check",
       "Stage 1 production canary",
     ]) {
-      const step = workflowStep(productionJob, stepName);
+      let step = workflowStep(productionJob, stepName);
+      if (stepName === "Smoke check") {
+        expect(step).toContain("scripts/live-hosts.mjs production smoke");
+        step += readFileSync(resolve("scripts/live-hosts.mjs"), "utf8");
+      }
       expect(step).toContain("marketplace_domains");
       expect(step).not.toContain("TF_VAR_production_marketplace_served");
       expect(step).not.toContain("TF_VAR_production_marketplace_public_enabled");
@@ -4533,8 +4537,10 @@ console.log("db-prod-1");
     expect(platformCatalogAssetsStateRepairWorkflow).toContain("timeout-minutes: 60");
     expect(platformCatalogAssetsStateRepairWorkflow).toContain("deadline=$((SECONDS + 2700))");
     expect(platformCatalogAssetsStateRepairWorkflow).toContain("protected HTTPS 403 within 45 minutes");
-    expect(platformProductionWorkflow).toContain("catalog_asset_public_base_url");
-    expect(platformProductionWorkflow).toContain("Catalog asset CDN root returned expected protected status 403.");
+    // live-hosts.test.mjs covers the protected CDN root check that both of these smokes end with.
+    for (const environment of ["staging", "production"]) {
+      expect(platformProductionWorkflow).toContain(`node scripts/live-hosts.mjs ${environment} smoke `);
+    }
     expect(platformProductionWorkflow).not.toContain('"${catalog_asset_public_base_url}/" >/dev/null');
   });
 

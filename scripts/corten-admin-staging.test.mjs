@@ -19,7 +19,7 @@ import {
 } from "./platform-kubernetes-deployment.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { assertRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
-import { CORTEN_HEALTH_URLS } from "./staging-live-hosts.mjs";
+import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -70,7 +70,8 @@ describe("Corten admin staging deployment", () => {
       // Then for collecting its deploy's runtime values with the tested script staging uses.
       // Then for reporting its automated rollback through one tested script.
       // Then for smoking the served marketplace through one tested script.
-      "deploy-production": "32715ea90eb7f83eb0fdb80dff394add5f54a57b2612aaa37739b252002f3203",
+      // Then for its Smoke check using the tested live host script staging uses.
+      "deploy-production": "7f20bff52aaa4cacba0c8634e6e69a038c61d01df25691a657095d99dbdfb03b",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
@@ -371,10 +372,10 @@ describe("Corten admin staging deployment", () => {
     const wait = steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = steps.find(({ name }) => name === "Smoke check");
     // admin-corten serves admin.staging on every deploy, so neither check is gated.
-    // staging-live-hosts.test.mjs covers what the script does with this address in each step.
+    // live-hosts.test.mjs covers what the script does with this address in each step.
     expect(CORTEN_HEALTH_URLS).toContain(url);
-    expect(wait.run).toContain('node scripts/staging-live-hosts.mjs wait "$GITHUB_WORKSPACE"');
-    expect(smoke.run).toContain('node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"');
+    expect(wait.run).toContain('node scripts/live-hosts.mjs staging wait "$GITHUB_WORKSPACE"');
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs staging smoke "$GITHUB_WORKSPACE"');
     for (const step of [wait, smoke]) {
       expect(step.env).not.toHaveProperty("ADMIN_APP");
       expect(step.run).not.toMatch(/ADMIN_APP/);
