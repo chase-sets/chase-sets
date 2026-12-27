@@ -284,6 +284,25 @@ export function checkLocalEyebrows(sources) {
   return violations;
 }
 
+/** What sizes a heading that has no class of its own. */
+const headingHolders = /\b(?:CardHeader|DialogHeader|SheetHeader|Callout|Alert)\b/;
+
+/** A heading takes one of the shared sizes, or sits where the kit gives it one. A bare one is as big as the browser likes. */
+export function checkBareHeadings(views) {
+  const violations = [];
+  for (const [file, source] of Object.entries(views)) {
+    if (file.startsWith("deployables/corten-pilot/platform/") || file.endsWith("/tests.rs")) continue;
+    const markup = source.replace(/^\s*\/\/.*$/gm, (comment) => " ".repeat(comment.length));
+    for (const heading of markup.matchAll(new RegExp(String.raw`<h[1-6]\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g"))) {
+      const before = markup.slice(0, heading.index);
+      if (/\bclass=/.test(heading[0]) || headingHolders.test(before.slice(before.lastIndexOf("<")))) continue;
+      const line = before.split("\n").length;
+      violations.push(`${file}:${line}: size the heading with platform::heading, or put it in the kit's header.`);
+    }
+  }
+  return violations;
+}
+
 // Checkout's way back can also let go of the stock it holds, so there it is a button.
 const ownWayBack = new Set(["deployables/corten-pilot/marketplace/src/views/checkout_page.rs"]);
 
@@ -832,6 +851,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalEyebrows(styles),
     ...checkWayBack(styles, views),
     ...checkHeadActions(views),
+    ...checkBareHeadings(views),
     ...checkButtonKinds(views),
     ...checkLocalFields({ ...styles, ...readAppStyles(rootDir) }, views),
     ...checkFolds(views),

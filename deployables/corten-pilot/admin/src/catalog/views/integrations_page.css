@@ -3,6 +3,7 @@
    stacks on a phone, a row a block of labelled lines. */
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
@@ -59,12 +60,10 @@
   gap: var(--space-3);
   align-items: flex-start;
   justify-content: space-between;
-}
-.module-head h2 {
-  margin: 0;
+  overflow-wrap: anywhere;
 }
 .module-head p {
-  margin: var(--space-1) 0 0;
+  margin-block-start: var(--space-1);
   max-width: 70ch;
 }
 .status {
@@ -99,7 +98,8 @@
   margin: 0;
 }
 .value {
-  font: 600 1.25rem/1.4 var(--font-display);
+  font: 600 1.25rem/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .trend {

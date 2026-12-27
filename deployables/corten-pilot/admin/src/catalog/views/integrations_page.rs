@@ -8,7 +8,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -261,8 +261,8 @@ pub(super) fn Module<'a, C: Render>(
         <section class={Card { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby={id}>
             <header class={(CardHeader {}, ModuleHead)}>
                 <div>
-                    <h2 id={id}>{title}</h2>
-                    <p>{description}</p>
+                    <h2 id={id} class={PartTitle {}}>{title}</h2>
+                    <p class={Muted}>{description}</p>
                 </div>
                 <div class={Status}><Pill text={status} tone={tone} /></div>
             </header>

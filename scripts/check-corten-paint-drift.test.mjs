@@ -3,6 +3,7 @@ import {
   checkChosenFill,
   checkDashedBorders,
   checkFigureFace,
+  checkBareHeadings,
   checkFolds,
   checkBareTables,
   checkFilterSubmits,
@@ -479,6 +480,27 @@ describe("Corten paint drift guard", () => {
       [`${views}cart_page.css`]: ".row { --edge: 1px dashed red; }",
     };
     expect(checkDashedBorders(elsewhere)).toHaveLength(4);
+  });
+
+  it("sizes every heading", () => {
+    const page = "deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs";
+    expect(
+      checkBareHeadings({
+        [page]: [
+          "<h2 id={id} class={PartTitle {}}>{title}</h2>",
+          "<div class={DialogHeader {}}>\n  <h2 id={&title_id}>{title}</h2>",
+          '<header class={CardHeader {}}><h2 id="mh-runs">',
+          '<Alert variant={variant}>\n  <h2 id="listing-status">',
+          "/// `<h2>` in a comment",
+        ].join("\n"),
+        [`${page.replace("integrations_page.rs", "tests.rs")}`]: "<h2>",
+        "deployables/corten-pilot/platform/src/ui/recovery_state.rs": "<div><h1>{title}</h1>",
+      }),
+    ).toEqual([]);
+    const bare = "<header class={(CardHeader {}, ModuleHead)}>\n  <div>\n    <h2 id={id}>{title}</h2>";
+    expect(checkBareHeadings({ [page]: bare })).toEqual([
+      `${page}:3: size the heading with platform::heading, or put it in the kit's header.`,
+    ]);
   });
 
   it("folds a page's parts in one of three ways", () => {

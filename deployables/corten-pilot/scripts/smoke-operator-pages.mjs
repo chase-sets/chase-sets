@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { looseFolds } from "./closed-folds.mjs";
+import { plainFigures } from "./figures.mjs";
 import { rivalActions } from "./leading-actions.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -130,7 +131,7 @@ const NARROWEST = 320;
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
  * edge of the box that scrolls or clips them, words broken in two, menu entries off the screen,
- * tables wider than their box, uneven rows. */
+ * parts in the page's margin, tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -195,6 +196,20 @@ function measure({ phone, scope }) {
     const [own, edge] = [el.getBoundingClientRect(), box.getBoundingClientRect()];
     if (own.right > edge.right + 1 || own.left < edge.left - 1) found.push(`past its box's edge: ${name(el)}`);
   }
+  // The page's margin takes up to its own width of too much, so nothing scrolls and only the eye sees it.
+  const main = root.querySelector("main");
+  if (main) {
+    const [box, style] = [main.getBoundingClientRect(), getComputedStyle(main)];
+    const [start, end] = [box.left + parseFloat(style.paddingLeft), box.right - parseFloat(style.paddingRight)];
+    for (const el of [...main.querySelectorAll(":scope section, :scope form, :scope header, :scope table")].filter(visible)) {
+      let held = el.parentElement;
+      while (held !== main && getComputedStyle(held).overflowX === "visible") held = held.parentElement;
+      if (held !== main || el.closest("dialog, [popover]")) continue;
+      const { left, right } = el.getBoundingClientRect();
+      if (right > end + 1 || left < start - 1)
+        found.push(`in the page's margin by ${Math.round(Math.max(right - end, start - left))}px: ${name(el)}`);
+    }
+  }
   for (const table of [...root.querySelectorAll("table")].filter(visible)) {
     let box = table;
     while (box && getComputedStyle(box).overflowX === "visible") box = box.parentElement;
@@ -246,6 +261,7 @@ async function review(browser, width, theme) {
     for (const found of await page.evaluate(measure, { phone, scope })) problems.push(`${at}: ${found}`);
     const rivals = await rivalActions(page, scope === "body" ? "main" : scope);
     if (rivals.length) problems.push(`${at}: more than one filled button: ${rivals.join(" | ")}`);
+    for (const figure of await plainFigures(page, scope)) problems.push(`${at}: not in the figures' face: ${figure}`);
     for (const [title, spare] of await looseFolds(page.locator(scope)))
       problems.push(`${at}: ${spare}px left under a closed fold: ${title}`);
     const picture = fileURLToPath(new URL(`operator-page-${name}-${theme}-${width}.png`, folder));
