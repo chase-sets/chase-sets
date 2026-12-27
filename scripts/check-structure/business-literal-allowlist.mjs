@@ -125,4 +125,12 @@ export const businessLiteralAllowlist = [
     owner: "pricing",
     ref: "#13632",
   },
+  {
+    file: "bounded-contexts/catalog/features/product-measures/read-model/sweeps.ts",
+    pattern: "interval '1 hour'",
+    reason:
+      "How long the worker waits before it checks a Blueprint's items again after some of them failed. It only paces the worker's own retry: no measure, price or deadline changes when it passes, and changed rules start a new check at once.",
+    owner: "catalog",
+    ref: "#14236",
+  },
 ];

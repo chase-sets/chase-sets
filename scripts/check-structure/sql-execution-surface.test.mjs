@@ -337,7 +337,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
         "db",
       ],
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
-      ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 199, "deps.db"],
+      ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 230, "deps.db"],
       ["bounded-contexts/auth/support/ucp-support/oauth.ts", 352, "options.auth.db"],
       ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235, "db"],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],

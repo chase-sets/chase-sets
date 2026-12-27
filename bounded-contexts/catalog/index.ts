@@ -1,6 +1,7 @@
 import {
   createCatalogProviderScopeRefreshRunners,
   createCatalogDisplayIdentityRecomputeRunners,
+  createCatalogProductMeasureSweepRunners,
   createCatalogBulkJobRunners,
 } from "./support/runtime-support/worker-jobs";
 import { catalogProductMeasureSubscription } from "./features/product-measures/api/runtime";
@@ -136,6 +137,7 @@ export const module = {
   workerJobFactories: {
     createCatalogProviderScopeRefreshRunners,
     createCatalogDisplayIdentityRecomputeRunners,
+    createCatalogProductMeasureSweepRunners,
     createCatalogBulkJobRunners,
   },
 };

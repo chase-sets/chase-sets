@@ -150,19 +150,18 @@ function withBoundedFailureMessage<THealth extends Pick<AliasRecomputeHealth, "l
   };
 }
 
-// The job publishes what these projections' rows say. While one replays or is
-// behind, its rows can hold old words, and a published fact cannot be taken back.
-async function readDisplayIdentityHoldReason(
+// A job publishes what these projections' rows say. While one replays or is
+// behind, its rows can hold old values, and a published fact cannot be taken back.
+async function readSourceHoldReason(
   runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">,
+  sourceProjections: readonly string[],
 ): Promise<string | null> {
   const statuses = await refreshProjectionGroupStatuses({
     projectionGroups: runtime.projectionGroups.filter(
-      (group) =>
-        group.targetContextName === "catalog" &&
-        DISPLAY_IDENTITY_SOURCE_PROJECTIONS.some((projectionName) => projectionName === group.projectionName),
+      (group) => group.targetContextName === "catalog" && sourceProjections.includes(group.projectionName),
     ),
   });
-  const reasons = DISPLAY_IDENTITY_SOURCE_PROJECTIONS.flatMap((projectionName) => {
+  const reasons = sourceProjections.flatMap((projectionName) => {
     const status = statuses.find((candidate) => candidate.projectionName === projectionName);
     if (!status) return [`${projectionName}: not mounted in this worker`];
     if (status.caughtUp && !status.revisionStale) return [];
@@ -196,7 +195,7 @@ export function createCatalogDisplayIdentityRecomputeRunners({
   const readHealth = () => readDisplayIdentityJobHealth(catalog);
   let firstPass = true;
   const sourcesAreCurrent = async () => {
-    const reason = await readDisplayIdentityHoldReason(runtime);
+    const reason = await readSourceHoldReason(runtime, DISPLAY_IDENTITY_SOURCE_PROJECTIONS);
     if (reason !== null) {
       const checkedAt = new Date().toISOString();
       const since = displayIdentityJobHolds.get(items)?.since ?? checkedAt;
@@ -264,6 +263,40 @@ export function createCatalogDisplayIdentityRecomputeRunners({
         (total, batch) => total + batch.processed + batch.missing,
         0,
       );
+    }),
+  ];
+}
+
+const PRODUCT_MEASURE_SWEEP_JOB = "catalog.product-measure-sweep";
+
+export function createCatalogProductMeasureSweepRunners({
+  services,
+  controlPlane,
+  logger,
+  runtime,
+}: Pick<WorkerJobInput<unknown>, "services" | "controlPlane" | "logger" | "runtime">): readonly WorkerRunner[] {
+  const productMeasures = (services.catalog as CatalogServices | undefined)?.productMeasures;
+  if (!productMeasures) return [];
+  const type = PRODUCT_MEASURE_SWEEP_JOB;
+  return [
+    createScheduledJobRunner(type, 60_000, controlPlane, async () => {
+      let held: string | null = null;
+      const result = await productMeasures.sweepProductMeasures(SYSTEM_CONTEXT, {
+        maxDurationMs: 5_000,
+        sourcesAreCurrent: async () => {
+          held = await readSourceHoldReason(runtime, ["catalog-item-projection", "catalog-blueprint-projection"]);
+          return held === null;
+        },
+      });
+      if (held !== null || result.checked > 0) {
+        logger.info("Catalog product measure sweep pass completed.", { type, result, held });
+      }
+      if (result.failed > 0) {
+        throw new Error(
+          `Catalog product measure sweep could not publish ${result.failed} item(s). Latest: ${result.lastError}`,
+        );
+      }
+      return result.checked;
     }),
   ];
 }

@@ -24,10 +24,12 @@ import {
 } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { fieldValuesFromUnknown, listProductMeasureProfiles, listResolvedProductMeasures } from "../read-model/queries";
+import { nextProductMeasureSweep, saveProductMeasureSweep } from "../read-model/sweeps";
 import {
   productMeasuresAreCurrent,
   productMeasuresStreamId,
   publishProductMeasures,
+  readProductMeasureHistory,
   type StoredMeasureEvent,
 } from "./publication";
 
@@ -88,7 +90,10 @@ type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
 export type ProductMeasureServices = Readonly<{
   upsertProfile: (profile: ProductMeasureProfileInput) => Promise<void>;
   resolveCatalogItemMeasures: (catalogItemId: string, context?: EventStoreContext) => Promise<void>;
-  resolveAllCatalogItemMeasures: (context: EventStoreContext) => Promise<void>;
+  sweepProductMeasures: (
+    context: EventStoreContext,
+    options?: ProductMeasureSweepOptions,
+  ) => Promise<ProductMeasureSweepResult>;
   resolveMeasuresForCatalogItemEvent: ProjectorHandler;
   listProductMeasureProfiles: () => ReturnType<typeof listProductMeasureProfiles>;
   listResolvedProductMeasures: (catalogItemId?: string | null) => ReturnType<typeof listResolvedProductMeasures>;
@@ -99,7 +104,7 @@ export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMe
   return {
     upsertProfile: (profile) => upsertProfile(deps.db, profile),
     resolveCatalogItemMeasures: (catalogItemId, context) => resolveCatalogItemMeasures(deps, catalogItemId, context),
-    resolveAllCatalogItemMeasures: (context) => resolveAllCatalogItemMeasures(deps, context),
+    sweepProductMeasures: (context, options) => sweepProductMeasures(deps, context, options),
     resolveMeasuresForCatalogItemEvent: (event, context) => resolveMeasuresForCatalogItemEvent(deps, event, context),
     listProductMeasureProfiles: () => listProductMeasureProfiles(deps.db),
     listResolvedProductMeasures: (catalogItemId) => listResolvedProductMeasures(deps.db, catalogItemId),
@@ -185,39 +190,93 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
   );
 }
 
-const resolveAllPageSize = 50;
+const sweepPageSize = 50;
+
+export type ProductMeasureSweepOptions = Readonly<{
+  maxDurationMs?: number;
+  sourcesAreCurrent?: () => Promise<boolean>;
+}>;
+
+export type ProductMeasureSweepResult = Readonly<{
+  checked: number;
+  resolved: number;
+  failed: number;
+  lastError: string | null;
+}>;
 
 /**
- * Resolves every Catalog Item again, so a changed profile reaches items that were already resolved. The seed runs
- * this over the whole catalog several times and almost nothing has changed, so it reads the items and their newest
- * publications a page at a time. Only an item whose newest publication is not current is resolved on its own.
- * The profiles are read with each page, because no reaction publishes an item again when only a profile changes.
+ * Publishes the measures that a changed Blueprint or a changed profile gives to items that are already published. No
+ * event does that: one Blueprint can cover every single of a game. The worker's `catalog.product-measure-sweep` job
+ * runs this in short passes, and the scenario seed runs it to the end. There is no native version of the job.
+ *
+ * It notices the change by itself and saves its position after every page, so a pass goes on where the last one
+ * stopped and costs one read when nothing changed. It reads the items and their newest publications a page at a time;
+ * only an item whose newest publication is not current is resolved on its own. An item that fails is counted and does
+ * not hold up the others.
  */
-async function resolveAllCatalogItemMeasures(deps: CatalogRuntimeDeps, context: EventStoreContext) {
-  let after = "";
-  for (;;) {
+async function sweepProductMeasures(
+  deps: CatalogRuntimeDeps,
+  context: EventStoreContext,
+  options: ProductMeasureSweepOptions = {},
+): Promise<ProductMeasureSweepResult> {
+  const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
+  const result = { checked: 0, resolved: 0, failed: 0, lastError: null as string | null };
+  do {
+    if (options.sourcesAreCurrent && !(await options.sourcesAreCurrent())) break;
+    const profiles = await listProductMeasureProfiles(deps.db);
+    // The reaction waits for a first profile too: without one, every item would lose its measures.
+    const sweep = profiles.length > 0 ? await nextProductMeasureSweep(deps.db, profiles) : null;
+    if (!sweep) break;
     const page = await deps.db.query<CatalogProductRow>(
       `${catalogProductRowSql}
-     WHERE item.catalog_item_id > $1
+     WHERE item.blueprint_id = $1 AND item.status = 'active' AND item.catalog_item_id > $2
      ORDER BY item.catalog_item_id ASC
-     LIMIT $2`,
-      [after, resolveAllPageSize],
+     LIMIT $3`,
+      [sweep.blueprintId, sweep.afterItemId, sweepPageSize],
     );
-    const profiles = await listProductMeasureProfiles(deps.db);
     const publications = await loadNewestPublications(
       deps.db,
       page.rows.map((item) => item.catalog_item_id),
     );
+    let { afterItemId, failedItems, lastError } = sweep;
     for (const item of page.rows) {
       const catalogItemId = item.catalog_item_id;
-      const products = resolveProductMeasures(item, enumerateProducts(item), profiles);
-      const newest = publications.get(productMeasuresStreamId(catalogItemId)) ?? [];
-      if (!(await productMeasuresAreCurrent(newest, catalogItemId, products))) {
-        await resolveCatalogItemMeasures(deps, catalogItemId, context);
+      try {
+        const products = resolveProductMeasures(item, enumerateProducts(item), profiles);
+        const newest = publications.get(productMeasuresStreamId(catalogItemId)) ?? [];
+        if (!(await productMeasuresAreCurrent(newest, catalogItemId, products))) {
+          await resolveCatalogItemMeasuresPastRaces(deps, catalogItemId, context);
+          result.resolved += 1;
+        }
+      } catch (error) {
+        failedItems += 1;
+        lastError = `${catalogItemId}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+        result.failed += 1;
+        result.lastError = lastError;
       }
+      result.checked += 1;
+      afterItemId = catalogItemId;
+      if (Date.now() >= deadline) break;
     }
-    if (page.rows.length < resolveAllPageSize) return;
-    after = page.rows.at(-1)!.catalog_item_id;
+    const completed =
+      page.rows.length < sweepPageSize && afterItemId === (page.rows.at(-1)?.catalog_item_id ?? sweep.afterItemId);
+    await saveProductMeasureSweep(deps.db, { ...sweep, afterItemId, failedItems, lastError }, completed);
+  } while (Date.now() < deadline);
+  return result;
+}
+
+/** The writer that published first may have read older rows, so an append that lost to it is decided again. */
+async function resolveCatalogItemMeasuresPastRaces(
+  deps: CatalogRuntimeDeps,
+  catalogItemId: string,
+  context: EventStoreContext,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await resolveCatalogItemMeasures(deps, catalogItemId, context);
+    } catch (error) {
+      if (attempt === 3 || !isConcurrencyConflict(error)) throw error;
+    }
   }
 }
 
@@ -263,6 +322,9 @@ async function resolveCatalogItemMeasures(
   context?: EventStoreContext,
 ) {
   const db = deps.db;
+  // Read before the rows. When another writer publishes from newer rows meanwhile, this append then conflicts and is
+  // decided again; read after them, it would replace that publication with older measures.
+  const history = context ? await readProductMeasureHistory(deps.eventStore, catalogItemId) : [];
   const item = await loadCatalogProductRow(db, catalogItemId);
   if (!item) {
     return;
@@ -273,7 +335,7 @@ async function resolveCatalogItemMeasures(
   const resolvedProducts = resolveProductMeasures(item, products, profiles);
 
   if (context) {
-    await publishProductMeasures(deps.eventStore, catalogItemId, resolvedProducts, context);
+    await publishProductMeasures(deps.eventStore, catalogItemId, history, resolvedProducts, context);
     return;
   }
 

@@ -34,19 +34,23 @@ export class ProductMeasurePublicationTooLargeError extends Error {
   }
 }
 
+export async function readProductMeasureHistory(eventStore: EventStore, catalogItemId: string) {
+  return readCompleteStream(eventStore, { streamId: productMeasuresStreamId(catalogItemId) });
+}
+
+/** Appends unless `history`, the item's whole stream, already ends in these products. */
 export async function publishProductMeasures(
   eventStore: EventStore,
   catalogItemId: string,
+  history: readonly StoredMeasureEvent[],
   products: readonly ProductMeasureSnapshot[],
   context: EventStoreContext,
 ): Promise<void> {
-  const streamId = productMeasuresStreamId(catalogItemId);
-  const history = await readCompleteStream(eventStore, { streamId });
   if (await productMeasuresAreCurrent(history, catalogItemId, products)) return;
 
   const events = await publicationEvents(catalogItemId, products, publicationPayload(catalogItemId, products));
   await eventStore.appendToStream({
-    streamId,
+    streamId: productMeasuresStreamId(catalogItemId),
     expectedVersion: history.at(-1)?.streamVersion ?? 0,
     context,
     events,
