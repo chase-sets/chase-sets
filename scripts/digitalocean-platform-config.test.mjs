@@ -7914,11 +7914,15 @@ cat "$GITHUB_OUTPUT"`,
     );
     expect(gates).toHaveLength(4);
     const marketplaceSignal = job.steps.find((step) => step.name === "Fail marketplace E2E advisory signal");
-    for (const [preflight, seed, cleanup, expected] of [
-      ["failure", "skipped", "skipped", false],
-      ["success", "failure", "success", false],
-      ["success", "success", "failure", false],
-      ["success", "success", "success", true],
+    const seedSignal = job.steps.find((step) => step.name === "Fail scenario-seed advisory signal");
+    // A refused run never started its seed, so it reports the refusal and no seed failure.
+    for (const [preflight, seed, cleanup, expected, seedFailed] of [
+      ["failure", "skipped", "skipped", false, false],
+      ["success", "failure", "success", false, true],
+      ["success", "cancelled", "success", false, true],
+      ["success", "skipped", "skipped", false, true],
+      ["success", "success", "failure", false, false],
+      ["success", "success", "success", true, false],
     ]) {
       const steps = {
         advisory_preflight: { outcome: preflight },
@@ -7926,6 +7930,7 @@ cat "$GITHUB_OUTPUT"`,
         await_scenario_seed: { outcome: cleanup },
       };
       for (const gate of gates) expect(advisoryCondition(gate.if, steps), gate.name).toBe(expected);
+      expect(advisoryCondition(seedSignal.if, steps)).toBe(seedFailed);
       expect(advisoryCondition(marketplaceSignal.if, { ...steps, marketplace_e2e: { outcome: "skipped" } })).toBe(
         expected,
       );

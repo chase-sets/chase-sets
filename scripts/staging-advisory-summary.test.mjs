@@ -137,6 +137,7 @@ describe("staging advisory summary", () => {
 | Scenario seed | success | Advisory |
 | Marketplace deployed E2E | success | Advisory |
 
+Admission: admitted — none captured
 Scenario seed bootstrap error: none captured
 Post-window freshness: fresh — ${freshReason}
 Observed release: ${identity.releaseCommit}@${identity.platformImageDigest}
@@ -206,6 +207,7 @@ Failures remain visible here and through the deduplicated advisory incident; the
       failedPhases: ["advisory-preflight", "scenario-seed", "marketplace-e2e"],
     });
     expect(validateStagingAdvisorySummary(evidence)).toEqual([]);
+    expect(report).toContain("Admission: refused — staging is busy\n");
     expect(report).toContain("Observed release: unknown@unknown\nPublished at (UTC): unknown\n");
   });
 
