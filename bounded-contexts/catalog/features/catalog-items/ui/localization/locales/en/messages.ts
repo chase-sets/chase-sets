@@ -104,7 +104,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.clear": "Clear",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.close.reference.detail": "Close reference detail",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.confirm.that.the.blueprint.is.active":
-    "Confirm that the blueprint is active and provide required field IDs.",
+    "An item needs an active blueprint and a value for every required field before it can be published.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.description": "Description",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.add.content.line": "Add content line",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.all.product.options": "All product options",
@@ -192,7 +192,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.readiness": "Name buyers see",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.ready": "Ready",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.not.ready": "Not ready",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated": "Being rebuilt",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated": "Built again when you publish",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown": "Not checked",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.missing.tokens":
     "The display template needs these values: {tokens}. Fill them in on this item or the reference it uses, then check again.",
@@ -200,7 +200,7 @@ export const catalogItemsEnglishTranslations = {
     "No published display template covers this item, so there is no name to show buyers. Publish one that does, such as one for its category or blueprint, then check again.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.open.templates": "Open display templates",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated.about":
-    "This item changed, and the name buyers see is being rebuilt. Check again in a minute.",
+    "This item changed after the name buyers see was built. Publishing builds the name again first.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown.about":
     "We couldn't check the name buyers see. Check again in a minute.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.refused":

@@ -4692,7 +4692,7 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
         ("untemplated", "Not ready", "No published display template covers this item"),
         ("short", "Not ready", "The display template needs these values: card-number, set-name."),
         ("referring", "Not ready", "The display template needs these values: subtitle, expansion code, template."),
-        ("outdated", "Being rebuilt", "Check again in a minute."),
+        ("outdated", "Built again when you publish", "Publishing builds the name again first."),
         ("silent", "Not checked", "check the name buyers see. Check again in a minute."),
     ] {
         let (code, _, html) = pilot.send(get(&format!("/catalog/catalog-items/cat_named_{id}"), Some("staff"))).await;
