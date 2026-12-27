@@ -4,6 +4,8 @@
 use crate::wakes::ACTIVE;
 
 const APP: &str = include_str!("../../src/app.ts");
+const CONFIG: &str = include_str!("../../src/config.ts");
+const MAIN: &str = include_str!("../../src/main.ts");
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
 const WAKES: &str =
     include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
@@ -56,6 +58,27 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
             0x9047_0fcb_8c6c_1a70,
+        ),
+        // Where a listing's photos are served from: `Base::configured` of the public gallery.
+        (
+            part(CONFIG, "function loadListingPhotoStorageConfig(", "\n}\n"),
+            0x6fe9_cc81_5193_1f62,
+        ),
+        (
+            part(
+                CONFIG,
+                "  const listingPhotoStorage = loadListingPhotoStorageConfig(",
+                "\n",
+            ),
+            0x4ad8_1c38_0e0b_8b29,
+        ),
+        (
+            part(CONFIG, "  const providerRequired = ", "\n"),
+            0x50ad_f898_773d_486a,
+        ),
+        (
+            part(MAIN, "  const listingPhotoStorage = {", "\n  };\n"),
+            0xf480_a7c5_0589_a061,
         ),
         (
             part(AUTH_CONTEXT, "function isAnonymousAllowed(", "\n}\n"),

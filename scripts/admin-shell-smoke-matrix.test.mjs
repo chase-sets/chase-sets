@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ADMIN_PARTIAL_ACTORS,
@@ -205,14 +205,18 @@ describe("admin shell smoke matrix", () => {
   });
 
   it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
-    const paths = ADMIN_DEPLOYED_SIGNED_IN_READS.map((read) => read.path);
-    for (const context of Object.keys(nativeApiContexts)) {
-      const prefix = context === "discovery" ? "/api/marketplace/" : `/api/${context}/`;
-      expect(
-        paths.some((path) => path.startsWith(prefix)),
-        context,
-      ).toBe(true);
-    }
+    const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
+    expect(Object.keys(nativeApiContexts).filter((context) => !read.has(context))).toEqual([]);
+    // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
+    const host = "deployables/platform-api/native/Cargo.toml";
+    const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);
+    const routes = new Map(
+      [...crates].map(([, context, crate]) => [context, resolve(dirname(host), crate, "src/routes.rs")]),
+    );
+    const elsewhere = ADMIN_DEPLOYED_SIGNED_IN_READS.filter(
+      ({ context, path }) => !readFileSync(routes.get(context), "utf8").includes(`: &str = "${path.split("?")[0]}";`),
+    );
+    expect(elsewhere).toEqual([]);
     const undocumented = ADMIN_DEPLOYED_SIGNED_IN_READS.flatMap((read) =>
       [read.id, read.path].filter((value) => !runbook.includes(value)),
     );

@@ -227,7 +227,7 @@ async function startAdminRetryServer(overrides = {}) {
       body = `<html><body>Commercial Terms Active and scheduled terms Access Catalog Commerce Growth Support Platform Account menu ${ADMIN_DEPLOYED_PAGE_SMOKE_ROWS.flatMap((row) => row.expectedText).join(" ")}</body></html>`;
     }
     if (override && Object.hasOwn(override, "contentType")) contentType = override.contentType;
-    response.writeHead(override?.status ?? 200, override?.statusText ?? "Synthetic response", {
+    response.writeHead(override?.status ?? signedInRead?.status ?? 200, override?.statusText ?? "Synthetic response", {
       ...(contentType ? { "Content-Type": contentType } : {}),
     });
     if (override?.incomplete) {

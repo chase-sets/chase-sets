@@ -20,7 +20,7 @@
     "src/caller.rs": "11efc1a2db0fc43fb37057c9e78077da2ed6170ed5582429b47f82cd393ff302",
     "src/config.rs": "4d04d962b6b26d604d5a7da58c1970f451fb2f6788101eed657e94b525bb4089",
     "src/errors.rs": "32d2688096e3ede1e564c0594c41e8d1c4cc848a3c4d31e4761d795b50034b03",
-    "src/incumbent_tests.rs": "28536efe6973d41f8e651f675014f2b8d9e0f1a40a26d4a0346838a2efb98f69",
+    "src/incumbent_tests.rs": "468a6f0bad23b262d08f46efc44dd0e7976af77d6cdc29cd22950ff94b197ced",
     "src/lib.rs": "7f3db2584bf6837b504501122591246175b7edfed164fa8c6dc6bf16fab67005",
     "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
     "src/native.rs": "808bb3c14a119418ea1ecf0216bcb8fbad10412f7ee3acdac431fa6308e1beab",
