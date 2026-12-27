@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Checks that a built platform image really starts (issue #1417: a build can pass and still not run). The API and the
-// worker refuse to start without a database, so each runs its deployed command without one. It must load its whole
-// bundle (observability starts) and then stop at that refusal, not at a missing module or native binding. The image
-// carries no web app. It imports only Node built-ins because Platform Deploy extracts it from the workflow's commit.
+// Checks that a built platform image really starts; a build can pass and still not run. The API and the worker refuse
+// to start without a database, so each runs its deployed command without one. It must load its whole bundle
+// (observability starts) and then stop at that refusal, not at a missing module or native binding. The image carries
+// no web app. It imports only Node built-ins because Platform Deploy extracts it from the workflow's commit.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
