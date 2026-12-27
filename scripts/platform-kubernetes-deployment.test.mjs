@@ -7921,8 +7921,9 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       const mounting = workloads.filter((item) =>
         JSON.stringify(item.spec.template.spec.volumes ?? []).includes(secret.metadata.name),
       );
-      // Only the worker (for its native host) and the server read this material; the worker reads only the CA.
+      // Only the worker's and the API's native hosts and the server read this material; the hosts read only the CA.
       expect(mounting.map((item) => item.metadata.labels["app.kubernetes.io/component"]).sort()).toEqual([
+        "platform-api",
         "platform-worker",
         "preview-postgres",
       ]);
