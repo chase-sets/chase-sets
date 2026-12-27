@@ -209,7 +209,7 @@ pub fn VerifyEmailPage<'a>(p: Pilot, screen: &'a SignInScreen, verifying: &'a Ve
                 }
             </header>
             if let Some(error) = screen.error.as_deref() {
-                <Said variant={AlertVariant::Destructive} title={p.sign_in_verify_failed()} text={error} />
+                <Refused title={p.sign_in_verify_failed()} text={error} />
             }
             if sent {
                 <Said variant={AlertVariant::Success} title={p.sign_in_link_sent()} text={&p.sign_in_verify_sent(email).to_string()} />

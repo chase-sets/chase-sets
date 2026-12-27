@@ -2028,8 +2028,8 @@ pub mod url {
         pub struct CheckoutStart;
     }
 
-    /// Signing in (see `sign_in`): the page and its writes, and a magic link's landing. Public: no
-    /// handler reads who is asking.
+    /// Signing in (see `sign_in`): the page and its writes, and a magic link's landing. Open to
+    /// anyone; the page and its writes read who is asking, if anyone, to verify a member's email.
     #[corten::routes(state = crate::app::Shared, area = SignIn)]
     pub mod sign_in {
         /// The page, at the step its address is on; every sign-in form posts to it.
