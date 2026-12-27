@@ -8,7 +8,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
-import type { BlueprintId, CatalogItemId, OptionId } from "../../ids";
+import type { BlueprintId, CatalogItemId, DimensionId, OptionId } from "../../ids";
 import {
   decideBlueprint,
   evolveBlueprint,
@@ -23,6 +23,7 @@ import { catalogComponentSchemaSql } from "../../features/components/read-model/
 import { buildDimensionProjectionHandlers } from "../../features/dimensions/read-model/projection";
 import { catalogDimensionSchemaSql } from "../../features/dimensions/read-model/schema";
 import { catalogFieldSchemaSql } from "../../features/fields/read-model/schema";
+import { givenEvents } from "../authoring-support/test-helpers";
 import { resolveCatalogProductSelection } from "./product-selection";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -144,17 +145,17 @@ describeDb("Catalog Product selection against domain Blueprints", () => {
     const before = await resolve(fullSelection);
     expect(await resolve(added)).toEqual({ availability: "active", product: null });
 
-    const inUse = [
+    const inUse = givenEvents({ ...initialBlueprintState, id: "blueprint" as BlueprintId }, evolveBlueprint, [
       { type: "catalog.blueprint.dimensions-set", data: { dimensionRules: rules } },
       { type: "catalog.blueprint.published", data: {} },
-    ].reduce((state, event) => evolveBlueprint(state, event as BlueprintEvent), {
-      ...initialBlueprintState,
-      id: "blueprint" as BlueprintId,
-    });
+    ] as BlueprintEvent[]);
+    const finish = "d2" as DimensionId;
     const [event] = decideBlueprint(inUse, {
       type: "SetBlueprintDimensions",
       dimensionRules: inUse.dimensionRules.map((rule) =>
-        rule.dimensionId === "d2" ? { ...rule, allowedOptionIds: [...rule.allowedOptionIds, "o3" as OptionId] } : rule,
+        rule.dimensionId === finish
+          ? { ...rule, allowedOptionIds: [...rule.allowedOptionIds, "o3" as OptionId] }
+          : rule,
       ),
     });
     await buildBlueprintProjectionHandlers(pools!.catalog)[event!.type]!({
