@@ -38,7 +38,10 @@ const CARD_SHAPE_VERSION = "card-shape-v1";
 /** Short side over long side. Cards are 63 x 88 mm or 59 x 86 mm, and scans differ a little. */
 const CARD_PROPORTIONS = { min: 0.66, max: 0.77 };
 const TRIM_THRESHOLD = 8;
-/** How long the encoder looks for smaller files. Its default, 4, costs about twice the CPU for files 5% smaller. */
+/**
+ * How long the encoder looks for smaller files. Its default, 4, costs about twice the CPU for files 3% smaller.
+ * File names cover the pixels but not this, so changing it alone would write other bytes under the same names.
+ */
 const VARIANT_ENCODER_EFFORT = 2;
 
 const LORCANA_APPROVED_IMAGE_PROVIDER_PRECEDENCE = ["lorcanajson", "scrydex", "lorcast", "tcgplayer"] as const;
@@ -646,7 +649,7 @@ function hashBytes(body: Uint8Array): string {
   return createHash("sha256").update(body).digest("hex");
 }
 
-/** Names the pixels a picture's sizes are made from, so that other pixels never get the same file names. */
+/** Goes into the file names of a picture's sizes, so that sizes made from other pixels get other names. */
 function hashPicture({ pixels, width, height, channels }: DecodedPicture): string {
   return createHash("sha256").update(`${width}x${height}x${channels} `).update(pixels).digest("hex");
 }
