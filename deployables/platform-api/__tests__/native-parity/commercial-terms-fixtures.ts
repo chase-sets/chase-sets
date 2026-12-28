@@ -179,7 +179,7 @@ const ofSchedule = "commercial-terms.schedule.business";
 const ofAgreement = "commercial-terms.agreement.any";
 const revisionRows: readonly Row[] = [
   revision(81, schedules.held, ofSchedule, { recorded_at: ago(8 * day) }),
-  // Two of one time are told by the text of their numbers.
+  // Two of one time are told by their numbers, not by the text of those.
   revision(90, schedules.held, ofSchedule),
   revision(100, schedules.held, ofSchedule, { effective_until: ago(day) }),
   revision(111, id("cag", agreements.ending), ofAgreement),
