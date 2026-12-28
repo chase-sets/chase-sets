@@ -66,6 +66,7 @@ mod picks;
 mod postage;
 mod postage_settings;
 mod pricing_health;
+mod printing;
 mod public_listing;
 mod public_read_cache;
 mod recommendations;

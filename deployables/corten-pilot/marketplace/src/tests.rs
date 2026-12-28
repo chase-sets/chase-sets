@@ -3067,10 +3067,24 @@ fn game_categories() -> Vec<Value> {
     .collect()
 }
 
+/// The results for `printings`, over and over: two pairs of one card's printings, a card whose
+/// subtitle already says its printing, and a sealed product, which has none.
+fn printed(n: usize) -> (&'static str, &'static str, Option<&'static str>) {
+    match (n - 1) % 6 {
+        0 => ("Acidic Slime", "Magic 2011 #161", Some("Nonfoil")),
+        1 => ("Acidic Slime", "Magic 2011 #161", Some("Foil")),
+        2 => ("Pikachu", "Scarlet & Violet 151 #25", Some("Standard Set")),
+        3 => ("Pikachu", "Scarlet & Violet 151 #25", Some("Premium Parallel Set - Master Ball")),
+        4 => ("Charizard", "Base Set Shadowless Holo Rare", Some("Shadowless")),
+        _ => ("Surging Sparks Elite Trainer Box", "Surging Sparks", None),
+    }
+}
+
 /// Search's reads, as the stand-in answers them: one category, `singles-x1`; 30 results, the first
 /// `limit` sent with a next page while there are more; `charizard psa 10` read as a grade (until
-/// the address is marked `interpreted`); `broken` failing. The illustrated catalog has several
-/// games' categories instead (`game_categories`).
+/// the address is marked `interpreted`); `printings` cards that differ only in their printing;
+/// `broken` failing. The illustrated catalog has several games' categories instead
+/// (`game_categories`).
 fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     let path = uri.path();
     let categories = if illustrated { game_categories() } else { vec![singles()] };
@@ -3130,6 +3144,17 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
                 });
             }
             let listed = n % 2 == 1;
+            if words == "printings" {
+                let (title, subtitle, printing) = printed(n);
+                return json!({
+                    "catalog_item_id": format!("cat_{n}"), "slug": format!("card-{n}"), "title": title, "subtitle": subtitle,
+                    "card_variant": printing, "language_code": "en", "image_urls": [], "product_asset_sets": [], "image_fallback": null,
+                    "display_badges": [{ "kind": "variant", "label": printing.unwrap_or("Sealed") }, { "kind": "rarity", "label": "Rare" }],
+                    "market_summary": listed.then(|| json!({
+                        "lowest_price_amount": "389.00", "lowest_price_currency_code": "USD", "active_listing_count": 2,
+                    })),
+                });
+            }
             json!({
                 "catalog_item_id": format!("cat_{n}"), "slug": format!("card-{n}"), "title": format!("Card {n}"),
                 "subtitle": "Base Set", "language_code": if n == 2 { "ja" } else { "en" }, "image_urls": [],
@@ -3297,7 +3322,8 @@ fn set(slug: &str) -> Response {
     let card = |n: u32, listed: bool| {
         json!({
             "catalog_item_id": format!("cat_set_{n}"), "slug": format!("set-card-{n}"), "title": format!("Set Card {n}"),
-            "subtitle": format!("Base Set {n}/102"), "image_urls": [], "product_asset_sets": [], "image_fallback": null,
+            "subtitle": format!("Base Set {n}/102"), "card_variant": (n == 1).then_some("Shadowless"),
+            "image_urls": [], "product_asset_sets": [], "image_fallback": null,
             "market_summary": listed.then(|| json!({ "lowest_price_amount": "12.50", "lowest_price_currency_code": "USD", "active_listing_count": 1 })),
         })
     };
@@ -6905,6 +6931,7 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
         "charizard/similar" => Json(json!({ "mode": "category", "count": 3, "items": [
             {
                 "catalog_item_id": "cat_blastoise", "slug": "blastoise", "title": "Blastoise", "subtitle": "Base Set 2/102",
+                "card_variant": "Standard Set Foil",
                 "image_urls": ["/fake-cdn/blastoise.png"], "image_fallback": null,
                 "product_asset_sets": [{ "variants": [
                     { "role": "search-card", "density": 2, "width": 328, "height": 458, "publicUrl": "/fake-cdn/blastoise-328.webp" },
@@ -6939,6 +6966,25 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             let mut item = item();
             item["slug"] = json!("unpictured");
             item["image_fallback"] = Value::Null;
+            Json(item).into_response()
+        }
+        // The same card as two printings, one whose subtitle already says it, and a sealed product,
+        // which keeps a key of its form in the same field.
+        "standard-set" | "master-ball" | "said" | "sealed" => {
+            let mut item = item();
+            let (blueprint, printing) = match id {
+                "standard-set" => ("bpr_seed_pokemon_card_single", "Standard Set"),
+                "sealed" => ("bpr_seed_pokemon_sealed_product", "booster-box"),
+                _ => ("bpr_seed_pokemon_card_single", "Premium Parallel Set - Master Ball"),
+            };
+            item["slug"] = json!(id);
+            item["blueprint_id"] = json!(blueprint);
+            if id == "said" {
+                item["subtitle"] = json!("Base Set Premium Parallel Set - Master Ball Rare");
+            }
+            item["field_values"].as_array_mut().unwrap().push(json!({
+                "fieldId": "fld_seed_card_variant", "fieldName": "Card Variant", "value": printing, "reference": null,
+            }));
             Json(item).into_response()
         }
         "one-picture" => {
@@ -9474,6 +9520,95 @@ async fn a_market_change_to_a_result_the_page_drew_draws_its_market_again() {
     // A search with nothing found follows nothing.
     let (_, _, html) = pilot.send(get("/search?q=broken", None)).await;
     assert!(!html.contains("<corten-live"), "{html}");
+}
+
+/// Two printings of a card can have one title and one set line, so each place that offers them says
+/// which printing it is, to a screen reader too.
+#[tokio::test]
+async fn a_result_says_which_printing_it_is_once_and_a_product_without_one_says_nothing() {
+    let pilot = Pilot::new().await;
+    let tile = |html: &str, n: usize| {
+        let at = html.find(&format!(r#"<li id="result-{n}""#)).expect("the result");
+        html[at..at + html[at..].find("</li>").unwrap()].to_owned()
+    };
+    let (_, _, html) = pilot.send(get("/search?q=printings", None)).await;
+    for (n, words, name) in [
+        (1, "Acidic Slime Magic 2011 #161 Nonfoil Rare", "Acidic Slime \u{2014} Magic 2011 #161, Nonfoil"),
+        (2, "Acidic Slime Magic 2011 #161 Foil Rare", "Acidic Slime \u{2014} Magic 2011 #161, Foil"),
+        (
+            3,
+            "Pikachu Scarlet &amp; Violet 151 #25 Standard Set Rare",
+            "Pikachu \u{2014} Scarlet &amp; Violet 151 #25, Standard Set",
+        ),
+        (
+            4,
+            "Pikachu Scarlet &amp; Violet 151 #25 Premium Parallel Set - Master Ball Rare",
+            "Pikachu \u{2014} Scarlet &amp; Violet 151 #25, Premium Parallel Set - Master Ball",
+        ),
+        // The subtitle says it already.
+        (5, "Charizard Base Set Shadowless Holo Rare Rare", "Charizard \u{2014} Base Set Shadowless Holo Rare"),
+        (
+            6,
+            "Surging Sparks Elite Trainer Box Surging Sparks Sealed Rare",
+            "Surging Sparks Elite Trainer Box \u{2014} Surging Sparks",
+        ),
+    ] {
+        let tile = tile(&html, n);
+        let lines = usize::from(n < 5);
+        assert_eq!(tile.matches("item-tile__printing").count(), lines, "{n}: {tile}");
+        assert!(text(&tile).contains(words), "{n}: {}", text(&tile));
+        assert!(tile.contains(&format!(r#"aria-label="View details for {name}""#)), "{n}: {tile}");
+        assert!(tile.contains(&format!("{name}\"")), "{n}, Add to List: {tile}");
+    }
+    // The page's further rows say it, and so does a result drawn again on a change to its market.
+    let (_, _, more) = pilot.send(get_patch("/search?q=printings&more=24&cursor=c1")).await;
+    assert!(text(&tile(&more, 25)).contains("#161 Nonfoil") && text(&tile(&more, 26)).contains("#161 Foil"), "{more}");
+    let src = html.split(r#"<corten-live src=""#).nth(1).and_then(|s| s.split('"').next()).expect("the results' stream");
+    let events = pilot.events(get(&src.replace("&amp;", "&"), None), 1).await;
+    assert!(events[0].2.contains("Scarlet &amp; Violet 151 #25, Standard Set"), "{events:?}");
+}
+
+#[tokio::test]
+async fn an_item_a_set_and_the_items_like_it_say_their_printing_and_never_a_sealed_products_form() {
+    let pilot = Pilot::new().await;
+    let head = |html: &str| {
+        let at = html.find(r#"<header class="item-detail__summary""#).expect("the item's head");
+        text(&html[at..at + html[at..].find("</header>").unwrap()])
+    };
+    for (item, words) in [
+        ("standard-set", "Charizard Base Set 4/102 Standard Set"),
+        ("master-ball", "Charizard Base Set 4/102 Premium Parallel Set - Master Ball"),
+        ("said", "Charizard Base Set Premium Parallel Set - Master Ball Rare"),
+        ("sealed", "Charizard Base Set 4/102"),
+        ("charizard", "Charizard Base Set 4/102"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/items/{item}"), None)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let head = head(&html);
+        let head = head.strip_suffix(" Save").expect("the head ends with its Save");
+        assert!(head.ends_with(words), "{item}: {head}");
+    }
+    let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
+    let like = &html[html.find(r#"aria-labelledby="similar-items""#).expect("the similar items")..];
+    let like = &like[..like.find("</section>").unwrap()];
+    assert!(text(like).contains("Blastoise Base Set 2/102 Standard Set Foil Bulbasaur Base Set 44/102 Mew"), "{}", text(like));
+    assert!(like.contains("Blastoise \u{2014} Base Set 2/102, Standard Set Foil\""), "{like}");
+    // The set page's tiles are the home shelf's.
+    let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
+    assert!(text(&html).contains("Set Card 1 Base Set 1/102 Shadowless $12.50 Set Card 2 Base Set 2/102"), "{}", text(&html));
+    assert!(html.contains(r#"aria-label="View details for Set Card 1 — Base Set 1/102, Shadowless""#), "{html}");
+}
+
+#[tokio::test]
+async fn the_header_search_says_which_printing_each_suggestion_is() {
+    let pilot = Pilot::new().await;
+    let (_, _, body) = pilot.send(get("/search/suggest?q=slime", None)).await;
+    let got: Value = serde_json::from_str(&body).unwrap();
+    let lines: Vec<&str> = got["items"].as_array().unwrap().iter().map(|item| item["description"].as_str().unwrap()).collect();
+    assert_eq!(
+        lines,
+        ["Magic 2011 #161 \u{b7} Nonfoil", "Magic 2011 #161 \u{b7} Foil", "Foil", "Magic 2011 Etched Foil", "Magic 2011"]
+    );
 }
 
 #[tokio::test]
@@ -15790,6 +15925,14 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             q if q.contains("q=broken") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             "q=ponyta%2060" => Json(json!({ "items": [{ "catalogItemId": "cat_slab", "title": "Ponyta", "subtitle": "Base Set #60", "slug": "ponyta-base-60", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
+            // One card's two printings, one the catalog has no set for, and one whose subtitle says it.
+            q if q.contains("q=slime") => Json(json!({ "items": [
+                { "catalogItemId": "cat_1", "title": "Acidic Slime", "subtitle": "Magic 2011 #161", "slug": "slime", "category": "Singles", "cardVariant": "Nonfoil" },
+                { "catalogItemId": "cat_2", "title": "Acidic Slime", "subtitle": "Magic 2011 #161", "slug": "slime-foil", "category": "Singles", "cardVariant": "Foil" },
+                { "catalogItemId": "cat_3", "title": "Acidic Slime", "subtitle": null, "slug": "slime-bare", "category": null, "cardVariant": "Foil" },
+                { "catalogItemId": "cat_4", "title": "Acidic Slime", "subtitle": "Magic 2011 Etched Foil", "slug": "slime-etched", "category": "Singles", "cardVariant": "Etched Foil" },
+                { "catalogItemId": "cat_5", "title": "Slime Box", "subtitle": "Magic 2011", "slug": "slime-box", "category": "Sealed", "cardVariant": null },
+            ], "count": 5 })).into_response(),
             // The header's described choices: the subtitle, else the category, else "Catalog item";
             // an item without a slug has no page to open.
             q if q.contains("q=charizard") => Json(json!({ "items": [
