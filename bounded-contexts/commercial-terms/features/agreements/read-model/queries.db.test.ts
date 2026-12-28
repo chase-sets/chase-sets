@@ -122,7 +122,7 @@ describeDb("commercial agreement account identity against PostgreSQL", () => {
       );
     }
     const pages = await Promise.all([0, 1, 2].map((offset) => listSchedules(pool, { limit: 1, offset })));
-    expect(pages.flatMap((page) => page.items.map((item) => item.schedule_id))).toEqual(ids.toReversed());
+    expect(pages.flatMap((page) => page.items.map((item) => item.schedule_id))).toEqual([...ids].reverse());
   });
 
   it.each([
@@ -148,7 +148,7 @@ describeDb("commercial agreement account identity against PostgreSQL", () => {
         [documentId, policyKey, revisions],
       );
       const document = await read(pool, documentId);
-      expect(document?.history.map((revision) => revision.history_id)).toEqual(revisions.toReversed().map(String));
+      expect(document?.history.map((revision) => revision.history_id)).toEqual([...revisions].reverse().map(String));
     },
   );
 });

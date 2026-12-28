@@ -13,6 +13,7 @@ import { economicsPolicy, toResolvedEconomicsPolicy, type ResolvedEconomicsPolic
 import { createEconomicsProviderRegistry } from "../domain/provider-registry";
 import type { EconomicsResolution, EconomicsResolver } from "../domain/resolution";
 import { createNativeMarketplaceEconomicsProvider } from "../integrations/native-commercial-terms/provider";
+import { createRecordedTermsEconomicsProvider } from "../integrations/native-commercial-terms/recorded-terms-provider";
 import { createPostgresEconomicsEvidenceReader } from "../read-model/evidence-queries";
 import {
   createEconomicsOverrideRuntime,
@@ -28,6 +29,11 @@ export type EconomicsServices = EconomicsResolver &
   Readonly<{
     overrides: EconomicsOverrideRuntime;
     providers: EconomicsProviderRegistry;
+    /**
+     * For a price that can wait. Fails with `TermsNotRecordedError` while Commercial Terms has no record of what the
+     * seller is charged, where `resolve` answers without it.
+     */
+    resolveFromRecordedTerms: EconomicsResolver["resolve"];
     /**
      * Resolves inside the caller's Pricing transaction. The Economics policy, evidence and override history are read
      * through it, at its snapshot, so no read checks out a second client from the Pricing pool while the transaction
@@ -60,10 +66,13 @@ export function createEconomicsServices(
     db: PgQueryable,
     loadAt: EconomicsOverrideRuntime["loadAt"],
     resolvePolicy: (effectiveAt: string) => Promise<ResolvedEconomicsPolicy>,
+    createProvider:
+      | typeof createNativeMarketplaceEconomicsProvider
+      | typeof createRecordedTermsEconomicsProvider = createNativeMarketplaceEconomicsProvider,
   ) =>
     createEconomicsRuntime({
       channelConnectionIdentityReader: deps.channelConnectionIdentityReader,
-      nativeMarketplaceProvider: createNativeMarketplaceEconomicsProvider({
+      nativeMarketplaceProvider: createProvider({
         commercialTermsResolver: deps.commercialTermsResolver,
         resolvePolicy,
       }),
@@ -72,12 +81,14 @@ export function createEconomicsServices(
       overrides: { loadAt },
       resolvePolicy,
     });
-  const resolver = runtime(deps.db, overrides.loadAt, async (effectiveAt) =>
-    toResolvedEconomicsPolicy(await deps.policies.resolvePolicy(economicsPolicy, { at: effectiveAt })),
-  );
+  const resolvePolicy = async (effectiveAt: string) =>
+    toResolvedEconomicsPolicy(await deps.policies.resolvePolicy(economicsPolicy, { at: effectiveAt }));
+  const resolver = runtime(deps.db, overrides.loadAt, resolvePolicy);
+  const recorded = runtime(deps.db, overrides.loadAt, resolvePolicy, createRecordedTermsEconomicsProvider);
 
   return {
     resolve: resolver.resolve,
+    resolveFromRecordedTerms: recorded.resolve,
     overrides,
     providers,
     resolveInTransaction: (reads, request) =>
