@@ -78,15 +78,6 @@ pub enum Stopped {
     Other,
 }
 
-/// Why a listing cannot be sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stopped {
-    /// Only the seller's eBay setup is in the way.
-    Setup,
-    /// Anything else: the page that shows a seller what asks the incumbent.
-    Other,
-}
-
 /// Everything eBay needs for a listing it does not have yet, apart from its photos
 /// (`NewEbayListing`).
 #[derive(Debug, Clone, PartialEq, Eq)]
