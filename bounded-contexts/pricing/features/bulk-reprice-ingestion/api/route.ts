@@ -214,7 +214,8 @@ export function createBulkRepriceIngestionRoutes(services: BulkRepriceIngestionS
       loadEvents: async (afterSequence) => {
         const events = await services.listJobEvents(jobId, afterSequence);
         const isEnded = (status: string) => status === "completed" || status === "failed";
-        // An ended job's event was recorded before its rows were counted, so it answers what a read of the job does.
+        // The stored event keeps the state of the moment the job ended. Later results change the counts, so an ended
+        // job's event answers what a read of the job does.
         const ended = events.some((event) => isEnded(event.job.status)) ? await services.getJob(jobId) : null;
         return events.map((event) => ({
           sequence: event.sequence,

@@ -50,6 +50,9 @@ mechanical:
    A row is `failed` without being sent only when that is certain: the job was cancelled before it started, or
    the one worker that ran it had not reached the row. A later result replaces `unconfirmed`; nothing replaces
    a known result with it. An ended job's counts are read from these rows and add up to the rows in the file.
+   Cancelling a job, or ending it after its last attempt, stores the missing results in the same transaction. The
+   event stored in `pricing_bulk_reprice_job_events` keeps the state of the moment the job ended, so readers of an
+   ended job use the job and its rows, not that event.
 5. **Guardrails**: one active job per account and a create-job rate limit, both declared in
    `domain/policy.ts` / `api/route.ts`; mid-run cancellation is checked at wave boundaries so a cancelled
    job stops promptly instead of finishing every remaining wave.

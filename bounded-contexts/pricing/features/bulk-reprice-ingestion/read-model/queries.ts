@@ -29,7 +29,8 @@ export type BulkRepriceRowUpsert = Readonly<{
 
 /**
  * Upserts row outcomes in one statement, however many rows there are. A settled row keeps its result: only a failed
- * row can still turn out applied or unchanged. An unconfirmed row takes whatever is learned later.
+ * row can still turn out applied or unchanged. An unconfirmed row takes whatever is learned later. Rows are locked in
+ * file order, so a cancellation and a running wave that write the same rows wait for each other instead of deadlocking.
  */
 export async function upsertBulkRepriceRows(
   db: PgQueryable,
@@ -44,7 +45,9 @@ export async function upsertBulkRepriceRows(
     `INSERT INTO pricing_bulk_reprice_rows
        (job_id, row_number, seller_sku, listing_id, requested_price_amount, resolved_listing_id, previous_price_amount, outcome, error_message, updated_at)
      SELECT $1::text, input.*, now()
-     FROM unnest($2::integer[], $3::text[], $4::text[], $5::numeric[], $6::text[], $7::numeric[], $8::text[], $9::text[]) AS input
+     FROM unnest($2::integer[], $3::text[], $4::text[], $5::numeric[], $6::text[], $7::numeric[], $8::text[], $9::text[])
+       AS input (row_number, seller_sku, listing_id, requested_price_amount, resolved_listing_id, previous_price_amount, outcome, error_message)
+     ORDER BY input.row_number
      ON CONFLICT (job_id, row_number) DO UPDATE SET
        seller_sku = EXCLUDED.seller_sku,
        listing_id = EXCLUDED.listing_id,

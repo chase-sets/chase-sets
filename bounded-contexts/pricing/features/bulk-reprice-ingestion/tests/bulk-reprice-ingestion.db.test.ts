@@ -9,6 +9,7 @@ import { buildPricingMarketplaceInputProjectionHandlers } from "../../recommenda
 import {
   BulkRepriceAttemptConflictError,
   createBulkRepriceIngestionRuntime,
+  toBulkRepriceJobStatus,
   type BulkRepriceMarketplaceListingGateway,
 } from "../api/runtime";
 import { listBulkRepriceRows, upsertBulkRepriceRows, type BulkRepriceRowOutcome } from "../read-model/queries";
@@ -456,6 +457,9 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       unconfirmed: 1,
       total: 3,
     });
+    expect(await runtime.listJobRows(job.jobId, { limit: 1, offset: 1 })).toMatchObject([
+      { row_number: 2, outcome: "unconfirmed", error_message: UNCONFIRMED_ROW },
+    ]);
     const lines = (await runtime.getResultsCsv(job.jobId)).split("\n");
     expect(lines).toHaveLength(4);
     expect(lines[2]).toBe(`2,,lst_2,12.00,,,unconfirmed,${UNCONFIRMED_ROW}`);
@@ -496,6 +500,113 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       errorMessage: expect.stringMatching(/^We couldn't finish updating these prices\./),
       result: { applied: 0, unchanged: 0, failed: 1, unconfirmed: 1, total: 2 },
     });
+  });
+
+  /** A pool that loses its connection once, at the first statement that matches. */
+  function losingConnectionAt(pool: PgTransactionalPool, statement: RegExp): PgTransactionalPool {
+    let lost = false;
+    const query = (target: Pick<PgTransactionalPool, "query">) =>
+      (async (text: string, values?: readonly unknown[]) => {
+        if (!lost && statement.test(text)) {
+          lost = true;
+          throw new Error("Connection terminated unexpectedly");
+        }
+        return target.query(text, values);
+      }) as PgTransactionalPool["query"];
+    return {
+      query: query(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return { query: query(client), release: (error) => client.release(error) };
+      },
+    };
+  }
+
+  it.each([
+    { when: "queued", at: "the rows", statement: /INSERT INTO pricing_bulk_reprice_rows/ },
+    { when: "running", at: "the rows", statement: /INSERT INTO pricing_bulk_reprice_rows/ },
+    { when: "queued", at: "the job", statement: /SET status = 'failed'/ },
+    { when: "running", at: "the job", statement: /SET status = 'failed'/ },
+    { when: "running", at: "the event", statement: /INSERT INTO pricing_bulk_reprice_job_events/ },
+  ])("a cancellation of a $when job that fails at $at ends neither the job nor a row", async ({ when, statement }) => {
+    const pool = pools.pricing;
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: ["lst_1", "lst_2", "lst_3"].map((listingId) => ({ listingId, newPriceAmount: "12.00" })),
+      },
+      eventContext("acc_seller"),
+    );
+    if (when === "running") {
+      await pool.query(
+        `UPDATE pricing_bulk_reprice_jobs
+         SET status = 'running', attempt_count = 1, started_at = now(), claim_owner_id = 'worker_1',
+             claimed_until = now() + interval '1 minute'
+         WHERE job_id = $1`,
+        [job.jobId],
+      );
+      await pool.query(
+        `INSERT INTO pricing_bulk_reprice_rows (job_id, row_number, listing_id, outcome, updated_at)
+         VALUES ($1, 2, 'lst_2', 'applied', now())`,
+        [job.jobId],
+      );
+    }
+    const before = await runtime.listJobRows(job.jobId);
+    const events = await runtime.listJobEvents(job.jobId);
+
+    await expect(
+      createBulkRepriceIngestionRuntime({ db: losingConnectionAt(pool, statement) }).cancelJob(job.jobId, "acc_seller"),
+    ).rejects.toThrow("Connection terminated unexpectedly");
+    expect((await runtime.getJob(job.jobId))?.status).toBe(when);
+    expect(await runtime.listJobRows(job.jobId)).toEqual(before);
+    expect(await runtime.listJobEvents(job.jobId)).toEqual(events);
+
+    // Cancelling again ends the job with a result for every row, and every reader and the stored event agree.
+    await runtime.cancelJob(job.jobId, "acc_seller");
+    const outcomes = when === "running" ? ["unconfirmed", "applied", "unconfirmed"] : ["failed", "failed", "failed"];
+    const result =
+      when === "running"
+        ? { applied: 1, unchanged: 0, failed: 0, unconfirmed: 2, total: 3 }
+        : { applied: 0, unchanged: 0, failed: 3, unconfirmed: 0, total: 3 };
+    const ended = await runtime.getJob(job.jobId);
+    expect(ended).toMatchObject({ status: "failed", result });
+    expect((await runtime.listJobRows(job.jobId)).map(({ outcome }) => outcome)).toEqual(outcomes);
+    const lines = (await runtime.getResultsCsv(job.jobId)).split("\n").slice(1);
+    expect(lines).toHaveLength(3);
+    outcomes.forEach((outcome, index) => expect(lines[index]).toContain(`,${outcome},`));
+    expect((await runtime.listJobEvents(job.jobId)).at(-1)?.job).toEqual(toBulkRepriceJobStatus(ended!));
+  });
+
+  it("rolls the end of an exhausted job back when its rows cannot be stored", async () => {
+    const pool = pools.pricing;
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ listingId: "lst_1", newPriceAmount: "12.00" }] },
+      eventContext("acc_seller"),
+    );
+    await pool.query(
+      `UPDATE pricing_bulk_reprice_jobs
+       SET status = 'running', attempt_count = 10, started_at = now() - interval '1 hour',
+           claimed_until = now() - interval '1 minute', next_eligible_at = now() - interval '1 minute'
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+    const claim = (db: PgTransactionalPool) =>
+      createBulkRepriceIngestionRuntime({ db }).processNextBulkRepriceJob({
+        claimOwnerId: "worker_exhausted",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => fakeMarketplaceGateway(),
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+    await expect(claim(losingConnectionAt(pool, /INSERT INTO pricing_bulk_reprice_rows/))).rejects.toThrow(
+      "Connection terminated unexpectedly",
+    );
+    expect((await runtime.getJob(job.jobId))?.status).toBe("running");
+
+    expect(await claim(pool)).toBe(0);
+    expect(await runtime.getJob(job.jobId)).toMatchObject({ status: "failed", result: { unconfirmed: 1, total: 1 } });
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([{ row_number: 1, outcome: "unconfirmed" }]);
   });
 
   it("cancels a queued job of 10,000 rows with a result for each", async () => {

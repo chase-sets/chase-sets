@@ -128,6 +128,13 @@ function setup(options: { rows: number; attempt?: number; invalidRow?: number })
           })),
         };
       }
+      if (sql.includes("FOR UPDATE")) {
+        return { rows: job.status === "queued" || job.status === "running" ? [{ job_id: job.jobId }] : [] };
+      }
+      if (sql.includes("SET result = $2::jsonb")) {
+        job = { ...job, result: JSON.parse(values[1] as string) };
+        return { rows: [] };
+      }
       if (sql.includes("UPDATE pricing_bulk_reprice_jobs")) {
         job = {
           ...job,
@@ -140,7 +147,13 @@ function setup(options: { rows: number; attempt?: number; invalidRow?: number })
       throw new Error(`Unexpected query: ${sql}`);
     },
   };
-  const runtime = createBulkRepriceIngestionRuntime({ db: db as never });
+  const transaction = {
+    query: async (sql: string, values: readonly unknown[]) =>
+      /^(BEGIN|COMMIT|ROLLBACK)$/.test(sql) ? { rows: [], command: sql } : db.query(sql, values),
+    release: () => undefined,
+  };
+  const pool = { ...db, connect: async () => transaction };
+  const runtime = createBulkRepriceIngestionRuntime({ db: pool as never });
   const onJobFailed = vi.fn();
   return {
     runtime,

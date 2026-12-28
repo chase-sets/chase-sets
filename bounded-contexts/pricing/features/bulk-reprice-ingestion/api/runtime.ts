@@ -1,6 +1,6 @@
 import type { MarketplaceBulkListingPriceUpdateInput } from "../../../support/request-support/marketplace-listings";
 import { createHash } from "node:crypto";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createDurableJobExecutionContext,
@@ -157,7 +157,7 @@ export function toBulkRepriceJobStatus(job: BulkRepriceJob): BulkRepriceJobStatu
 
 const BULK_REPRICE_JOB_KIND = "bulk-reprice";
 
-type BulkRepriceRuntimeDeps = Readonly<{ db: PgQueryable }>;
+type BulkRepriceRuntimeDeps = Readonly<{ db: PgTransactionalPool }>;
 
 function jobProgress(
   phase: BulkRepriceJobProgress["phase"],
@@ -183,6 +183,7 @@ function endedJobResult(summary: BulkRepriceRowOutcomeSummary, total: number): B
 }
 
 const BULK_REPRICE_CANCELLED_ERROR = "Bulk reprice job was cancelled by the seller.";
+const BULK_REPRICE_CANCELLED_PROGRESS = "Cancelled by account.";
 const BULK_REPRICE_CANCELLED_ROW = "Row was not processed because the bulk reprice job was cancelled.";
 const BULK_REPRICE_STOPPED_ROW = "We stopped before this row and didn't change its price. You can upload it again.";
 /** What the seller reads when every row was tried but some results are not known. */
@@ -248,17 +249,20 @@ export type BulkRepriceIngestionServices = Readonly<{
 }>;
 
 export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps): BulkRepriceIngestionServices {
-  const jobStore = createPostgresDurableJobStore<BulkRepriceJobPayload, BulkRepriceJobProgress, BulkRepriceJobResult>(
-    deps.db,
-    { jobsTable: "pricing_bulk_reprice_jobs", eventsTable: "pricing_bulk_reprice_job_events" },
-    {
-      // Workers kept stopping before they could end the job, so nobody else gives its rows their results.
-      onClaimExhausted: async (db, job) => {
-        const summary = await settleUnresolvedRows(db, job, await loadInputRows(job.payload.inputId, db));
-        await writeEndedJob(db, job, summary, BULK_REPRICE_STOPPED_ERROR, BULK_REPRICE_STOPPED_ERROR);
+  const jobStoreOn = (queryable: PgQueryable) =>
+    createPostgresDurableJobStore<BulkRepriceJobPayload, BulkRepriceJobProgress, BulkRepriceJobResult>(
+      queryable,
+      { jobsTable: "pricing_bulk_reprice_jobs", eventsTable: "pricing_bulk_reprice_job_events" },
+      {
+        // Workers kept stopping before they could end the job, so nobody else gives its rows their results. The store
+        // calls this in the transaction that ends the job.
+        onClaimExhausted: async (db, job) => {
+          const summary = await settleUnresolvedRows(db, job, await loadInputRows(job.payload.inputId, db));
+          await writeEndedJob(db, job, summary, BULK_REPRICE_STOPPED_ERROR, BULK_REPRICE_STOPPED_ERROR);
+        },
       },
-    },
-  );
+    );
+  const jobStore = jobStoreOn(deps.db);
   const policyResolver = createPolicyResolver({ db: deps.db });
 
   async function resolvePolicy() {
@@ -356,18 +360,60 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
     return job && withRowCounts(job);
   }
 
+  async function settleCancelledRows(
+    db: PgQueryable,
+    job: BulkRepriceJob,
+    inputRows: readonly BulkRepriceInputRow[],
+    known: Parameters<typeof settleUnresolvedRows>[3] = {},
+  ) {
+    const neverStarted = job.startedAt === null && job.attemptCount === 0;
+    return settleUnresolvedRows(db, job, inputRows, {
+      ...known,
+      ...(neverStarted ? { notSentMessage: () => BULK_REPRICE_CANCELLED_ROW } : {}),
+    });
+  }
+
+  /**
+   * Cancels an active job and gives every row its result in one transaction, so a failure in between leaves the job
+   * active. The rows come first: the cancellation event then carries their counts.
+   */
+  async function cancelActiveJob(jobId: string, inputRows: readonly BulkRepriceInputRow[]) {
+    return withPgTransaction(deps.db, async (client) => {
+      // The store gets only the client's query: a pg client also has connect(), which it would take for a pool's.
+      const db: PgQueryable = { query: client.query.bind(client) };
+      const store = jobStoreOn(db);
+      const active = await db.query(
+        `SELECT job_id FROM pricing_bulk_reprice_jobs
+         WHERE job_id = $1 AND status IN ('queued', 'running')
+         FOR UPDATE`,
+        [jobId],
+      );
+      // The locked record, not the read before it, proves whether a worker could have sent updates.
+      const job = active.rows.length > 0 ? await store.get(jobId) : null;
+      if (!job) return null;
+      const summary = await settleCancelledRows(db, job, inputRows);
+      const total = job.payload.rowCount;
+      await db.query(`UPDATE pricing_bulk_reprice_jobs SET result = $2::jsonb WHERE job_id = $1`, [
+        jobId,
+        JSON.stringify(endedJobResult(summary, total)),
+      ]);
+      return store.cancel({
+        jobId,
+        progress: jobProgress("failed", summary.settled, total, BULK_REPRICE_CANCELLED_PROGRESS),
+        errorMessage: BULK_REPRICE_CANCELLED_ERROR,
+        allowedStatuses: ["queued", "running"],
+      });
+    });
+  }
+
+  /** Adds what is now known about the rows of a job that is already cancelled. */
   async function finalizeCancelledJob(
     job: BulkRepriceJob,
     inputRows: readonly BulkRepriceInputRow[],
     known: Parameters<typeof settleUnresolvedRows>[3] = {},
   ) {
-    // The cancelled record, not the pre-cancel read, proves whether a worker could have sent updates.
-    const neverStarted = job.startedAt === null && job.attemptCount === 0;
-    const summary = await settleUnresolvedRows(deps.db, job, inputRows, {
-      ...known,
-      ...(neverStarted ? { notSentMessage: () => BULK_REPRICE_CANCELLED_ROW } : {}),
-    });
-    await writeEndedJob(deps.db, job, summary, "Cancelled by account.", BULK_REPRICE_CANCELLED_ERROR);
+    const summary = await settleCancelledRows(deps.db, job, inputRows, known);
+    await writeEndedJob(deps.db, job, summary, BULK_REPRICE_CANCELLED_PROGRESS, BULK_REPRICE_CANCELLED_ERROR);
     return (await getJob(job.jobId)) ?? job;
   }
 
@@ -448,28 +494,24 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
     if (!job || job.payload.accountId !== accountId) {
       throw new BulkRepriceIngestionDomainError("Bulk reprice job not found.");
     }
-    const cancelled = await jobStore.cancel({
-      jobId,
-      progress: { ...job.progress, phase: "failed", message: "Cancelled by seller." },
-      errorMessage: BULK_REPRICE_CANCELLED_ERROR,
-      allowedStatuses: ["queued", "running"],
-    });
-    if (!cancelled) {
-      // A cancel whose response was lost converges on the recorded cancellation instead of failing.
-      const current = await jobStore.get(jobId);
-      if (current?.status === "failed" && current.errorMessage === BULK_REPRICE_CANCELLED_ERROR) {
-        return finalizeCancelledJob(current, await loadInputRows(current.payload.inputId));
-      }
-      throw new BulkRepriceIngestionDomainError("Bulk reprice job could not be cancelled.");
+    const inputRows = await loadInputRows(job.payload.inputId);
+    const cancelled = await cancelActiveJob(jobId, inputRows);
+    if (cancelled) return withRowCounts(cancelled);
+    // A cancel whose response was lost converges on the recorded cancellation instead of failing.
+    const current = await jobStore.get(jobId);
+    if (current?.status === "failed" && current.errorMessage === BULK_REPRICE_CANCELLED_ERROR) {
+      return finalizeCancelledJob(current, inputRows);
     }
-    return finalizeCancelledJob(cancelled, await loadInputRows(cancelled.payload.inputId));
+    throw new BulkRepriceIngestionDomainError("Bulk reprice job could not be cancelled.");
   };
 
-  const getResultsCsv: BulkRepriceIngestionServices["getResultsCsv"] = async (jobId) => {
+  /** The rows of an ended job include one for every row of its file. */
+  const listJobRows: BulkRepriceIngestionServices["listJobRows"] = async (jobId, params = {}) => {
     const job = await jobStore.get(jobId);
+    if (!job || !isEndedJob(job)) return listBulkRepriceRows(deps.db, { jobId, ...params });
     const rows = [...(await listBulkRepriceRows(deps.db, { jobId }))];
-    if (job && isEndedJob(job) && rows.length < job.payload.rowCount) {
-      // A job that ended before unconfirmed rows were stored left them out.
+    if (rows.length < job.payload.rowCount) {
+      // An older release ended this job and left out the rows it had no result for.
       const stored = new Set(rows.map((row) => row.row_number));
       for (const inputRow of await loadInputRows(job.payload.inputId)) {
         if (stored.has(inputRow.rowNumber)) continue;
@@ -489,8 +531,12 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
       }
       rows.sort((left, right) => left.row_number - right.row_number);
     }
-    return buildBulkRepriceResultsCsv(rows);
+    const offset = params.offset ?? 0;
+    return rows.slice(offset, params.limit === undefined ? undefined : offset + params.limit);
   };
+
+  const getResultsCsv: BulkRepriceIngestionServices["getResultsCsv"] = async (jobId) =>
+    buildBulkRepriceResultsCsv(await listJobRows(jobId));
 
   const processNextBulkRepriceJob: BulkRepriceIngestionServices["processNextBulkRepriceJob"] = async (input) => {
     const claimed = await jobStore.claimNext({
@@ -651,7 +697,7 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
     listJobEvents: (jobId, afterSequence = 0) => jobStore.listEvents(jobId, afterSequence),
     waitForJobEvents: (jobId, signal) => jobStore.waitForEvents({ jobId, signal }),
     cancelJob,
-    listJobRows: (jobId, params = {}) => listBulkRepriceRows(deps.db, { jobId, ...params }),
+    listJobRows,
     getResultsCsv,
     pruneJobRetention: (input = {}) =>
       jobStore.pruneTerminalJobs({
