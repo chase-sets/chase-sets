@@ -42,7 +42,7 @@ pub(crate) fn parse(source: &str) -> Option<Element> {
         } else {
             let (tag, after) = tag(rest)?;
             if tag.closing {
-                if open.len() == 1 || current.name != tag.name {
+                if open.len() == 1 || open.last()?.name != tag.name {
                     return None;
                 }
                 close(&mut open)?;

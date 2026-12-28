@@ -116,15 +116,16 @@ async fn give_up(
 async fn holds(handler: &mut Handler<'_>, claim: &Claim) -> Result<bool, Error> {
     let at = append::now()?;
     let killed = held::kill_switch(handler, &at).await?;
-    let sources = held::sources(
+    let held = held::sources(
         handler,
         &mut ConnectionHealth,
         Cutover::Read,
         killed.as_ref(),
         (&claim.connection, PROVIDER),
         &at,
-    );
-    Ok(!sources.await?.is_empty())
+    )
+    .await?;
+    Ok(!held.is_empty())
 }
 
 /// What eBay is asked with. None when the seller's access cannot be used right now, which a
