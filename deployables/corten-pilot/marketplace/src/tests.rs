@@ -703,8 +703,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // An account that may change its shipping addresses (`watcher` may only read them).
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
-            // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password.
-            "guard" | "guard_email" => Json(json!({ "actor": {
+            // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password
+            // and one passkey, `guard_none` has no passkey, and Auth cannot list the passkeys of `guard_down`.
+            "guard" | "guard_email" | "guard_none" | "guard_down" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller", "sessionId": "ses_here",
                 "permissions": ["security.manage"],
             } }))
@@ -891,6 +892,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     if let Some(answer) = auth_sessions(&method, &uri, &headers, &body) {
+        return answer;
+    }
+    if let Some(answer) = auth_passkeys(session, &method, uri.path()) {
         return answer;
     }
     if stand.illustrated_catalog
@@ -14941,6 +14945,144 @@ async fn the_security_page_adds_the_passkey_the_browser_created() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "without a script: {}", text(&html));
     assert_eq!(auth_calls(&pilot, REGISTER).len(), sent, "nothing to send");
+}
+
+const PASSKEYS_API: &str = "/api/auth/passkeys";
+
+/// The passkeys Auth lists to the user signed in, and what became of one's removal. It is done (a receipt
+/// at 42) unless the passkey's id names a refusal; `crd_down`'s is a 500.
+fn auth_passkeys(session: &str, method: &Method, path: &str) -> Option<Response> {
+    let rest = path.strip_prefix(PASSKEYS_API)?;
+    if method == Method::GET && rest.is_empty() {
+        let phone =
+            json!({ "id": "crd_phone", "addedAt": "2026-10-24T03:53:46.180Z", "lastUsedAt": "2026-12-01T15:00:00.000Z" });
+        let key = json!({ "id": "crd_key", "addedAt": "2026-03-22T12:00:00.000Z", "lastUsedAt": null });
+        return Some(match session {
+            "guard_down" => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
+            "guard_email" => Json(json!({ "items": [key], "canRemove": false })).into_response(),
+            "guard_none" => Json(json!({ "items": [], "canRemove": false })).into_response(),
+            _ => Json(json!({ "items": [phone, key], "canRemove": true })).into_response(),
+        });
+    }
+    let id = rest.strip_prefix('/')?.strip_suffix("/remove")?;
+    Some(match id {
+        "crd_late" => refusal(StatusCode::FORBIDDEN, "recent_sign_in_required", "No."),
+        "crd_only" => refusal(StatusCode::CONFLICT, "last_sign_in_method", "No."),
+        "crd_guest" => refusal(StatusCode::FORBIDDEN, "session_required", "No."),
+        "crd_ended" => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "No."),
+        "crd_down" => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
+        _ => committed(StatusCode::OK, "identity", "42", json!({ "endedSessionCount": 2 })),
+    })
+}
+
+/// The removals the pilot sent.
+fn removals(pilot: &Pilot) -> Vec<Call> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|c| c.path.starts_with(PASSKEYS_API) && c.path.ends_with("/remove")).cloned().collect()
+}
+
+#[tokio::test]
+async fn the_security_page_lists_the_users_passkeys_and_asks_before_it_removes_one() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(
+        shown.contains("Added Oct 24, 2026, 3:53 AM UTC Last used to sign in Dec 1, 2026, 3:00 PM UTC Remove passkey"),
+        "{shown}"
+    );
+    assert!(shown.contains("Added Mar 22, 2026, 12:00 PM UTC Last used to sign in Not yet Remove passkey"), "{shown}");
+    assert!(shown.contains("Remove the passkey added Mar 22, 2026, 12:00 PM UTC?"), "the question names which: {shown}");
+    assert!(shown.contains("you&#39;re signed out everywhere else. This browser stays signed in."), "{shown}");
+    for id in ["crd_phone", "crd_key"] {
+        assert!(html.contains(&format!(r#"command="show-modal" commandfor="remove-passkey-dialog-{id}""#)), "{html}");
+        let form = html.split(&format!(r#"id="remove-passkey-dialog-{id}""#)).nth(1).unwrap().split("</form>").next().unwrap();
+        assert!(form.contains(r#"method="post""#) && form.contains(r#"action="/account/security""#), "a plain post: {form}");
+        assert!(input_named(form, "intent").unwrap().contains(r#"value="remove-passkey""#), "{form}");
+        assert!(input_named(form, "passkey_id").unwrap().contains(&format!(r#"value="{id}""#)), "{form}");
+    }
+
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_email"))).await;
+    assert!(!html.contains(r#"value="remove-passkey""#), "the only way to sign in stays: {html}");
+    assert!(text(&html).contains("This is the only way you can sign in, so you can&#39;t remove it yet."), "{}", text(&html));
+
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_none"))).await;
+    assert!(text(&html).contains("You don&#39;t have a passkey yet."), "{}", text(&html));
+    assert!(html.contains(r#"value="add-passkey""#), "{html}");
+
+    let (status, _, html) = pilot.send(get(SECURITY, Some("guard_down"))).await;
+    assert_eq!(status, StatusCode::OK, "the rest of the page does not wait for the list");
+    assert!(text(&html).contains("We can&#39;t show your passkeys right now."), "{}", text(&html));
+    assert!(!text(&html).contains("You don&#39;t have a passkey yet."), "not listed is not none: {}", text(&html));
+    password_form(&html);
+}
+
+#[tokio::test]
+async fn a_passkey_is_removed_as_the_browser_asked_and_the_page_says_what_else_ended() {
+    let pilot = Pilot::new().await;
+    for (script, answered, address) in
+        [(false, StatusCode::SEE_OTHER, "location"), (true, StatusCode::NO_CONTENT, "corten-location")]
+    {
+        let mut req = post(SECURITY, "guard", "intent=remove-passkey&passkey_id=crd_key", script);
+        req.headers_mut().insert(header::ORIGIN, "http://localhost:7791".parse().unwrap());
+        req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
+        let (status, headers, _) = pilot.send(req).await;
+        assert_eq!(status, answered);
+        let to = headers[address].to_str().unwrap().to_owned();
+        assert_eq!(query(&to)["done"], "passkey-removed");
+        assert!(query(&to)["after_write"].contains("\"commitPosition\":\"42\""), "{to}");
+
+        let call = removals(&pilot).pop().unwrap();
+        assert_eq!((call.method, call.path.as_str()), (Method::POST, "/api/auth/passkeys/crd_key/remove"));
+        assert_eq!(call.headers["origin"], "http://localhost:7791", "Auth checks where the post came from");
+        assert_eq!(call.headers["sec-fetch-site"], "same-origin");
+        assert_eq!(call.headers["host"], "localhost:7791");
+        assert_eq!(call.headers[header::COOKIE], "chase_sets_session=guard", "as the person's own session");
+
+        let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("Your passkey was removed. You&#39;re signed out everywhere else."), "{}", text(&html));
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_that_was_not_removed_says_why_and_offers_to_finish_only_what_may_be_half_done() {
+    let pilot = Pilot::new().await;
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
+    for (id, status, says) in [
+        ("crd_late", unprocessable, "Sign in again, then remove your passkey within 10 minutes."),
+        ("crd_only", StatusCode::CONFLICT, "This is the only way you can sign in, so you can&#39;t remove it yet."),
+        ("crd_guest", unprocessable, "We couldn&#39;t remove your passkey. Sign in again, then try once more."),
+        ("crd_down", StatusCode::BAD_GATEWAY, "We couldn&#39;t confirm that your passkey was removed"),
+    ] {
+        for script in [false, true] {
+            let body = format!("intent=remove-passkey&passkey_id={id}");
+            let (answered, _, html) = pilot.send(post(SECURITY, "guard", &body, script)).await;
+            assert_eq!(answered, status, "{id}: {html}");
+            assert!(text(&html).contains(says), "{id}: {}", text(&html));
+            assert!(!text(&html).contains("Your passkey was removed."), "{id}: {}", text(&html));
+            let again = html.contains(&format!(r#"name="passkey_id" value="{id}""#));
+            assert_eq!(again, id == "crd_down", "{id}: the same removal is offered again only when it may be half done: {html}");
+        }
+    }
+
+    let (status, headers, _) = pilot.send(post(SECURITY, "guard", "intent=remove-passkey&passkey_id=crd_ended", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "a session that ended signs in again");
+    assert!(headers["location"].to_str().unwrap().contains("/sign-in?returnTo=%2Faccount%2Fsecurity"), "{headers:?}");
+}
+
+#[tokio::test]
+async fn a_passkeys_removal_from_another_site_or_without_the_permission_is_not_sent() {
+    let pilot = Pilot::new().await;
+    let body = "intent=remove-passkey&passkey_id=crd_key";
+    let mut cross = post(SECURITY, "guard", body, false);
+    cross.headers_mut().insert(header::ORIGIN, "https://elsewhere.example".parse().unwrap());
+    cross.headers_mut().insert("sec-fetch-site", "cross-site".parse().unwrap());
+    let (status, _, _) = pilot.send(cross).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = pilot.send(post(SECURITY, "addresser", body, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(removals(&pilot).is_empty());
 }
 
 const SESSIONS_API: &str = "/api/auth/sessions";
