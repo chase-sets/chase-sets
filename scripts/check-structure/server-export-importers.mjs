@@ -80,6 +80,7 @@ export const checkedServerExports = new Map([
     new Set(["createIdentityCommercialTermsAccountSource", "createNoopCommercialTermsResolver"]),
   ],
   ["bounded-contexts/customer-feedback", new Set()],
+  ["bounded-contexts/discovery", new Set(["discoveryRealtimeManifest", "discoveryRealtimeTopicPolicyManifest"])],
   ["bounded-contexts/fulfillment", new Set()],
   [
     "bounded-contexts/identity",
