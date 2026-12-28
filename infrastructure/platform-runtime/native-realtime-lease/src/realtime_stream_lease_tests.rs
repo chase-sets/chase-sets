@@ -118,10 +118,7 @@ fn writes() -> [Step; 2] {
             },
             Ok(Reply::Done),
         ),
-        (
-            Command::StoreCounters([GLOBAL, SCOPED]),
-            Ok(Reply::Done),
-        ),
+        (Command::StoreCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
     ]
 }
 
