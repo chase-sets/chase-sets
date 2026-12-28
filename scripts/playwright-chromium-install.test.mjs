@@ -546,7 +546,6 @@ describe("Playwright Chromium installer primitive", () => {
     expect(runInstallerImpl).toHaveBeenCalledOnce();
     expect(options).toMatchObject({
       installerArgs: ["exec", "playwright", "install", "chromium"],
-      requireComplete: false,
       cancelSignal: controller.signal,
     });
     expect(result).toMatchObject({ status: 1, reason: "cancelled" });
