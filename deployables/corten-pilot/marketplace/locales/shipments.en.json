@@ -240,8 +240,6 @@
   "sale_shipment.request.failed": "Request failed.",
   "sale_shipment.sale.shipment.marketplace": "Sale Shipment | Marketplace",
   "sale_shipment.shipment.not.found": "Shipment not found.",
-  "sale_shipment.update.pending.description": "Your change is saved. This page will show it in a moment.",
-  "sale_shipment.update.pending.title": "Updating this shipment",
   "sales_route.no.sale.shipments.yet": "No sale shipments yet",
   "sales_route.sale.shipments": "Sale Shipments",
   "sales_route.sale.shipments.marketplace": "Sale Shipments | Marketplace",

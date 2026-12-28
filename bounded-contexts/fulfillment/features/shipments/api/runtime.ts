@@ -3653,7 +3653,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return {
         schemaVersion: 1,
         shipmentId: params.shipmentId,
-        ...current(loaded),
+        ...current(await loadShipment()),
         status: "confirming",
         receiptKind: "absent",
         commandKind: null,

@@ -7464,8 +7464,6 @@ export const englishTranslations = {
   "fulfillment.routes.marketplace.accountSaleShipment.request.failed": "Request failed.",
   "fulfillment.routes.marketplace.accountSaleShipment.sale.shipment.marketplace": "Sale Shipment | Marketplace",
   "fulfillment.routes.marketplace.accountSaleShipment.shipment.not.found": "Shipment not found.",
-  "fulfillment.routes.marketplace.accountSaleShipment.update.pending.description": "Your change is saved. This page will show it in a moment.",
-  "fulfillment.routes.marketplace.accountSaleShipment.update.pending.title": "Updating this shipment",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.pack.shipment.marketplace": "Pack Shipment | Marketplace",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.request.failed": "Request failed.",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.shipment.not.found": "Shipment not found.",
