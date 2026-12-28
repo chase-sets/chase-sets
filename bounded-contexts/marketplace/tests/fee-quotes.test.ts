@@ -42,6 +42,9 @@ describe("marketplace public standard terms previews", () => {
         resolveListingTerms: async () => {
           throw new Error("Account-specific listing terms should not be used.");
         },
+        resolveRecordedListingTerms: async () => {
+          throw new Error("Recorded listing terms should not be used.");
+        },
         resolveOrderTerms: async () => {
           throw new Error("Order terms should not be used.");
         },
@@ -120,6 +123,9 @@ describe("marketplace listing-terms session (m113 #4327 per-account terms sessio
         resolveListingTerms: async ({ accountId, amount }: { accountId: string; amount: string }) => {
           resolveListingTermsCalls += 1;
           return quoteAmount(accountId, amount);
+        },
+        resolveRecordedListingTerms: async () => {
+          throw new Error("Recorded listing terms should not be used.");
         },
         resolveOrderTerms: async () => {
           throw new Error("Order terms should not be used.");

@@ -248,6 +248,7 @@ function fixture(
               lines: [],
               skippedItems: [],
             })),
+            listCardVariants: vi.fn(),
             rebuildSearchIndex: vi.fn(),
             projectors: [],
           },

@@ -505,11 +505,14 @@ pub struct AttentionCoverage {
     pub import_job: KindCoverage,
     pub alias_candidate: KindCoverage,
     pub stale_scope_sync: KindCoverage,
+    /// None from an API that does not count this kind yet, as while a release rolls out.
+    #[serde(default)]
+    pub missing_required_field: Option<KindCoverage>,
 }
 
 impl AttentionCoverage {
     /// Each kind with its coverage, in the queue's order (`CATALOG_ATTENTION_ITEM_KINDS`).
-    pub fn kinds(&self) -> [(AttentionKind, &KindCoverage); 6] {
+    pub fn kinds(&self) -> impl Iterator<Item = (AttentionKind, &KindCoverage)> {
         [
             (AttentionKind::UnmappedScope, &self.unmapped_scope),
             (AttentionKind::MergeConflict, &self.merge_conflict),
@@ -518,6 +521,8 @@ impl AttentionCoverage {
             (AttentionKind::AliasCandidate, &self.alias_candidate),
             (AttentionKind::StaleScopeSync, &self.stale_scope_sync),
         ]
+        .into_iter()
+        .chain(self.missing_required_field.iter().map(|c| (AttentionKind::MissingRequiredField, c)))
     }
 }
 
@@ -606,6 +611,7 @@ pub enum AttentionKind {
     ImportJob,
     AliasCandidate,
     StaleScopeSync,
+    MissingRequiredField,
 }
 
 impl AttentionKind {
@@ -618,6 +624,7 @@ impl AttentionKind {
             AttentionKind::ImportJob,
             AttentionKind::AliasCandidate,
             AttentionKind::StaleScopeSync,
+            AttentionKind::MissingRequiredField,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text)
@@ -632,6 +639,7 @@ impl AttentionKind {
             AttentionKind::ImportJob => "import-job",
             AttentionKind::AliasCandidate => "alias-candidate",
             AttentionKind::StaleScopeSync => "stale-scope-sync",
+            AttentionKind::MissingRequiredField => "missing-required-field",
         }
     }
 }
@@ -665,6 +673,9 @@ pub struct DimensionOption {
     pub display_order: i64,
     pub numeric_value: Option<f64>,
     pub status: String,
+    /// The option applies only when each of these holds, and always when there are none.
+    #[serde(default)]
+    pub applies_when: Vec<AppliesIds>,
 }
 
 /// A `LocalizedTextMap`: the default locale and a text per locale.
@@ -882,7 +893,8 @@ pub struct DimensionRuleIds {
     pub applies_when: Vec<AppliesIds>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+/// One clause of when a rule or an option applies, by ids.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliesIds {
     pub dimension_id: String,
@@ -1629,6 +1641,7 @@ mod tests {
                 display_order: 1,
                 numeric_value: Some(9.5),
                 status: "active".into(),
+                applies_when: vec![AppliesIds { dimension_id: "dim_2".into(), option_ids: vec!["chc_9".into()] }],
             }],
         };
         let derived: serde_json::Value = serde_json::from_str(&detail.to_json()).unwrap();

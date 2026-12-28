@@ -108,6 +108,26 @@ describe("registered order executors through the extension's transport", () => {
     ]);
   });
 
+  it("sends a letter's buyer the link after the order shows as shipped without tracking", async () => {
+    const publicUrl = "https://track.easypost.com/track/v1/trk_1";
+    const value = await run(
+      unit("tcgplayer-ship-without-tracking", {
+        kind: "ship-without-tracking",
+        version: 2,
+        publicUrl,
+        shippedMessage: `Track: ${publicUrl}`,
+      }),
+    );
+    expect(value.outcome).toEqual({ kind: "applied", message: "sent" });
+    expect(value.sent).toEqual([
+      `GET /orders/${order}`,
+      `POST /orders/${order}/ship-no-tracking`,
+      `GET /orders/${order}`,
+      "GET https://sp-api.tcgplayer.com/account/auth-detail",
+      "POST https://messages-api.tcgplayer.com/messages/threads",
+    ]);
+  });
+
   it("writes tracking, confirms it, then sends the buyer the tracking link", async () => {
     const publicUrl = "https://track.easypost.com/track/v1/trk_1";
     const value = await run(

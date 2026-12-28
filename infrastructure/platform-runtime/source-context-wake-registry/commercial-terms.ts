@@ -20,6 +20,7 @@ export const commercialTermsWakeRegistryEntry = registryEntry({
   ],
   routeDependencyIds: [
     "commercial-terms.account-agreement-create-to-home",
+    "commercial-terms.agreement-create-to-account-options",
     "commercial-terms.agreement-create-to-home",
     "commercial-terms.agreement-update-to-home",
     "commercial-terms.schedule-create-to-home",

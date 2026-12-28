@@ -1,9 +1,11 @@
-//! The leased Ordering offer acceptance reaction pass, its replay-only recovery
-//! and the operator's blocked-stream retry. No bootstrap, readiness or serving
-//! change. An accepted offer is recorded in `ordering_offer_acceptance_inputs`,
-//! then the offer, or its batch once every row of it has arrived, becomes the
-//! orders the incumbent's `CreateOrder` commands decide. An offer whose batch
-//! ended without it is ordered alone. See the README for what it does not
+//! The leased passes of Ordering's two offer acceptance reactions, their
+//! replay-only recovery and the operator's blocked-stream retry. No bootstrap,
+//! readiness or serving change. An accepted offer is recorded in
+//! `ordering_offer_acceptance_inputs`, then the offer, or its batch once every
+//! row of it has arrived, becomes the orders the incumbent's `CreateOrder`
+//! commands decide. A sale that ended with part of a batch accepted marks the
+//! batch in `ordering_ended_offer_batches` and orders that part. An offer whose
+//! batch ended without it is ordered alone. See the README for what it does not
 //! cover.
 use chase_sets_ordering_order_page_runner as order_page;
 use chase_sets_projection_runner::{
@@ -17,6 +19,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 pub mod address;
+pub mod ended;
 pub mod money;
 pub mod order;
 pub mod plan;
@@ -34,6 +37,12 @@ pub const ACCEPTED: &str = "marketplace.offer.accepted";
 pub const EVENT_TYPES: [&str; 1] = [ACCEPTED];
 /// The orders' own events are the reaction's other output.
 pub const OWNED_TABLES: &[&str] = &["ordering_offer_acceptance_inputs"];
+pub const ENDED_SUBSCRIPTION: &str = "ordering.unfinished-offer-batch";
+pub const ENDED_PROJECTION: &str = "ordering-unfinished-offer-batch";
+pub const ENDED_CHECKPOINT: &str = "ordering-unfinished-offer-batch:checkout:v1";
+pub const ENDED_LEASE: &str = "projection-group:ordering.ordering-unfinished-offer-batch";
+pub const ENDED_EVENT_TYPES: [&str; 1] = [ended::CONFIRMED];
+pub const ENDED_OWNED_TABLES: &[&str] = &["ordering_ended_offer_batches"];
 /// The two events each order starts with.
 pub const CREATED: &str = order_page::CREATED;
 pub const AMOUNTS: &str = "ordering.order.line-item-amounts-published";
@@ -43,8 +52,7 @@ pub const SOURCE_TYPE: &str = "offer-acceptance";
 /// still be on their way.
 pub const INPUT_WAIT_MS: i64 = 15 * 60 * 1000;
 /// `lockAcceptedOfferBatch`: held until the transaction ends by everything
-/// that decides whether a batch is ordered, the TypeScript reaction that orders
-/// a batch whose sale ended among them.
+/// that decides whether a batch is ordered, on either host.
 pub const BATCH_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 /// The lock's key, followed by the batch id.
 pub const BATCH_LOCK_KEY: &str = "ordering.accepted-offer-batch:";
@@ -54,6 +62,43 @@ pub const BATCH_LOCK_KEY: &str = "ordering.accepted-offer-batch:";
 pub const ENDED_SQL: &str = "SELECT offer_count
      FROM ordering_ended_offer_batches
      WHERE acceptance_batch_id = $1";
+/// `explainUnavailableCommittedListing`: why the lookup of a committed listing
+/// found nothing to sell.
+pub const EXPLAIN_SQL: &str = r#"SELECT
+       item.item_id IS NOT NULL AS has_item,
+       listing.terms_resolved_at IS NOT NULL AS has_terms,
+       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd,
+       listing.quantity_cap,
+       COALESCE(item.total_quantity, 0) - COALESCE((
+         SELECT SUM(hold.quantity)
+         FROM ordering_inventory_hold_inputs AS hold
+         WHERE hold.item_id = item.item_id
+           AND hold.status = 'active'
+       ), 0)::integer AS unheld_quantity
+     FROM ordering_market_listing_inputs AS listing
+     LEFT JOIN ordering_inventory_item_inputs AS item
+       ON item.item_id = listing.inventory_item_id
+     WHERE listing.listing_id = $1"#;
+/// What a refusal says of a committed listing, after its id.
+pub const NOT_AVAILABLE: &str = "is not available in Ordering";
+pub const NOT_ENOUGH: &str = "no longer has enough reservable supply";
+
+/// The reason `EXPLAIN_SQL`'s row gives, the first that holds.
+pub fn explain(item: bool, terms: bool, usd: bool, unheld: i32, cap: i32) -> &'static str {
+    if !item {
+        NOT_AVAILABLE
+    } else if !terms {
+        "has no fee terms in Ordering"
+    } else if !usd {
+        "is not priced in US dollars"
+    } else if unheld <= 0 {
+        "has no stock left"
+    } else if cap <= 0 {
+        "has no quantity left to sell"
+    } else {
+        NOT_AVAILABLE
+    }
+}
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -75,6 +120,27 @@ pub const REPLAY: Replay = Replay {
     rejected: "ordering offer acceptance rejected",
     interrupted: "ordering offer acceptance transaction interrupted",
 };
+pub const ENDED_REPLAY: Replay = Replay {
+    subscription: ENDED_SUBSCRIPTION,
+    projection: ENDED_PROJECTION,
+    source: "checkout",
+    version: 1,
+    checkpoint: ENDED_CHECKPOINT,
+    lease: ENDED_LEASE,
+    event_types: &ENDED_EVENT_TYPES,
+    rejected: "ordering unfinished offer batch rejected",
+    interrupted: "ordering unfinished offer batch transaction interrupted",
+    ..REPLAY
+};
+
+/// The reaction a pass or command is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// An offer was accepted.
+    Acceptance,
+    /// A sale ended with part of its batch accepted.
+    Ended,
+}
 
 /// A fact this port does not apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

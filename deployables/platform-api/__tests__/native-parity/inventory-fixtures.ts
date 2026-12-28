@@ -36,12 +36,13 @@ const cardRows: readonly Row[] = [
     language_code: "de",
     title: words,
     subtitle: "Base Set",
-    blueprint_id: id("bpr", 1),
+    blueprint_id: "bpr_seed_pokemon_card_single",
     product_schema: whole,
     card_variant: "Holofoil",
     card_number: "4/102",
   }),
-  cardRow(cards.plain),
+  // Made by hand, so what it calls a variant is no printing Catalog knows.
+  cardRow(cards.plain, { card_variant: "Foil" }),
   cardRow(cards.draft, { status: "draft", product_schema: whole }),
   cardRow(cards.unnamed, { title: " ", product_schema: { dimensions: [] } }),
   cardRow(cards.misshapen, { product_schema: {} }),
@@ -63,7 +64,14 @@ const cardRows: readonly Row[] = [
   cardRow(cards.beside, { product_schema: guarded("nm", { dimensionId: "form", optionIds: ["slab"] }) }),
   // Whether it can be graded depends on the grade, which is chosen after it.
   cardRow(cards.awaiting, { product_schema: guarded("slab", { dimensionId: "grade", optionIds: ["ten"] }) }),
-  cardRow(cards.accented, { title: "Pokémon Übung", subtitle: "100%_sure", card_number: "007" }),
+  // No card, so its variant is the form it is sold in.
+  cardRow(cards.accented, {
+    title: "Pokémon Übung",
+    subtitle: "100%_sure",
+    card_number: "007",
+    blueprint_id: "bpr_seed_magic_sealed_product",
+    card_variant: "booster-pack",
+  }),
 ];
 
 /** Where stock is kept, by what is special about each. */

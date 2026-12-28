@@ -51,23 +51,6 @@ impl<'a> ListQuery<'a> {
     }
 }
 
-pub(crate) fn failed_scope(raw: &str) -> Option<Cow<'_, str>> {
-    // Hono's single-key lookup prefers a literal key before its decoded scan.
-    // The bulk active route instead reads the whole parameter map.
-    let pairs = raw
-        .split('&')
-        .map(|pair| pair.split_once('=').unwrap_or((pair, "")));
-    pairs
-        .clone()
-        .find(|(key, _)| *key == "scopeRecordId")
-        .or_else(|| {
-            pairs
-                .clone()
-                .find(|(key, _)| query_component(key) == "scopeRecordId")
-        })
-        .map(|(_, value)| query_component(value))
-}
-
 fn query_component(value: &str) -> Cow<'_, str> {
     if value.contains('+') {
         Cow::Owned(decode_runs(&value.replace('+', " "), false).into_owned())
@@ -159,9 +142,26 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{matched_segment, segment_id};
+    use super::{ListQuery, matched_segment, segment_id};
 
-    // The answers of Hono 4.13.28, the version the incumbent route runs on.
+    // The answers in both tests are those of Hono 4.13.28, the version the incumbent routes run on.
+    #[test]
+    fn the_first_scope_key_counts_however_it_is_spelled() {
+        for (raw, scope) in [
+            ("scopeRecord%49d=a&scopeRecordId=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId", Some("a")),
+            ("scopeRecordId&scopeRecord%49d=a", Some("")),
+            ("scopeRecordIdx=1&scopeRecordId=b%2B+c", Some("b+ c")),
+            ("kind=a", None),
+        ] {
+            assert_eq!(
+                ListQuery::parse(raw).filter().scope_record_id,
+                scope,
+                "{raw}"
+            );
+        }
+    }
+
     #[test]
     fn segments_decode_as_the_incumbent_route_decodes_them() {
         for (raw, matched, id) in [
@@ -177,6 +177,27 @@ mod tests {
         ] {
             assert_eq!(matched_segment(raw), matched, "{raw}");
             assert_eq!(segment_id(&matched_segment(raw)), id, "{raw}");
+        }
+    }
+
+    // The answers of `c.req.query("scopeRecordId")` in Hono 4.13.28. Before
+    // 4.13.14 a key written without escapes won over an earlier escaped one.
+    #[test]
+    fn the_first_scope_wins_however_its_key_is_written() {
+        for (raw, scope) in [
+            ("scopeRecordId=a&scopeRecord%49d=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId", Some("a")),
+            ("scopeRecordId&scopeRecord%49d=a", Some("")),
+            ("scopeRecord%49d=a+b%2B", Some("a b+")),
+            ("scope=a&scopeRecordIds=b", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                ListQuery::parse(raw).filter().scope_record_id,
+                scope,
+                "{raw}"
+            );
         }
     }
 }

@@ -50,6 +50,7 @@ import {
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
+import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import {
   catalogProviderProfileVersionsCompete,
@@ -67,6 +68,7 @@ import {
 import {
   approvedPromotionImageUrls,
   canSupplyCatalogOwnedPromotionImage,
+  extractApprovedLorcanaImageEvidence,
   isCatalogOwnedPromotionImageKind,
   predatesCardShape,
   productAssetShape,
@@ -1894,13 +1896,15 @@ function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {
-  if (normalized.kind === "pokemon-card" && normalized.imageBaseUrl) return { imageBaseUrl: normalized.imageBaseUrl };
-  if (
-    (normalized.kind === "lorcana-card-print" || normalized.kind === "lorcana-sealed-product") &&
-    normalized.imageUrls.length
-  )
-    return { imageUrls: [...normalized.imageUrls] };
-  const imageUrls = approvedPromotionImageUrls({ normalized, providerKey: revision.providerKey });
+  const { providerKey } = revision;
+  if (normalized.kind === "pokemon-card") {
+    const { imageBaseUrl } = normalized;
+    return imageBaseUrl && isKnownPictureUrl("tcgdex", imageBaseUrl) ? { imageBaseUrl } : null;
+  }
+  const imageUrls =
+    normalized.kind === "lorcana-card-print" || normalized.kind === "lorcana-sealed-product"
+      ? extractApprovedLorcanaImageEvidence({ providerKey, imageUrls: normalized.imageUrls }).imageUrls
+      : approvedPromotionImageUrls({ normalized, providerKey });
   return imageUrls.length ? { imageUrls } : null;
 }
 

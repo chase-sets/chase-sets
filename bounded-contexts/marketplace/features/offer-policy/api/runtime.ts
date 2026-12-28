@@ -35,7 +35,7 @@ import type { ManagedOfferPricing } from "../../offers/api/managed-authority";
 import { buyerOfferPolicyOutcomeSchema } from "../domain/contracts";
 import { createMarketplaceAttempt } from "../../mutation-recovery/api/attempt";
 import { offerPolicyAttemptResultSchema } from "./attempt-result";
-import { marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
+import { isUnreadableHistory, marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
 import { marketplaceOfferRecoveryCodec } from "../../offers/domain/recovery-codec";
 
 function hash(value: unknown) {
@@ -121,13 +121,43 @@ export function createBuyerOfferPolicyRuntime(
     return loaded;
   }
 
+  /** The Offers that can be read. One that can't has no version here, and a preview or consent that names it is refused. */
+  async function loadReadableOffers(ids: readonly string[]) {
+    const loaded = await Promise.all(
+      ids.map((id) =>
+        offers.load(`marketplace.offer-${id}`).catch((error: unknown) => {
+          if (!isUnreadableHistory(error)) throw error;
+          console.warn("[marketplace] an Offer named by a buyer's Offer Policies cannot be read", { offerId: id });
+          return null;
+        }),
+      ),
+    );
+    return loaded.filter((offer) => offer !== null);
+  }
+
+  /** The buyer's policy, or null when it can't be read: one such policy must not hide the others. */
+  async function readableSnapshot(policyId: string, buyerAccountId: string) {
+    try {
+      const current = await owned(policyId, buyerAccountId);
+      return await snapshot(current.state, current.version);
+    } catch (error) {
+      const missing = error instanceof BuyerOfferPolicyError && error.code === "not_found";
+      if (!missing && !isUnreadableHistory(error)) throw error;
+      console.warn("[marketplace] a Buyer Offer Policy was left out of its buyer's list", {
+        policyId,
+        reason: missing ? "not_found" : "unreadable",
+      });
+      return null;
+    }
+  }
+
   async function snapshot(state: BuyerOfferPolicyState, version: number) {
     const ids = [
       ...new Set(
         [...(state.authority?.offers ?? []), ...(state.preview?.terms.offers ?? [])].map((offer) => offer.offerId),
       ),
     ];
-    const selected = await Promise.all(ids.map((id) => offers.load(`marketplace.offer-${id}`)));
+    const selected = await loadReadableOffers(ids);
     return serializeBuyerOfferPolicy(
       state,
       version,
@@ -346,7 +376,7 @@ export function createBuyerOfferPolicyRuntime(
          ORDER BY policy_id LIMIT $3`,
         [buyerAccountId, afterPolicyId, limit, offerIds],
       );
-      const selected = await Promise.all(offerIds.map((id) => offers.load(`marketplace.offer-${id}`)));
+      const selected = await loadReadableOffers(offerIds);
       const ownedOffers = selected.filter((offer) => offer.state.buyerAccountId === buyerAccountId);
       const policyIds = [
         ...new Set([
@@ -357,14 +387,9 @@ export function createBuyerOfferPolicyRuntime(
         .filter((id) => id > afterPolicyId)
         .sort()
         .slice(0, limit);
-      const items = await Promise.all(
-        policyIds.map(async (id) => {
-          const current = await owned(id, buyerAccountId);
-          return snapshot(current.state, current.version);
-        }),
-      );
+      const snapshots = await Promise.all(policyIds.map((id) => readableSnapshot(id, buyerAccountId)));
       return {
-        items,
+        items: snapshots.filter((item) => item !== null),
         offerVersions: Object.fromEntries(ownedOffers.map((offer) => [offer.state.offerId!, offer.version])),
         nextCursor: policyIds.length === limit ? policyIds.at(-1)! : null,
       };
