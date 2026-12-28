@@ -6,7 +6,7 @@ use platform::{
 
 use super::{
     Draft, StatusPill,
-    dialog::{CatalogDialog, OptionForm, Trigger},
+    dialog::{CatalogDialog, OptionForm, RuleNames, Trigger, applies},
     ids,
     list_page::{Empty, Table},
 };
@@ -184,6 +184,7 @@ pub fn OptionTable<'a>(
     t: Cat,
     p: Pilot,
     dimension: &'a DimensionDetail,
+    names: &'a RuleNames,
     editing: Option<&'a (String, Draft<OptionInput>)>,
     refused: Option<&'a (String, Errors)>,
     open: Option<&'a str>,
@@ -193,6 +194,7 @@ pub fn OptionTable<'a>(
         t.dimension_label(),
         t.dimension_numeric_value(),
         t.dimension_order(),
+        p.catalog_applies(),
         t.dimension_status(),
         t.dimension_actions(),
     ];
@@ -203,11 +205,19 @@ pub fn OptionTable<'a>(
         } else {
             <Table label={&label} head={&head} all={None} layout={TableLayout::Stack}>
                 for option in &dimension.options {
-                    <OptionRow t={t} dimension={dimension} option={option} refused={refused} />
+                    <OptionRow t={t} p={p} dimension={dimension} option={option} names={names} refused={refused} />
                 }
             </Table>
             for option in &dimension.options {
-                <OptionDialog p={p} t={t} dimension={dimension} option={option} editing={editing} open={open} />
+                <OptionDialog
+                    p={p}
+                    t={t}
+                    dimension={dimension}
+                    option={option}
+                    names={names}
+                    editing={editing}
+                    open={open}
+                />
             }
         }
     }
@@ -223,6 +233,7 @@ pub fn OptionDialog<'a>(
     p: Pilot,
     dimension: &'a DimensionDetail,
     option: &'a DimensionOption,
+    names: &'a RuleNames,
     editing: Option<&'a (String, Draft<OptionInput>)>,
     open: Option<&'a str>,
 ) -> impl Render {
@@ -242,7 +253,15 @@ pub fn OptionDialog<'a>(
                 open={came_back.is_some() || open == Some(option_id)}
                 close={p.catalog_close()}
             >
-                <OptionForm t={t} id={&ids::option_form(option_id)} action={&edit} add={false} form={&draft} />
+                <OptionForm
+                    t={t}
+                    p={p}
+                    id={&ids::option_form(option_id)}
+                    action={&edit}
+                    add={false}
+                    form={&draft}
+                    names={names}
+                />
             </CatalogDialog>
         }
     }
@@ -252,8 +271,10 @@ pub fn OptionDialog<'a>(
 #[component(css = DetailPage)]
 pub fn OptionRow<'a>(
     t: Cat,
+    p: Pilot,
     dimension: &'a DimensionDetail,
     option: &'a DimensionOption,
+    names: &'a RuleNames,
     refused: Option<&'a (String, Errors)>,
 ) -> impl Render {
     let id = dimension.dimension.dimension_id.as_str();
@@ -279,6 +300,10 @@ pub fn OptionRow<'a>(
             <td>
                 <CellLabel>{t.dimension_order()}</CellLabel>
                 {option.display_order}
+            </td>
+            <td>
+                <CellLabel>{p.catalog_applies()}</CellLabel>
+                {applies(p, names, &option.applies_when)}
             </td>
             <td>
                 <CellLabel>{t.dimension_status()}</CellLabel>

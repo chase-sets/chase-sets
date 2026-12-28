@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::api::{
-    BlueprintDetail, Category, ComponentDetail, ContentLine, Dimension, DimensionOption, DimensionRuleIds, DisplayTemplate,
+    AppliesIds, BlueprintDetail, Category, ComponentDetail, ContentLine, Dimension, DimensionOption, DimensionRuleIds, DisplayTemplate,
     Field, FieldRuleIds, ItemDetail, ReferenceRecord, ReferenceType, SelectedOption,
 };
 use crate::text::Pilot;
@@ -829,7 +829,8 @@ impl DimensionRuleInput {
 
 /// An option's add and edit form: its code, a number, and a label per locale (rows of
 /// `label_locale` and `label_value`). `relabel` is the button that adds a row (`add`) or
-/// removes one (its index): the form is drawn again and nothing is written.
+/// removes one (its index): the form is drawn again and nothing is written. The `rule_` fields say
+/// when the option applies, and `rerule` is their button.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct OptionInput {
@@ -841,6 +842,17 @@ pub struct OptionInput {
     #[serde(default)]
     pub label_value: Vec<String>,
     pub relabel: Option<String>,
+    /// The dimensions the option depends on, and their options that are checked (`dim_1=chc_1`).
+    pub rule_dimension: Vec<String>,
+    pub rule_option: Vec<String>,
+    /// One more to depend on, until Add or Save takes it in.
+    pub rule_add: String,
+    /// `add`, or the id of the dimension to remove.
+    pub rerule: Option<String>,
+    /// The option an edit form was drawn from, as `reviseOption` expects it. Empty on an add form.
+    pub seen: String,
+    /// The rule whose effect the form has told.
+    pub told: String,
 }
 
 impl OptionInput {
@@ -859,13 +871,26 @@ impl OptionInput {
             o.label_i18n.as_ref().map(|l| l.values.clone().into_iter().collect()).unwrap_or_default();
         let (label_locale, label_value) =
             if labels.is_empty() { (vec!["en".into()], vec![String::new()]) } else { labels.into_iter().unzip() };
+        let seen = json!({
+            "code": o.code,
+            "label": o.label_i18n.as_ref().map_or_else(|| english(&o.label), |label| json!(label)),
+            "numericValue": o.numeric_value,
+            "appliesWhen": o.applies_when,
+        });
+        let checked = |clause: &AppliesIds| {
+            let options = clause.option_ids.iter();
+            options.map(|option| format!("{}={option}", clause.dimension_id)).collect::<Vec<_>>()
+        };
         OptionInput {
             option_id: o.option_id.clone(),
             code: o.code.clone(),
             numeric_value: o.numeric_value.map(|n| n.to_string()).unwrap_or_default(),
             label_locale,
             label_value,
-            relabel: None,
+            rule_dimension: o.applies_when.iter().map(|clause| clause.dimension_id.clone()).collect(),
+            rule_option: o.applies_when.iter().flat_map(checked).collect(),
+            seen: seen.to_string(),
+            ..Default::default()
         }
     }
 
@@ -900,6 +925,60 @@ impl OptionInput {
         Some(OptionInput { label_locale: locales, label_value: values, relabel: None, ..self.clone() })
     }
 
+    /// When the option applies, as the form says it.
+    pub fn rule(&self) -> Vec<AppliesIds> {
+        let clause = |dimension: &String| {
+            let options = self.rule_option.iter().filter_map(|option| option.strip_prefix(dimension.as_str())?.strip_prefix('='));
+            AppliesIds { dimension_id: dimension.clone(), option_ids: options.map(str::to_owned).collect() }
+        };
+        self.rule_dimension.iter().map(clause).collect()
+    }
+
+    /// The form after its `rerule` button, or a submit with one more dimension chosen, whose options
+    /// are still to be checked. `None` for any other submit.
+    pub fn reruled(&self) -> Option<Self> {
+        let mut next = OptionInput { rerule: None, ..self.clone() };
+        match (self.rerule.as_deref(), self.rule_add.trim()) {
+            (None, "") => return None,
+            (None | Some("add"), chosen) => {
+                if !chosen.is_empty() && !next.rule_dimension.iter().any(|dimension| dimension == chosen) {
+                    next.rule_dimension.push(chosen.to_owned());
+                }
+                next.rule_add.clear();
+            }
+            (Some(removed), _) => next.rule_dimension.retain(|dimension| dimension != removed),
+        }
+        Some(next)
+    }
+
+    /// The option an edit form was drawn from. A page from before forms said it has none.
+    fn seen(&self) -> Option<Value> {
+        serde_json::from_str(&self.seen).ok()
+    }
+
+    /// Whether a refusal of the edit may be that the option changed since the form was drawn.
+    pub fn expects(&self) -> bool {
+        self.seen().is_some()
+    }
+
+    /// Whether the rule takes away combinations the option had. One that names a dimension without an
+    /// option is not told of: the API refuses it.
+    pub fn narrows(&self) -> bool {
+        let had = self.seen().and_then(|mut seen| serde_json::from_value::<Vec<AppliesIds>>(seen["appliesWhen"].take()).ok());
+        let (Some(had), rule) = (had, self.rule()) else { return false };
+        let keeps = |clause: &AppliesIds| {
+            let old = had.iter().find(|old| old.dimension_id == clause.dimension_id);
+            old.is_some_and(|old| old.option_ids.iter().all(|option| clause.option_ids.contains(option)))
+        };
+        rule.iter().all(|clause| !clause.option_ids.is_empty()) && !rule.iter().all(keeps)
+    }
+
+    /// The form with what its narrower rule does told, unless it told that already.
+    pub fn warned(&self) -> Option<Self> {
+        let told = json!(self.rule()).to_string();
+        (self.narrows() && self.told != told).then(|| OptionInput { told, ..self.clone() })
+    }
+
     /// `addOption`'s body (with the id) or `reviseOption`'s, or the number that does not parse.
     pub fn body(&self, p: Pilot, add: bool) -> Result<Value, Errors> {
         let numeric = self.numeric_value.trim();
@@ -928,8 +1007,15 @@ impl OptionInput {
         if let Some(n) = number {
             body["numericValue"] = json!(n);
         }
+        let rule = self.rule();
         if add {
             body["optionId"] = json!(self.option_id);
+            if !rule.is_empty() {
+                body["appliesWhen"] = json!(rule);
+            }
+        } else if let Some(seen) = self.seen() {
+            body["appliesWhen"] = json!(rule);
+            body["expected"] = seen;
         }
         Ok(body)
     }
@@ -1445,6 +1531,92 @@ mod tests {
         let removed = OptionInput { relabel: Some("0".into()), ..added }.relabeled().unwrap();
         assert_eq!(removed.labels(), [("", "")]);
         assert!(new_id("dim").starts_with("dim_") && new_id("dim").len() == 30);
+    }
+
+    fn clause(dimension: &str, options: &[&str]) -> AppliesIds {
+        AppliesIds { dimension_id: dimension.into(), option_ids: options.iter().map(|o| (*o).to_owned()).collect() }
+    }
+
+    fn drawn(rule: Vec<AppliesIds>) -> OptionInput {
+        OptionInput::of(&DimensionOption {
+            option_id: "chc_1".into(),
+            code: "10".into(),
+            label: "Ten".into(),
+            label_i18n: None,
+            display_order: 0,
+            numeric_value: Some(10.0),
+            status: "active".into(),
+            applies_when: rule,
+        })
+    }
+
+    #[test]
+    fn an_edit_sends_the_rule_and_the_option_it_was_drawn_from() {
+        let p = Pilot::default();
+        let rule = vec![clause("dim_a", &["chc_a", "chc_b"]), clause("dim_ab", &["chc_c"])];
+        let form = drawn(rule.clone());
+        assert_eq!(form.rule(), rule);
+        let label = json!({ "defaultLocale": "en", "values": { "en": "Ten" } });
+        let expected = json!({ "code": "10", "label": label, "numericValue": 10.0, "appliesWhen": rule });
+        let body = OptionInput { rule_option: vec!["dim_a=chc_b".into(), "dim_ab=chc_c".into()], ..form }.body(p, false).unwrap();
+        assert_eq!(body["appliesWhen"], json!([clause("dim_a", &["chc_b"]), clause("dim_ab", &["chc_c"])]));
+        assert_eq!(body["expected"], expected);
+        let lifted = OptionInput { rule_dimension: vec![], ..drawn(rule) }.body(p, false).unwrap();
+        assert_eq!(lifted["appliesWhen"], json!([]));
+
+        // A page drawn before forms had a rule leaves the one the option has.
+        let older = OptionInput { code: "10".into(), ..Default::default() }.body(p, false).unwrap();
+        assert!(older.get("appliesWhen").is_none() && older.get("expected").is_none(), "{older}");
+        let mut new = OptionInput { code: "10".into(), ..Default::default() };
+        assert!(new.body(p, true).unwrap().get("appliesWhen").is_none());
+        new.rule_dimension = vec!["dim_a".into()];
+        assert_eq!(new.body(p, true).unwrap()["appliesWhen"], json!([clause("dim_a", &[])]), "the API refuses it");
+    }
+
+    #[test]
+    fn a_rule_button_adds_or_removes_a_dimension() {
+        let form = drawn(vec![clause("dim_a", &["chc_a"])]);
+        assert!(form.reruled().is_none(), "a submit");
+        let press = |rerule: Option<&str>, add: &str| {
+            OptionInput { rerule: rerule.map(str::to_owned), rule_add: add.into(), ..form.clone() }.reruled().unwrap()
+        };
+        for button in [Some("add"), None] {
+            let added = press(button, " dim_b ");
+            assert_eq!(added.rule(), [clause("dim_a", &["chc_a"]), clause("dim_b", &[])], "{button:?}");
+            assert!(added.rule_add.is_empty() && added.reruled().is_none());
+        }
+        assert_eq!(press(Some("add"), "dim_a").rule(), form.rule(), "one it depends on already");
+        assert_eq!(press(Some("add"), "").rule(), form.rule(), "none chosen");
+        assert_eq!(press(Some("dim_a"), "").rule(), []);
+    }
+
+    #[test]
+    fn a_rule_that_takes_combinations_away_is_told_of_once() {
+        let had = || drawn(vec![clause("dim_a", &["chc_a", "chc_b"]), clause("dim_b", &["chc_c"])]);
+        let with = |form: OptionInput, dimensions: &[&str], options: &[&str]| OptionInput {
+            rule_dimension: dimensions.iter().map(|d| (*d).to_owned()).collect(),
+            rule_option: options.iter().map(|o| (*o).to_owned()).collect(),
+            ..form
+        };
+        let (a, b, c) = ("dim_a=chc_a", "dim_a=chc_b", "dim_b=chc_c");
+        for (dimensions, options, narrows) in [
+            (&["dim_a", "dim_b"][..], &[a, b, c][..], false),
+            (&["dim_b", "dim_a"], &[c, b, a, "dim_a=chc_z"], false),
+            (&["dim_a"], &[a, b], false),
+            (&[], &[], false),
+            (&["dim_a"], &[a], true),
+            (&["dim_a", "dim_b", "dim_c"], &[a, b, c, "dim_c=chc_d"], true),
+            (&["dim_a", "dim_b", "dim_c"], &[a, b, c], false),
+        ] {
+            assert_eq!(with(had(), dimensions, options).narrows(), narrows, "{options:?}");
+        }
+        assert!(with(drawn(vec![]), &["dim_a"], &[a]).narrows(), "it always applied");
+        assert!(!with(OptionInput::blank(), &["dim_a"], &[a]).narrows(), "a new option has no combinations yet");
+
+        let told = with(had(), &["dim_a"], &[a]).warned().unwrap();
+        assert!(told.warned().is_none());
+        assert!(with(told, &["dim_a"], &[b]).warned().is_some(), "another rule than the one it told of");
+        assert!(had().warned().is_none());
     }
 
     #[test]

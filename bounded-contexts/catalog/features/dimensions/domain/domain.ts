@@ -1,4 +1,10 @@
-import type { AggregateDecider, AggregateEvolver, DomainEvent } from "../../../../../contracts/event-core";
+import { coerceLocalizedTextMap } from "@chase-sets/localization/core";
+import {
+  createEventStoreError,
+  type AggregateDecider,
+  type AggregateEvolver,
+  type DomainEvent,
+} from "../../../../../contracts/event-core";
 import {
   EMPTY_EVENT_DATA,
   assert,
@@ -90,6 +96,14 @@ export type AddOptionCommand = Readonly<{
   appliesWhen?: readonly OptionApplicabilityClause[];
 }>;
 
+/** What a caller read of an Option before revising it. */
+export type ExpectedOption = Readonly<{
+  code: string;
+  label: LocalizedTextMap;
+  numericValue: number | null;
+  appliesWhen: readonly OptionApplicabilityClause[];
+}>;
+
 export type ReviseOptionCommand = Readonly<{
   type: "ReviseOption";
   optionId: OptionId;
@@ -97,6 +111,8 @@ export type ReviseOptionCommand = Readonly<{
   label: LocalizedTextMap;
   numericValue?: number | null;
   appliesWhen?: readonly OptionApplicabilityClause[];
+  /** Refuses the revision when the Option says something else by now. */
+  expected?: ExpectedOption;
 }>;
 
 export type ReorderOptionsCommand = Readonly<{
@@ -294,6 +310,7 @@ export const decideDimension: AggregateDecider<DimensionState, DimensionCommand,
       ];
     case "ReviseOption": {
       requireCreatedDimension(state);
+      assertOptionIsAsExpected(state, command);
       assert(state.status !== "archived", "Archived dimensions cannot revise options.");
 
       const option = findOption(state, command.optionId);
@@ -544,6 +561,38 @@ function findOption(state: DimensionState, optionId: OptionId): DimensionOption 
   assert(option !== undefined, "Option does not exist on this dimension.");
 
   return option;
+}
+
+function assertOptionIsAsExpected(state: DimensionState, { optionId, expected }: ReviseOptionCommand): void {
+  const option = state.options.find((existingOption) => existingOption.id === optionId);
+
+  if (expected && option && !isAsExpected(option, expected)) {
+    throw createEventStoreError("concurrency_conflict", "This option changed since it was read.");
+  }
+}
+
+function isAsExpected(option: DimensionOption, expected: ExpectedOption): boolean {
+  // An older event may lack the number, or the label, which the read model then has from elsewhere.
+  return (
+    option.code.trim() === expected.code.trim() &&
+    (option.numericValue ?? null) === expected.numericValue &&
+    (option.label === undefined || labelKey(option.label) === labelKey(expected.label)) &&
+    applicabilityKey(option.appliesWhen) === applicabilityKey(expected.appliesWhen)
+  );
+}
+
+function labelKey(label: LocalizedTextMap): string {
+  return JSON.stringify(Object.entries(coerceLocalizedTextMap(label).values).sort(byFirst));
+}
+
+function applicabilityKey(clauses: readonly OptionApplicabilityClause[]): string {
+  return JSON.stringify(
+    clauses.map((clause) => [clause.dimensionId, toSortedUniqueList(clause.optionIds)] as const).sort(byFirst),
+  );
+}
+
+function byFirst([left]: readonly [string, unknown], [right]: readonly [string, unknown]): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function sortOptions(options: readonly DimensionOption[]): DimensionOption[] {

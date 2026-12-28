@@ -3,10 +3,12 @@ import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
 import { parseTypedIdArrayBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { DimensionServices } from "./runtime";
+import type { ExpectedOption } from "../domain/domain";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import { parseApplicabilityBoundary } from "../../../support/authoring-support/applicability-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
 
 export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
@@ -133,6 +135,7 @@ export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: 
         numericValue: body.numericValue,
         // Omitted applicability keeps what the Option has; an empty list clears it.
         appliesWhen: parseApplicabilityBoundary(body.appliesWhen, "appliesWhen"),
+        expected: parseExpectedOption(body.expected),
       },
       context,
     });
@@ -246,6 +249,24 @@ function dimensionListQueryFromRecord(record: Record<string, unknown>) {
     status: toOptionalString(record.status),
     valueKind: toOptionalString(record.valueKind),
   };
+}
+
+/** The Option as the caller read it. None for a request that does not say. */
+function parseExpectedOption(value: unknown): ExpectedOption | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const { code, label, numericValue = null, appliesWhen } = (value ?? {}) as Record<string, unknown>;
+  const clauses = parseApplicabilityBoundary(appliesWhen, "expected.appliesWhen") ?? [];
+  if (typeof code !== "string") {
+    throw new CatalogDomainError("expected.code must be text.");
+  }
+  if (numericValue !== null && typeof numericValue !== "number") {
+    throw new CatalogDomainError("expected.numericValue must be a number.");
+  }
+
+  return { code, label: coerceOptionLabel(label), numericValue, appliesWhen: clauses };
 }
 
 function coerceOptionLabel(value: unknown) {

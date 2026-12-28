@@ -40,10 +40,18 @@
 //! A bulk change is admin-web's `BulkLifecycleActionBar`: the checked rows (or every record the
 //! filters match) and an action, previewed by the API, then confirmed; the API runs it as a job,
 //! whose progress the list's dialog follows from the job's own stream.
-use corten::{Fragment, LiveResponse, LiveSince, http::HeaderMap, prelude::*};
-use futures_util::StreamExt;
+use corten::{
+    Fragment, LiveResponse, LiveSince,
+    http::{HeaderMap, StatusCode},
+    prelude::*,
+};
+use futures_util::{
+    StreamExt,
+    future::{join, join_all},
+};
 use platform::{jobs::Update, receipt::Receipt};
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 pub mod api;
 pub mod attention;
@@ -80,7 +88,7 @@ use crate::{
 };
 use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Named, Preview, Written, under};
 use form::{ActionInput, BulkInput, DimensionInput, FieldInput, OptionInput, ReorderInput};
-use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, Records, ids};
+use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, Records, RuleNames, ids};
 
 pub const VIEW: &str = "catalog.view";
 pub const MANAGE: &str = "catalog.manage";
@@ -480,6 +488,21 @@ async fn records(caller: &Caller<'_>, kind: Kind, p: Pilot) -> Records {
     list.items.into_iter().filter_map(|r| label(&r).map(|label| (r.id, label))).collect()
 }
 
+/// What the rules of dimension `id`'s options name: the dimensions one may depend on, and the
+/// `named` ones with their options. One that cannot be read goes by its id.
+async fn rule_names(caller: &Caller<'_>, p: Pilot, id: &str, named: BTreeSet<String>) -> RuleNames {
+    let read = async |dimension: String| match caller.get::<DimensionDetail>(Kind::Dimensions, &dimension).await {
+        Ok(detail) => Some(detail),
+        Err(error) => {
+            tracing::warn!("a dimension an option depends on could not be read: {error}");
+            None
+        }
+    };
+    let (mut choices, named) = join(records(caller, Kind::Dimensions, p), join_all(named.into_iter().map(read))).await;
+    choices.retain(|(dimension, _)| dimension != id);
+    RuleNames { choices, named: named.into_iter().flatten().collect() }
+}
+
 /// admin-web's catalog layout opens on the dimensions.
 async fn home(req: Req, _: corten::Caller<Staff<CatalogAccess>>) -> HtmlResult {
     req.redirect(&url::Dimensions::default())
@@ -695,7 +718,10 @@ async fn dimension_page(
     };
     let t: Cat = req.t();
     let notice = after.done.map(|done| done.dimension(t));
-    let view = views::dimension_page(t, req.t(), &detail, notice, forms);
+    let stored = detail.options.iter().flat_map(|option| &option.applies_when).map(|clause| clause.dimension_id.clone());
+    let named = stored.chain(forms.option_drafts().flat_map(|draft| draft.input.rule_dimension.clone())).collect();
+    let names = rule_names(&config.platform.caller(headers, config.proto, None), req.t(), id, named).await;
+    let view = views::dimension_page(t, req.t(), &detail, &names, notice, forms);
     req.screen(
         &detail,
         html! {
@@ -796,12 +822,8 @@ async fn add_option(
     Form(input): Form<OptionInput>,
 ) -> HtmlResult {
     let id = route.id;
-    let action = url::Dimension { id: &id, after_write: None, done: None }.href();
-    if let Some(next) = input.relabeled() {
-        let draft = Draft::new(next);
-        let form = views::OptionForm { t: req.t(), id: ids::ADD_OPTION, action: &action, add: true, form: &draft };
-        let forms = DimensionForms { add: Some(draft.clone()), ..Default::default() };
-        return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
+    if let Some(next) = input.relabeled().or_else(|| input.reruled()) {
+        return option_back(&req, &staff.viewer, &config, &headers, &id, None, Draft::new(next)).await;
     }
     let errors = match input.body(req.t(), true) {
         Ok(body) => {
@@ -814,10 +836,41 @@ async fn add_option(
         }
         Err(errors) => errors,
     };
-    let draft = Draft { input, errors };
-    let form = views::OptionForm { t: req.t(), id: ids::ADD_OPTION, action: &action, add: true, form: &draft };
-    let forms = DimensionForms { add: Some(draft.clone()), ..Default::default() };
-    dimension_invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
+    option_back(&req, &staff.viewer, &config, &headers, &id, None, Draft { input, errors }).await
+}
+
+/// An option's form (`option_id`'s, or the one that adds an option) that came back: refused, or drawn
+/// again without a write.
+async fn option_back(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    option_id: Option<&str>,
+    draft: Draft<OptionInput>,
+) -> HtmlResult {
+    let caller = config.platform.caller(headers, config.proto, None);
+    let names = rule_names(&caller, req.t(), id, draft.input.rule_dimension.iter().cloned().collect()).await;
+    let (form_id, action, forms) = match option_id {
+        Some(option_id) => (
+            views::id_with(&ids::option_form(option_id), ""),
+            url::OptionEdit { id, option_id }.href(),
+            DimensionForms { option: Some((option_id.to_owned(), draft.clone())), ..Default::default() },
+        ),
+        None => (
+            views::id_with(&ids::ADD_OPTION, ""),
+            url::Dimension { id, after_write: None, done: None }.href(),
+            DimensionForms { add: Some(draft.clone()), ..Default::default() },
+        ),
+    };
+    let add = option_id.is_none();
+    let form =
+        views::OptionForm { t: req.t(), p: req.t(), id: &form_id, action: &action, add, form: &draft, names: &names };
+    if draft.errors.is_empty() {
+        return redraw(req, viewer, config, headers, id, form, forms).await;
+    }
+    dimension_invalid(req, viewer, config, headers, id, &draft.errors, form, forms).await
 }
 
 /// An option's edit dialog, open on the dimension's page with the option's stored values (one
@@ -843,32 +896,44 @@ async fn revise_option(
     Form(input): Form<OptionInput>,
 ) -> HtmlResult {
     let (id, option_id) = (route.id, route.option_id);
-    let action = url::OptionEdit { id: &id, option_id: &option_id }.href();
-    let form_id = ids::option_form(&option_id);
-    if let Some(next) = input.relabeled() {
-        let draft = Draft::new(next);
-        let form = views::OptionForm { t: req.t(), id: &form_id, action: &action, add: false, form: &draft };
-        let forms = DimensionForms { option: Some((option_id.clone(), draft.clone())), ..Default::default() };
-        return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
+    let body = input.body(req.t(), false);
+    let again = input.relabeled().or_else(|| input.reruled()).or_else(|| body.as_ref().ok().and_then(|_| input.warned()));
+    if let Some(next) = again {
+        return option_back(&req, &staff.viewer, &config, &headers, &id, Some(&option_id), Draft::new(next)).await;
     }
-    let errors = match input.body(req.t(), false) {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let draft = match body {
         Ok(body) => {
-            let caller = config.platform.caller(&headers, config.proto, None);
-            match command(&caller, Method::PUT, Kind::Dimensions, &under(&id, &["options", &option_id]), Some(&body)).await {
-                Sent::Written(written) => return to_dimension(&req, &id, &written, Done::OptionRevised),
-                Sent::Refused(errors) => errors,
-                Sent::Denied(denied) => return denied.answer(&req),
+            match caller.command(Method::PUT, Kind::Dimensions, &under(&id, &["options", &option_id]), Some(&body)).await {
+                Ok(written) => return to_dimension(&req, &id, &written, Done::OptionRevised),
+                Err(error) if input.expects() && error.status() == Some(StatusCode::CONFLICT) => {
+                    let detail = match caller.get::<DimensionDetail>(Kind::Dimensions, &id).await {
+                        Ok(detail) => detail,
+                        Err(error) => return read_failed(&req, error, false),
+                    };
+                    option_changed(req.t(), &detail, &option_id, input)
+                }
+                Err(error) => match refused(error) {
+                    Ok(errors) => Draft { input, errors },
+                    Err(denied) => return denied.answer(&req),
+                },
             }
         }
-        Err(errors) => errors,
+        Err(errors) => Draft { input, errors },
     };
-    let draft = Draft { input, errors };
-    let form = views::OptionForm { t: req.t(), id: &form_id, action: &action, add: false, form: &draft };
-    let forms = DimensionForms { option: Some((option_id.clone(), draft.clone())), ..Default::default() };
-    dimension_invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
+    option_back(&req, &staff.viewer, &config, &headers, &id, Some(&option_id), draft).await
 }
 
-/// A form drawn again without writing (a label row added or removed): the form as a patch, or
+/// The form of an option that someone else changed since it was drawn: what the option says now, and
+/// that nothing was saved.
+fn option_changed(p: Pilot, detail: &DimensionDetail, option_id: &str, sent: OptionInput) -> Draft<OptionInput> {
+    let mut errors = Errors::new();
+    errors.refuse(corten::Refusal::Conflict, p.catalog_option_changed());
+    let now = detail.options.iter().find(|option| option.option_id == option_id);
+    Draft { input: now.map_or(sent, OptionInput::of), errors }
+}
+
+/// A form drawn again without writing (a label row added or removed, a rule to look at): the form as a patch, or
 /// the page with it open.
 async fn redraw(
     req: &Req,

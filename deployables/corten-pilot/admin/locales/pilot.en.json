@@ -86,7 +86,20 @@
     "choose_dimension": "Choose a dimension",
     "choose_field": "Choose a field",
     "record": "{name} ({key})",
-    "record_draft": "{name} ({key}), draft"
+    "record_draft": "{name} ({key}), draft",
+    "applies": "When it applies",
+    "applies_always": "Always applies",
+    "applies_only": "Applies only when {clauses}",
+    "applies_is": "{dimension} is {options}",
+    "applies_or": "{first} or {last}",
+    "applies_and": "{first} and {last}",
+    "applies_all": "Applies only when one of the checked options is chosen in each of these dimensions.",
+    "applies_add": "Depends on dimension",
+    "applies_remove": "Remove {dimension}",
+    "applies_save": "Save narrower rule",
+    "applies_narrower": "This option will apply to fewer combinations.",
+    "applies_narrower_effect": "People can no longer add, list or buy the combinations this removes, and existing listings of them are hidden once their measures are gone. Nothing is saved yet.",
+    "option_changed": "Someone else changed this option after you opened it, so nothing was saved. The form now shows its current values. Make your change again."
   },
   "access": {
     "view": "View",

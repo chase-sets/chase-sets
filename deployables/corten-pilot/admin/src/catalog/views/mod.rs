@@ -66,7 +66,7 @@ pub use detail_page::{
 pub use dialog::{
     AttachForm, BlueprintForm, CatalogDialog, CategoryForm, ComponentForm, DimensionForm, DimensionRuleForm, DimensionRulesForm,
     FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, Records, RefRecordForm, RefTypeForm,
-    ReorderForm, TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
+    ReorderForm, RuleNames, TemplateForm, Toasts, Trigger, applies, option_matching, value_kinds, value_types,
 };
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
 pub use import_context::ImportContext;
@@ -446,6 +446,13 @@ pub struct DimensionForms {
     pub open_option: Option<String>,
 }
 
+impl DimensionForms {
+    /// The options' forms that came back.
+    pub fn option_drafts(&self) -> impl Iterator<Item = &Draft<OptionInput>> {
+        self.add.iter().chain(self.option.iter().map(|(_, draft)| draft))
+    }
+}
+
 #[derive(Default)]
 pub struct FieldForms {
     pub edit: Option<Draft<FieldInput>>,
@@ -747,6 +754,7 @@ pub fn dimension_page<'a>(
     t: Cat,
     p: Pilot,
     d: &'a DimensionDetail,
+    names: &'a RuleNames,
     notice: Option<String>,
     forms: DimensionForms,
 ) -> impl Render + 'a {
@@ -805,6 +813,7 @@ pub fn dimension_page<'a>(
                     t={t}
                     p={p}
                     dimension={d}
+                    names={names}
                     editing={option.as_ref()}
                     refused={option_lifecycle.as_ref()}
                     open={open_option.as_deref()}
@@ -830,7 +839,7 @@ pub fn dimension_page<'a>(
                 open={add_open}
                 close={p.catalog_close()}
             >
-                <OptionForm t={t} id={ids::ADD_OPTION} action={&add_action} add form={&add} />
+                <OptionForm t={t} p={p} id={ids::ADD_OPTION} action={&add_action} add form={&add} names={names} />
             </CatalogDialog>
             <CatalogDialog
                 p={p}

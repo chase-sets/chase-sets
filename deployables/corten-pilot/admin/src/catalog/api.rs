@@ -650,6 +650,9 @@ pub struct DimensionOption {
     pub display_order: i64,
     pub numeric_value: Option<f64>,
     pub status: String,
+    /// The option applies only when each of these holds, and always when there are none.
+    #[serde(default)]
+    pub applies_when: Vec<AppliesIds>,
 }
 
 /// A `LocalizedTextMap`: the default locale and a text per locale.
@@ -867,7 +870,8 @@ pub struct DimensionRuleIds {
     pub applies_when: Vec<AppliesIds>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+/// One clause of when a rule or an option applies, by ids.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliesIds {
     pub dimension_id: String,
@@ -1584,6 +1588,7 @@ mod tests {
                 display_order: 1,
                 numeric_value: Some(9.5),
                 status: "active".into(),
+                applies_when: vec![AppliesIds { dimension_id: "dim_2".into(), option_ids: vec!["chc_9".into()] }],
             }],
         };
         let derived: serde_json::Value = serde_json::from_str(&detail.to_json()).unwrap();
