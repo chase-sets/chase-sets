@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { isSyntheticWaitlistEmail } from "../bounded-contexts/public-presence/features/waitlist/domain/synthetic-signup.ts";
 import { getPlatformSmokeCliArgs } from "./platform-smoke-args.mjs";
 import { resolveSyntheticWaitlistEmail } from "./platform-smoke-email.mjs";
 import { createReadAfterWriteReceiptFromCommitReceipt, decodeCommitReceipt } from "./platform-smoke-freshness.mjs";
@@ -59,6 +60,28 @@ describe("platform smoke synthetic waitlist email", () => {
 
   it("keeps the stable default when no run metadata is present", () => {
     expect(resolveSyntheticWaitlistEmail()).toBe("ops+smoke@chasesets.com");
+  });
+
+  it("signs up only with addresses the waitlist leaves out of its counts and waves", () => {
+    const workflows = new URL("../.github/workflows/", import.meta.url);
+    const configured = readdirSync(workflows)
+      .filter((name) => name.endsWith(".yml"))
+      .flatMap((name) => [
+        ...readFileSync(new URL(name, workflows), "utf8").matchAll(
+          /^\s+(SMOKE_WAITLIST_EMAIL|SMOKE_EMAIL): (\S.*)$/gmu,
+        ),
+      ])
+      .map(([, key, value]) => ({ [key]: value.replaceAll(/\$\{\{[^}]*\}\}/gu, "28072494452").trim() }));
+    // Without the workflows' own values this would only prove the default.
+    expect(configured.some((env) => env.SMOKE_EMAIL)).toBe(true);
+    expect(configured.some((env) => env.SMOKE_WAITLIST_EMAIL)).toBe(true);
+
+    for (const base of [{}, { SMOKE_EMAIL: "ops@chasesets.com", SMOKE_EMAIL_SUFFIX: "x" }, ...configured]) {
+      for (const run of [{}, { GITHUB_RUN_ID: "28072494452", GITHUB_RUN_ATTEMPT: "2" }]) {
+        const email = resolveSyntheticWaitlistEmail({ env: { ...base, ...run } });
+        expect([email, isSyntheticWaitlistEmail(email)]).toEqual([email, true]);
+      }
+    }
   });
 });
 

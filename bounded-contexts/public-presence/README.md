@@ -53,6 +53,7 @@ Developer Articles are a separate, readiness-gated corpus. Their compiler genera
 3. A Waitlist Signup must declare at least one interest.
 4. Each nurture touch has one stable idempotency key per Waitlist Signup (and per founders-window start for admission); replaying a source fact can update an unsent outbox row but cannot create or resend a sent delivery.
 5. Every newly recorded Waitlist Signup atomically owns one immutable random Public Referral Code and one digest-only uniqueness reservation; replay never generates entropy.
+6. A Synthetic Waitlist Signup (one a release check made) counts toward no total, ranking, referral or admission bar and can never be admitted to a wave.
 
 ## Tests
 
