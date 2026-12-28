@@ -37,6 +37,9 @@ const PAGES = APPS[app];
 assert(PAGES, `an app with pictures, not ${app}`);
 
 const WORDS = "Picture didn't load";
+/** The one file that loads. */
+const GOOD = "/good.svg";
+const good = { contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="70"/>' };
 const browser = await chromium.launch();
 const errors = [];
 
@@ -60,6 +63,7 @@ async function open({ width = 390, mode = "light", js = true, session = null, sc
   const gate = { failing: false, held: [], scripts: scripts === "hold" ? [] : null };
   await context.route("**/*", (route) => {
     const request = route.request();
+    if (new URL(request.url()).pathname === GOOD) return route.fulfill(good);
     if (request.resourceType() === "image") return gate.failing ? route.abort() : gate.held.push(route);
     if (gate.scripts && request.resourceType() === "script") return gate.scripts.push(route);
     return new URL(request.url()).origin === origin ? route.continue() : route.abort();
@@ -191,6 +195,39 @@ const [first, address, session] = PAGES[0];
   await page.context().close();
 }
 
+// One had failed before the script ran and got another file while the script was still asking about it.
+{
+  const { page, theme, fail, run } = await open({ session, scripts: "hold" });
+  await page.addInitScript(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    const answered = new Promise((resolve) => (globalThis.answer = resolve));
+    HTMLImageElement.prototype.decode = function () {
+      globalThis.asked = true;
+      return decode.call(this).finally(() => answered);
+    };
+  });
+  await fail();
+  await page.goto(address, { waitUntil: "commit" });
+  const one = pictures(page).first();
+  await expect.poll(() => one.evaluate((img) => img.complete && !img.naturalWidth)).toBe(true);
+  await run();
+  await expect.poll(() => page.evaluate(() => globalThis.asked)).toBe(true);
+  await one.evaluate(async (img, src) => {
+    img.id = "changed";
+    img.removeAttribute("srcset");
+    const loaded = new Promise((resolve) => img.addEventListener("load", resolve, { once: true }));
+    img.src = src;
+    await loaded;
+    globalThis.answer();
+  }, GOOD);
+  await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  const changed = page.locator("#changed");
+  await expect(changed, "a picture that got another file is not lost").not.toHaveAttribute("data-lost-picture");
+  await expect(changed).toHaveAttribute("src", GOOD);
+  await page.context().close();
+}
+
 // One added later, and another theme.
 {
   const { page, theme, fail } = await open({ session });
@@ -231,13 +268,51 @@ if (app === "marketplace") {
   await expect(pictures(page).first()).toBeAttached();
   await reach(page);
   await allLost(page, "a search's new rows");
-  // Drawn again, a lost picture gets its own file back, which fails once more.
+  // Drawn again by a patch, which puts new pictures in the place of the lost ones.
   await pictures(page).evaluateAll((imgs) => imgs.forEach((img) => img.setAttribute("data-before", "")));
   await search.press("Enter");
   await expect(page.locator("[data-before]")).toHaveCount(0);
   await expect(pictures(page).first()).toBeAttached();
   await reach(page);
   await allLost(page, "the same rows drawn again");
+  await page.context().close();
+}
+// Corten keeps an element of the layout beside a live region and changes its attributes. No page has a
+// picture there today, so this one is written into the server's page, which reads itself again.
+if (app === "marketplace") {
+  const { page, fail } = await open({ session: "lister" });
+  await fail();
+  let file = "/gone-1.png";
+  let reads = 0;
+  await page.context().route("**/account/listings/lst_draft?**", async (route) => {
+    const response = await route.fetch();
+    const kept = `<aside><p role="status"></p><img id="kept" src="${file}" alt="Kept" width="50" height="70"></aside>`;
+    const body = (await response.text()).replace("</main>", `</main>${kept}`);
+    assert(body.includes(kept), "a whole page");
+    reads += 1;
+    await route.fulfill({ response, body });
+  });
+  const receipt = { observedAtMs: Date.now(), commitPosition: "43" };
+  receipt.sources = [{ sourceContextName: "inventory", maxGlobalPosition: "42", eventIds: ["e1"] }];
+  await page.goto(`/account/listings/lst_draft?afterWrite=${encodeURIComponent(JSON.stringify(receipt))}`);
+  const kept = page.locator("#kept");
+  await expect(kept).toHaveAttribute("data-lost-picture", "");
+  await kept.evaluate((img) => (globalThis.kept = img));
+  const same = () => kept.evaluate((img) => img === globalThis.kept);
+
+  file = GOOD;
+  await expect(kept).toHaveAttribute("src", GOOD);
+  assert(await same(), "the redraw kept the picture's element");
+  await expect(kept, "a good file is a picture again").not.toHaveAttribute("data-lost-picture");
+  await expect(kept).not.toHaveAttribute("class");
+  assert.equal(await kept.evaluate((img) => img.decode().then(() => img.naturalWidth)), 50);
+  assert.equal(await kept.evaluate((img) => getComputedStyle(img).outlineStyle), "none");
+
+  file = "/gone-2.png";
+  await expect(kept, "another broken file is lost again").toHaveAttribute("data-lost-picture", "");
+  await expect(kept).toHaveAttribute("src", /^data:image\/svg/);
+  assert(await same(), "the second redraw kept it too");
+  assert(reads >= 3, "the page read itself again");
   await page.context().close();
 }
 if (app === "marketplace") {
