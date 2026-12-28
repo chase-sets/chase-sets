@@ -167,7 +167,7 @@ describe("Catalog Source Observation detail read parity", () => {
     const response = await app.request(route);
     expect(response.status).toBe(body === null ? 404 : 200);
     await expect(response.json()).resolves.toEqual(
-      body ? { ...body, picture_url: body.picture_url ?? null } : missing,
+      body ? { ...body, picture_url: "picture_url" in body ? body.picture_url : null } : missing,
     );
     expect(statements).toEqual([
       {
