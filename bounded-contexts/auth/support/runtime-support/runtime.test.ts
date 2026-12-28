@@ -336,6 +336,7 @@ describe("Auth request actor resolution", () => {
       unverifiedActor?.withheldPermissions?.map(({ permission, reason }) => `${permission}:${reason}`).sort(),
     ).toEqual([
       "listings.manage:email_verification_required",
+      "memberships.manage:email_verification_required",
       "offers.manage:email_verification_required",
       "orders.manage:email_verification_required",
       "pricing.manage:email_verification_required",
