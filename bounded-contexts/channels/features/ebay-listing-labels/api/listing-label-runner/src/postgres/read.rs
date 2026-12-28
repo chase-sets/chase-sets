@@ -86,7 +86,7 @@ pub(super) async fn listings(pass: &Pass<'_, '_>, claim: &Claim) -> Result<Optio
         }
         // Nothing was sent for a confirmation that ends here.
         if claim.stage == Stage::Confirmed {
-            claim.write(handler, &claim.choices, "not-sent").await?;
+            claim.write(handler, &claim.choices()?, "not-sent").await?;
         }
         claim.fail(handler, reason.as_str()).await?;
         if let Some(reservation) = &reading.reservation {

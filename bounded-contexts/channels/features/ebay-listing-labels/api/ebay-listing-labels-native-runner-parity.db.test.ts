@@ -1797,6 +1797,38 @@ it.skipIf(!config)(
         await pass("h-old-forgotten", "h-old");
         console.info("h: what is forgotten");
 
+        // A run whose stored choices are damaged fails alone, and other sellers get their turn.
+        const damaged = (side: Side, seller: string, change: string) =>
+          side.channels.query("UPDATE channels_ebay_label_runs SET " + change + " WHERE connection_id=$1", [
+            targetOf(seller).connectionId,
+          ]);
+        for (const seller of ["i-damaged", "i-next"]) await brings(seller, "confirmed");
+        await damaged(
+          inc,
+          "i-damaged",
+          "list=list #- '{choices,0,label}',confirmed_at=confirmed_at-interval '2 hours'",
+        );
+        await later(0, "i-damaged", "i-next");
+        await pass("i-damaged", ["i-damaged", "i-next"]);
+        await pass("i-next", ["i-damaged", "i-next"]);
+        // Only the listings' ids are needed to go by eBay's answers.
+        await brings("i-sent", "sent", two);
+        await damaged(inc, "i-sent", "list=jsonb_set(list,'{choices,0,quantity}','\"many\"')");
+        await later(10, "i-sent");
+        await pass("i-sent", "i-sent");
+        // What was kept of a list and cannot be parsed ends the run after a few tries.
+        await selling("i-spoiled", { card: {} });
+        ebay.refuses("search i-spoiled", down);
+        await lists("i-spoiled", "i-spoiled");
+        ebay.refuses("search i-spoiled");
+        await damaged(native, "i-spoiled", "checkpoint='{'");
+        for (const tried of [2, 3, 4]) {
+          await passed(native, 20, "i-spoiled");
+          await alone("i-spoiled-" + tried, "i-spoiled");
+        }
+        await copy();
+        console.info("i: damaged rows");
+
         // A worker that dies, or loses its lease or a session, leaves nothing half done, and no file goes out twice.
         const until = async (what: string, sql: string, values: readonly unknown[] = []) => {
           const last = Date.now() + 30_000;

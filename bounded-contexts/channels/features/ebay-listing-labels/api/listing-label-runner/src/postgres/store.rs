@@ -3,7 +3,7 @@
 use super::Halt;
 use crate::labels::{Choice, FAILED_LOOK, List, Open, READ_BACK};
 use chase_sets_projection_runner::postgres::{Error, Handler};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tokio_postgres::{
@@ -154,8 +154,9 @@ pub(crate) struct Claim {
     pub checkpoint: Option<String>,
     /// The calls it may spend on reading the seller's listings.
     pub reservation: Option<String>,
-    /// The confirmed listings; empty while a list is being read.
-    pub choices: Vec<Choice>,
+    /// The confirmed listings as they are stored; empty while a list is being read. They are
+    /// parsed once the claim stands, so that damaged ones stop only their own run.
+    choices: Value,
     pub task: Option<String>,
     /// Seconds since the seller asked for the list, confirmed it, their listings were read
     /// again in full, the task was made and the upload started.
@@ -189,7 +190,6 @@ impl Claim {
         let Some(row) = rows.first() else {
             return Ok(None);
         };
-        let choices: Value = get(row, "choices")?;
         Ok(Some(Self {
             connection: get(row, "connectionId")?,
             account: get(row, "accountId")?,
@@ -203,7 +203,7 @@ impl Claim {
             attempts: get(row, "attempts")?,
             checkpoint: get(row, "checkpoint")?,
             reservation: get(row, "reservation")?,
-            choices: serde_json::from_value(choices).map_err(|_| Error::State)?,
+            choices: get(row, "choices")?,
             task: get(row, "taskId")?,
             asked: get(row, "askedFor")?,
             confirmed: get(row, "confirmedFor")?,
@@ -216,6 +216,17 @@ impl Claim {
     /// Whose run it is.
     pub fn seller(&self) -> (&str, &str) {
         (&self.account, &self.connection)
+    }
+
+    /// The listings the seller confirmed.
+    pub fn choices(&self) -> Result<Vec<Choice>, Error> {
+        Vec::deserialize(&self.choices).map_err(|_| Error::State)
+    }
+
+    /// The ids of the listings whose labels were sent, which is all that is needed to go by
+    /// eBay's answers.
+    pub fn listings(&self) -> Vec<&str> {
+        listings(&self.choices)
     }
 
     /// One change of the run, or why nothing more may happen in its name.
@@ -334,6 +345,14 @@ impl Claim {
             .await?;
         Ok(())
     }
+}
+
+/// The listing each stored choice names, or an empty text where one names none.
+pub(crate) fn listings(choices: &Value) -> Vec<&str> {
+    let choices = choices.as_array().into_iter().flatten();
+    choices
+        .map(|choice| choice["listingId"].as_str().unwrap_or_default())
+        .collect()
 }
 
 /// Labels eBay has, or may have, that no listing has shown yet.

@@ -113,8 +113,8 @@ fn why(response: &Element) -> Option<String> {
     plain(said.or_else(|| error.child("ShortMessage"))?)
 }
 
-/// eBay's words for the seller, without the markup they can carry. One cut within a
-/// character ends in U+FFFD.
+/// eBay's words for the seller, without the markup they can carry. They are kept up to
+/// `SAID` UTF-16 units, and half a character at the end becomes U+FFFD.
 fn plain(text: &str) -> Option<String> {
     let text = xml::decode(text);
     let mut words = String::with_capacity(text.len());

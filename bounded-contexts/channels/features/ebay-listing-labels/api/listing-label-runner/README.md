@@ -11,8 +11,9 @@ This crate selects nothing. The worker's native host runs the job when `WORKER_N
 lists it, which is empty by default. Before the first pass the host calls
 `chase_sets_channels_ebay::keep` with the eBay application and the credential keyring, and
 `enable` with whether sellers may ask for labels (`EBAY_LISTING_LABELS_ENABLED`). While they may
-not, no list is read and nothing is sent, but files eBay already has are followed to the end. The
-host also names the database of `inventory` (`FURTHER`), which says whether a seller is switching
+not, no list is read for a seller and nothing is sent. Files and labels already sent are still
+followed to the end, and a look at those labels still reads the seller's listings back. The host
+also names the database of `inventory` (`FURTHER`), which says whether a seller is switching
 over. It and the TypeScript worker hold the same job lease and schedule row, so they never run it
 at the same time.
 
@@ -28,7 +29,8 @@ every page it keeps. Every change of a run asks that this pass still holds it.
    makes a task, stores its id, looks once more at the connection, the holds and the age of the
    confirmation, stores that the labels are on their way, and uploads the file.
 3. For a file eBay has, it asks for the task's status and then for the result file, and records
-   eBay's answer for each label.
+   eBay's answer for each label. A message is kept up to 300 UTF-16 units, and half a
+   character at its end becomes a replacement character.
 4. A look reads the seller's listings back and records which labels they show.
 
 `due` counts the run or the look taken up, `ran` those that no database failure stopped, and
@@ -55,7 +57,9 @@ every page it keeps. Every change of a run asks that this pass still holds it.
   than 75. Every time below counts from the start of the pass, and the incumbent has no such
   end. Listings are read until 60 seconds, as in the incumbent.
 - Confirmed labels are sent by the pass that read the listings again until it is 20 seconds old.
-  Otherwise the next pass sends them, by the same reading, and no try counts.
+  Otherwise the next pass sends them, by the same reading, and no try counts. A reading older
+  than five minutes is made again, so where passes wait long for their turn, a seller can use
+  more of their 12 reads a day than on TypeScript.
 - No upload starts after 45 seconds. The run is then due again after two minutes, as while a
   hold stands. eBay is asked about a file until 65.
 - What belongs to a connection that ended, and results older than 90 days, are forgotten by
@@ -65,10 +69,13 @@ every page it keeps. Every change of a run asks that this pass still holds it.
   transaction.
 - What a list read is kept with another digest of the seller's inventory, so a list that one
   runtime began and the other goes on with is read from the beginning.
-- What was kept of a list and cannot be parsed ends the run as `incomplete`.
+- Where what was kept of a list cannot be parsed, the run is tried again every 20 seconds and
+  ends as `incomplete` at the fourth try. The incumbent waits 180 seconds each time.
+- A stored choice of a type the pass cannot read fails its run each time, before anything is
+  sent for it. The run comes round again after 180 seconds and other sellers get their turn, as
+  with whatever else fails a run. The incumbent stops only at a member it needs.
 - The policy that holds changes back is read each time it is asked. The incumbent may go by one
   it read up to a second before.
-- A message of eBay's that is cut in the middle of a character ends in a replacement character.
 - A host with a commit wake context is told of this job's Channels events. The incumbent tells
   nobody.
 - What the job logs are lines that begin with `[channels]`. They name the connection and the
@@ -78,15 +85,15 @@ every page it keeps. Every change of a run asks that this pass still holds it.
 
 ## Evidence and cutover
 
-`../ebay-listing-labels-native-runner-parity.db.test.ts` runs the job against the incumbent,
-each over its own copy of the deployed Channels and Inventory schemas, with one stand-in for
-eBay on the same machine. After each pass it compares the requests eBay got, the uploaded files,
-the rows and events written, the schedule and the commit wakes. It covers which listings can get
-a label, changes made after the seller confirmed, holds, eBay's failures at every step, its
-result files and the looks at the listings. For the native job alone it ends the process around
+`../ebay-listing-labels-native-runner-parity.db.test.ts` runs the job against the incumbent, each
+over its own copy of the deployed Channels and Inventory schemas, with one stand-in for eBay on
+the same machine. After each pass it compares the requests eBay got, the uploaded files, the rows
+and events written, the schedule and the commit wakes. It covers which listings can get a label,
+changes made after the seller confirmed, holds, eBay's failures at every step, its result files,
+damaged rows and the looks at the listings. For the native job alone it ends the process around
 the upload, takes its lease and its run away, cuts its sessions, locks its rows for longer than a
-statement waits and keeps eBay silent. It also hands a list from one runtime to the other
-halfway, and runs both at once over the same databases.
+statement waits, spoils the progress it kept and keeps eBay silent. It also hands a list from one
+runtime to the other halfway, and runs both at once over the same databases.
 
 The Channels role needs:
 

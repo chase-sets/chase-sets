@@ -135,7 +135,7 @@ async fn token(pass: &Pass<'_, '_>, claim: &Claim) -> Result<Option<Zeroizing<St
 }
 
 async fn send(pass: &Pass<'_, '_>, claim: &Claim) -> Result<bool, Halt> {
-    let choices = &claim.choices;
+    let choices = &claim.choices()?;
     if claim.confirmed.is_some_and(|age| age > CONFIRMED_SECONDS) {
         return give_up(pass, claim, choices).await;
     }
@@ -310,12 +310,7 @@ async fn answer(
     );
     if DONE.contains(&status) {
         let file = asking.result(task).await?;
-        let listings: Vec<&str> = claim
-            .choices
-            .iter()
-            .map(|choice| choice.listing_id.as_str())
-            .collect();
-        let Some(answers) = file::answers(&file, &listings) else {
+        let Some(answers) = file::answers(&file, &claim.listings()) else {
             eprintln!(
                 "[channels] eBay's answers to a label file could not be read connection={connection} task={task}"
             );

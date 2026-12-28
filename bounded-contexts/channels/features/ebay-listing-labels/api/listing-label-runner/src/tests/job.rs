@@ -13,6 +13,7 @@ use crate::{
     },
 };
 use chase_sets_channels_ebay_listing_check_runner::Refusal;
+use serde_json::json;
 use std::time::Duration;
 
 const STORE_TS: &str = include_str!("../../../../read-model/store.ts");
@@ -58,6 +59,13 @@ fn labels_are_kept_with_the_incumbents_statements() {
             SKUS,
         ],
     );
+}
+
+#[test]
+fn following_a_file_needs_only_the_listings_of_what_was_confirmed() {
+    let stored = json!([{ "listingId": "1", "quantity": "many" }, { "listingId": 2 }, {}]);
+    assert_eq!(store::listings(&stored), ["1", "", ""]);
+    assert!(store::listings(&json!("spoiled")).is_empty());
 }
 
 #[test]
