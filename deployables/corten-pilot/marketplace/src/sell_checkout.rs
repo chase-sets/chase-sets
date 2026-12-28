@@ -121,7 +121,7 @@ pub enum Shipping {
     /// Saved, but shipping is not turned on for it.
     Off(ShippingSetup),
     Missing,
-    /// It could not be read: the confirm tells.
+    /// It could not be read. Checkout's confirm reads the same record, so it could not pass either.
     Unknown,
 }
 
@@ -147,9 +147,9 @@ impl Shipping {
         }
     }
 
-    /// No confirm can succeed until this changes.
+    /// No confirm can succeed until this changes, or until it can be read.
     pub fn stops(&self) -> bool {
-        matches!(self, Shipping::Off(_) | Shipping::Missing)
+        !matches!(self, Shipping::Ready(_))
     }
 }
 

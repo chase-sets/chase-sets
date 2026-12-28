@@ -639,7 +639,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
-            "lookout" | "lookout_pending" | "lookout_restricted" => actor(&["listings.view"]),
+            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_dark" => actor(&["listings.view"]),
             // The account's orders: `shopper` buys and may cancel, `merchant` sells too, `looker`
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
@@ -2542,7 +2542,8 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         _ => return None,
     };
     let guest = headers.get("x-checkout-anonymous-sell-list-id").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let has_lines = matches!(session, "trader" | "lister" | "lookout" | "lookout_pending" | "lookout_restricted");
+    let has_lines =
+        matches!(session, "trader" | "lister" | "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_dark");
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
         ("GET", "") if waits_for(headers).as_deref() == Some("43") => refusal(
@@ -30152,6 +30153,7 @@ async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_n
     for (session, words, next, to) in [
         ("lookout_pending", "Save your shipping setup first", "Shipping setup", "/sell/shipping-setup"),
         ("lookout_restricted", "Shipping isn’t turned on for you yet", "Contact support", "/contact"),
+        ("lookout_dark", "We couldn’t check your shipping setup", "Try again", "readinessSourceRevision=rev_7"),
     ] {
         let (status, _, html) = pilot.send(get(&at, Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
@@ -36839,7 +36841,7 @@ fn script_types_match_the_server() {
 /// `shipper` has one saved whose prepaid label the platform supports, and so do `trader` and
 /// `lookout`, from the address their sales are confirmed with, and `lister`, from an address that is
 /// not a saved one, in small letters, with labels decided later. `lookout_restricted`'s awaits
-/// support; any other account has none.
+/// support, `lookout_dark`'s cannot be read, and any other account has none.
 /// The guest sell list `anon_ship` has one awaiting support, `anon_down`'s cannot be read, and any
 /// other has none. A save answers with what it sent, unless its city is `Unknown` (refused, 400),
 /// `Conflict` (409) or `Down` (503). Like the API, it refuses any query.
@@ -36862,7 +36864,7 @@ fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &Heade
     };
     Some(match method.as_str() {
         "GET" => match (guest.as_deref(), session) {
-            (Some("anon_down"), _) => refusal(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable", ""),
+            (Some("anon_down"), _) | (None, "lookout_dark") => refusal(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable", ""),
             (Some("anon_ship"), _) => read(
                 json!({ "origin": origin, "labelPreference": "seller-label-later", "shipFromLocationId": "sfl_guest" }),
                 "missing",

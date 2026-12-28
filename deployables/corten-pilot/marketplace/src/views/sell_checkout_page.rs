@@ -34,7 +34,7 @@ use crate::{
     app::url,
     cart_attempt::State as Attempted,
     clock::Clock,
-    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Shipping, Values},
+    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Place, Recovery, Screen, Shipping, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
     views::{on_public, product_options::options_text},
@@ -311,7 +311,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
             </div>
         }
         if let Some(shipping) = shipping {
-            <ShippingFirst t={t} p={p} shipping={shipping} />
+            <ShippingFirst t={t} p={p} shipping={shipping} again={&review_address(screen)} />
         }
         <div class={Layout}>
             <div class={Main}>
@@ -402,24 +402,40 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     }
 }
 
-/// Why no sale can be confirmed yet, and the step that comes first: a shipping setup to save, or
-/// one support has to turn shipping on for.
+/// This review's own address, which reads everything again.
+fn review_address(screen: &Screen) -> String {
+    let place = Place {
+        readiness_snapshot_id: screen.readiness.as_ref().map(|r| r.snapshot_id.clone()),
+        readiness_source_revision: screen.readiness.as_ref().map(|r| r.source_revision.clone()),
+        after_write: None,
+    };
+    url::SellCheckout { id: &screen.session_id, place }.href()
+}
+
+/// Why no sale can be confirmed yet, and the step that comes first: a shipping setup to save, one
+/// support has to turn shipping on for, or one to read again.
 #[component(css = SellCheckoutPage)]
-fn ShippingFirst<'a>(t: SellCheckoutMsg, p: Pilot, shipping: &'a Shipping) -> impl Render {
-    let missing = matches!(shipping, Shipping::Missing);
+fn ShippingFirst<'a>(t: SellCheckoutMsg, p: Pilot, shipping: &'a Shipping, again: &'a str) -> impl Render {
+    let contact = on_public("/contact");
+    let (title, words, href, step) = match shipping {
+        Shipping::Missing => (
+            p.sale_review_shipping_missing_title(),
+            p.sale_review_shipping_missing(),
+            url::ShippingSetup::PATH,
+            t.shipping_setup(),
+        ),
+        Shipping::Unknown => {
+            (p.sale_review_shipping_unread_title(), p.sale_review_shipping_unread(), again, p.sale_review_shipping_unread_retry())
+        }
+        Shipping::Off(_) | Shipping::Ready(_) => {
+            (p.sale_review_shipping_off_title(), p.sale_review_shipping_off(), contact.as_str(), p.sale_review_contact())
+        }
+    };
     html! {
         <div class={(Callout::WARNING, CalloutApart {})} role="status">
-            <p class={Strong}>
-                {if missing { p.sale_review_shipping_missing_title() } else { p.sale_review_shipping_off_title() }}
-            </p>
-            <p>{if missing { p.sale_review_shipping_missing() } else { p.sale_review_shipping_off() }}</p>
-            <p>
-                if missing {
-                    <a class={primary()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
-                } else {
-                    <a class={primary()} href={on_public("/contact")}>{p.sale_review_contact()}</a>
-                }
-            </p>
+            <p class={Strong}>{title}</p>
+            <p>{words}</p>
+            <p><a class={primary()} href={href}>{step}</a></p>
         </div>
     }
 }
