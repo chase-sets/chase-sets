@@ -145,6 +145,7 @@ describe("native projection transport", () => {
         ],
         ["contended\n", { kind: "contended" }],
         ["failed\n", { kind: "failed" }],
+        ["overrun\n", { kind: "failed", overran: true }],
       ] as const) {
         const { connect, peer, writes, port } = socket(projection);
         try {
@@ -249,6 +250,7 @@ describe("native projection transport", () => {
         ),
         ["contended\n", { kind: "contended" }],
         ["failed\n", { kind: "failed" }],
+        ["overrun\n", { kind: "failed", overran: true }],
       ] as const) {
         const { connect, peer, writes, port } = socket(projection);
         try {
