@@ -217,7 +217,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   for (const [name, status, ask] of [
     // Without words, which another service would be asked about.
-    ["a search", 200, at("/items?category=pokemon&includeTotal=true", "nobody")],
+    ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
     ["what operators run", 401, at("/google-shopping/feed-rows", "nobody")],
     ["an alert that is paused", 401, at("/account/product-alerts/alr_1/pause", "nobody", { method: "POST", body: {} })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],
