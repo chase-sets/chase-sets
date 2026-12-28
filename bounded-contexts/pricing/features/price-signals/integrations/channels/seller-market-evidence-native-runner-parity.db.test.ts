@@ -170,7 +170,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Sales and asks go with their capture. A reset clears the subscriptions'
   // ledger, checkpoints and markers, and none of the evidence.
   await native.query(`GRANT SELECT,INSERT,DELETE ON pricing_seller_market_captures TO evidence_target_writer;
-        GRANT INSERT ON pricing_seller_market_sales,pricing_seller_market_asks TO evidence_target_writer;
+        GRANT INSERT ON pricing_seller_market_sales TO evidence_target_writer;
+        GRANT SELECT,INSERT,DELETE ON pricing_seller_market_asks TO evidence_target_writer;
         GRANT SELECT,INSERT,UPDATE ON pricing_seller_market_account_erasures,pricing_seller_market_subject_withdrawals TO evidence_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO evidence_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO evidence_target_writer;
@@ -457,6 +458,9 @@ const admitted = (requestId: string, subject: unknown, more: Payload = {}, strea
   },
   evidenceStream(stream),
 ];
+/** A read of these products so long before the others. */
+const read = (requestId: string, before: number, products: readonly Payload[], more: Payload = {}): Fact =>
+  admitted(requestId, more.subject ?? subjects.a, { capturedAt: ago(hour + before), products, ...more });
 /** An admission of one product with these members. */
 const with101 = (requestId: string, more: Payload): Fact =>
   admitted(requestId, subjects.a, { products: [product(101, more)] });
@@ -529,10 +533,61 @@ const admissions: readonly (readonly [Fact, readonly string[]])[] = [
     admitted("req_twice", subjects.a, { products: [product(101), product(101, { sales: answer([]) })] }),
     ["req_twice 101 acc_a chn_a 1 1"],
   ],
-  // Kept for 180 days. A time that is no date is no longer ago than that.
-  [admitted("req_edge", subjects.a, { capturedAt: ago(180 * day - hour) }), ["req_edge 101 acc_a chn_a 1 1"]],
+  // A read that observed a card's asks deletes the seller's own from more than a
+  // day before it, in its currency. Every sale stays.
+  [
+    read(
+      "req_n_old",
+      3 * day,
+      [201, 202, 203, 204, 205].map((id) => product(id)),
+    ),
+    [
+      "req_n_old 201 acc_a chn_a 1 0",
+      "req_n_old 202 acc_a chn_a 1 1",
+      "req_n_old 203 acc_a chn_a 1 0",
+      "req_n_old 204 acc_a chn_a 1 0",
+      "req_n_old 205 acc_a chn_a 1 0",
+    ],
+  ],
+  [read("req_n_past", day + 1, [product(206)]), ["req_n_past 206 acc_a chn_a 1 0"]],
+  [read("req_n_seller", 3 * day, [product(201)], { subject: subjects.b }), ["req_n_seller 201 acc_b chn_b 1 1"]],
+  [read("req_n_currency", 3 * day, [product(201)], { currencyCode: "EUR" }), ["req_n_currency 201 acc_a chn_a 1 1"]],
+  // Exactly a day before the next one, which leaves it.
+  [read("req_n_day", day, [product(201)]), ["req_n_day 201 acc_a chn_a 1 1"]],
+  [
+    read("req_n_now", 0, [
+      product(201),
+      // One whose asks were not given, and one that has none.
+      product(202, { listings: answer([], { status: "unavailable", coverage: "none" }) }),
+      product(203, { listings: answer([]) }),
+      product(206),
+    ]),
+    [
+      "req_n_now 201 acc_a chn_a 1 1",
+      "req_n_now 202 acc_a chn_a 1 0",
+      "req_n_now 203 acc_a chn_a 1 0",
+      "req_n_now 206 acc_a chn_a 1 1",
+    ],
+  ],
+  // One request in two events of its stream, each with another product.
+  [read("req_n_split", 0, [product(204)]), ["req_n_split 204 acc_a chn_a 1 1"]],
+  [read("req_n_split", 0, [product(205)]), ["req_n_split 205 acc_a chn_a 1 1"]],
+  // An older read that arrives late keeps its asks until the next one.
+  [read("req_n_late", 10 * day, [product(201)]), ["req_n_late 201 acc_a chn_a 1 1"]],
+  // Kept for 180 days. A time that is no date is no longer ago than that. Each
+  // is of a card of its own, whose asks no other read replaces.
+  [
+    read("req_edge", 180 * day - 2 * hour, [product(101, { catalogItemId: "cat_edge" })]),
+    ["req_edge 101 acc_a chn_a 1 1"],
+  ],
   [admitted("req_old", subjects.a, { capturedAt: ago(180 * day + hour) }), []],
-  [admitted("req_forever", subjects.a, { capturedAt: "infinity" }), ["req_forever 101 acc_a chn_a 1 1"]],
+  [
+    admitted("req_forever", subjects.a, {
+      capturedAt: "infinity",
+      products: [product(101, { catalogItemId: "cat_forever" })],
+    }),
+    ["req_forever 101 acc_a chn_a 1 1"],
+  ],
   // Pseudonyms Channels does not link, among them ones it could not have given out.
   [admitted("req_unknown", pseudonym(7)), []],
   [admitted("req_upper", subjects.a.toUpperCase()), []],
@@ -869,7 +924,8 @@ it.skipIf(!config)(
           const unmoved = await state();
           const { eventId, globalPosition } = await append(
             "channels",
-            placed(admitted("req_s_" + member, subjects.a), path, value),
+            // A card of its own, whose asks no other read replaces.
+            placed(read("req_s_" + member, 0, [product(101, { catalogItemId: "cat_s_" + member })]), path, value),
           );
           const position = Number(globalPosition);
           stalled.push([eventId, path, mended]);
@@ -973,30 +1029,30 @@ it.skipIf(!config)(
       // Each member's receipt is checkpoint:processed:blocked, in the group's order.
       expect(receipts).toEqual([
         "empty=applied 0:0:0 0:0:0",
-        "a=applied 1017:17:0 0:0:0",
-        "w-admitted=applied 1018:1:0 0:0:0",
-        "w=applied 1023:5:0 0:0:0",
-        "c=applied 1023:0:0 2003:3:0",
-        "c-after=applied 1024:1:0 2003:0:0",
-        "q=applied 1027:3:0 2003:0:0",
+        "a=applied 1026:26:0 0:0:0",
+        "w-admitted=applied 1027:1:0 0:0:0",
+        "w=applied 1032:5:0 0:0:0",
+        "c=applied 1032:0:0 2003:3:0",
+        "c-after=applied 1033:1:0 2003:0:0",
+        "q=applied 1036:3:0 2003:0:0",
         "u=page refused",
-        "u-available=applied 1028:1:0 2003:0:0",
+        "u-available=applied 1037:1:0 2003:0:0",
         "b-incumbent=1",
         "b-incumbent-owns=channels",
-        "b-native=applied 1029:0:0 2004:1:0",
+        "b-native=applied 1038:0:0 2004:1:0",
         "b-native-owns=identity",
         "x=contended",
         "k-killed=killed",
         "k-leased=contended",
-        "k=applied 1030:1:0 2005:0:0",
+        "k=applied 1039:1:0 2005:0:0",
         "j-refused=page refused",
-        "j=applied 1031:1:0 2005:0:0",
-        "f-steps=reset,completed 1031:31:0 2005:5:0",
+        "j=applied 1040:1:0 2005:0:0",
+        "f-steps=reset,completed 1040:40:0 2005:5:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "g-steps=reset,completed 1031:31:0 2005:5:0",
-        "g-after=applied 1031:0:0 2005:0:0",
+        "g-steps=reset,completed 1040:40:0 2005:5:0",
+        "g-after=applied 1040:0:0 2005:0:0",
         "s-capturedAt=page refused",
         "s-capturedAt-incumbent=1",
         "s-catalogItemId=page refused",
@@ -1009,10 +1065,10 @@ it.skipIf(!config)(
         "s-language-incumbent=1",
         "s-data=source refused",
         "s-data-incumbent=stalled",
-        "s-data-mended=applied 1037:1:0 2005:0:0",
-        "e=applied 1037:0:0 2008:3:2",
+        "s-data-mended=applied 1046:1:0 2005:0:0",
+        "e=applied 1046:0:0 2008:3:2",
         "e-blocked=identity.account-:0,identity.user-usr_1:0",
-        "d=applied 1072:35:33",
+        "d=applied 1081:35:33",
         "r-products=still blocked",
         "r-products-incumbent=still-blocked",
         "r-corrected=resolved",

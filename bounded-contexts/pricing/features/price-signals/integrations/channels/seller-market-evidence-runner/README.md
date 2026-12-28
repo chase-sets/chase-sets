@@ -27,7 +27,9 @@ closure has reached Pricing.
 Otherwise it writes one row per product to `pricing_seller_market_captures`,
 with the product's sales in `pricing_seller_market_sales` and its asks in
 `pricing_seller_market_asks`. A capture that is there already keeps the rows it
-came with.
+came with. One that is new and observed the card's asks deletes the asks the same
+seller read for that card, in that currency, more than a day before it. Their
+captures and sales stay.
 
 A withdrawal and a closure each leave a watermark, in
 `pricing_seller_market_subject_withdrawals` and
@@ -67,6 +69,10 @@ ledger, the quarantine and the row count of every table through:
 
 - captures of several products, answers without rows, numbers and flags in text
   columns, rounded amounts, a repeated request and a new product of an old one
+- asks that a newer read replaces: more than a day old and exactly a day old, of
+  another card, seller or currency, by a read whose asks were not given and one
+  that has none, by a request split over two events, and an older read that
+  arrives late
 - evidence that is too old, of an unknown pseudonym, of one that is no UUID, of
   an account Channels or Pricing has closed, and of a withdrawn subject
 - a withdrawal and a closure that delete, and an admission recorded after a
@@ -87,7 +93,8 @@ member of another type or a capture time without a zone.
 The target role needs these grants, beside those every group needs:
 
 - SELECT, INSERT and DELETE on `pricing_seller_market_captures`
-- INSERT on `pricing_seller_market_sales` and `pricing_seller_market_asks`
+- INSERT on `pricing_seller_market_sales`
+- SELECT, INSERT and DELETE on `pricing_seller_market_asks`
 - SELECT, INSERT and UPDATE on `pricing_seller_market_subject_withdrawals` and
   `pricing_seller_market_account_erasures`
 

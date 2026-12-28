@@ -126,6 +126,11 @@ pub const ASKS: &str = "INSERT INTO pricing_seller_market_asks \
     row.language, row.delivered::numeric \
     FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) \
     WITH ORDINALITY AS row(ordinal, condition, printing, language, delivered, ordinality)";
+/// A read that observed a card's asks: the ones read more than a day before it go.
+pub const OUTDATE: &str = "DELETE FROM pricing_seller_market_asks AS ask USING pricing_seller_market_captures AS older \
+    WHERE older.seller_account_id = $1 AND older.catalog_item_id = $2 AND older.currency_code = $3 \
+    AND older.captured_at < $4::text::timestamptz - make_interval(secs => 86400) \
+    AND ask.request_id = older.request_id AND ask.provider_product_id = older.provider_product_id";
 
 /// The members of a sale and of an ask, in the order their statements take them.
 pub const SALE: [&str; 8] = [

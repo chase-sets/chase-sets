@@ -100,7 +100,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../seller-market-evidence-projection.ts"),
             "export function buildPricingSellerMarketEvidenceProjectionHandlers(",
             "",
-            0x8374_0beb_8ce0_9d1c,
+            0xf9b9_034f_bd95_f6c1,
         ),
         (
             include_str!(
