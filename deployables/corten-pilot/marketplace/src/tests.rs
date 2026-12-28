@@ -21829,7 +21829,9 @@ async fn an_upload_starts_a_job_the_page_follows_live_and_a_refused_one_says_why
     let (_, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_settled", Some("lister"))).await;
     assert_eq!((count(&html, "Applied"), count(&html, "Failed"), count(&html, "Not confirmed")), ("3", "0", "0"));
     assert!(html.contains("Every price now has a result."), "{html}");
-    for gone in ["confirm the price for some rows", "confirm every price", "before you upload them again", "upload the rest again"] {
+    for gone in
+        ["confirm the price for some rows", "confirm every price", "before you upload them again", "upload the rest again"]
+    {
         assert!(!html.contains(gone), "{gone}: {html}");
     }
     // A job Pricing does not have is none, as marketplace's loader reads it.
