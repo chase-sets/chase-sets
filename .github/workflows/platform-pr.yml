@@ -14,9 +14,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # A git transfer below 1 kB/s for a minute aborts, and actions/checkout fetches again. A hung one used up the job.
-  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
+  # A git transfer that receives nothing for two minutes aborts, and actions/checkout fetches again.
+  # The limit stays at 1 byte/s because a healthy fetch sends only short progress lines while the server prepares it.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "120"
 
 jobs:
   known-failure-guard:
