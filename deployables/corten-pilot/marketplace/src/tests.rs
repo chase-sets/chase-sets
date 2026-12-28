@@ -3123,6 +3123,25 @@ fn printed(n: usize) -> (&'static str, &'static str, Option<&'static str>) {
     }
 }
 
+/// `sold`, an order or a shipment, holding cards that differ only in their printing (`printed`): three
+/// that say it, one whose set line says it already, a box and a card from an order made before orders
+/// kept it.
+fn with_printings(mut sold: Value) -> Value {
+    let line = sold["lines"][0].clone();
+    let cards = [1, 2, 4, 5, 6].map(printed).into_iter().chain([("Lugia", "Neo Genesis 9/111", None)]);
+    let lines = cards.enumerate().map(|(n, (title, subtitle, printing))| {
+        let mut line = line.clone();
+        line["line_id"] = json!(format!("line_p{}", n + 1));
+        line["item_title"] = json!(title);
+        line["item_subtitle"] = json!(subtitle);
+        line["product_summary"] = json!("Form: Raw | Condition: Near Mint");
+        line["card_variant"] = json!(printing);
+        line
+    });
+    sold["lines"] = lines.collect();
+    sold
+}
+
 /// Search's reads, as the stand-in answers them: one category, `singles-x1`; 30 results, the first
 /// `limit` sent with a next page while there are more; `charizard psa 10` read as a grade (until
 /// the address is marked `interpreted`); `printings` cards that differ only in their printing;
@@ -9987,6 +10006,11 @@ async fn a_printing_is_not_asked_for_once_there_is_an_order_and_is_never_sent() 
         ("/checkout/buy/session/chk_offered", "payer"),
         ("/account/purchases", "shopper"),
         ("/account/purchases/ord_open", "shopper"),
+        ("/account/sales/ord_prints", "merchant"),
+        ("/account/shipments/shp_prints", "shipper"),
+        ("/account/sales/shipments/shp_prints", "shipper"),
+        ("/account/sales/shipments/shp_prints/packing", "shipper"),
+        ("/account/sales/shipments/packing-slips?shipmentIds=shp_prints", "shipper"),
     ] {
         let (status, _, html) = pilot.send(get(page, Some(session))).await;
         assert!(!status.is_client_error() && !status.is_server_error(), "{page}: {html}");
@@ -10000,6 +10024,74 @@ async fn a_printing_is_not_asked_for_once_there_is_an_order_and_is_never_sent() 
     let writes: Vec<_> = calls.iter().filter(|call| call.method != Method::GET).collect();
     assert!(writes.len() >= 3, "{writes:?}");
     assert!(writes.iter().all(|call| !call.body.contains(LONGEST)), "{writes:?}");
+}
+
+/// `page` says the printing of each sold card that has one (`with_printings`), once: not where the set
+/// line says it, for a box, or for a card whose order kept none. `plain` sold none that has one.
+async fn says_what_was_sold(pilot: &Pilot, session: &str, page: &str, plain: &str) -> String {
+    let (status, _, html) = pilot.send(get(page, Some(session))).await;
+    assert_eq!(status, StatusCode::OK, "{page}: {html}");
+    let words = text(&html);
+    for line in [
+        "Magic 2011 #161 Nonfoil Raw",
+        "Magic 2011 #161 Foil Raw",
+        "Scarlet &amp; Violet 151 #25 Premium Parallel Set - Master Ball Raw",
+        "Base Set Shadowless Holo Rare Raw",
+        "Surging Sparks Raw",
+        "Neo Genesis 9/111 Raw",
+    ] {
+        assert!(words.contains(line), "{page}, {line}: {words}");
+    }
+    assert_eq!(printing_lines(&html), 3, "{page}: {html}");
+    let (status, _, without) = pilot.send(get(plain, Some(session))).await;
+    assert_eq!(status, StatusCode::OK, "{plain}: {without}");
+    assert_eq!(printing_lines(&without), 0, "{plain}: {without}");
+    html
+}
+
+#[tokio::test]
+async fn an_order_says_which_printing_of_each_card_was_sold() {
+    let pilot = Pilot::new().await;
+    says_what_was_sold(&pilot, "merchant", "/account/sales/ord_prints", "/account/sales/ord_sold").await;
+    let html = says_what_was_sold(&pilot, "shopper", "/account/purchases/ord_prints", "/account/purchases/ord_paid").await;
+    assert!(html.contains(r#"alt="Acidic Slime, Foil evidence""#), "the seller's photo names the card: {html}");
+}
+
+#[tokio::test]
+async fn a_shipment_says_which_printing_of_each_card_is_in_it() {
+    let pilot = Pilot::new().await;
+    says_what_was_sold(&pilot, "shipper", "/account/shipments/shp_prints", "/account/shipments/shp_done").await;
+    says_what_was_sold(&pilot, "shipper", "/account/sales/shipments/shp_prints", "/account/sales/shipments/shp_done").await;
+}
+
+#[tokio::test]
+async fn packing_says_which_printing_to_pack_in_each_lines_words_and_controls() {
+    let pilot = Pilot::new().await;
+    let page = "/account/sales/shipments/shp_prints/packing";
+    let html = says_what_was_sold(&pilot, "shipper", page, "/account/sales/shipments/shp_pack/packing").await;
+    for name in [
+        "Packed 1 x Acidic Slime, Nonfoil",
+        "Packed 2 x Acidic Slime, Foil",
+        "Decrease packed quantity for Acidic Slime, Foil",
+        "Increase packed quantity for Acidic Slime, Foil",
+        "Packed 1 x Lugia",
+    ] {
+        assert!(html.contains(&format!(r#"aria-label="{name}""#)), "{name}: {html}");
+    }
+    let scan = |code: &str| post(&format!("{page}/scan"), "shipper", &format!("attempt={ATTEMPT}&code={code}&after_write="), true);
+    let (_, _, patch) = pilot.send(scan("pikachu")).await;
+    assert!(text(&patch).contains(&format!("Added one packed item for Pikachu, {LONGEST}.")), "{}", text(&patch));
+    assert_eq!(printing_lines(&patch), 1, "the line drawn again keeps it: {patch}");
+}
+
+#[tokio::test]
+async fn a_packing_slip_prints_which_printing_of_each_card_to_ship() {
+    let pilot = Pilot::new().await;
+    let slips = "/account/sales/shipments/packing-slips?shipmentIds=";
+    for format in ["letter", "thermal-4x6"] {
+        let [page, plain] = ["shp_prints", "shp_done"].map(|id| format!("{slips}{id}&format={format}"));
+        says_what_was_sold(&pilot, "shipper", &page, &plain).await;
+    }
 }
 
 #[tokio::test]
@@ -11827,7 +11919,8 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// and `ord_unshipped`'s is for another order. `ord_paying` names the payment it started and
 /// `ord_unnamed` does not. The offer `off_taken` became `ord_open`. `ord_pay`, `ord_noemail` and
 /// `ord_later` (due a day later) wait for a payment Ordering has not heard of, `ord_bank` for
-/// `pay_bank`, all with time left to pay, and `ord_unread` cannot be read.
+/// `pay_bank`, all with time left to pay, and `ord_unread` cannot be read. `ord_prints` is paid, its
+/// cards apart only by their printing (`with_printings`), one of them with the seller's photo.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let path = uri.path();
     let (side, rest) = match (path.strip_prefix(PURCHASES_API), path.strip_prefix(SALES_API)) {
@@ -11932,6 +12025,13 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             let mut paid = order(rest, "ready-for-fulfillment", None);
             paid["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
             paid
+        }
+        "ord_prints" => {
+            let mut prints = with_printings(order(rest, "ready-for-fulfillment", None));
+            prints["lines"][1]["listing_evidence_gallery"] = json!([{ "altText": null, "assets": [
+                { "role": "catalog-detail", "publicUrl": "/fake-cdn/assets/product-image-placeholder.svg" },
+            ] }]);
+            prints
         }
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
@@ -12756,7 +12856,7 @@ fn shipment(id: &str, status: &str, tracking: Option<&str>) -> Value {
 }
 
 /// The stand-in Fulfillment API: the buyer's and seller's shipments, `shp_gone` unknown and
-/// `shp_down` failing.
+/// `shp_down` failing. `shp_prints`'s cards are apart only by their printing (`with_printings`).
 fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
     let path = uri.path();
     let (seller, rest) = match (path.strip_prefix(SELLER_SHIPMENTS), path.strip_prefix(BUYER_SHIPMENTS)) {
@@ -12778,6 +12878,7 @@ fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
         "shp_gone" => return Some(refusal(StatusCode::NOT_FOUND, "shipment_not_found", "Shipment not found.")),
         "shp_down" => return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         "shp_done" => shipment("shp_done", "delivered", Some("1ZDONE")),
+        "shp_prints" => with_printings(shipment("shp_prints", "delivered", Some("1ZPRINTS"))),
         "shp_undated" => {
             let mut detail = shipment("shp_undated", "delivered", Some("1ZDONE"));
             detail["delivered_at"] = Value::Null;
@@ -12844,6 +12945,9 @@ fn packing_slips(uri: &Uri) -> Response {
         .filter(|id| **id != "shp_gone")
         .map(|id| {
             let mut slip = shipment(id, "awaiting-package", None);
+            if *id == "shp_prints" {
+                slip = with_printings(slip);
+            }
             if *id == "shp_done" {
                 slip["shipping_destination_snapshot"] = json!({
                     "name": "Collector Zero", "company": null, "line1": "1 Main St", "line2": "Apt 4",
@@ -13122,13 +13226,15 @@ fn recovered(attempt: &str) -> Response {
 }
 
 /// A shipment the seller packs: `shp_wait` awaits its package, `shp_pack` is packing with 2 of 3
-/// packed, `shp_full` is packing with all 3. Charizard's line holds 2. Each read carries the
-/// action plan the API resolves for its status.
+/// packed, `shp_full` is packing with all 3. Charizard's line holds 2. `shp_prints` is packing cards
+/// apart only by their printing (`with_printings`), two of the second. Each read carries the action
+/// plan the API resolves for its status.
 fn packing_shipment(id: &str) -> Option<Value> {
     let (status, packed) = match id {
         "shp_wait" => ("awaiting-package", [None, None]),
         "shp_pack" => ("packing", [Some(1), Some(1)]),
         "shp_full" => ("packing", [Some(1), Some(2)]),
+        "shp_prints" => ("packing", [None, None]),
         _ => return None,
     };
     let mut detail = shipment(id, status, None);
@@ -13148,6 +13254,11 @@ fn packing_shipment(id: &str) -> Option<Value> {
     detail["lines"][1]["quantity"] = json!(2);
     for (line, packed) in packed.into_iter().enumerate() {
         detail["lines"][line]["packing_confirmed_quantity"] = json!(packed);
+    }
+    if id == "shp_prints" {
+        detail = with_printings(detail);
+        detail["lines"][1]["quantity"] = json!(2);
+        detail["total_quantity"] = json!(7);
     }
     Some(detail)
 }
