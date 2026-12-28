@@ -19,3 +19,13 @@ export function evidenceActor(
       : {}),
   };
 }
+
+/** Support staff as platform-admin holds the permissions: the account ones and the platform ones. */
+export function staffEvidenceActor(granted = true, accountId = "acc_operator"): ResolvedActor {
+  return evidenceActor(
+    "platform-admin",
+    ["support.view", "support.manage", "support.platform.view", "support.platform.manage"],
+    granted,
+    accountId,
+  );
+}
