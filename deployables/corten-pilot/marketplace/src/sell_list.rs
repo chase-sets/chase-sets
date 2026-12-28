@@ -447,6 +447,13 @@ impl Line {
         evidence.as_ref()?.evidence.iter().filter(|p| p.status == "active").find_map(|p| p.thumbnail())
     }
 
+    /// Whether adding the line's offer again puts it right: the seller has another listing on sale for
+    /// it (`Some(true)`), or the offer itself changed since it was added (`Some(false)`).
+    pub fn renewable(&self) -> Option<bool> {
+        let current = self.offer_review.as_ref()?.current_listing_id.as_deref().filter(|id| !id.is_empty())?;
+        (!self.readiness.ready && self.row.is_offer()).then(|| self.row.listing_id.as_deref() != Some(current))
+    }
+
     /// Create listing for the line (Checkout's `setupHref`), when the review was read.
     pub fn setup_href(&self) -> Option<&str> {
         self.review.as_ref().map(|r| r.setup_href.as_str()).filter(|h| !h.is_empty())
@@ -632,6 +639,11 @@ impl SellListScreen {
             Some(href) => href.to_owned(),
             None => format!("/account/payouts/setup?returnTo={}", segment(self.surface.path())),
         }
+    }
+
+    /// The first line to fix, when it is put right on this page (`Line::renewable`).
+    pub fn renewable(&self) -> Option<&Line> {
+        self.lines.iter().find(|line| !line.readiness.ready).filter(|line| line.renewable().is_some())
     }
 
     /// The other way forward (Checkout's `recoveryHref` and `recoveryCode`): payout setup, the

@@ -46,6 +46,10 @@ use crate::{
 /// Continue to seller checkout's form, which every line's fields belong to.
 #[derive(Id, Clone, Copy)]
 pub struct SellListFormId;
+
+/// A line's place on the page, which the way to fix it leads to.
+#[derive(Id, Clone, Copy)]
+pub struct SellListEntryId<'a>(pub &'a str);
 /// Decline selected's dialog.
 #[derive(Id, Clone, Copy)]
 pub struct DeclineDialogId;
@@ -357,6 +361,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
+    let renewable = screen.renewable().filter(|_| recovery == RecoveryLabel::Resolve);
     let recovery_label = match recovery {
         RecoveryLabel::SetUpPayouts => t.page_set_up_payouts(),
         RecoveryLabel::Resolve => t.page_resolve_items(),
@@ -530,7 +535,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                         </button>
                         // A phone has no summary column, so the way forward sits under the button it explains.
                         if !can {
-                            <a class={outline()} href={&recovery_href} data-sell-list-recovery>{recovery_label}</a>
+                            <RecoveryLink line={renewable} href={&recovery_href} label={recovery_label} dock={true} />
                         }
                     </div>
                 </div>
@@ -557,10 +562,24 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     >
                         {continue_label}
                     </button>
-                    <a class={outline()} href={&recovery_href}>{recovery_label}</a>
+                    <RecoveryLink line={renewable} href={&recovery_href} label={recovery_label} dock={false} />
                 </div>
             </aside>
         </div>
+    }
+}
+
+/// The other way forward: to `line` when it is put right on this page, else to `href`. The phone's
+/// is in the dock.
+#[component(css = SellListPage)]
+fn RecoveryLink<'a>(line: Option<&'a Line>, href: &'a str, label: &'a str, dock: bool) -> impl Render {
+    let mark = dock.then_some("");
+    html! {
+        if let Some(line) = line {
+            <a class={outline()} href={SellListEntryId(&line.row.line_id).fragment()} data-sell-list-recovery={mark}>{label}</a>
+        } else {
+            <a class={outline()} href={href} data-sell-list-recovery={mark}>{label}</a>
+        }
     }
 }
 
@@ -652,7 +671,12 @@ fn LineCard<'a>(
     });
     let review_label = t.page_review_item_offers_and_terms(&row.item_title).to_string();
     html! {
-        <li class={Entry} data-ready={if ready.ready { "true" } else { "false" }}>
+        <li
+            id={SellListEntryId(&row.line_id)}
+            class={Entry}
+            tabindex={(!ready.ready).then_some("-1")}
+            data-ready={if ready.ready { "true" } else { "false" }}
+        >
             <div class={Top}>
                 // The title beside it says what it is, so a photo that fails to load leaves a plain space.
                 if let Some(src) = line.thumbnail() {
@@ -768,7 +792,16 @@ fn LineCard<'a>(
                 >
             }
             <div class={Actions}>
-                if !ready.ready && row.is_offer() {
+                if let Some(other) = line.renewable() {
+                    <form method="post" action={surface.path()}>
+                        <input type="hidden" name="intent" value="add-selected-offer">
+                        <input type="hidden" name="offerId" value={row.offer_id.as_deref()}>
+                        {SubmitKey::field(LineForm::FIELDS.attempt_id)}
+                        <button class={outline()} type="submit" disabled={held}>
+                            {if other { p.sell_list_use_listing() } else { p.sell_list_use_changed_offer() }}
+                        </button>
+                    </form>
+                } else if !ready.ready && row.is_offer() {
                     if let Some(setup) = line.setup_href() {
                         <a class={outline()} href={setup}>{t.page_create_matching_listing()}</a>
                     }
