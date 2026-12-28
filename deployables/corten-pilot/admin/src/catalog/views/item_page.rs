@@ -1,7 +1,7 @@
 //! A catalog item's page (admin-web's \`CatalogItemDetailPage\`): its values, where it came from,
 //! its field values and the reference records they name, its categories, its product contents,
 //! tags, images and external references, and a dialog for each change. Every dialog is a form
-//! that works without JavaScript. Those that pick from lists (Assign Blueprint, Assign Category, Set
+//! that works without JavaScript. Those that pick from lists (Choose a blueprint, Assign Category, Set
 //! Field Value and Add content line) are drawn by the server when opened, so the page does not carry a thousand options it rarely uses.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -390,17 +390,7 @@ pub fn item_page<'a>(
                     <Origin t={t} req={req} providers={&origin} />
                 }
                 if unassigned {
-                    <ItemPage title={t.item_blueprint()}>
-                        <p class={Text}>{t.item_blueprint_first()}</p>
-                        <div>
-                            <Opens
-                                action={&Assign::Blueprint.action(id)}
-                                fields={&[]}
-                                label={t.item_assign_blueprint()}
-                                secondary={false}
-                            />
-                        </div>
-                    </ItemPage>
+                    <BlueprintFirst t={t} id={id} />
                 }
                 <FieldValues
                     t={t}
@@ -989,6 +979,24 @@ fn LineTable<'a>(
                 </tr>
             }
         </Table>
+    }
+}
+
+/// The first step of a draft without a blueprint, which decides the fields it has.
+#[component(css = ItemPage)]
+fn BlueprintFirst<'a>(t: Cat, id: &'a str) -> impl Render + 'a {
+    html! {
+        <ItemPage title={t.item_blueprint()}>
+            <p class={Text}>{t.item_blueprint_first()}</p>
+            <div>
+                <Opens
+                    action={&Assign::Blueprint.action(id)}
+                    fields={&[]}
+                    label={t.item_assign_blueprint()}
+                    secondary={false}
+                />
+            </div>
+        </ItemPage>
     }
 }
 

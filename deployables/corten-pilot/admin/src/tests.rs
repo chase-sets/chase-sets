@@ -2621,7 +2621,8 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
                 "inactive" => named["display_identity_publication"]["precondition"] = needs("blueprint-inactive", json!([])),
                 "filling" => {
                     named["blueprint"]["blueprintId"] = json!("bpr_fill");
-                    named["field_values"] = json!([{ "fieldId": "fld_seed_card_number", "fieldName": "Card Number", "value": "25" }]);
+                    named["field_values"] =
+                        json!([{ "fieldId": "fld_seed_card_number", "fieldName": "Card Number", "value": "25" }]);
                     named["display_identity_publication"]["precondition"] = needs(
                         "fields-missing",
                         json!([{ "field_id": "fld_seed_card_name", "name": "Card Name" }, { "field_id": "fld_set", "name": "Set" }]),
@@ -4932,7 +4933,8 @@ async fn a_drafts_page_names_what_its_blueprint_still_asks_for() {
     let (status, _, html) = pilot.send(get(at, Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     // The required ones first, without the one that has a value.
-    let labels = ["Add Card Name</button>", "Add Set</button>", "Add Artist</button>"].map(|label| html.find(label).expect(label));
+    let labels =
+        ["Add Card Name</button>", "Add Set</button>", "Add Artist</button>"].map(|label| html.find(label).expect(label));
     assert!(labels.is_sorted() && !html.contains("Add Card Number"), "{labels:?}: {html}");
     assert!(html.contains(r#"<input type="hidden" name="field_id" value="fld_seed_card_name">"#), "{html}");
     assert_eq!((html.matches(">Required</span>").count(), html.matches(">Optional</span>").count()), (2, 1), "{html}");

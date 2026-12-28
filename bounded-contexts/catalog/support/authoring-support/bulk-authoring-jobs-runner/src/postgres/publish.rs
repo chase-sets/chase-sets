@@ -97,16 +97,17 @@ async fn command(
 /// Stores what the item resolves to now. Rows that moved since they were read are an
 /// error that has the item read again.
 async fn refresh(handler: &Handler<'_>, found: &mut Found) -> Result<(), Stop> {
-    let identity = found.resolved.clone().ok_or(Error::State)?;
+    let identity = found.resolved.as_ref().ok_or(Error::State)?;
     // The row of a language that is not written as it is normalized is not the
     // identity's.
     if identity.language != found.row.language {
         return Err(Refused::Identity(Readiness::Outdated).into());
     }
+    let stored = Stored::of(identity);
     if !found.refresh(handler).await? {
         return Err(Error::Database.into());
     }
-    found.row.stored = Some(Stored::of(&identity));
-    found.readiness = found.row.readiness(Some(&identity), found.collation);
+    found.row.stored = Some(stored);
+    found.readiness = found.row.readiness(found.resolved.as_ref(), found.collation);
     Ok(())
 }

@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use super::{
     Sent,
     api::{
-        BlueprintDetail, Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List, NotPublished,
-        Readiness, ReferenceRow, Written, under,
+        BlueprintDetail, Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List,
+        NotPublished, Readiness, ReferenceRow, Written, under,
     },
     command,
     form::{
