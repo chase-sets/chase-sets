@@ -350,6 +350,27 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
     expect(await holdsPlaced()).toBe(action.holds);
   });
 
+  it("refuses the lighter action when the heavier one is recorded after its checks and before its append", async () => {
+    const colleague = desk({ userId: createId("usr") });
+    let appends = 0;
+    const send = desk({
+      append: (commit) => async (input) => {
+        appends += 1;
+        if (appends === 1) expect((await colleague(createId(action.prefix), {}, "none")).status).toBe(200);
+        return commit(input);
+      },
+    });
+
+    const answer = await send(createId(action.prefix), { action: action.otherAction }, "none");
+
+    expect(answer.status, answer.text).toBe(409);
+    expect(JSON.parse(answer.text)).toMatchObject({ error: { reason: "action-outdated" } });
+    // The queue's row was never updated here: only the stream could say so.
+    expect(appends).toBe(1);
+    expect(await types()).toEqual(action.recorded);
+    expect(await holdsPlaced()).toBe(action.holds);
+  });
+
   it("refuses a page that names what it had shown in no way it can read", async () => {
     for (const wrong of ["", "1", "yesterday", "2026-12-28", "*"]) {
       const answer = await desk()(createId(action.prefix), {}, wrong);
