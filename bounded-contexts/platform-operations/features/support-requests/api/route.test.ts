@@ -1073,12 +1073,7 @@ describe("support attachment capability x role x participation", () => {
 
   it.each([
     ["the access audit", "audit-read", "GET", "attachments/access-audit"],
-    [
-      "a cleanup request",
-      "cleanup-request",
-      "POST",
-      "attachment-operations/sao_01ARZ3NDEKTSV4RRFFQ69G5FAV/cleanup",
-    ],
+    ["a cleanup request", "cleanup-request", "POST", "attachment-operations/sao_01ARZ3NDEKTSV4RRFFQ69G5FAV/cleanup"],
     ["evidence with files", "submit-operations", "POST", "evidence"],
   ] as const)("refuses %s without the staff permission before reading the case, and records it", async (...route) => {
     const [, action, method, path] = route;
