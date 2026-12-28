@@ -21,6 +21,7 @@ export function describeParity(
       bench = await (await import("./bench")).openBench(config!, await subject());
     }, long);
     afterAll(async () => {
+      if (config?.handledEvents) console.info(`${name}, reads that did not wait:`, bench?.compare.early);
       await bench?.close();
     }, long);
     for (const [phase, load] of Object.entries(phases))

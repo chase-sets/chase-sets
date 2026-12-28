@@ -6,8 +6,8 @@ separate branch and worktree per change, with one writer. Split work only
 when it makes implementation, review or rollout safer.
 
 Use issues for scope, blockers and decisions, not as a dispatch protocol.
-The old planning and delivery skills describe the retired controller, not
-the default process. No lease, dispatch brief, readiness receipt, quality
+The old planning and delivery controller is retired; its skills and checkers
+are in Git history. No lease, dispatch brief, readiness receipt, quality
 packet, capacity target or board update is needed. Keep PRs short: what
 changed, how it was checked, and any remaining risks or rollout steps.
 
@@ -25,8 +25,8 @@ For external provider contract changes, identify the provider's test-mode
 surface and verify against it when available and authorized. Mocks alone
 do not prove compatibility. Report missing authorization or evidence as a
 blocker, not permission to use a live service.
-For operational work, the [operator boundary](.agents/skills/delivery/SKILL.md#operator-boundary)
-and [target reachability checks](.agents/skills/delivery/SKILL.md#operator-package-target-reachability)
+For operational work, the [operator boundary](docs/runbooks/operator-boundary.md#operator-boundary)
+and [target reachability checks](docs/runbooks/operator-boundary.md#operator-package-target-reachability)
 still apply.
 
 ## Engineering
