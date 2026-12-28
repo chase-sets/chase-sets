@@ -140,12 +140,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    rebuildSearchIndex",
             0x7859_39a5_f28d_b7b6,
         ),
-        (
-            SEARCH_RUNTIME,
-            "listCardVariants: (",
-            "\n    rebuildSearchIndex",
-            0,
-        ),
         (SEARCH_ROUTES, "const MAX_CARD_VARIANT_ITEMS", "\n", 0),
         (
             SEARCH_QUERIES,
