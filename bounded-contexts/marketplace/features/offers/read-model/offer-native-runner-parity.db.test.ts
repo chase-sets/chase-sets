@@ -693,6 +693,8 @@ it.skipIf(!config)(
         const away = await submitted("ofr_away", { buyerAccountId: "acc_away" });
         await submitted("ofr_held", { buyerAccountId: "acc_suspended" });
         await submitted("ofr_unknown", { buyerAccountId: "acc_unknown" });
+        // So far above the Listing's price that the ratio passes the column's largest integer.
+        const dear = await submitted("ofr_dear", { priceAmount: "9999999999.99" });
         await submitted("ofr_plain", { priceCurrencyCode: undefined, shippingDestinationSnapshot: null });
         // Options that are not an array, and ones whose ids are not strings.
         await submitted("ofr_no_options", { selectedOptions: { d1: "o1" } });
@@ -784,6 +786,10 @@ it.skipIf(!config)(
         ]);
         expect(await change(away, "offer:ofr_away")).toMatchObject({ value: { offers_away: true } });
         expect(await change(away, match("acc_seller_a", "ofr_away"))).toMatchObject({ op: "remove" });
+        expect(await change(dear, match("acc_seller_a", "ofr_dear"))).toMatchObject({
+          op: "upsert",
+          value: { offer_to_listing_price_bps: 2147483647 },
+        });
         expect(await change(odd, "offer:ofr_odd")).toMatchObject({
           value: {
             product_summary: "true",

@@ -521,6 +521,8 @@ it.skipIf(!config)(
         await offer("d", "3.00");
         await listing("a", "30.00", { quantity_cap: 5 });
         await offer("a", "40.10");
+        // On sale in a quantity whose sum passes the largest integer.
+        for (const price of ["2.00", "2.10"]) await listing("most", price, { quantity_cap: 2_147_483_647 });
         // Known to a table that keeps no product on its own.
         await listing("e", "1.00", { status: "sold" });
         await offer("e", "1.00", { status: "withdrawn" });
@@ -528,6 +530,7 @@ it.skipIf(!config)(
         note("b-daily", await daily("a"));
         note("b-aggregates", [await aggregate("a"), await aggregate("a/2"), await aggregate("b")].join(" | "));
         note("b-states", [await state("a"), await state("b"), await state("c"), await state("d")].join(" | "));
+        note("b-most", await state("most"));
         await pass("b-again");
         // Sales that no longer count leave no row behind, in whole or in part.
         await onBoth("UPDATE pricing_market_trades SET currency_code='CAD' WHERE currency_code='EUR'");
