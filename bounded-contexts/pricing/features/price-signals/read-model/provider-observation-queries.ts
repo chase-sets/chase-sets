@@ -205,68 +205,6 @@ export async function listProviderListingAskGroups(
   }));
 }
 
-export async function listProviderListingAskDepth(
-  db: PgQueryable,
-  params: Readonly<{ providerKey: string; catalogItemId: string; captureId: string }>,
-) {
-  const evidence = await askEvidence(db, params);
-  const rows = evidence.rows;
-  const conditionAmounts = new Map<string, number[]>();
-  for (const row of rows) {
-    conditionAmounts.set(row.provider_condition, [
-      ...(conditionAmounts.get(row.provider_condition) ?? []),
-      Number(row.delivered_amount),
-    ]);
-  }
-  const histogram = (amounts: readonly number[]) =>
-    [...new Set(amounts)]
-      .sort((a, b) => a - b)
-      .map((amount) => ({
-        deliveredAmount: amount.toFixed(2),
-        cumulativeSellerCount: amounts.filter((candidate) => candidate <= amount).length,
-      }));
-  return {
-    captureId: params.captureId,
-    coverage: evidence.coverage,
-    conditions: [...conditionAmounts.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([providerCondition, amounts]) => ({ providerCondition, points: histogram(amounts) })),
-    product: [...new Set(rows.map((row) => Number(row.delivered_amount)))]
-      .sort((a, b) => a - b)
-      .map((amount) => ({
-        deliveredAmount: amount.toFixed(2),
-        cumulativeSellerCount: new Set(
-          rows
-            .filter((row) => Number(row.delivered_amount) <= amount)
-            .map((row) => row.anonymous_capture_seller_ordinal),
-        ).size,
-      })),
-  };
-}
-
-export async function countProviderCompetingSellersAt(
-  db: PgQueryable,
-  params: Readonly<{
-    providerKey: string;
-    catalogItemId: string;
-    captureId: string;
-    deliveredAmount: string;
-    providerCondition?: string;
-  }>,
-) {
-  const evidence = await askEvidence(db, params);
-  const rows = evidence.rows;
-  const eligible = rows.filter(
-    (row) =>
-      (!params.providerCondition || row.provider_condition === params.providerCondition) &&
-      Number(row.delivered_amount) <= Number(params.deliveredAmount),
-  );
-  return {
-    count: new Set(eligible.map((row) => row.anonymous_capture_seller_ordinal)).size,
-    coverage: evidence.coverage,
-  };
-}
-
 type ListingCaptureRow = Readonly<{ listings_coverage: ProviderObservationCoverage | null }>;
 
 async function askEvidence(
