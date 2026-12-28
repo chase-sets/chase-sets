@@ -694,6 +694,30 @@ async function channelLabelShipped(
   return shipped.rows.length > 0;
 }
 
+/** Opens the one void a channel label can have, or finds it: whoever asks again asks for the same one. */
+async function reserveChannelLabelVoid(
+  db: PgQueryable,
+  purchase: PostageOperationAuthority,
+  input: Readonly<{ request: ChannelLabelVoidRequest; now: string }>,
+) {
+  const keyDigest = channelLabelVoidDigest(purchase.operation_id);
+  const { operation } = await reservePostageOperation(db, {
+    tenantId: purchase.tenant_id,
+    sellerAccountId: purchase.seller_account_id,
+    subjectKind: purchase.subject_kind,
+    subjectId: purchase.subject_id,
+    keyDigest,
+    requestHash: keyDigest,
+    targetKey: channelLabelVoidTarget(purchase.operation_id),
+    operationKind: "void-label",
+    providerName: purchase.provider_name,
+    providerMode: purchase.provider_mode,
+    request: input.request,
+    now: input.now,
+  });
+  return operation;
+}
+
 /**
  * Starts voiding a bought channel label, or returns the void it already has. Null when the label is
  * not bought or its package was marked shipped. Runs in a transaction: the purchase's row lock makes
@@ -717,25 +741,41 @@ export async function startChannelLabelVoid(
   if (!purchase) return null;
   // Read only after the lock is held, so a shipment that committed first is seen.
   if (await channelLabelShipped(db, purchase)) return null;
-  const keyDigest = channelLabelVoidDigest(purchase.operation_id);
-  const { operation } = await reservePostageOperation(db, {
-    tenantId: purchase.tenant_id,
-    sellerAccountId: purchase.seller_account_id,
-    subjectKind: purchase.subject_kind,
-    subjectId: purchase.subject_id,
-    keyDigest,
-    // Whoever asks again asks for the same void.
-    requestHash: keyDigest,
-    targetKey: channelLabelVoidTarget(purchase.operation_id),
-    operationKind: "void-label",
-    providerName: purchase.provider_name,
-    providerMode: purchase.provider_mode,
-    request: input.request,
-    now: input.now,
-  });
+  const operation = await reserveChannelLabelVoid(db, purchase, input);
   if (operation.status === "failed-safe" && givesUpRefusedLabel(operation.provider_mode, input.request))
     await closeGivenUpLabel(db, { voided: operation, request: input.request, now: input.now });
   return operation;
+}
+
+/**
+ * Gives back a channel label that its purchase bought and cannot use, before anyone is charged for
+ * it. The purchase records why it closes, which leaves every later request only its closing to
+ * finish, and the label gets the one void it can have. Both change or neither does, so run this in a
+ * transaction: then no stop leaves a label bought with nobody to ask for its refund. The purchase
+ * keeps its claim, for this request to return the hold with. Null when the claim lapsed first and
+ * nothing changed.
+ */
+export async function giveBackUnchargedChannelLabel(
+  db: PgQueryable,
+  input: Readonly<{
+    claim: ClaimedPostageOperation;
+    from: "invoking" | "ambiguous";
+    providerLabelId: string;
+    closedReason: string;
+    request: ChannelLabelVoidRequest;
+    now: string;
+  }>,
+) {
+  const purchase = await transitionPostageOperation(db, {
+    claim: input.claim,
+    from: input.from,
+    to: "reserved",
+    providerInvoked: true,
+    providerLabelId: input.providerLabelId,
+    closedReason: input.closedReason,
+    now: input.now,
+  });
+  return purchase && reserveChannelLabelVoid(db, purchase, input);
 }
 
 /**

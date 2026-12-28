@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -35,6 +35,7 @@ import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from 
 import {
   claimReservedPostageOperation,
   findPostageOperationsByDigests,
+  giveBackUnchargedChannelLabel,
   listOpenChannelLabelVoids,
   listUnfinishedChannelLabelPurchases,
   lockShippableChannelLabel,
@@ -1054,10 +1055,10 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       purchasedAt: "2026-12-24T12:00:00.000Z",
     });
     /** A purchase of the batch, claimed by the request that started buying it. */
-    const started = async (name: string) => {
+    const started = async (name: string, asked: object = {}) => {
       const subjectId = `cfr_${name}`;
       const operation = await purchase(name, "", {
-        request: { batch, subjectId },
+        request: { batch, subjectId, ...asked },
         keyDigest: packageKeyDigest(batch, subjectId),
       });
       return (await claimReservedPostageOperation(pool, operation))!;
@@ -1431,6 +1432,157 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         expect(release).toHaveBeenCalledTimes(1);
         expect(settle).not.toHaveBeenCalled();
         expect(buys).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("one whose label came without the insurance asked for", () => {
+      let warn: ReturnType<typeof vi.spyOn>;
+      beforeEach(() => {
+        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      });
+      afterEach(() => warn.mockRestore());
+
+      const subjectId = "cfr_bare";
+      /** Its purchase, after a request that asked for the insurance and never heard back. */
+      const lost = async () => {
+        await confirmBatch(["bare"]);
+        const claim = await started("bare", { insuranceAmount: "600.00" });
+        await transitionPostageOperation(pool, {
+          claim,
+          from: "reserved",
+          to: "invoking",
+          providerInvoked: true,
+          providerShipmentId: "shp_bare",
+        });
+        return claim;
+      };
+      const giveBack = (claim: Awaited<ReturnType<typeof lost>>) =>
+        withPgTransaction(pool, (db) =>
+          giveBackUnchargedChannelLabel(db, {
+            claim,
+            from: "invoking",
+            providerLabelId: "pl_bare",
+            closedReason: "label-uninsured",
+            request: {
+              batch,
+              purchaseOperationId: claim.operation_id,
+              providerShipmentId: "shp_bare",
+              recordIds: [subjectId],
+              orderReferences: ["order-1"],
+              requestedBy: { tenantId: seller.tenantId, userId: "usr_seller" },
+            },
+            now: new Date().toISOString(),
+          }),
+        );
+      const operations = async () =>
+        (
+          await pool.query<{ operation_kind: string; status: string; closed_reason: string | null }>(
+            `SELECT operation_kind, status, closed_reason FROM fulfillment_postage_label_operations
+              ORDER BY operation_kind`,
+          )
+        ).rows;
+      const untouched = () =>
+        pool.query(
+          `UPDATE fulfillment_postage_label_operations
+              SET updated_at = ${ago("6 minutes")},
+                  claim_expires_at = CASE WHEN claim_token IS NULL THEN NULL ELSE ${ago("6 minutes")} END`,
+        );
+      const nothing = { checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] };
+      const closed = [
+        { operation_kind: "purchase-usps-label", status: "failed-safe", closed_reason: "label-uninsured" },
+        { operation_kind: "void-label", status: "effect-applied", closed_reason: null },
+      ];
+      const services = () => {
+        const release = vi.fn(async (_hold: LabelFundingHold): Promise<void> => {});
+        const settle = vi.fn(async () => {});
+        const refunds = vi.fn(async () => ({ status: "refunded" as const, refundReference: "re_bare" }));
+        const reads = vi.fn(async ({ insuranceAmount }: { insuranceAmount?: string | null }) => ({
+          ...label("bare"),
+          ...(insuranceAmount ? { lacksInsurance: true } : {}),
+        }));
+        const buys = vi.fn(async () => {
+          throw new Error("Nothing is bought.");
+        });
+        const { postage } = fulfillment.createServices(pool, {
+          postageLabelProvider: {
+            ...real,
+            createUspsShipment: buys,
+            buyUspsShipment: buys,
+            purchaseUspsLabel: buys,
+            retrieveUspsShipment: reads,
+            refundUspsShipment: refunds,
+          } as unknown as PostageLabelProvider,
+          channelLabelFunding: {
+            source: async () => ({ kind: "wallet", availableCents: 0, currency: "USD" }),
+            reserve: async () => "held",
+            settle,
+            release,
+            refund: async () => {},
+          } as unknown as ChannelLabelFunding,
+        }).channelFulfillment;
+        return { postage, release, settle, refunds, reads, buys };
+      };
+
+      it("is closed uncharged by one of two passes, its hold back once and its refund asked for once", async () => {
+        await lost();
+        const { postage, release, settle, refunds, buys } = services();
+        await untouched();
+        const passes = await Promise.all([postage.settlePurchases(), postage.settlePurchases()]);
+        expect(passes.reduce((total, pass) => total + pass.finished, 0)).toBe(1);
+        expect(await operations()).toEqual(closed);
+        expect(release.mock.calls).toMatchObject([[{ recordId: subjectId, sellerAccountId: "acc_seller" }]]);
+        expect(refunds).toHaveBeenCalledTimes(1);
+        expect(settle).not.toHaveBeenCalled();
+        expect(buys).not.toHaveBeenCalled();
+
+        await untouched();
+        expect(await postage.settlePurchases()).toEqual(nothing);
+        expect(await postage.settleVoids()).toEqual({ checked: 0, failed: 0 });
+        // Nothing holds the order now, so it can have another label.
+        const again = await reservePostageOperation(pool, {
+          ...seller,
+          ...real,
+          subjectKind: "channel-fulfillment-record",
+          subjectId,
+          keyDigest: "digest_again",
+          requestHash: "digest_again",
+          targetKey: purchaseTarget(subjectId, real.providerMode),
+          operationKind: "purchase-usps-label",
+          request: {},
+        });
+        expect(again).toMatchObject({ targetConflict: false, operation: { status: "reserved" } });
+      });
+
+      it("is finished by later passes when its request stopped right after recording it", async () => {
+        const claim = await lost();
+        expect(await giveBack(claim)).toMatchObject({ operation_kind: "void-label", status: "reserved" });
+        expect(await operations()).toEqual([
+          { operation_kind: "purchase-usps-label", status: "reserved", closed_reason: "label-uninsured" },
+          { operation_kind: "void-label", status: "reserved", closed_reason: null },
+        ]);
+        const { postage, release, settle, refunds, reads, buys } = services();
+        // The same claim cannot do it twice, and its request may still be closing it.
+        expect(await giveBack(claim)).toBeNull();
+        expect(await postage.settlePurchases()).toEqual(nothing);
+
+        await untouched();
+        expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+        expect(await postage.settleVoids()).toEqual({ checked: 1, failed: 0 });
+        expect(await operations()).toEqual(closed);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(refunds).toHaveBeenCalledTimes(1);
+        for (const unused of [settle, reads, buys]) expect(unused).not.toHaveBeenCalled();
+      });
+
+      it("changes nothing once its claim lapsed, or when its refund cannot be recorded", async () => {
+        const claim = await lost();
+        await pool.query("DELETE FROM fulfillment_channel_fulfillment_record_tenant_resolutions");
+        await expect(giveBack(claim)).rejects.toThrow("tenant authority is unavailable");
+        const before = [{ operation_kind: "purchase-usps-label", status: "invoking", closed_reason: null }];
+        expect(await operations()).toEqual(before);
+        await untouched();
+        expect(await giveBack(claim)).toBeNull();
+        expect(await operations()).toEqual(before);
       });
     });
   });

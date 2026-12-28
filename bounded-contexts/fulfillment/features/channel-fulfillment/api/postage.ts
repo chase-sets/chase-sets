@@ -26,6 +26,7 @@ import {
   type listOpenChannelLabelVoids,
   type listUnfinishedChannelLabelPurchases,
   type lockUnshippedChannelLabel,
+  type giveBackUnchargedChannelLabel,
   type recordChannelLabelVoided,
   type reservePostageOperation,
   type startChannelLabelVoid,
@@ -134,6 +135,9 @@ export type PostageOperations = Readonly<{
   ) => ReturnType<typeof lockUnshippedChannelLabel>;
   startVoid: (input: Parameters<typeof startChannelLabelVoid>[1]) => ReturnType<typeof startChannelLabelVoid>;
   recordVoided: (input: Parameters<typeof recordChannelLabelVoided>[1]) => ReturnType<typeof recordChannelLabelVoided>;
+  giveBackUncharged: (
+    input: Parameters<typeof giveBackUnchargedChannelLabel>[1],
+  ) => ReturnType<typeof giveBackUnchargedChannelLabel>;
   openVoids: (input: Parameters<typeof listOpenChannelLabelVoids>[1]) => ReturnType<typeof listOpenChannelLabelVoids>;
   unfinishedPurchases: (
     input: Parameters<typeof listUnfinishedChannelLabelPurchases>[1],
@@ -624,6 +628,10 @@ const reasonText: Record<NotBoughtReason, readonly [string, string]> = {
     "fulfillment.features.channelFulfillment.postage.testOnly",
     "fulfillment.features.channelFulfillment.postage.testOnlyAction",
   ],
+  uninsured: [
+    "fulfillment.features.channelFulfillment.postage.uninsured",
+    "fulfillment.features.channelFulfillment.postage.uninsuredAction",
+  ],
   voided: [
     "fulfillment.features.channelFulfillment.postage.voided",
     "fulfillment.features.channelFulfillment.postage.voidedAction",
@@ -710,8 +718,12 @@ const purchaseSweepLimit = 50;
 const unknownPurchaseReportMs = 24 * 60 * 60_000;
 /** Why a purchase closed unbought when the carrier had taken its label back before it was charged. */
 const refundedBeforeCharge = "label-refunded-at-provider";
-/** A label found on a shipment, with its refund when that keeps it from simply being charged. */
-type FoundLabel = Readonly<{ label: BoughtPostageLabel; refund?: "refunded" | "submitted" }>;
+/** Why a purchase closed unbought when its label came without the insurance asked for. */
+const soldUninsured = "label-uninsured";
+/** A bought label that came without the insurance asked for, by the name its provider gave it. */
+type UninsuredLabel = Readonly<{ uninsured: Pick<BoughtPostageLabel, "providerShipmentId" | "providerLabelId"> }>;
+/** A label found on a shipment, with what keeps it from simply being charged. */
+type FoundLabel = UninsuredLabel | Readonly<{ label: BoughtPostageLabel; refund?: "refunded" | "submitted" }>;
 
 /** How the seller reads a package: its first order, with any orders it also holds. */
 function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders">) {
@@ -971,6 +983,13 @@ function neverStarted(operation: PostageOperationAuthority | undefined, now: Dat
 function labelOf(providerShipmentId: string, label: BoughtPostageLabel) {
   if (label.providerShipmentId === providerShipmentId) return label;
   throw new PostageLabelProviderError({ kind: "provider", message: "shipment-mismatch" });
+}
+
+/** The label this shipment's buy bought without its insurance, or undefined when it failed another way. */
+function soldWithoutInsurance(error: unknown, providerShipmentId: string): UninsuredLabel | undefined {
+  if (!(error instanceof PostageLabelProviderError) || error.capability !== "insurance") return undefined;
+  const uninsured = error.boughtLabel;
+  return uninsured?.providerShipmentId === providerShipmentId ? { uninsured } : undefined;
 }
 
 export function createChannelPostage(deps: Deps) {
@@ -2238,6 +2257,50 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
+   * Closes a purchase whose label came without the insurance asked for. The seller is charged
+   * nothing and never gets the label: it goes back to the carrier, and the platform bears a refund
+   * the carrier refuses. The label's void is recorded with the reason the purchase closes for, before
+   * the hold goes back, so wherever this stops the sweeps finish both. It answers whether this
+   * request closed the purchase: a claim that lapsed first changes nothing and leaves it to be checked.
+   */
+  async function giveBackUninsured(
+    claim: ClaimedPostageOperation,
+    from: "invoking" | "ambiguous",
+    { uninsured }: UninsuredLabel,
+    pkg: FrozenBatchPackage,
+    payer: Payer,
+  ) {
+    const { providerShipmentId, providerLabelId } = uninsured;
+    const voided = await operations.giveBackUncharged({
+      claim,
+      from,
+      providerLabelId,
+      closedReason: soldUninsured,
+      request: {
+        batch: (claim.request_json as StoredRequest).batch,
+        purchaseOperationId: claim.operation_id,
+        providerShipmentId,
+        // The package's other orders are let go when its purchase closes, as when nothing was bought.
+        recordIds: [pkg.recordId],
+        orderReferences: pkg.orders.map((order) => order.externalOrderReference),
+        requestedBy: { tenantId: payer.context.tenantId, userId: payer.context.audit.performedByUserId },
+      },
+      now: now().toISOString(),
+    });
+    if (!voided) return false;
+    // The platform bears a refund the carrier refuses, so an operator must see when this keeps happening.
+    console.warn("A label was sold without the insurance asked for.", {
+      recordId: pkg.recordId,
+      operationId: claim.operation_id,
+      providerShipmentId,
+    });
+    const closed = await closeUnbought(claim, pkg, payer, soldUninsured);
+    // While the carrier cannot be asked the void stays open, and its sweep asks.
+    await settleVoid(voided).catch(() => {});
+    return closed;
+  }
+
+  /**
    * Closes a purchase that is recorded and not started. The claim is what a purchase starts with
    * too, so of a purchase and its closing only one ever goes on.
    */
@@ -2497,6 +2560,11 @@ export function createChannelPostage(deps: Deps) {
         }),
       );
     } catch (error) {
+      const uninsured = soldWithoutInsurance(error, shipmentId);
+      if (uninsured) {
+        await giveBackUninsured(claim, "invoking", uninsured, pkg, access);
+        return;
+      }
       // This is the shipment's first buy, so a refusal made before buying is final.
       const refused = refusedBeforeBuying(error);
       if (refused) {
@@ -2593,14 +2661,23 @@ export function createChannelPostage(deps: Deps) {
   /**
    * The label on a purchase's one shipment, if the provider bought it, and whether the carrier has
    * since refunded it or is still deciding a refund. A refund the carrier refused leaves the label
-   * as bought. Asking never buys.
+   * as bought. One that came without the insurance the purchase asked for is only named, unless its
+   * postage is already back. Asking never buys.
    */
-  async function labelOn(providerShipmentId: string): Promise<FoundLabel | undefined> {
-    const found = await deps.provider!.retrieveUspsShipment!({ providerShipmentId });
+  async function labelOn(
+    providerShipmentId: string,
+    { insuranceAmount }: Partial<StoredRequest>,
+  ): Promise<FoundLabel | undefined> {
+    const found = await deps.provider!.retrieveUspsShipment!({
+      providerShipmentId,
+      insuranceAmount: insuranceAmount ?? null,
+    });
     if (!found) return undefined;
-    const { refund, ...label } = found;
+    const { refund, lacksInsurance, ...bought } = found;
+    const label = labelOf(providerShipmentId, bought);
+    if (lacksInsurance && refund !== "refunded") return { uninsured: label };
     return {
-      label: labelOf(providerShipmentId, label),
+      label,
       ...(refund === "refunded" || refund === "submitted" ? { refund } : {}),
     };
   }
@@ -2613,9 +2690,12 @@ export function createChannelPostage(deps: Deps) {
    * then would take the seller's money for a label that may yet be refunded, and nothing would
    * return it: a charge is only returned through a void the seller asks for. So the purchase stays
    * as it is and is asked about again. A refund the carrier then refuses leaves a label that
-   * stands, and it is charged then, once.
+   * stands, and it is charged then, once. A label that came without its insurance is never charged,
+   * however its refund stands: it is given back.
    */
   async function settleFound(claim: ClaimedPostageOperation, found: FoundLabel, pkg: FrozenBatchPackage, payer: Payer) {
+    if ("uninsured" in found)
+      return { outcome: "uninsured", closed: await giveBackUninsured(claim, "ambiguous", found, pkg, payer) } as const;
     if (found.refund === "refunded") {
       const closed = await closeUnbought(claim, pkg, payer, refundedBeforeCharge, "ambiguous");
       return { outcome: "refunded", closed } as const;
@@ -2647,7 +2727,7 @@ export function createChannelPostage(deps: Deps) {
     if (!claim) return;
     const providerShipmentId = claim.provider_shipment_id!;
     const find = async (): Promise<FoundLabel | undefined> => {
-      const found = await labelOn(providerShipmentId);
+      const found = await labelOn(providerShipmentId, request);
       // A label is there. One refunded, or waiting on a refund, is never bought again here.
       if (found) return found;
       // Recovering a label already bought needs nothing more. Buying now needs the package exactly
@@ -2672,7 +2752,7 @@ export function createChannelPostage(deps: Deps) {
         ),
       };
     };
-    const found = await find().catch(() => undefined);
+    const found = await find().catch((error: unknown) => soldWithoutInsurance(error, providerShipmentId));
     // Still unknown: let the next Check try again straight away.
     if (!found) return operations.release(claim);
     await settleFound(claim, found, pkg, access);
@@ -2787,7 +2867,7 @@ export function createChannelPostage(deps: Deps) {
       }
       const providerShipmentId = claim.provider_shipment_id;
       if (!deps.provider?.retrieveUspsShipment || !providerShipmentId) return await leave("carrier-not-askable");
-      const found = await labelOn(providerShipmentId);
+      const found = await labelOn(providerShipmentId, (claim.request_json as Partial<StoredRequest> | null) ?? {});
       const old = now().getTime() - new Date(claim.created_at).getTime() > unknownPurchaseReportMs;
       if (!found) {
         await operations.release(claim);
@@ -2797,6 +2877,7 @@ export function createChannelPostage(deps: Deps) {
       if (settled.outcome === "refund-undecided")
         return { state: "waiting", ...(old ? { problem: "refund-undecided" as const } : {}) };
       if (settled.outcome === "refunded") return closing(settled.closed, refundedBeforeCharge);
+      if (settled.outcome === "uninsured") return closing(settled.closed, soldUninsured);
       return {
         state: settled.closed ? "finished" : "waiting",
         ...(settled.unheld ? { problem: "charged-after-hold-ended" as const } : {}),
