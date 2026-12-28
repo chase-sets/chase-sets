@@ -218,6 +218,7 @@ const sharpListingPhotoImageProcessor: ListingPhotoImageProcessor = {
   },
   async normalizeDisplaySource(body) {
     const { data } = await sharp(body, { limitInputPixels: SHARP_INPUT_PIXEL_LIMIT })
+      .autoOrient()
       .ensureAlpha()
       .trim({ threshold: 8 })
       .webp({ quality: LOSSLESS_SEARCH_QUALITY, lossless: true })
