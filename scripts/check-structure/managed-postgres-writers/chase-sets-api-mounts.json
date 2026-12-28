@@ -12,7 +12,7 @@
     "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "c4f7faf6b7b419a83937f46a6dd99b6e011a268a36b13f2bb76e2fd08d9ae5db",
-    "src/query.rs": "aa9df18d81e2b2ef6b09d243255500ebd8bf79946803bdea24d1be17f7a9f2a4",
+    "src/query.rs": "25da3f7235f228ec9f1b1c2ebe61464438ff7208fb5da3d77ae8b9d19e573ff8",
     "src/reaction.rs": "941a34824736b486cb55fd5bd1e4c1b4eb1b87e0923f66ccb05f47039cbdb799",
     "src/rows.rs": "cef700a77ab87c12f3104545bfbe2cc727aa411868c20b9f9ace1e0bd373bdb7"
   }
