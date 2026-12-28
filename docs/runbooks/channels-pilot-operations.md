@@ -479,6 +479,38 @@ release from before the switch does the same. Connections stay stored. A seller 
 while it is off is disconnected here only: tell them to remove access on eBay too.
 Account-deletion notices are still received and handled.
 
+### Custom labels for listings made on eBay
+
+`EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
+(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. Set it for the API and
+the worker together, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and in the same way. With only the
+API on, a seller's list is never read.
+
+The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
+eBay and stock again, leaves out what changed, and uploads one file through eBay's
+[Sell Feed API](https://developer.ebay.com/api-docs/sell/feed/overview.html). The file holds only
+listing numbers and labels, so it cannot change a price, quantity or policy. A file is uploaded at
+most once. If eBay's answer is lost, the job asks eBay about the task, and then looks at the listings.
+
+Turn it on for the first time with one listing:
+
+1. Choose a connected seller who agreed to it, and one listing on their eBay without a custom label.
+   Note its title, price, quantity, photos, shipping and policies.
+2. On the seller's **eBay listings** page, open **Add custom labels**, read the list, tick only that
+   listing and confirm.
+3. Wait until the page says the label is on eBay. That can take a few minutes after eBay accepts it.
+4. Compare the listing in Seller Hub with the notes. Only the custom label may differ.
+5. Check eBay listings again in Chase Sets. The listing must now show the item it was matched to.
+
+If anything else changed, set the switch to `"false"` and stop. Never upload a file again by hand
+because its outcome is unknown: read the listing in Seller Hub first.
+
+Turned off, sellers no longer see the page and nothing new is sent. The worker still follows files
+eBay already has. Labels already set stay on eBay, and the seller can change them in Seller Hub.
+
+A warning named `a step of an eBay label file did not work` gives the connection, the task, the step
+and eBay's error numbers. It never contains a token or eBay's full answer.
+
 ### Closed Chase Sets accounts
 
 Closing a Chase Sets account ends its eBay and TCGplayer connections and removes
