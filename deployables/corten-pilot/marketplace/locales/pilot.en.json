@@ -1142,6 +1142,8 @@
   },
   "listing_page": {
     "status_draft_title": "Not on sale yet",
+    "channel_only_title": "Only for your sales channels",
+    "channel_only": "This listing is for the sales channels you've connected. Buyers can't buy it on Chase Sets.",
     "ready": "Everything is here. Publish it to put it on sale.",
     "needs": "Before you can publish it:",
     "need_price": "Set a price and currency",

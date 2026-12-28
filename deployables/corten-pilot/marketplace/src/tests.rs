@@ -16893,6 +16893,17 @@ fn seller_listing(id: &str) -> Value {
             };
         }
         "lst_withdrawn" => listing["status"] = json!("withdrawn"),
+        // Sold only on the seller's other channels: Marketplace quotes it no fee and never publishes it.
+        "lst_channel_only" => {
+            listing["publication_scope"] = json!("channel-only");
+            listing["status"] = json!("draft");
+            listing["marketplace_sales_fee_unit_amount"] = Value::Null;
+            listing["seller_net_unit_amount"] = Value::Null;
+            listing["terms_schedule_id"] = Value::Null;
+            listing["terms_resolved_at"] = Value::Null;
+            listing["fee_quote_fingerprint"] = Value::Null;
+            listing["product_measure_snapshot"] = Value::Null;
+        }
         // An older draft with an amount and no currency, of a product with no shipping size.
         "lst_unpriced" => {
             listing["status"] = json!("draft");
@@ -17656,6 +17667,31 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     assert!(page.contains("Ask an account owner or manager to change this listing."), "{page}");
     assert!(page.contains("You get $359.99"), "{page}");
     assert!(!html.contains(r#"name="attempt""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_only_for_other_channels_says_so_and_offers_nothing_marketplace_refuses() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings/lst_channel_only", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(
+        page.contains("Only for your sales channels This listing is for the sales channels you&#39;ve connected. Buyers can&#39;t buy it on Chase Sets."),
+        "{page}"
+    );
+    for untrue in [
+        "Not on sale yet",
+        "Before you can publish it",
+        "Publish",
+        "Save price",
+        "Change price",
+        "Change quantity",
+        "Limit how many",
+    ] {
+        assert!(!page.contains(untrue), "{untrue}: {page}");
+    }
+    // It can still be ended.
+    assert!(html.contains(r#"value="withdraw""#), "{html}");
 }
 
 /// A listing page's address naming the change `reference`.

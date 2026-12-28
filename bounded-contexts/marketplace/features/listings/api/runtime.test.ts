@@ -1701,6 +1701,11 @@ describe("marketplace listing runtime", () => {
         feeLocks: [],
       });
       const owned = { accountId: "acc_seller", listingId: "lst_channel" };
+      // The seller can open it: its reference price answers what the evidence policy asks.
+      expect(await services.getListingReadiness(owned)).toMatchObject({
+        publicationScope: "channel-only",
+        evidenceReadiness: { ready: expect.any(Boolean), requirements: expect.any(Object) },
+      });
       for (const command of [
         () => services.publishListing(listingTestCommand("listing.publish", owned), context),
         () =>

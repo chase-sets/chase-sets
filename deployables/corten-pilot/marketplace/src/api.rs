@@ -6821,6 +6821,9 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `native` or `channel-only`. An API of an earlier release does not say.
+    #[serde(default)]
+    pub publication_scope: Option<String>,
     /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
     /// `channel-inbound-dark`. `None` when no reason was recorded.
     pub pause_reason: Option<String>,
@@ -6836,6 +6839,12 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// It is sold on the seller's other channels only: Marketplace refuses to publish it and to change
+    /// its price, quantity or limits.
+    pub fn channel_only(&self) -> bool {
+        self.publication_scope.as_deref() == Some("channel-only")
+    }
+
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)

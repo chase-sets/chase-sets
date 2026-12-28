@@ -79,7 +79,7 @@ import {
   assertEvidenceCountAndBytesWithinBudget,
   DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
 } from "../domain/evidence-governance";
-import { buildMarketplaceListingEvidenceReadiness } from "./evidence-readiness";
+import { buildMarketplaceListingEvidenceReadiness, buildMarketplaceListingReadiness } from "./evidence-readiness";
 import { buildListingEvidenceSnapshot, type ListingEvidenceSnapshot } from "../domain/evidence-snapshot";
 import {
   selectEvidenceGarbageCollectionTargets,
@@ -528,9 +528,9 @@ type MarketplaceListingCoreServices = Readonly<{
   getListingEvidenceSnapshot: (
     params: Readonly<{ accountId: string; listingId: string }>,
   ) => Promise<ListingEvidenceSnapshot>;
-  getListingEvidenceReadiness: (
+  getListingReadiness: (
     params: Readonly<{ accountId: string; listingId: string; now?: string | null }>,
-  ) => Promise<import("../ui/contracts").MarketplaceListingEvidenceReadiness>;
+  ) => Promise<import("../ui/contracts").MarketplaceListingReadiness>;
   previewListingEvidenceReadiness: (
     params: Readonly<{ accountId: string; inventoryItemId: string; priceAmount: string; now?: string | null }>,
   ) => Promise<import("../ui/contracts").MarketplaceListingEvidenceReadiness>;
@@ -2687,12 +2687,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         createdAt: new Date().toISOString(),
       });
     },
-    getListingEvidenceReadiness: async (params) => {
+    getListingReadiness: async (params) => {
       const listing = await loadOwnedListingState(params.listingId, params.accountId);
       const evaluatedAt = params.now ?? new Date().toISOString();
       const snapshot = await resolveEvidenceRequirementsForListing(listing, evaluatedAt);
       const readiness = await evaluateListingReadiness(listing, snapshot, evaluatedAt);
-      return buildMarketplaceListingEvidenceReadiness(snapshot, listing.evidence, readiness);
+      return buildMarketplaceListingReadiness(listing, snapshot, readiness);
     },
     previewListingEvidenceReadiness: async (params) => {
       const supply = await getInventoryItemSupply(deps.db, params.inventoryItemId, params.accountId);

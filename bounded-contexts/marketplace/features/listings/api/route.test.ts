@@ -249,35 +249,38 @@ function createServices(): MarketplaceListingServices {
       updatedAt: "2026-07-13T00:00:00.000Z",
     })),
     getSellerListing: vi.fn(async () => null),
-    getListingEvidenceReadiness: vi.fn(async () => ({
-      policy: {
-        policyId: "pol_1",
-        policyVersion: 2,
-        policyHash: "sha256:test",
-        explanationCodes: ["configured-evidence"],
-        effectiveInterval: { from: "2026-07-13T00:00:00.000Z", until: null },
-      },
-      requirements: {
-        minimumPhotoCount: 1,
-        requiredSlots: [],
-        sellerTrustRequirements: [],
-        buyerAcknowledgment: "none",
-      },
-      coverage: {
-        complete: false,
-        unmetCodes: ["min-photo-count-unmet"],
-        slots: [],
-        activePhotoCount: 0,
-        minimumPhotoCount: 1,
-      },
-      nextActions: [
-        {
-          code: "min-photo-count-unmet",
-          localeKey: "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet",
-          slotIds: [],
+    getListingReadiness: vi.fn(async () => ({
+      publicationScope: "native" as const,
+      evidenceReadiness: {
+        policy: {
+          policyId: "pol_1",
+          policyVersion: 2,
+          policyHash: "sha256:test",
+          explanationCodes: ["configured-evidence"],
+          effectiveInterval: { from: "2026-07-13T00:00:00.000Z", until: null },
         },
-      ],
-      publicGallery: [],
+        requirements: {
+          minimumPhotoCount: 1,
+          requiredSlots: [],
+          sellerTrustRequirements: [],
+          buyerAcknowledgment: "none",
+        },
+        coverage: {
+          complete: false,
+          unmetCodes: ["min-photo-count-unmet"],
+          slots: [],
+          activePhotoCount: 0,
+          minimumPhotoCount: 1,
+        },
+        nextActions: [
+          {
+            code: "min-photo-count-unmet",
+            localeKey: "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet",
+            slotIds: [],
+          },
+        ],
+        publicGallery: [],
+      },
     })),
     previewListingEvidenceReadiness: vi.fn(async () => ({
       policy: {
@@ -2255,7 +2258,7 @@ describe("marketplace listing routes", () => {
 
   it("returns the current readiness snapshot when publication evidence is stale or incomplete", async () => {
     const services = createServices();
-    const currentReadiness = await services.getListingEvidenceReadiness({
+    const { evidenceReadiness: currentReadiness } = await services.getListingReadiness({
       accountId: "acc_seller",
       listingId: "lst_1",
     });
@@ -2287,7 +2290,8 @@ describe("marketplace listing routes", () => {
       coverage: { complete: false, unmetCodes: ["min-photo-count-unmet"] },
       nextActions: [{ localeKey: "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet" }],
     });
-    expect(services.getListingEvidenceReadiness).toHaveBeenCalledWith({
+    expect(body.publication_scope).toBe("native");
+    expect(services.getListingReadiness).toHaveBeenCalledWith({
       accountId: "acc_seller",
       listingId: "lst_1",
       now: expect.any(String),
