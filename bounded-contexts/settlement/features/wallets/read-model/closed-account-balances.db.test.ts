@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as settlementModule } from "../../../index";
 import { createSettlementAccountWalletReader } from "../api/account-wallet-reader";
-import { createClosedAccountBalances } from "./closed-account-balances";
+import { CLOSED_ACCOUNTS_PER_READ, createClosedAccountBalances } from "./closed-account-balances";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -52,14 +52,29 @@ describeDb("what the wallets of closed accounts still hold", () => {
     );
   }
 
+  /** Identity's port over these closed accounts, and the size of each page it gave. */
+  function accounts(ids: readonly string[]) {
+    const pages: number[] = [];
+    const listClosedAccountIds = async ({ after, limit }: Readonly<{ after: string | null; limit: number }>) => {
+      const page = [...ids]
+        .sort()
+        .filter((id) => after === null || id > after)
+        .slice(0, limit);
+      pages.push(page.length);
+      return page;
+    };
+    return { pages, listClosedAccountIds };
+  }
+
   it("lists each closed account that has or owes any money, longest unchanged first, and no other", async () => {
     await wallet("acc_sales", 5, "12.50");
     await wallet("acc_pending", 4, "0", "3.00");
     await wallet("acc_added", 3, "0", "0", "20.00");
     await wallet("acc_owes", 2, "-4.00");
     await wallet("acc_part", 1, "-20.00", "0", "25.00");
-    // Its added money went back to the card outside Payments, and an adjustment stands for that.
-    await wallet("acc_settled", 1, "-20.00", "0", "20.00");
+    // Amounts that cancel out are still money to look at, but they come after the others.
+    await wallet("acc_offset", 2, "-10.00", "10.00");
+    await wallet("acc_offset_added", 1, "-20.00", "0", "20.00");
     await wallet("acc_empty", 1, "0");
     await wallet("acc_open", 1, "99.00");
     const closed = [
@@ -68,20 +83,23 @@ describeDb("what the wallets of closed accounts still hold", () => {
       "acc_added",
       "acc_owes",
       "acc_part",
-      "acc_settled",
+      "acc_offset",
+      "acc_offset_added",
       "acc_empty",
       "acc_no_wallet",
     ];
-    const list = createClosedAccountBalances(pool, { listClosedAccountIds: async () => closed });
+    const list = createClosedAccountBalances(pool, accounts(closed));
 
     const all = await list({ limit: 25 });
-    expect(all.total).toBe(5);
+    expect(all.total).toBe(7);
     expect(all.items.map((item) => item.account_id)).toEqual([
       "acc_part",
       "acc_owes",
       "acc_added",
       "acc_pending",
       "acc_sales",
+      "acc_offset_added",
+      "acc_offset",
     ]);
     expect(all.items[2]).toEqual({
       account_id: "acc_added",
@@ -93,12 +111,32 @@ describeDb("what the wallets of closed accounts still hold", () => {
     });
 
     const first = await list({ limit: 2 });
-    expect(first.total).toBe(5);
-    expect(first.items).toHaveLength(2);
-    expect(await createClosedAccountBalances(pool, { listClosedAccountIds: async () => [] })({ limit: 25 })).toEqual({
-      items: [],
-      total: 0,
-    });
+    expect(first.total).toBe(7);
+    expect(first.items.map((item) => item.account_id)).toEqual(["acc_part", "acc_owes"]);
+    expect(await createClosedAccountBalances(pool, accounts([]))({ limit: 25 })).toEqual({ items: [], total: 0 });
+  });
+
+  it("reads the closed accounts a page at a time, and counts and orders them across the pages", async () => {
+    const ids = Array.from(
+      { length: CLOSED_ACCOUNTS_PER_READ * 2 + 1 },
+      (_, index) => `acc_${String(index).padStart(6, "0")}`,
+    );
+    const [first, second, third] = [ids[0]!, ids[CLOSED_ACCOUNTS_PER_READ]!, ids.at(-1)!];
+    await wallet(first, 3, "1.00");
+    await wallet(ids[1]!, 1, "-5.00", "5.00");
+    await wallet(second, 1, "2.00");
+    await wallet(third, 2, "3.00");
+    const closed = accounts(ids);
+    const list = createClosedAccountBalances(pool, closed);
+
+    const all = await list({ limit: 25 });
+    expect(all.total).toBe(4);
+    expect(all.items.map((item) => item.account_id)).toEqual([second, third, first, ids[1]]);
+    expect(closed.pages).toEqual([CLOSED_ACCOUNTS_PER_READ, CLOSED_ACCOUNTS_PER_READ, 1]);
+
+    const short = await list({ limit: 2 });
+    expect(short.total).toBe(4);
+    expect(short.items.map((item) => item.account_id)).toEqual([second, third]);
   });
 
   it("says a wallet is unfinished while a report about added money is kept for it", async () => {

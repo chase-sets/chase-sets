@@ -38,11 +38,14 @@ const context = {
 function host(wallets: readonly Record<string, unknown>[] = []) {
   const { eventStore } = createInMemoryEventStore();
   memory.eventStore = eventStore;
-  const asked: { closed?: readonly unknown[] } = {};
+  const asked: { identity?: readonly unknown[]; closed?: readonly unknown[] } = {};
   const pool = (contextName: string): PgTransactionalPool => {
     const query: PgQueryFunction = async <Row>(sql: string, values?: readonly unknown[]) => {
       let rows: readonly Record<string, unknown>[] = [];
-      if (contextName === "identity" && sql.includes("status = 'closed'")) rows = [{ account_id: "acc_seller" }];
+      if (contextName === "identity" && sql.includes("status = 'closed'")) {
+        asked.identity = values;
+        rows = [{ account_id: "acc_seller" }];
+      }
       if (contextName === "settlement" && sql.includes("account_id = ANY($1::text[])")) {
         asked.closed = values;
         rows = wallets;
@@ -125,5 +128,5 @@ it("Money Health lists the wallets of the accounts Identity has closed", async (
     closed_account_balances: [wallet],
     closed_account_balances_total: 1,
   });
-  expect(asked.closed).toEqual([["acc_seller"], 25]);
+  expect(asked).toEqual({ identity: ["", 1000], closed: [["acc_seller"], 25] });
 });
