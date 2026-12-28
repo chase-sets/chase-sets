@@ -76,9 +76,14 @@ function oneOf<const T extends readonly string[]>(value: string, values: T, mess
   return normalized as T[number];
 }
 
+/**
+ * `completedAt` is when the operator finished the intake, and bounds the evidence. When the package
+ * was received is another fact: photos are uploaded with the intake, after the package arrived, and
+ * after an outage they come much later.
+ */
 export function normalizeReturnIntakeEvidence(
   input: ReturnIntakeEvidenceAttachment,
-  receivedAt: string,
+  completedAt: string,
 ): ReturnIntakeEvidenceAttachment {
   const uploadedAt = ensureIsoTimestamp(input.uploadedAt, "Evidence upload must record a timestamp.");
   const retentionUntil = ensureIsoTimestamp(input.retentionUntil, "Evidence must record its retention deadline.");
@@ -87,7 +92,7 @@ export function normalizeReturnIntakeEvidence(
     Date.parse(retentionUntil) === Date.parse(uploadedAt) + RETURN_INTAKE_EVIDENCE_RETENTION_DAYS * 86_400_000,
     "Evidence retention must use the facility intake retention policy.",
   );
-  assert(Date.parse(uploadedAt) <= Date.parse(receivedAt), "Evidence cannot be uploaded after intake completion.");
+  assert(Date.parse(uploadedAt) <= Date.parse(completedAt), "Evidence cannot be uploaded after intake completion.");
   assert(input.securityScanStatus === "clean", "Only evidence that passed the security scan can complete intake.");
   assert(
     input.contentType === "image/jpeg" || input.contentType === "image/png" || input.contentType === "image/webp",
@@ -138,9 +143,11 @@ function normalizeDiscrepancy(
 
 export function normalizeReturnShipmentFacilityIntake(
   input: ReturnShipmentFacilityIntake,
+  completionTime: string,
 ): ReturnShipmentFacilityIntake {
   const receivedAt = ensureIsoTimestamp(input.receivedAt, "Facility intake must record a receipt timestamp.");
-  const evidence = input.evidence.map((attachment) => normalizeReturnIntakeEvidence(attachment, receivedAt));
+  const completedAt = ensureIsoTimestamp(completionTime, "Facility intake must record a completion timestamp.");
+  const evidence = input.evidence.map((attachment) => normalizeReturnIntakeEvidence(attachment, completedAt));
   assert(evidence.length > 0, "Facility intake requires at least one custody evidence attachment.");
   const attachmentIds = new Set(evidence.map((attachment) => attachment.attachmentId));
   assert(attachmentIds.size === evidence.length, "Evidence attachment ids must be unique within an intake.");

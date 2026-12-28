@@ -226,6 +226,7 @@ Notes:
 
 - Intake establishes platform custody; carrier `Delivered` alone does not.
 - Completion requires the facility, station, operator, receipt timestamp, package and seal condition, custody identifier, private evidence, and at least one expected or discrepancy state.
+- When the package was received, when a photo was uploaded, and when the intake was completed are separate times. Photos may be uploaded any time up to completion, also when the package arrived much earlier.
 - Duplicate and racing scans preserve one completion and return the accepted custody result.
 - A correction never replaces prior evidence; it appends a reasoned, permissioned fact.
 

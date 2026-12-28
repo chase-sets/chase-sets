@@ -9,7 +9,12 @@ import {
   type MarketplaceAttemptInput,
 } from "./attempt";
 import { createMarketplaceMutationLookup } from "./lookup";
-import { canonicalMarketplaceMoneyAmount, marketplaceOfferCanonicalRequest } from "../domain/contracts";
+import { parseListingId } from "@chase-sets/primitives/typed-ids";
+import {
+  canonicalMarketplaceMoneyAmount,
+  marketplaceOfferCanonicalRequest,
+  marketplaceRecoveryTargetSchema,
+} from "../domain/contracts";
 import { offerAttemptResultSchema } from "../../offers/api/attempt-result";
 import { context } from "../../offer-policy/tests/fixtures";
 
@@ -39,6 +44,19 @@ function observedStore() {
 }
 
 describe("Marketplace attempt core", () => {
+  it("names no Listing that staff could not take off sale", () => {
+    const read = (id: string) => {
+      try {
+        return parseListingId(id) === id;
+      } catch {
+        return false;
+      }
+    };
+    const characters = Array.from({ length: 0x180 }, (_, code) => String.fromCharCode(code));
+    for (const id of [...characters, "a".repeat(1020), "a".repeat(1021)].map((body) => `lst_${body}`))
+      expect([id, read(id)]).toEqual([id, marketplaceRecoveryTargetSchema.safeParse({ kind: "listing", id }).success]);
+  });
+
   it.each([
     ["010.00", "10"],
     [" 0010.0100 ", "10.01"],

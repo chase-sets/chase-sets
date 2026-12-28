@@ -29,7 +29,9 @@ it writes.
   became of its records and the job's progress are one transaction. The last one deletes
   the parts and completes the job.
 - An item's event, its unit and its job's progress are one transaction. So is the display
-  identity that publishing resolves again.
+  identity that publishing resolves again. The progress is one more than it was. Only the
+  unit that leaves no other open reads them all, and writes what became of every item as
+  the job's result.
 - A transaction is tried again, up to eleven times in all while the five seconds last, if
   a stream moved after it was read, a database error may pass or an open request held a
   category.

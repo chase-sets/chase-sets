@@ -307,10 +307,10 @@ fn origins(item: &ItemDetail) -> BTreeSet<&str> {
 }
 
 /// The status changes the item's status allows (\`getTransitions\`): a draft publishes from its
-/// dialog, an active item archives after asking.
+/// dialog, and a draft or an active item archives after asking.
 pub fn item_transitions(t: Cat, status: &str) -> Vec<Transition> {
     match status {
-        "active" => vec![Transition { action: "archive", label: t.item_archive(), confirm: true }],
+        "draft" | "active" => vec![Transition { action: "archive", label: t.item_archive(), confirm: true }],
         _ => Vec::new(),
     }
 }

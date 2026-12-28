@@ -21,6 +21,8 @@ use crate::{
 };
 
 const POLICIES: &str = "/api/marketplace/admin/postage-policies";
+/// Where Auth is asked to email an invitation's acceptance link.
+const LINK_API: &str = "/api/auth/invitations/acceptance-link/request";
 const RECEIPT: &str = r#"[{"sourceContextName":"ordering","maxGlobalPosition":"42","eventIds":["e1"]}]"#;
 
 /// A call the stand-in received.
@@ -238,6 +240,16 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     if let Some(answer) = workspace_sso(&method, &uri, &headers) {
         return answer;
     }
+    // Auth emails an invitation's link, except for an operator whose session says it cannot.
+    if method == Method::POST && uri.path() == LINK_API {
+        if cookie.contains("mail-down") {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Try again in a moment.");
+        }
+        if cookie.contains("mail-limited") {
+            return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded", "Auth's own words.");
+        }
+        return Json(json!({ "invitationId": "ivt_1", "expiresAt": "2099-01-01T00:00:00.000Z" })).into_response();
+    }
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
@@ -318,10 +330,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         } else if cookie.contains("chase_sets_session=platform-support-operator") {
             actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=support-viewer") {
-            actor(&["support.view"])
+            actor(&["support.view", "support.manage"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
-                "support.manage",
+                "support.platform.view",
+                "support.platform.manage",
                 "support.remedies.propose",
                 "support.remedies.approve",
                 "support.remedies.override-return",
@@ -330,7 +343,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
                 "support.remedies.correct",
             ])
         } else if cookie.contains("chase_sets_session=support-agent") || cookie.contains("chase_sets_session=support-lag") {
-            actor(&["support.manage"])
+            actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=intake-manager") {
             actor(&["return-intake.view", "return-intake.manage"])
         } else if cookie.contains("chase_sets_session=intake-viewer") {
@@ -1445,6 +1458,14 @@ async fn operator_pages() {
         ),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
+}
+
+/// A refused intake form in a browser, with and without its script: what was typed stays, and the
+/// page starts at the refusal.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for return intake changes"]
+async fn return_intake_refusals() {
+    exercise_browser("../scripts/smoke-return-intake.mjs", "refusals").await;
 }
 
 /// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
@@ -2853,7 +2874,12 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
                 .into_response()
         }
         (Method::GET, "/source-observations/bulk-jobs/active") if query.contains("scp_paf") => Json(json!({
-            "items": [job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null)]
+            "items": [
+                job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null),
+                // Its counts so far come with its progress, and its result only once it ends.
+                { "jobId": "job_counted", "kind": "merge-candidate-promote", "status": "running", "result": null, "errorMessage": null,
+                  "progress": { "completed": 6, "total": 9, "counts": { "promoted": 3, "deferred": 0, "skippedNotEligible": 2, "failed": 1 } } }
+            ]
         }))
         .into_response(),
         (Method::GET, "/source-observations/merge-candidate-bulk-jobs/failed") if query.contains("scp_paf") => Json(json!({
@@ -3219,6 +3245,11 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints/bpr_seed" | "/blueprints/bpr_other") => {
             Json(catalog_blueprint(rest.trim_start_matches("/blueprints/"))).into_response()
         }
+        (Method::POST, "/blueprints/bpr_other/archive") => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "This draft can't be archived because something published uses it: item \"Booster Box\".",
+        ),
         (Method::GET, "/blueprints/bpr_active") => {
             let mut active = catalog_blueprint("bpr_active");
             active["status"] = json!("active");
@@ -3905,6 +3936,42 @@ async fn categories_are_created_revised_and_published_not_activated() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("This action is not available here."), "{html}");
     assert_eq!(pilot.catalog_writes().len(), 3, "nothing more sent");
+}
+
+#[tokio::test]
+async fn a_draft_category_blueprint_or_item_is_archived_after_asking() {
+    let pilot = Pilot::new().await;
+    let leaves = "This draft leaves the lists, and nobody can edit or publish it anymore. You can't undo this.";
+    for (list, page, api) in [
+        ("/catalog/categories", "/catalog/categories/ctg_seed", "/api/catalog/categories/ctg_seed/archive"),
+        ("/catalog/blueprints", "/catalog/blueprints/bpr_seed", "/api/catalog/blueprints/bpr_seed/archive"),
+        ("/catalog/catalog-items", "/catalog/catalog-items/cat_named_ready", "/api/catalog/items/cat_named_ready/archive"),
+    ] {
+        let (_, _, html) = pilot.send(get(list, Some("staff"))).await;
+        assert!(html.contains("All except archived"), "{list}: {html}");
+        let (_, _, html) = pilot.send(get(page, Some("staff"))).await;
+        assert!(
+            html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-archive">Archive</button>"#),
+            "{page}: {html}"
+        );
+        assert!(html.replace("&#39;", "'").contains(leaves), "{page}: {html}");
+        assert!(html.contains(r#"name="action" value="archive">Archive</button>"#), "{page}: {html}");
+        let (status, _, _) = pilot.send(post(&format!("{page}/lifecycle"), "action=archive&status=draft", true)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{page}");
+        let sent = pilot.catalog_writes().pop().unwrap();
+        assert_eq!((sent.method, sent.path.as_str()), (Method::POST, api));
+    }
+
+    // What still uses it is the form's message, and the draft keeps its choices.
+    let at = "/catalog/blueprints/bpr_other/lifecycle";
+    let (status, _, html) = pilot.send(post(at, "action=archive&status=draft", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("because something published uses it: item") && html.contains("Booster Box"), "{html}");
+    assert!(html.contains(r#"value="publish">Publish</button>"#), "{html}");
+
+    // One in use is asked about as before.
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
+    assert!(html.contains("Are you sure you want to archive this item?") && !html.contains("This draft leaves"), "{html}");
 }
 
 #[tokio::test]
@@ -6089,6 +6156,10 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     // The jobs: running, failed with its reason, completed with its Catalog Item once, and the next page.
     assert!(html.contains(r#"data-candidate-review-job-id="job_run""#) && html.contains("The candidate moved."), "{html}");
     assert_eq!(html.matches(r#"data-promoted-catalog-item-id="itm_1""#).count(), 1, "{html}");
+    // A running job says how many it has done of each, when its progress does, and lists nothing yet.
+    assert!(html.contains("3 promoted · 0 deferred · 2 skipped · 1 failed"), "{html}");
+    assert_eq!(html.matches("No outcome counts yet.").count(), 1, "{html}");
+    assert_eq!(html.matches("Listed when the job ends.").count(), 2, "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf?jobs=c2" rel="next""#), "{html}");
     // The editions: English canonical, Japanese open with its candidate and its commands.
     assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "only what needs a decision is open: {html}");
@@ -6121,9 +6192,11 @@ async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_w
     let pilot = Pilot::new().await;
     let action = |job: &str| format!("/catalog/scopes/scp_paf/review-jobs/{job}/cancel");
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
-    // Only the job still running offers Cancel.
-    assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
-    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
+    // Only the jobs still running offer Cancel.
+    for job in ["job_run", "job_counted"] {
+        assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action(job))), "{html}");
+    }
+    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 2, "{html}");
     assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
     assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
 
@@ -7709,6 +7782,110 @@ async fn a_workspace_form_writes_to_identity_and_reads_the_page_after_it() {
 }
 
 #[tokio::test]
+async fn an_invitation_and_a_resend_are_each_emailed_once_identity_has_them() {
+    let pilot = Pilot::new().await;
+    let posts =
+        |pilot: &Pilot| -> Vec<Call> { pilot.calls_to("/api/").into_iter().filter(|c| c.method == Method::POST).collect() };
+    let json = |call: &Call| -> Value { serde_json::from_str(&call.body).unwrap() };
+
+    let body = "intent=create-invitation&email=new2%40example.test&roleKey=manager";
+    let mut req = post_as("access-admin", "/access/accounts/acc_1", body, false);
+    let peer: std::net::SocketAddr = "203.0.113.9:50000".parse().unwrap();
+    req.extensions_mut().insert(corten::PeerAddr(peer));
+    let (status, headers, _) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/access/accounts/acc_1?tab=team&afterWrite=") && !to.contains("unsent"), "{to}");
+    let sent = posts(&pilot);
+    assert_eq!(sent.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/api/identity/invitations", LINK_API]);
+    let invitation = json(&sent[0])["invitationId"].as_str().unwrap().to_owned();
+    assert_eq!(json(&sent[1]), json!({ "invitationId": invitation, "landingPath": format!("/invite/{invitation}") }));
+    assert!(sent[1].headers.contains_key("chase-sets-read-after-write"), "Auth reads the invitation after its write");
+    assert_eq!(sent[1].headers["x-forwarded-for"], "203.0.113.9", "the browser's address, for Auth's limit");
+
+    let body = "intent=resend-invitation&invitationId=inv_1";
+    let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/access/accounts/acc_1?tab=team&invitation=inv_1&afterWrite=") && !to.contains("unsent"), "{to}");
+    let sent = posts(&pilot);
+    assert_eq!(
+        sent[2..].iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["/api/identity/invitations/inv_1/resend", LINK_API]
+    );
+    let expires = json(&sent[2])["expiresAt"].as_str().unwrap().to_owned();
+    let expires = time::OffsetDateTime::parse(&expires, &time::format_description::well_known::Rfc3339).unwrap();
+    assert!(expires > time::OffsetDateTime::now_utc() + time::Duration::days(6), "a new link gets a new week: {expires}");
+    assert_eq!(json(&sent[3])["invitationId"], "inv_1");
+
+    let body = "intent=create-invitation&email=taken%40example.test&roleKey=viewer";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    for intent in ["create-invitation&email=x%40example.test", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={intent}");
+        let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{intent}");
+    }
+    assert_eq!(pilot.calls_to(LINK_API).len(), 2, "an invitation Identity or the page refused is not emailed");
+}
+
+#[tokio::test]
+async fn an_invitation_saved_but_not_emailed_says_so_and_offers_resend() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-down";
+    let body = "intent=create-invitation&email=new2%40example.test&roleKey=manager";
+    let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved");
+    let created = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(created.contains("&invitation=ivt_") && created.contains("&unsent=unconfirmed"), "{created}");
+    let (status, _, html) = pilot.send(get(&created, Some(session))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains("The invitation is saved, but we may not have emailed it. Choose Resend next to it once it appears below."),
+        "not listed yet: {html}"
+    );
+
+    let body = "intent=resend-invitation&invitationId=inv_1";
+    let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let resent = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(resent.contains("&invitation=inv_1") && resent.contains("&unsent=unconfirmed"), "{resent}");
+    let (_, _, html) = pilot.send(get(&resent, Some(session))).await;
+    let words = "The invitation is saved, but we may not have emailed it to new@example.test. Choose Resend to try again.";
+    let notice = &html[html.find(words).unwrap_or_else(|| panic!("the page says so: {html}"))..];
+    let notice = &notice[..notice.find("</form>").expect("a form in the notice")];
+    assert!(notice.contains(r#"value="resend-invitation""#) && notice.contains(r#"value="inv_1""#), "{notice}");
+    let expiry = r#"name="expiresAt" value="2026-11-05T12:00:00.000Z""#;
+    assert!(notice.contains(expiry), "a server of the release before needs the expiry: {notice}");
+    assert_eq!(html.matches(expiry).count(), 2, "the notice's form and the row's: {html}");
+
+    let (_, _, html) = pilot.send(get(&resent, Some("accounts-only"))).await;
+    assert!(!html.contains(words), "only who may resend is told to: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&invitation=inv_1", Some(session))).await;
+    assert!(!html.contains(words), "{html}");
+    let odd = "/access/accounts/acc_1?tab=team&invitation=inv_1&unsent=Call%20this%20number";
+    let (_, _, html) = pilot.send(get(odd, Some(session))).await;
+    assert!(!html.contains(words) && !html.contains("Call this number"), "the address only carries a code: {html}");
+}
+
+#[tokio::test]
+async fn an_invitation_refused_an_email_for_now_says_when_to_try_again() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-limited";
+    let words = "we didn&#39;t email it. Too many invitation emails were asked for. Try again in an hour.";
+    for form in ["create-invitation&email=new2%40example.test&roleKey=manager", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={form}");
+        let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved: {form}");
+        let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.contains("&unsent=limited"), "{to}");
+        let (_, _, html) = pilot.send(get(&to, Some(session))).await;
+        assert!(html.contains(words) && !html.contains("Choose Resend"), "{form}: {html}");
+        assert_eq!(html.matches(r#"value="resend-invitation""#).count(), 1, "only the row's Resend: {html}");
+    }
+}
+
+#[tokio::test]
 async fn a_workspace_whose_write_is_not_readable_yet_is_read_without_it() {
     let pilot = Pilot::new().await;
     let uri = format!("/access/accounts/acc_1?tab=team&afterWrite={}", fresh_receipt());
@@ -8030,7 +8207,7 @@ const LOOKUP: &str = "/api/platform/support-reference-lookup";
 async fn reference_lookup_finds_the_record_a_reference_names_and_links_its_admin_page() {
     let pilot = Pilot::new().await;
     let search = "/support/reference-lookup?reference=+ORD-A1B2C3D4+";
-    assert_eq!(pilot.send(get(search, Some("support-agent"))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.send(get(search, Some("support-viewer"))).await.0, StatusCode::FORBIDDEN);
     assert!(pilot.calls_to(LOOKUP).is_empty(), "scoped support cannot query the platform lookup");
 
     let operator = Some("platform-support-operator");
@@ -8322,7 +8499,17 @@ async fn support_requests_reads_the_queue_with_the_filters_admin_web_offers() {
     assert!(html.contains(r#"aria-current="page">Ready for support</a>"#), "the status tab: {html}");
     assert!(marks_current(&html, "/support/requests"), "the nav serves it: {html}");
     assert!(!page_body(&html).contains("<dialog"), "no sheet without a request: {html}");
-    assert_eq!(pilot.send(get("/support/requests", Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
+    // Nor does an account's own support person, who may open only that account's requests.
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get("/support/requests", Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, "/support/requests", "", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+        let act = post_as(other, "/support/requests/req_1", "intent=note&summary=Called", false);
+        assert_eq!(pilot.send(act).await.0, StatusCode::FORBIDDEN, "{other}");
+        let photo = get("/support/requests/req_1/attachments/sea_abc123", Some(other));
+        assert_eq!(pilot.send(photo).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(SUPPORT_REQUESTS).len(), sent);
 }
 
 #[tokio::test]
@@ -8686,8 +8873,13 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
     let (status, _, html) = pilot.send(post_as("support-agent", at, "userId=", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
 
-    assert_eq!(pilot.send(get(at, Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(pilot.send(post_as("feedback-viewer", at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN);
+    // A seller's own support permissions open neither the page nor the lookup.
+    let sent = pilot.calls_to(EBAY_DELETION).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get(at, Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(EBAY_DELETION).len(), sent);
 }
 
 #[tokio::test]
@@ -8804,8 +8996,13 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
         (Method::POST, "/rsh_1/complete") if body.contains(r#""expectedVersion":2"#) => {
             refusal(StatusCode::CONFLICT, "version_conflict", "The return shipment changed.")
         }
-        (Method::POST, "/rsh_1/complete") if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) => {
+        (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified")
+            if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) =>
+        {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "Custody identifier is already in use.")
+        }
+        (Method::POST, "/unidentified/uip_1/reconcile") if body.contains("rsh_elsewhere") => {
+            refusal(StatusCode::CONFLICT, "reconciliation_conflict", "Return shipment is not expected at this facility.")
         }
         (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified" | "/unidentified/uip_1/reconcile") => {
             written(StatusCode::OK, "rsh_1")
@@ -9349,6 +9546,186 @@ async fn a_refused_intake_redraws_the_station_and_sends_nothing_it_should_not() 
             .iter()
             .all(|c| !c.path.ends_with("/complete") || !c.body.contains("dock-2") || c.body.contains("CUST-"))
     );
+}
+
+/// The form of `html` that posts `intent`.
+fn intake_form<'a>(html: &'a str, intent: &str) -> &'a str {
+    let at = html.find(&format!(r#"name="intent" value="{intent}""#)).unwrap_or_else(|| panic!("no {intent} form: {html}"));
+    let form = &html[html[..at].rfind("<form").unwrap()..];
+    &form[..form.find("</form>").unwrap()]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_keeps_what_was_typed_and_asks_for_the_photos_again() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let again = "Add the photos again. They were not kept.";
+    let custody = [
+        r#"name="stationId" value="dock-9""#,
+        r#"name="zone" value="America/Chicago""#,
+        r#"name="receivedAt" value="2026-10-28T09:05""#,
+        "<small>America/Chicago</small>",
+        r#"<option value="opened" selected>"#,
+        r#"<option value="broken" selected>"#,
+        r#"name="measuredWeightOunces" value="7.5""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Inspect the corner""#,
+        "Corner &lt;crushed</textarea>",
+    ];
+    let typed = |intent, extra: &[(&'static str, &'static str)]| {
+        let mut fields = vec![
+            ("intent", intent),
+            ("facilityId", "fac_1"),
+            ("idempotencyKey", "rii_1"),
+            ("stationId", "dock-9"),
+            ("receivedAt", "2026-10-28T09:05"),
+            ("zone", "America/Chicago"),
+            ("packageCondition", "opened"),
+            ("sealCondition", "broken"),
+            ("measuredWeightOunces", "7.5"),
+            ("custodyIdentifier", "CUST-REFUSED"),
+            ("owner", "Night shift"),
+            ("nextAction", "Inspect the corner"),
+            ("notes", "Corner <crushed"),
+        ];
+        fields.extend_from_slice(extra);
+        fields
+    };
+
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let complete = typed(
+        "complete",
+        &[
+            ("returnShipmentId", "rsh_1"),
+            ("expectedVersion", "3"),
+            ("discrepancyType", "damaged"),
+            ("disposition", "quarantine"),
+            ("expectedItemReference", "line-1"),
+            ("observedItemReference", "line-2"),
+            ("quantity", "4"),
+        ],
+    );
+    // The browser is in another zone by now: the time is drawn again in the zone it was typed in.
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", Some("UTC"), &complete, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Custody identifier is already in use."), "{html}");
+    let form = intake_form(&html, "complete");
+    for text in custody.iter().chain(&[
+        r#"<option value="damaged" selected>"#,
+        r#"<option value="quarantine" selected>"#,
+        r#"name="expectedItemReference" value="line-1""#,
+        r#"name="observedItemReference" value="line-2""#,
+        r#"name="expectedVersion" value="3""#,
+        r#"value="4""#,
+        again,
+    ]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    // Too many photos stop the form before anything is sent; it is kept the same.
+    let many: Vec<(&str, &str, &str, &[u8])> = (0..11).map(|_| ("evidence", "p.jpg", "image/jpeg", b"p" as &[u8])).collect();
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", None, &complete, &many)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let form = intake_form(&html, "complete");
+    assert!(form.contains(r#"name="stationId" value="dock-9""#) && form.contains(again), "{form}");
+
+    let station = "/commerce/return-intake?facilityId=fac_1";
+    let unidentified = typed("unidentified", &[]);
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &unidentified, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "unidentified");
+    for text in custody.iter().chain(&[again]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+    assert!(!intake_form(&html, "reconcile").contains("dock-9"), "{html}");
+
+    let done = "/commerce/return-intake?facilityId=fac_1&identifier=RS-DONE";
+    let correct = [
+        ("intent", "correct"),
+        ("facilityId", "fac_1"),
+        ("returnShipmentId", "rsh_done"),
+        ("expectedVersion", "5"),
+        ("reason", "Label reprinted"),
+        ("owner", "Night shift"),
+        ("nextAction", "Reprint"),
+        ("custodyIdentifier", "CUST-REFUSED"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(done, "intake-manager", None, &correct, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "correct");
+    for text in [
+        "Label reprinted</textarea>",
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Reprint""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+    ] {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    let reconcile = [
+        ("intent", "reconcile"),
+        ("facilityId", "fac_1"),
+        ("unidentifiedPackageId", "uip_1"),
+        ("returnShipmentId", "rsh_elsewhere"),
+        ("reason", "Label found"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &reconcile, &[])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let form = intake_form(&html, "reconcile");
+    assert!(form.contains(r#"name="returnShipmentId" value="rsh_elsewhere""#), "{form}");
+    assert!(form.contains(r#"name="reason" value="Label found""#), "{form}");
+    let form = intake_form(&html, "unidentified");
+    assert!(form.contains(r#"name="owner" value="Fulfillment""#) && !form.contains(again), "a form not sent is new: {form}");
+}
+
+/// The tag that starts the page's focus, and there is only one.
+fn focused(html: &str) -> &str {
+    assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+    let at = html.find(" autofocus").unwrap();
+    &html[html[..at].rfind('<').unwrap()..at]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_starts_the_page_at_its_refusal() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let (_, _, html) = pilot.send(get(STATION, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="facilityId""#), "{html}");
+    let (_, _, html) = pilot.send(get(scanned, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="identifier""#), "ready for the next scan: {html}");
+
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-REFUSED");
+    for at in [scanned, STATION] {
+        let (status, _, html) = pilot.send(post_multipart(at, "intake-manager", None, &fields, &photo)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn a_station_form_past_its_whole_limit_says_that_nothing_was_kept() {
+    let pilot = Pilot::new().await;
+    let at = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-1");
+    let (head, body) = post_multipart(at, "intake-manager", None, &fields, &photo).into_parts();
+    let sent = body.collect().await.unwrap().to_bytes();
+    // Without its last boundary the photo goes on, past where the form is read no further.
+    let start = sent.slice(..sent.len() - 8);
+    let more = std::iter::repeat_n(bytes::Bytes::from(vec![b'p'; 1 << 20]), 170);
+    let pieces = std::iter::once(start).chain(more).map(Ok::<_, std::convert::Infallible>);
+    let body = Body::from_stream(futures_util::stream::iter(pieces));
+
+    let (status, _, html) = pilot.send(Request::from_parts(head, body)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let words = "The form was too large, so nothing you entered was kept. Fill it in again with up to 10 photos of 10 MB each.";
+    assert!(html.contains(words) && !html.contains("The photos are too large together."), "{html}");
+    assert!(focused(&html).contains(r#"role="alert""#), "{html}");
+    assert!(intake_form(&html, "complete").contains(r#"name="stationId" value="""#), "{html}");
+    assert!(!html.contains("Add the photos again."), "the whole form is to be filled in, not only its photos: {html}");
+    assert!(pilot.calls_to(RETURN_INTAKE).iter().all(|c| c.method == Method::GET), "nothing is sent");
 }
 
 #[tokio::test]

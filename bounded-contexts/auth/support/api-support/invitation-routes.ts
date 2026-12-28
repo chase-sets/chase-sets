@@ -25,6 +25,7 @@ import {
   consumeChallenge,
   getPasswordCredentialByUserId,
   upsertPasskeyCredential,
+  upgradePasswordCredentialHash,
   upsertPasswordCredential,
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
@@ -83,6 +84,18 @@ function invitationTokenExpiresAt(invitationExpiresAt: string, magicLinkTtlMs: n
   return new Date(Math.min(Date.now() + magicLinkTtlMs, Date.parse(invitationExpiresAt))).toISOString();
 }
 
+/**
+ * The marketplace has the invitation page, so a link asked for from another site (admin) still opens
+ * there. Without a usable marketplace origin the link stays on the site that asked for it.
+ */
+function invitationPageOrigin(request: Request) {
+  const marketplace = URL.parse(process.env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
+  const usable =
+    marketplace?.protocol === "https:" ||
+    (marketplace?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(marketplace.hostname));
+  return marketplace && usable ? marketplace.origin : resolvePublicRequestOrigin(request);
+}
+
 function buildInvitationAcceptanceLink(
   request: Request,
   input: Readonly<{
@@ -91,7 +104,7 @@ function buildInvitationAcceptanceLink(
     landingPath: unknown;
   }>,
 ) {
-  const origin = resolvePublicRequestOrigin(request);
+  const origin = invitationPageOrigin(request);
   const fallback = `/invite/${encodeURIComponent(input.invitationId)}`;
   let url = new URL(safeLandingPath(input.landingPath, fallback), origin);
   if (url.origin !== origin) {
@@ -443,10 +456,10 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       });
     } else if (existingPasswordCredential && existingPasswordVerification?.upgradedHash) {
       // Transparent migration: strengthen a legacy/weak hash on this successful verify.
-      await upsertPasswordCredential(services.db, {
+      await upgradePasswordCredentialHash(services.db, {
         credentialId: existingPasswordCredential.credential_id,
-        userId: existingPasswordCredential.user_id,
-        secretHash: existingPasswordVerification.upgradedHash,
+        verifiedHash: existingPasswordCredential.secret_hash,
+        upgradedHash: existingPasswordVerification.upgradedHash,
       });
     }
 

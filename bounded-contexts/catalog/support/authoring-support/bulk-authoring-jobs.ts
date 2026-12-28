@@ -425,7 +425,7 @@ async function processNextCatalogAuthoringWorkUnit(input: {
             : null,
         parentProgress: claim.job.progress,
         parentResult: claim.job.result,
-        resolveParentUpdate: (queryable) => catalogAuthoringParentUpdateFromWorkUnits(queryable, claim.job),
+        resolveParentUpdate: (queryable) => catalogAuthoringParentUpdateAfterWorkUnit(queryable, claim.job),
       }),
     );
     return true;
@@ -453,7 +453,7 @@ async function processNextCatalogAuthoringWorkUnit(input: {
         errorMessage: error instanceof Error ? error.message : "Catalog authoring bulk work unit failed.",
         parentProgress: claim.job.progress,
         parentResult: claim.job.result,
-        resolveParentUpdate: (queryable) => catalogAuthoringParentUpdateFromWorkUnits(queryable, claim.job),
+        resolveParentUpdate: (queryable) => catalogAuthoringParentUpdateAfterWorkUnit(queryable, claim.job),
       }),
     );
     return true;
@@ -495,6 +495,36 @@ async function reconcileCatalogAuthoringWorkUnitJobs(
     }
   }
   return reconciled;
+}
+
+/**
+ * What a job says once one of its units ended, asked in the transaction that ended
+ * the unit and holds the job's row. While another unit is open, that is one more
+ * than its row says, so a job costs the same per unit however many it has. The unit
+ * that leaves none open reads them all, for the count and the complete result.
+ */
+async function catalogAuthoringParentUpdateAfterWorkUnit(
+  queryable: PgQueryable,
+  job: Parameters<typeof catalogAuthoringParentUpdateFromWorkUnits>[1],
+) {
+  const open = await queryable.query<{ progress: unknown }>(
+    `SELECT progress
+     FROM catalog_authoring_bulk_jobs
+     WHERE job_id = $1
+       AND EXISTS (
+         SELECT 1
+         FROM catalog_authoring_bulk_work_units
+         WHERE job_id = $1
+           AND state IN ('queued', 'running')
+       )`,
+    [job.jobId],
+  );
+  const row = open.rows[0];
+  if (!row) {
+    return catalogAuthoringParentUpdateFromWorkUnits(queryable, job);
+  }
+  const { completed, total } = readJsonValue<CatalogAuthoringBulkJobProgress>(row.progress);
+  return { parentProgress: progress("running", completed + 1, total), completeJob: false };
 }
 
 async function catalogAuthoringParentUpdateFromWorkUnits(
@@ -624,7 +654,8 @@ export function toCatalogAuthoringBulkJob(
     action: job.payload.action,
     status: job.status,
     progress: job.progress,
-    result: job.result,
+    // Only a job that ended has a result. An earlier release also stored a running one's so far.
+    result: job.status === "queued" || job.status === "running" ? null : job.result,
     errorMessage: job.errorMessage,
     createdAt: job.createdAt,
     startedAt: job.startedAt,

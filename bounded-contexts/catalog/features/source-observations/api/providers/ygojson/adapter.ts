@@ -59,6 +59,8 @@ export type YgojsonProviderAdapterOptions = Readonly<{
   profileVersion?: string;
 }>;
 
+const YGOJSON_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 type YgojsonLocalizedText = Readonly<Record<string, string | undefined>>;
 
 type YgojsonExternalIds = Readonly<{
@@ -169,10 +171,7 @@ function createYgojsonAdapter(options: YgojsonProviderAdapterOptions = {}): Prov
       assertYgojsonUnit(scope.unitKey);
 
       if (scope.unitKey === YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY) {
-        const setId = requireString(
-          scope.values.setId ?? scope.values.id,
-          "YGOJSON set import planning requires setId.",
-        );
+        const setId = plannedSetId(scope.values);
         return {
           unitKey: scope.unitKey,
           planKey: `ygojson:set:${setId}`,
@@ -531,6 +530,21 @@ function ygojsonUnitKeys(): readonly [
 function optionalMetadata(values: Readonly<Record<string, string | null | undefined>>): ProviderOptionItem["metadata"] {
   const entries = Object.entries(values).filter((entry): entry is [string, string] => Boolean(entry[1]));
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+// YGOJSON lists sets by id, and set discovery stores the listed value as the mapping's set name.
+function plannedSetId(values: Readonly<Record<string, string>>): string {
+  const setId = requireString(
+    values.setId ?? values.id ?? values.setName,
+    "YGOJSON set import planning requires setId.",
+  );
+  // An import with only a set name copies it into setId, so compare the values and not where they came from.
+  if (setId === stringValue(values.setName) && !YGOJSON_ID.test(setId)) {
+    throw new Error(
+      `'${setId}' is a set name, not a YGOJSON set id. Accept the set that provider discovery found, or enter its id.`,
+    );
+  }
+  return setId;
 }
 
 function requireString(value: unknown, message: string): string {

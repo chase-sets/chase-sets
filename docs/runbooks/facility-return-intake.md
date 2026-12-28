@@ -4,6 +4,12 @@
 
 Use this procedure when a package physically arrives at a platform return facility. Carrier delivery and facility intake are separate: never complete intake from a tracking scan alone.
 
+## Current scope
+
+- Return intake is for Chase Sets staff. Only the `platform-admin` role holds `return-intake.view` and `return-intake.manage`; no account role does.
+- The API checks that the person is staff and that the package belongs to the facility named in the request. It does not check that the person works at that facility.
+- No facility is configured yet. Before the first one is, the API must check that the person is assigned to the facility they name.
+
 ## Before scanning
 
 1. Confirm the workstation is scoped to the physical facility shown at the station.
@@ -16,7 +22,7 @@ Use this procedure when a package physically arrives at a platform return facili
 2. Confirm exactly one expected package resolves for this facility.
 3. Compare the package summary and safe-handling instructions before opening or moving the package.
 4. Record the actual receipt time, station, package condition, seal condition, measured weight when available, and the internal custody identifier.
-5. Capture at least one clear custody image. Evidence must be JPEG, PNG, or WebP, no larger than 10 MB, and must pass the security scan.
+5. Capture at least one clear custody image. Evidence must be JPEG, PNG, or WebP, no larger than 10 MB and 24 megapixels, and must pass the security scan. A photo that holds more than one image, as HDR and motion photos can, is refused: turn that camera setting off and take it again.
 6. Record the observed state, owner, and next action. Complete intake only when the evidence and physical package agree.
 
 ## Damaged package
@@ -54,16 +60,17 @@ Use this procedure when a package physically arrives at a platform return facili
 
 - Keep the package at the scanned station or controlled holding area.
 - Record the temporary outage-log entry and retain the package evidence locally under the facility's approved outage procedure.
-- When service returns, reload first and scan once. If an intake already exists, use it; otherwise enter the original physical receipt timestamp and complete intake.
+- When service returns, reload first and scan once. If an intake already exists, use it; otherwise enter the original physical receipt timestamp, add the retained photos, and complete intake. The photos keep their own later upload time.
 
 ## Correction
 
-- Corrections require return-intake manage permission and a specific reason.
+- Corrections require `return-intake.manage` and a specific reason.
 - Correct only the owner, next action, or custody identifier fields supported by the correction form.
 - Never delete or replace the original intake, discrepancy, or evidence. Escalate any evidence-retention or access problem to Security and Fulfillment Operations.
 
 ## Evidence privacy and retention
 
+- Each photo is drawn again from its pixels before it is stored: upright, and without its camera, time, or location metadata. The recorded digest and size describe the stored photo, not the camera's file.
 - Evidence objects are written privately and read only through the permission- and facility-scoped API.
 - Responses use `private, no-store`, content sniffing is disabled, and expired evidence is no longer served.
 - The `return-intake/` object-storage prefix must have a 365-day lifecycle deletion rule. Changing the retention window requires Privacy and Security approval.

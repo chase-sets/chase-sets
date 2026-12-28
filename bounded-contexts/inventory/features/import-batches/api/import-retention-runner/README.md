@@ -13,8 +13,10 @@ They are the incumbent `pruneImportBatchJobRetention`:
   its uncommitted batch expired.
 - `import-ledgers` deletes exports a later one replaced, or that stopped halfway,
   and the facts no export holds any longer.
-- `import-connector-shadows` deletes superseded connector shadows with their job,
-  batch and staged input.
+- `import-connector-shadows` ends the checks a newer export replaced, and deletes
+  superseded connector shadows whose check is over, with their job, batch and staged
+  input. One that was ended early stays for five minutes, while a worker may still
+  hold one of its rows.
 
 This crate selects nothing. The worker's native host runs the job when
 `WORKER_NATIVE_JOBS` lists it, which is empty by default. The host adds the other
@@ -25,7 +27,7 @@ Outbox rows and Marketplace's receipts are never deleted.
 ## Differences from the incumbent
 
 - Each task has a transaction of its own and runs the incumbent's statement, or
-  both of them for the ledgers. The incumbent runs one after another without a transaction, and its first failure
+  both of them for the ledgers and the connector shadows. The incumbent runs one after another without a transaction, and its first failure
   ends the rest. Here a task that fails leaves the others to run.
 - The tasks take turns at being first. The incumbent always clears staged inputs
   before connector shadows. Here a superseded shadow may go first, so its input,

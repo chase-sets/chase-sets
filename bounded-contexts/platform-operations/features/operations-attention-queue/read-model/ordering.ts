@@ -119,7 +119,7 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
     entity: "support-request",
     surface: "support-operations",
     peakSeverity: "critical",
-    requiredPermission: "support.manage",
+    requiredPermission: "support.platform.manage",
     buildHref: (entityId) => `/support/requests?requestId=${encodeURIComponent(entityId)}`,
   },
   {

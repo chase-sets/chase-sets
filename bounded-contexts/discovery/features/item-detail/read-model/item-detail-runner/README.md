@@ -34,8 +34,9 @@ shared runner for this group's `UNHANDLED` types.
   the stream (a non-string `subtitle`, a non-array `lines` or `optionIds`, a
   null product-contents line).
 - Some refusals come from stored state, not the fact: a null field-value
-  entry, a field-value `fieldId` that is an array or object, and a blueprint
-  dimension rule with a non-string `dimensionId`, clause or option id. Each
+  entry, a field-value `fieldId` that is an array or object, a blueprint
+  dimension rule with a non-string `dimensionId`, clause or option id, and an
+  option whose `applies_when` is not a list of such clauses. Each
   stalls every later refresh of the items that hold it, including cascades
   over them, until the state is repaired. The incumbent renders most of them;
   a null field-value entry or a null `appliesWhen` clause throws there and

@@ -36,6 +36,7 @@ pub static TABLE: Table = Table {
     id: "dimension_id",
     plural: "Dimensions",
     begin: ("activate", "activated"),
+    drafts_end: false,
     order: "key ASC",
     searched: &["key", "name"],
     equal: &[("value_kind", "valueKind")],
