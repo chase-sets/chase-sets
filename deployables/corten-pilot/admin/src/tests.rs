@@ -307,6 +307,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             || cookie.contains("chase_sets_session=queue-down")
             || cookie.contains("chase_sets_session=queue-many")
             || cookie.contains("chase_sets_session=queue-unknown")
+            || cookie.contains("chase_sets_session=queue-missing-field")
         {
             actor(&["catalog.view"])
         } else if cookie.contains("chase_sets_session=projections-operator") {
@@ -2979,6 +2980,8 @@ fn all_scopes_alias_review_json() -> Value {
 
 const HEALTH: &str = "provider-health:tcgplayer:tcgplayer:mtg:single-card:source-observation-import";
 
+const MISSING_FIELD: &str = "missing-required-field:bp_card:set_a:fld_rarity";
+
 /// One kind's coverage in the queue's answer (`catalogAttentionKindCoverage`).
 fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> Value {
     let more = offset + returned < total;
@@ -2991,7 +2994,9 @@ fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> 
 /// missing (the API marks both commands unavailable). For `queue-many` there are 2,335 alias
 /// candidates and the import jobs could not all be checked, and `kind=alias-candidate&offset=2` is
 /// their second page; for `queue-unknown` nothing was counted but the import jobs could not all be
-/// checked. It cannot be read for `queue-down`; a park whose reason is `refuse` is refused.
+/// checked; for `queue-missing-field` there is one field that 1,412 drafts of a set lack, which the
+/// other answers do not count, as an API of the previous release. It cannot be read for
+/// `queue-down`; a park whose reason is `refuse` is refused.
 fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, headers: &HeaderMap, body: &str) -> Response {
     match (method, rest) {
         (Method::GET, _) if cookie.contains("queue-down") && headers.contains_key("chase-sets-read-after-write") => refusal(
@@ -3054,6 +3059,25 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
                 let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
                     "import-job": coverage(0, false, 0, 20, 0), "alias-candidate": none(20), "stale-scope-sync": none(20) });
                 (vec![], counts, basis, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
+            } else if cookie.contains("queue-missing-field") {
+                let list = "/catalog/catalog-items?status=draft&missingRequiredFields=true&hasSourceReferences=true";
+                let field = json!({
+                    "itemKey": MISSING_FIELD, "kind": "missing-required-field", "severity": "warning",
+                    "titleKey": format!("{q}.item.missingRequiredField.title"),
+                    "titleParams": { "field": "Rarity", "set": "Evolving Skies" },
+                    "detailKey": format!("{q}.item.missingRequiredField.detail"),
+                    "detailParams": { "blueprint": "Trading Card", "count": 1412 },
+                    "providerKey": null, "unitKey": null, "observedAt": "2026-10-24T04:09:09.701000Z",
+                    "resolution": { "intent": "review-missing-field", "mode": "drawer", "labelKey": format!("{q}.action.reviewDrafts"),
+                        "fields": { "fieldId": "fld_rarity", "blueprintId": "bp_card", "setId": "set_a" },
+                        "href": format!("{list}&blueprintId=bp_card&search=Evolving+Skies") },
+                    "secondaryResolutions": [],
+                });
+                let counts = json!({ "total": 1, "bySeverity": { "critical": 0, "warning": 1, "info": 0 } });
+                let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
+                    "import-job": none(20), "alias-candidate": none(20), "stale-scope-sync": none(20),
+                    "missing-required-field": coverage(1, true, 0, 20, 1) });
+                (vec![field], counts, exact, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
             } else if cookie.contains("queue-many") {
                 let counts = json!({ "total": 2336, "bySeverity": { "critical": 1, "warning": 0, "info": 2335 } });
                 let basis = json!({ "total": "lower-bound", "bySeverity": { "critical": "lower-bound", "warning": "lower-bound", "info": "exact" } });
@@ -5700,6 +5724,39 @@ async fn the_attention_queue_counts_each_kinds_cohort_and_pages_one_kind() {
         html.contains("<div data-attention-incomplete>") && html.contains("import jobs past the checked snapshot may"),
         "an incomplete zero is unknown work, not the empty state: {html}"
     );
+}
+
+/// Drafts that lack a required field are one line per set and field, with their number and a link
+/// to the list that holds them.
+#[tokio::test]
+async fn the_attention_queue_names_a_required_field_that_a_sets_drafts_lack() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scopes", Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Rarity is missing in Evolving Skies"), "{html}");
+    assert!(html.contains("Trading Card · drafts that can&#x27;t be published: 1412"), "{html}");
+    assert!(
+        html.contains(&format!(r#"form="attention-open" name="item" value="{MISSING_FIELD}">Review drafts</button>"#)),
+        "{html}"
+    );
+    assert!(html.contains(r#"data-attention-coverage-kind="missing-required-field""#), "{html}");
+
+    let key = percent_encoding::utf8_percent_encode(MISSING_FIELD, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut req = action_get(&format!("/catalog/scopes/attention/review?item={key}"));
+    req.headers_mut().insert(header::COOKIE, "chase_sets_session=queue-missing-field".parse().unwrap());
+    let (status, _, sheet) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{sheet}");
+    assert!(sheet.contains("Missing field") && sheet.contains("fld_rarity"), "{sheet}");
+    assert!(
+        sheet.contains(r#"href="/catalog/catalog-items?status=draft&amp;missingRequiredFields=true&amp;hasSourceReferences=true&amp;blueprintId=bp_card&amp;search=Evolving+Skies""#),
+        "the sheet links to the drafts: {sheet}"
+    );
+
+    let page = "/catalog/scopes?attention_kind=missing-required-field";
+    let (status, _, html) = pilot.send(get(page, Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let calls: Vec<String> = pilot.calls_to("/api/catalog/attention-queue").into_iter().map(|c| c.path).collect();
+    assert!(calls.iter().any(|path| path.contains("kind=missing-required-field")), "{calls:?}");
 }
 
 #[tokio::test]
