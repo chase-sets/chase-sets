@@ -10,7 +10,6 @@ import * as validation from "../domain/validation";
 import * as digest from "../api/payload-digest";
 import * as orderPull from "../api/order-pull";
 import * as liveExport from "../api/live-export";
-import * as canary from "../api/ready-to-ship-canary";
 import * as trackingWriteBack from "../api/tracking-writeback";
 
 /** In-memory bypass only: the candidate file and database authority are never rewritten. */
@@ -28,7 +27,6 @@ export function capabilityIgnoredStore(): typeof import("../api/store").createOu
     "./payload-digest": digest,
     "./order-pull": orderPull,
     "./live-export": liveExport,
-    "./ready-to-ship-canary": canary,
     "./tracking-writeback": trackingWriteBack,
   };
   const exports: Partial<typeof import("../api/store")> = {};

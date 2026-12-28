@@ -692,6 +692,33 @@ describeDb("seller-options readiness against the checkout read model", () => {
     expect(after).toEqual(before);
   });
 
+  it("offers nothing of a suspended or closed seller and stops a line locked to one", async () => {
+    await seedReadModel(
+      [seededLine()],
+      [
+        seededOption({ listing_id: "lst_dear", price_amount: "30.00", seller_account_id: "acc_gone" }),
+        seededOption({ listing_id: "lst_other", price_amount: "35.00", seller_account_id: "acc_other" }),
+      ],
+      [
+        { account_id: "acc_gone", display_name: "Gone", slug: "gone" },
+        { account_id: "acc_other", display_name: "Other", slug: "other" },
+      ],
+    );
+    const offered = async () =>
+      (await listCartLines(pool, buyerAccountId))[0]?.seller_options.map((option) => option.listing_id);
+    expect(await offered()).toEqual(["lst_dear", "lst_other"]);
+
+    for (const status of ["suspended", "closed"]) {
+      await pool.query("UPDATE checkout_seller_accounts SET status = $1 WHERE account_id = 'acc_gone'", [status]);
+      expect(await offered()).toEqual(["lst_other"]);
+      expect(createCartReadinessSnapshot(await listCartLines(pool, buyerAccountId)).status).not.toBe("ready");
+    }
+
+    await pool.query("UPDATE checkout_seller_accounts SET status = 'active' WHERE account_id = 'acc_gone'");
+    expect(await offered()).toEqual(["lst_dear", "lst_other"]);
+    expect(createCartReadinessSnapshot(await listCartLines(pool, buyerAccountId)).status).toBe("ready");
+  });
+
   it("ties discovery add-to-cart selection to a ready, optimization-bearing snapshot through one SQL source", async () => {
     const selectedListingId = "lst_dear";
     await seedReadModel(

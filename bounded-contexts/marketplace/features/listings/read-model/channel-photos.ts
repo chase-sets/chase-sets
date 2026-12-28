@@ -1,7 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { hydrateStoredListingPhoto, type MarketplaceListingPhotoDraft } from "../domain/domain";
 import { toPublicListingGallery } from "../domain/evidence-gallery";
 import { listingPhotoPublicBase, listingPhotoPublicUrl, type ListingPhotoDelivery } from "../domain/listing-photo-urls";
+import { readStoredListingPhotos } from "./stored-photos";
 
 /** Other marketplaces refuse smaller photos, and more than this many. */
 const minimumSide = 500;
@@ -19,7 +19,7 @@ export async function readSellerListingPhotos(
 ): Promise<ReadonlyMap<string, readonly string[]>> {
   const base = listingPhotoPublicBase(delivery);
   if (!base?.startsWith("https:")) return new Map();
-  const { rows } = await db.query<{ listing_id: string; evidence: MarketplaceListingPhotoDraft[] }>(
+  const { rows } = await db.query<{ listing_id: string; evidence: unknown }>(
     `SELECT listing_id,evidence FROM marketplace_listing_pages
      WHERE account_id=$1 AND status='active' AND jsonb_typeof(evidence)='array' AND evidence<>'[]'::jsonb
      ORDER BY listing_id DESC LIMIT $2`,
@@ -27,7 +27,7 @@ export async function readSellerListingPhotos(
   );
   return new Map(
     rows.flatMap(({ listing_id: listingId, evidence }): [string, string[]][] => {
-      const photos = toPublicListingGallery(evidence.map(hydrateStoredListingPhoto), (photoId, variant) =>
+      const photos = toPublicListingGallery(readStoredListingPhotos(evidence), (photoId, variant) =>
         listingPhotoPublicUrl(base, listingId, photoId, variant),
       ).flatMap(({ assets }) => {
         const [largest] = assets

@@ -10,7 +10,6 @@ export {
 } from "./support/ucp-support/checkout";
 export { applyCheckoutClosedMcpPolicy } from "./features/cart/api/mcp";
 export { createCheckoutClosedMiddleware } from "./support/request-support/checkout-closed";
-export type { CheckoutServices } from "./support/runtime-support/services";
 /**
  * Checkout's own CSG-/CS-SL- support-reference lookup, for the unified
  * support-reference router, assembled in the `platform-api` composition
