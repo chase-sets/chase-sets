@@ -700,7 +700,8 @@ export async function readGapSafeEventStoreHead(
   return parseGlobalPosition(String(result.rows[0]?.head ?? ZERO_GLOBAL_POSITION));
 }
 
-function gapSafeHeadSql(simpleQueryTable?: string) {
+/** With a table name, the statement for a message that binds no parameters. */
+export function gapSafeHeadSql(simpleQueryTable?: string) {
   // The simple protocol cannot bind parameters. Only inline the constant
   // fence key and a checked identifier, never an arbitrary SQL fragment.
   const key = simpleQueryTable === undefined ? "$1" : `'${EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY}'`;

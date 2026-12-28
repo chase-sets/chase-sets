@@ -22,7 +22,11 @@ import {
   type AttachmentOperationCommand,
   type AttachmentOperationEvent,
 } from "../domain/attachment-operation";
-import type { SupportEvidenceCanonicalizationQueue, SupportEvidenceCanonicalImage } from "./evidence-canonicalization";
+import type {
+  SupportEvidenceCanonicalizationQueue,
+  SupportEvidenceCanonicalizationRejection,
+  SupportEvidenceCanonicalImage,
+} from "./evidence-canonicalization";
 import { validateSupportAttachmentOperationId } from "./attachment-intake";
 
 export type SupportEvidenceAttachmentStorage = Pick<PrivateObjectStore, "putPrivate" | "verifyPrivate" | "readPrivate">;
@@ -49,6 +53,8 @@ export class SupportEvidenceAttachmentError extends Error {
       | "too-many"
       | "operation-conflict"
       | "storage-unavailable",
+    /** What the canonicalizer found wrong with the photo, when it refused one. */
+    public readonly rejection?: SupportEvidenceCanonicalizationRejection,
   ) {
     super(message);
     this.name = "SupportEvidenceAttachmentError";
@@ -131,6 +137,7 @@ export async function storeSupportEvidenceAttachments(
       throw new SupportEvidenceAttachmentError(
         "Evidence must be a valid JPEG, PNG, or WebP image of at most 10 MB.",
         code,
+        result.code,
       );
     }
     if (

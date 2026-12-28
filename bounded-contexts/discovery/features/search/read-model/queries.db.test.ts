@@ -13,9 +13,14 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { module as discoveryModule } from "../../../index";
+import {
+  getDiscoveryPublicAccountBySlug,
+  getDiscoveryPublicListingBySlug,
+} from "../../../support/market-support/queries";
 import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
+import { listCardVariants } from "./card-variant";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
@@ -246,6 +251,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
             suggestItems: (query, limit) => suggestDiscoveryItems(reader, query, fixtureVocabulary, limit),
             searchItems: unused,
             previewBulkAdd: unused,
+            listCardVariants: unused,
             rebuildSearchIndex: unused,
             projectors: [],
           });
@@ -307,6 +313,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
                 },
                 searchItems: unused,
                 previewBulkAdd: unused,
+                listCardVariants: unused,
                 rebuildSearchIndex: unused,
                 projectors: [],
               });
@@ -401,6 +408,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       suggestItems: (query, limit) => suggestDiscoveryItems(pool, query, vocabulary, limit),
       searchItems: unused,
       previewBulkAdd: unused,
+      listCardVariants: unused,
       rebuildSearchIndex: unused,
       projectors: [],
     });
@@ -1921,6 +1929,57 @@ describe("the printing of items that share a title and a subtitle", () => {
       );
       expect(printings(rows), view).toEqual(expected);
     }
+  });
+
+  it("is told for the items a page names, where there is one and the item is public", async () => {
+    const reader = await printedPool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query(
+        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, blueprint_id, field_filter_values)
+         VALUES ('printed_draft', 'printed_draft', 'Not public', 'draft', $1, $2::jsonb)`,
+        [blueprints.magicCardPrint, JSON.stringify([cardVariant("Foil")])],
+      );
+      const asked = [...PRINTED.map(([id]) => id), "printed_draft", "unindexed", "origin"].reverse();
+      expect(await listCardVariants(reader, asked)).toEqual(
+        expected
+          .filter(([, printing]) => printing !== null)
+          .map(([catalog_item_id, card_variant]) => ({ catalog_item_id, card_variant })),
+      );
+      expect(await listCardVariants(reader, ["printed_b"])).toEqual([
+        { catalog_item_id: "printed_b", card_variant: LONG_PRINTING },
+      ]);
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+  });
+
+  it("comes with a listing's page and a seller's listings", async () => {
+    await printedPool.query(
+      `INSERT INTO discovery_market_accounts (account_id, seller_slug, status, seller_listing_availability_status)
+       VALUES ('seller', 'seller', 'active', 'available')`,
+    );
+    await printedPool.query(
+      `INSERT INTO discovery_market_listings
+         (listing_id, listing_slug, account_id, inventory_item_id, catalog_catalog_item_id, product_id, price_amount,
+          price_currency_code, listing_stream_version, product_measure_snapshot, status, quantity_cap, updated_at)
+       SELECT 'lst_' || id, 'listing-' || id, 'seller', 'inv_' || id, id, 'prd', '1.00', 'USD', 1, '{}', 'active', 1, now()
+       FROM unnest($1::text[]) AS id`,
+      [[...PRINTED.map(([id]) => id), "unindexed"]],
+    );
+    const listed = new Map<string, string | null>([
+      ...PRINTED.map(([id, , , printing]) => [id, printing] as const),
+      ["unindexed", null],
+    ]);
+    for (const [id, printing] of listed) {
+      const listing = await getDiscoveryPublicListingBySlug(printedPool, `listing-${id}`);
+      expect(listing, id).toHaveProperty("card_variant", printing);
+    }
+    const account = await getDiscoveryPublicAccountBySlug(printedPool, "seller");
+    expect(
+      new Map(account?.listings.map((listing) => [listing.catalog_catalog_item_id, listing.card_variant])),
+    ).toEqual(listed);
   });
 
   it("is looked up for the listed page only, not for every match", async () => {

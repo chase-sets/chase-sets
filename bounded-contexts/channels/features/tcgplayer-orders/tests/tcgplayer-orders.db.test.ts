@@ -1524,7 +1524,9 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await observations()).toEqual([{ state: "completed" }]);
     expect(await sales()).toHaveLength(1);
 
-    await pools.channels.query("UPDATE channel_ready_to_ship_canaries SET expires_at=now() WHERE state='armed'");
+    await pools.channels.query(
+      "UPDATE channel_ready_to_ship_canaries SET expires_at=now()-interval '1 second' WHERE state='armed'",
+    );
     await services.outboundSync.recoverExpiredClaimedOperations();
     expect(await states()).toEqual(["posted", "expired"]);
 

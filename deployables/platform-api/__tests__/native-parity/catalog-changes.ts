@@ -256,6 +256,34 @@ export async function options(bench: Bench) {
   await revise("clauses come", 200, 200, { ...other, appliesWhen: [clause(size, option(11))] });
   await revise("clauses stay", 200, 200, { ...other, numericValue: 3 }, { door: "back" });
   await revise("clauses go", 200, 200, { ...other, appliesWhen: [] });
+  const both = [clause(size, option(12), option(11)), clause(condition, option(1))];
+  const read = { code: "code 200", label: { values: { ja: "B", en: "A" } } };
+  await revise("as it was read, without a number", 200, 200, {
+    ...other,
+    numericValue: 3,
+    appliesWhen: both,
+    expected: { ...read, numericValue: null, appliesWhen: [] },
+  });
+  const now = { ...read, numericValue: 3, appliesWhen: [both[1], clause(size, option(11), option(12), option(11))] };
+  await revise("as it was read, in another order", 200, 200, { ...other, numericValue: 3, expected: now });
+  for (const [name, changed] of [
+    ["code", { code: "code 201" }],
+    ["label", { label: "A" }],
+    ["number", { numericValue: undefined }],
+    ["clauses", { appliesWhen: undefined }],
+  ] as const)
+    await revise(`it has another ${name} by now`, 409, 200, { ...other, expected: { ...now, ...changed } });
+  for (const [name, expected] of [
+    ["nothing", null],
+    ["a text", "code 200"],
+    ["no code", { ...now, code: null }],
+    ["a number that is a text", { ...now, numericValue: "3" }],
+    ["clauses that are nothing", { ...now, appliesWhen: null }],
+    ["a clause of another kind", { ...now, appliesWhen: [clause(option(1))] }],
+    ["a label in no language", { ...now, label: { values: { e: "A" } } }],
+  ] as const)
+    await revise(`expected to be ${name}`, 400, 200, { ...other, expected });
+  await revise("one nobody has, as it was read", 400, 999, { ...other, expected: now });
   await revise("the code of another", 400, 200, { ...other, code: "code 201" });
   await revise("one nobody has", 400, 999, other);
   await change("revised: a path of another kind", 400, ["PUT", to(own, "/none")], other);

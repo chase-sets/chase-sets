@@ -1520,7 +1520,7 @@ describe("git plumbing", () => {
       "scripts/stripe-money-smoke-test.mjs",
       "scripts/ops.mjs",
       "scripts/rollback-readiness.mjs",
-      "scripts/staging-mixed-version-wake-drill.mjs",
+      "scripts/staging-wake-drills.mjs",
       "scripts/platform-kubernetes-deployment.mjs",
     ]) {
       expect(references.has(scriptPath), `${scriptPath} must be release-referenced`).toBe(true);

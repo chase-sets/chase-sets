@@ -562,6 +562,14 @@ it.skipIf(!config)(
         expect(await jobOf("job_refused")).toMatchObject({ status: "completed", error: null });
         await gone();
 
+        // One that the lane does not mention is no success either: PostgreSQL only rolls back what is then committed.
+        await ask("job_unsaid", "parts", {}, {}, { payload: { swallowed: true } });
+        expect(await pass()).toBe("ran 1 0 0 job_unsaid");
+        expect((await unitsOf(native)).filter((unit) => unit.id === "job_unsaid")).toMatchObject([
+          { state: "queued", owner: null, error: null, attempts: 1 },
+        ]);
+        await gone();
+
         // While other lanes hold as many claims as there may be, no job is cut again for units that wait for room.
         const later = new Date(Date.now() + 600_000);
         const running = { status: "running", started_at: new Date(), attempt_count: 1 };

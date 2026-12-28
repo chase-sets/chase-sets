@@ -906,6 +906,11 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         (Method::GET, "/listing/lst_1") => detail("listing", "lst_1"),
         (Method::GET, "/review/rev_1") => detail("review", "rev_1"),
         (Method::GET, "/account-profile/acc_seller") => detail("account-profile", "acc_seller"),
+        // Nothing about this one answers.
+        (_, "/listing/lst_down" | "/listing/lst_down/actions") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("No answer") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        // An answer cut short: the action was saved, and nothing says so.
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Cut short") => (StatusCode::OK, "{").into_response(),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": { "code": "validation_failed", "reason": "note-required", "message": "This action needs a note. Write why you are doing it, then choose the action again." } })),
@@ -1382,6 +1387,9 @@ fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
             "validation_failed",
             "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
         ),
+        (Method::POST, "/ral_1/actions") if body.contains("No answer") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
+        }
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -3222,6 +3230,40 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             detail["options"] = json!([option("chc_a", "nm", "active", 1), option("chc_b", "lp", "deprecated", 2)]);
             Json(detail).into_response()
         }
+        (Method::GET, "/dimensions/dim_grade") => {
+            let mut detail = dimension("dim_grade", "active");
+            let mut ten = option("chc_ten", "10", "active", 1);
+            ten["applies_when"] = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa", "chc_bgs"] }]);
+            let mut odd = option("chc_odd", "odd", "active", 3);
+            odd["applies_when"] = json!([
+                { "dimensionId": "dim_grader", "optionIds": ["chc_sgc"] },
+                { "dimensionId": "dim_missing", "optionIds": ["chc_lost"] },
+            ]);
+            detail["options"] = json!([ten, option("chc_nine", "9", "active", 2), odd]);
+            Json(detail).into_response()
+        }
+        (Method::GET, "/dimensions/dim_grader") => {
+            let mut detail = dimension("dim_grader", "active");
+            detail["name"] = json!("Grading Company");
+            detail["options"] = json!([
+                option("chc_psa", "psa", "active", 1),
+                option("chc_bgs", "bgs", "active", 2),
+                option("chc_cgc", "cgc", "active", 3),
+                option("chc_sgc", "sgc", "deprecated", 4),
+            ]);
+            Json(detail).into_response()
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if !body.contains(r#""expected":{"appliesWhen""#) => {
+            panic!("an edit says what it expects: {body}")
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if body.contains(r#""code":"was 10""#) => {
+            refusal(StatusCode::CONFLICT, "conflict", "This option changed since it was read.")
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if body.contains(r#""dimensionId":"dim_grade""#) => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "Option applicability cannot depend on the option's own dimension.",
+        ),
         (Method::GET, "/dimensions/dim_missing") => refusal(StatusCode::NOT_FOUND, "not_found", "Dimension not found."),
         (Method::POST, "/dimensions") if body.contains(r#""key":"taken""#) => {
             refusal(StatusCode::CONFLICT, "conflict", "A dimension with this key already exists.")
@@ -3880,6 +3922,108 @@ async fn options_are_added_revised_retired_and_reordered() {
     assert_eq!(sent[3].1, "/api/catalog/dimensions/dim_seed/options/chc_b/reactivate");
     assert_eq!((&sent[4].0, sent[4].1.as_str()), (&Method::PUT, "/api/catalog/dimensions/dim_seed/options/order"));
     assert_eq!(serde_json::from_str::<Value>(&sent[4].2).unwrap(), json!({ "optionIds": ["chc_b", "chc_a"] }));
+}
+
+/// The edit form of option `chc_ten` as its page draws it, for an option read with `code`.
+fn grade_ten(code: &str) -> String {
+    let label = json!({ "defaultLocale": "en", "values": { "en": "10", "fr": "fr" } });
+    let rule = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa", "chc_bgs"] }]);
+    let seen = json!({ "code": code, "label": label, "numericValue": 2.5, "appliesWhen": rule }).to_string();
+    let seen = crate::api::segment(&seen);
+    format!("code=10&numeric_value=2.5&label_locale=en&label_value=10&seen={seen}")
+}
+
+#[tokio::test]
+async fn a_dimension_says_when_each_option_applies() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_grade", Some("catalog-reader"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Applies only when Grading Company is PSA or BGS<"), "{html}");
+    assert!(html.contains("Applies only when Grading Company is SGC and dim_missing is chc_lost<"), "{html}");
+    assert!(html.contains("Always applies<"), "{html}");
+    let form = &html[html.find(r#"action="/catalog/dimensions/dim_grade/options/chc_ten""#).unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    let boxed = |option: &str| form.contains(&format!(r#"name="rule_option" value="dim_grader={option}""#));
+    let checked = |option: &str| form.contains(&format!(r#"name="rule_option" value="dim_grader={option}" checked"#));
+    assert!(checked("chc_psa") && checked("chc_bgs"), "{form}");
+    assert!(boxed("chc_cgc") && !checked("chc_cgc"), "{form}");
+    assert!(!boxed("chc_sgc"), "a deprecated option is not offered: {form}");
+    assert!(html.contains(r#"value="dim_grader=chc_sgc" checked"#), "but one that a rule names stays: {html}");
+    assert!(form.contains(r#"<input type="hidden" name="seen" value="{"#), "{form}");
+    assert!(!form.contains("Nothing is saved yet."), "{form}");
+}
+
+#[tokio::test]
+async fn a_rule_is_set_changed_and_lifted_and_told_of_before_it_takes_combinations_away() {
+    let pilot = Pilot::new().await;
+    let (ten, at) = (grade_ten("10"), "/catalog/dimensions/dim_grade/options/chc_ten");
+    let bodies =
+        || -> Vec<Value> { pilot.catalog_writes().iter().map(|write| serde_json::from_str(&write.body).unwrap()).collect() };
+    // One more dimension, by its button or with Save, comes back with its options to check.
+    for button in ["&rerule=add", ""] {
+        let add = format!("option_id=chc_x&code=8&label_locale=en&label_value=8&rule_add=dim_grader{button}");
+        let (status, headers, html) = pilot.send(post("/catalog/dimensions/dim_grade", &add, true)).await;
+        assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, true));
+        assert!(html.contains("<legend>Grading Company</legend>"), "{html}");
+        assert!(html.contains(r#"name="rule_option" value="dim_grader=chc_psa""#), "{html}");
+    }
+    let (_, _, html) = pilot.send(post(at, &format!("{ten}&rule_dimension=dim_grader&rerule=dim_grader"), true)).await;
+    assert!(!html.contains("<legend>Grading Company</legend>") && html.contains("Always applies"), "{html}");
+    assert!(bodies().is_empty());
+
+    // A new option has no combinations to take away.
+    let add = "option_id=chc_x&code=8&rule_dimension=dim_grader&rule_option=dim_grader%3Dchc_psa";
+    let (status, _, _) = pilot.send(post("/catalog/dimensions/dim_grade", add, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let psa = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa"] }]);
+    assert_eq!(bodies()[0]["appliesWhen"], psa);
+
+    // A narrower rule says what it does first, with and without a script, and then is saved.
+    let narrower = format!("{ten}&rule_dimension=dim_grader&rule_option=dim_grader%3Dchc_psa");
+    for script in [true, false] {
+        let (status, _, html) = pilot.send(post(at, &narrower, script)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("People can no longer add, list or buy the combinations this removes"), "{html}");
+        assert!(html.contains(">Save narrower rule</button>"), "{html}");
+    }
+    assert_eq!(bodies().len(), 1, "nothing is saved before it is told");
+    let told = format!("{narrower}&told={}", crate::api::segment(&psa.to_string()));
+    let (status, headers, _) = pilot.send(post(at, &told, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=option_revised"));
+    assert_eq!(bodies()[1]["appliesWhen"], psa);
+    assert_eq!(bodies()[1]["expected"]["appliesWhen"][0]["optionIds"], json!(["chc_psa", "chc_bgs"]));
+
+    // Lifting it takes nothing away.
+    let (status, _, _) = pilot.send(post(at, &ten, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(bodies()[2]["appliesWhen"], json!([]));
+}
+
+#[tokio::test]
+async fn a_rule_the_api_refuses_or_someone_else_changed_is_not_saved() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/dimensions/dim_grade/options/chc_ten";
+    let (status, _, _) = pilot.send(post_as("catalog-reader", at, &grade_ten("10"), true)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(pilot.catalog_writes().is_empty(), "catalog.manage is needed to change a rule");
+
+    let own = "&rule_dimension=dim_grade&rule_option=dim_grade%3Dchc_nine";
+    let told = crate::api::segment(r#"[{"dimensionId":"dim_grade","optionIds":["chc_nine"]}]"#);
+    let (status, _, html) = pilot.send(post(at, &format!("{}{own}&told={told}", grade_ten("10")), true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Option applicability cannot depend on the option&#39;s own dimension."), "{html}");
+
+    // The form comes back with what the option says now, and is sent once.
+    let writes = pilot.catalog_writes().len();
+    for script in [true, false] {
+        let (status, _, html) = pilot.send(post(at, &grade_ten("was 10"), script)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        assert!(html.contains("Someone else changed this option after you opened it, so nothing was saved."), "{html}");
+        assert!(html.contains(r#"name="rule_option" value="dim_grader=chc_bgs" checked"#), "{html}");
+        assert!(!html.contains("was 10"), "{html}");
+    }
+    assert_eq!(pilot.catalog_writes().len(), writes + 2);
 }
 
 #[tokio::test]
@@ -8251,9 +8395,10 @@ async fn a_moderation_action_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(writes[1], r#"{"action":"withdraw-review","note":null}"#);
 }
 
-/// The note field of a moderation or risk alert page, holding `note`.
-fn note_field(note: &str) -> String {
-    format!(r#"<textarea name="note" rows="3" maxlength="1000">{note}</textarea>"#)
+/// The note field of a moderation (1000) or risk alert (500) page, holding `note`.
+fn note_field(at: &str, note: &str) -> String {
+    let max = if at.starts_with("/support/risk-alerts") { 500 } else { 1000 };
+    format!(r#"<textarea name="note" rows="3" maxlength="{max}">{note}</textarea>"#)
 }
 
 #[tokio::test]
@@ -8262,7 +8407,8 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
     let (review, alert) = ("/support/reported-content/review/rev_1", "/support/risk-alerts/ral_2");
     for at in [review, alert] {
         let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
-        assert!(html.contains(&note_field("")) && !html.contains(" autofocus"), "{html}");
+        assert!(html.contains(&note_field(at, "")) && !html.contains(" autofocus"), "{html}");
+        assert_eq!(html.contains("Up to 500 characters."), at == alert, "the limit is said before sending: {html}");
     }
     for (at, action, status, refused) in [
         (
@@ -8283,8 +8429,116 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
         let (answered, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
         assert_eq!(answered, status, "{action}: {html}");
         assert!(html.replace("&#39;", "'").contains(refused), "{action}: {html}");
-        assert!(html.contains(&note_field("Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
+        assert!(html.contains(&note_field(at, "Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
         assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn an_action_without_an_answer_keeps_its_note_and_is_not_called_refused_or_failed() {
+    let pilot = Pilot::new().await;
+    let (listing, alert) = ("/support/reported-content/listing/lst_1", "/support/risk-alerts/ral_1");
+    for (at, action, name, note) in [
+        (listing, "unlist", "Unlist", "No answer"),
+        (listing, "dismiss", "Dismiss", "Cut short"),
+        (alert, "request-manual-payout-review", "Request manual payout review", "No answer"),
+        (alert, "acknowledge", "Acknowledge", "No answer"),
+    ] {
+        let writes = || {
+            let calls = pilot.calls_to("/api/experience");
+            calls.into_iter().filter(|c| c.method == Method::POST).count()
+        };
+        let before = writes();
+        let body = format!("action={action}&note={}", note.replace(' ', "+"));
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{action}: {html}");
+        assert_eq!(writes(), before + 1, "{action} is not sent again by itself");
+        assert!(html.contains(&note_field(at, note)), "{action} keeps the note: {html}");
+        let words = html.replace("&#39;", "'");
+        let unknown = format!(
+            "We don't know if {name} was saved. If it was, this page can take a moment to show it. Check the page again before you send it again."
+        );
+        assert!(words.contains(&unknown), "{action}: {html}");
+        for wrong in ["was refused", "went wrong", "did not respond", "The change was not made"] {
+            assert!(!words.contains(wrong), "{action} says {wrong}: {html}");
+        }
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+        // The note stays where it was typed: the page to check opens beside it.
+        assert!(html.contains(&format!(r#" href="{at}" target="_blank" rel="noreferrer">Check in a new tab</a>"#)), "{html}");
+    }
+
+    // When the page cannot be read either, the general page still says the result is not known.
+    let down = "/support/reported-content/listing/lst_down";
+    let (status, _, html) = pilot.send(post_as("moderator", down, "action=unlist&note=Fake", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    assert!(html.contains("Your last action may not have been saved. Go back and check"), "{html}");
+}
+
+/// The id a moderation or risk alert page gives the action its form sends.
+fn action_id(html: &str) -> String {
+    let value = html.split(r#"<input type="hidden" name="action_id" value=""#).nth(1).unwrap_or_else(|| panic!("no id: {html}"));
+    value.split('"').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() {
+    let pilot = Pilot::new().await;
+    // The ids the API was sent, `None` where an action carried none.
+    let sent = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("idempotency-key").map(|id| id.to_str().unwrap().to_owned())).collect()
+    };
+    for (at, prefix, action, refused) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "rca",
+            "unlist",
+            ("/support/reported-content/review/rev_1", "withdraw-review"),
+        ),
+        (
+            "/support/risk-alerts/ral_1",
+            "raa",
+            "request-manual-payout-review",
+            ("/support/risk-alerts/ral_2", "request-manual-payout-review"),
+        ),
+    ] {
+        let before = sent().len();
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let id = action_id(&html);
+        let ulid = id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_')).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(ulid::Ulid::from_string(ulid).unwrap().to_string(), ulid);
+
+        // No answer, twice: the page drawn after each sends the same action again.
+        let body = |id: &str, note: &str| format!("action_id={id}&action={action}&note={note}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&id, "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, _) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [Some(id.clone()), Some(id.clone()), Some(id.clone())]);
+
+        // Another page is another action, and so is the one chosen after a refusal, which saved nothing.
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let next = action_id(&html);
+        assert_ne!(next, id);
+        let (refusing, choice) = refused;
+        let body = format!("action_id={next}&action={choice}&note=Not+theirs");
+        let (status, _, html) = pilot.send(post_as("moderator", refusing, &body, false)).await;
+        assert!(status.is_client_error(), "{status}: {html}");
+        assert!(action_id(&html).starts_with(prefix) && action_id(&html) != next, "{html}");
+
+        // A page from before the id sends none, and an id no page made is not sent on.
+        let before = sent().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [None]);
+        for wrong in [format!("{prefix}_1"), id.to_lowercase(), format!("evt_{ulid}"), "%0D%0A".to_owned()] {
+            let body = format!("action_id={wrong}&action={action}&note=Fake");
+            let (status, _, _) = pilot.send(post_as("moderator", at, &body, false)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(sent().len(), before + 1);
     }
 }
 
@@ -8371,6 +8625,10 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
         (write.method, write.path.as_str(), write.body.as_str()),
         (Method::POST, &*format!("{RISK}/ral_1/actions"), r#"{"action":"acknowledge","note":"Known seller"}"#)
     );
+    // A browser counts a line break as one character and sends two: the API gets what was counted.
+    let lines = "action=acknowledge&note=One%0D%0Atwo";
+    assert_eq!(pilot.send(post_as("moderator", at, lines, false)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(pilot.calls_to(RISK).last().unwrap().body, r#"{"action":"acknowledge","note":"One\ntwo"}"#);
     let (status, _, html) = pilot.send(get(&to, Some("moderator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let read = pilot.calls_to(RISK).into_iter().last().unwrap();
@@ -8378,7 +8636,7 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(pilot.send(post_as("moderator", at, "action=unlist", false)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(pilot.send(post_as("staff", at, "action=acknowledge", false)).await.0, StatusCode::FORBIDDEN);
     let writes = pilot.calls_to(RISK).into_iter().filter(|c| c.method == Method::POST).count();
-    assert_eq!(writes, 1, "the unknown response and the forbidden one write nothing");
+    assert_eq!(writes, 2, "the unknown response and the forbidden one write nothing");
 }
 
 const LOOKUP: &str = "/api/platform/support-reference-lookup";

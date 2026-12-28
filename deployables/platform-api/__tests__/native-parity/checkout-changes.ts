@@ -278,7 +278,7 @@ export async function handledEvents(bench: Bench) {
 }
 
 /** What the native host logs about the wait of the one read `ask` sends. */
-async function waitLogged({ native }: Bench, ask: () => Promise<unknown>): Promise<string> {
+export async function waitLogged({ native }: Bench, ask: () => Promise<unknown>): Promise<string> {
   const said = () =>
     native()
       .log()

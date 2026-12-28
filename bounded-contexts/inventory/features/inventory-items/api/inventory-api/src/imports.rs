@@ -1,9 +1,9 @@
 //! The files a seller imported: `import-batches/read-model/queries.ts`, `connector-shadows.ts` and
 //! the reads of the feature's `route.ts`.
 
-use crate::{Row, counted, distinct, keyed, not_found, safe, selection, text};
+use crate::{Row, counted, distinct, keyed, not_found, page, safe, selection, text};
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, Page, Query,
+    Answer, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -140,7 +140,7 @@ const JOB: &str = "SELECT job_id, job_kind, status, progress, result, error_mess
 
 /// `GET /import-batches`
 pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Failed> {
-    let page = match Page::held(query, USUAL, MOST) {
+    let page = match page(query, USUAL, MOST) {
         Ok(page) => page,
         Err(refused) => return Ok(refused),
     };
