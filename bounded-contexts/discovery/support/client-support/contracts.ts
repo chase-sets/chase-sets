@@ -179,6 +179,8 @@ export interface ProductDimension {
     label: string;
     displayOrder: number;
     numericValue: number | null;
+    /** Present only on an option that depends on other dimensions' options. */
+    appliesWhen?: ProductApplicabilityClause[];
   }>;
 }
 
