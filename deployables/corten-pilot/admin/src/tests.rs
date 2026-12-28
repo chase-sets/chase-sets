@@ -8173,7 +8173,12 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
         assert!(html.contains(&note_field("")) && !html.contains(" autofocus"), "{html}");
     }
     for (at, action, status, refused) in [
-        (review, "withdraw-review", StatusCode::FORBIDDEN, "Withdraw review was refused. You don't have access to reported content."),
+        (
+            review,
+            "withdraw-review",
+            StatusCode::FORBIDDEN,
+            "Withdraw review was refused. You don't have access to reported content.",
+        ),
         (review, "acknowledge", StatusCode::UNPROCESSABLE_ENTITY, "Acknowledge was refused. The change was not made."),
         (
             alert,
