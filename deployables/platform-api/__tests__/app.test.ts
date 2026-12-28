@@ -3790,6 +3790,7 @@ describe("platform API payment provider mode observation", () => {
       "bounded-contexts/payments/tests/payment-reservation-sweep.db.test.ts",
       "bounded-contexts/payments/tests/payment-retry-routing.db.test.ts",
       "bounded-contexts/payments/tests/provider-journal.db.test.ts",
+      "bounded-contexts/payments/tests/refund-effect-native-runner-parity.db.test.ts",
     ]);
     const seedSource = readFileSync(
       join(repositoryRoot, "bounded-contexts/payments/support/runtime-support/seed.ts"),

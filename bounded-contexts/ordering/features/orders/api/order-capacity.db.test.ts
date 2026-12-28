@@ -302,7 +302,7 @@ describeDb("ordering seller order capacity db", () => {
     for (const [index, orderId] of orderIds.entries()) {
       await expect(
         services.createOrdersFromCheckout(checkout(`chk_over_${index}`, ["lst_cart"]), context),
-      ).rejects.toThrow();
+      ).rejects.toThrow("No checkout lines are currently fulfillable.");
       expect(await signalTypes(store, seller)).toEqual(["ordering.seller-capacity.reached"]);
       await releaseSellerOrderCapacityClaim(pools.ordering, orderId, new Date().toISOString());
       await services.reconcileSellerOrderCapacitySignal(seller, context);
