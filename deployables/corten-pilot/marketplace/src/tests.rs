@@ -32417,10 +32417,11 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         "paused" => json!(["resume", "disconnect"]),
         _ => json!([]),
     };
-    let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
+    let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": if id == "conn_ebay" { "ebay" } else { "tcgplayer" }, "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
         "conn_active"
+        | "conn_ebay"
         | "conn_now"
         | "conn_hours"
         | "conn_day"
@@ -32850,6 +32851,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
             "conn_active" | "ebay_checking" | "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => 3,
+            "ebay_gone" | "ebay_shut" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
             "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
             "ebay_broken" => return Some(conflict()),
@@ -32921,6 +32923,15 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             Json(json!({
                 "canCreateLocations": matches!(id, "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_unusable" | "ebay_slow"),
                 "selection": selection,
+                "problems": match id {
+                    "ebay_gone" => json!([
+                        { "item": "payment", "key": "pp_1", "reason": "missing" },
+                        { "item": "return", "key": "rp_1", "reason": "unusable" },
+                        { "item": "location", "key": "wh_1", "reason": "missing" },
+                    ]),
+                    "ebay_shut" => json!([{ "item": "location", "key": "wh_1", "reason": "unusable" }]),
+                    _ => json!([]),
+                },
                 "lists": {
                     "fulfillment": complete(json!([
                         { "fulfillmentPolicyId": "fp_1", "name": "Ground shipping", "marketplaceId": "EBAY_US" },
@@ -32951,7 +32962,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         ("GET", connection) => {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
-                "conn_active" | "ebay_checking" | "ebay_worn" => ("active", true),
+                "conn_active" | "ebay_checking" | "ebay_worn" | "ebay_gone" | "ebay_shut" => ("active", true),
                 "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => ("active", true),
                 "ebay_paused" | "ebay_sold_denied" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
@@ -34828,7 +34839,7 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
     let mut view = json!({
         "needs":null,"ready":none,"waiting":none,"refused":none,"problems":[],"withoutPhoto":0,
     });
-    if let Some(needs @ ("access" | "checking" | "matches" | "settings")) = id.strip_prefix("ebay_needs_") {
+    if let Some(needs @ ("access" | "checking" | "matches" | "settings" | "setup")) = id.strip_prefix("ebay_needs_") {
         view["needs"] = json!(needs);
         return Json(view).into_response();
     }
@@ -34854,6 +34865,7 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
     ]});
     view["problems"] = json!([
         {"problem":"location","count":2,"items":[item("lst_6", "Lapras 10/62", Value::Null, 0), item("lst_7", "Hitmonlee 7/62", Value::Null, 0)]},
+        {"problem":"setup","count":1,"items":[item("lst_9", "Magmar 39/62", Value::Null, 0)]},
         {"problem":"sealed","count":1,"items":[item("lst_8", "Fossil Booster Box", Value::Null, 0)]},
     ]);
     view["withoutPhoto"] = json!(12);
@@ -34880,8 +34892,9 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
         "eBay already has a listing for this card that Chase Sets doesn’t manage.",
         "eBay didn’t answer, so nothing was listed.",
         "12 listings have no photo yet",
-        "3 more cards can’t be listed yet",
+        "4 more cards can’t be listed yet",
         "Stored somewhere eBay doesn’t know about: 2",
+        "eBay location gone or turned off: 1",
         "Sealed products: 1",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
@@ -34923,6 +34936,46 @@ async fn listing_on_ebay_sends_what_the_seller_chose_once_with_or_without_script
 }
 
 #[tokio::test]
+async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_form_that_fixes_it() {
+    let pilot = Pilot::new().await;
+    let read = async |id: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay?connectionId={id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    let html = read("ebay_gone").await;
+    let words = text(&html);
+    for expected in [
+        "Your eBay setup needs a change",
+        "eBay no longer has the payment policy you chose.",
+        "The return policy you chose now covers only vehicles, not cards.",
+        "eBay no longer has the location you paired with Main shelf.",
+        "no new cards can be listed on eBay. Cards already there still get price and quantity updates.",
+        "select “Replace selection”",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("eBay is connected"), "{words}");
+    let form = |html: &str| {
+        let fold = html.split("<details").find(|part| part.contains("Change policies and locations")).unwrap().to_owned();
+        fold.split('>').next().unwrap().contains("open")
+    };
+    assert!(form(&html), "the form is open: {html}");
+
+    let html = read("ebay_shut").await;
+    let words = text(&html);
+    assert!(words.contains("The eBay location you paired with Main shelf is turned off on eBay."), "{words}");
+    assert!(words.contains("no new cards stored there can be listed on eBay"), "{words}");
+
+    let html = read("conn_active").await;
+    assert!(!text(&html).contains("needs a change") && !form(&html), "{html}");
+
+    // The seller desk's "Connection setup" item opens the connection, which leads to the setup.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ebay", Some("channeler"))).await;
+    assert_eq!(hrefs(&html, "eBay setup"), ["/account/channels/ebay?connectionId=conn_ebay"]);
+}
+
+#[tokio::test]
 async fn new_ebay_listings_name_the_one_thing_to_do_first() {
     let pilot = Pilot::new().await;
     for (id, words, link) in [
@@ -34934,6 +34987,11 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
             "/account/channels/ebay/ebay_needs_matches/listings",
         ),
         ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
+        (
+            "ebay_needs_setup",
+            "eBay can’t use one of the policies in your eBay setup",
+            "/account/channels/ebay?connectionId=ebay_needs_setup",
+        ),
         ("ebay_nothing", "Nothing to list right now", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/new-listings"), Some("channeler"))).await;
