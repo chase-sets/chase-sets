@@ -33,6 +33,22 @@ export const checkedServerExports = new Map([
       "reserveReadyToShipCanary",
     ]),
   ],
+  ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
+  ["bounded-contexts/customer-feedback", new Set()],
+  ["bounded-contexts/fulfillment", new Set()],
+  [
+    "bounded-contexts/identity",
+    new Set([
+      "createIdentityListingActivationAuthority",
+      "createIdentityOwnerEpochs",
+      "createLinkedPlatformAuthorizationStore",
+      "identitySeedIds",
+    ]),
+  ],
+  [
+    "bounded-contexts/inventory",
+    new Set(["createStorageLocationAuthority", "inventorySeedIds", "withInventoryMutationAttempt"]),
+  ],
   [
     "bounded-contexts/marketplace",
     new Set([
@@ -47,6 +63,15 @@ export const checkedServerExports = new Map([
   [
     "bounded-contexts/pricing",
     new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
+  ],
+  [
+    "bounded-contexts/settlement",
+    new Set([
+      "MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
+      "createWalletRoutes",
+      "settlementPayoutFeePolicy",
+      "walletAdjustmentLimitsPolicy",
+    ]),
   ],
 ]);
 

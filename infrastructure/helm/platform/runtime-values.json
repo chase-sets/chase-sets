@@ -284,6 +284,12 @@
       "secretKey": "EBAY_SANDBOX_RUNAME"
     }
   ],
+  "stagingPrepaidBalanceEnv": [
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
+      "value": "true"
+    }
+  ],
   "stagingApiEnv": [
     {
       "name": "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",

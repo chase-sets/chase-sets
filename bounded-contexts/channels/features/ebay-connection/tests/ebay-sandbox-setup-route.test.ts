@@ -233,3 +233,34 @@ describe("ebay-sandbox-setup-route", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 });
+
+describe("custom label routes", () => {
+  const path = "/ebay/connections/synthetic-connection/listing-labels";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const post = {
+    method: "POST",
+    body: JSON.stringify({ intent: "read" }),
+    headers: { "content-type": "application/json" },
+  };
+  it("requires management access before reading a list or confirming one", async () => {
+    const test = harness(["channels.view"]);
+    const listingLabels = vi.spyOn(test.services.ebayListingLabels, "listingLabels");
+    expect((await test.app.request(path)).status).toBe(403);
+    expect((await test.app.request(path, post)).status).toBe(403);
+    expect(listingLabels).not.toHaveBeenCalled();
+  });
+  it("works for the signed-in account, and offers and takes nothing where labels are off", async () => {
+    const test = harness();
+    // The setting is absent here, as it is wherever nobody turned it on.
+    const read = await test.app.request(path);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect(await read.json()).toEqual({ enabled: false });
+    const off = await test.app.request(path, post);
+    expect([off.status, await off.json()]).toEqual([409, { error: { code: "unavailable" } }]);
+    const listingLabels = vi.spyOn(test.services.ebayListingLabels, "listingLabels");
+    listingLabels.mockRejectedValue(new EbaySetupError("generation-conflict"));
+    const refused = await test.app.request(path, post);
+    expect([refused.status, await refused.json()]).toEqual([409, { error: { code: "generation-conflict" } }]);
+    expect(listingLabels).toHaveBeenLastCalledWith(target, { value: { intent: "read" }, context: testContext });
+  });
+});

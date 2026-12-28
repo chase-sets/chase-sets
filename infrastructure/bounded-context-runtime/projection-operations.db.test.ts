@@ -39,7 +39,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
-import { withProjectionTransaction } from "./projection-transactions";
+import { createProjectionAwarePool, withProjectionTransaction } from "./projection-transactions";
 import { createProjectionGroupWorkerRunner } from "../platform-runtime/worker";
 import { createApiHost, seedApiHostIfEmpty, type ApiContextRegistry } from "../platform-runtime/api";
 
@@ -776,6 +776,55 @@ describeDb("projection operations Postgres integration", () => {
       fencingToken: null,
     });
     await expect(readSubscriptionApplicationRows("synthetic-local:target:v1")).resolves.toEqual([]);
+  });
+
+  it("a local rebuild advances the group's active generation and leaves an unfinished rebuild alone", async () => {
+    const key = { targetContextName: "target", projectionName: "synthetic-local" };
+    const generations: (string | undefined)[] = [];
+    // Reads on the replay's own transaction while that is open.
+    const readGeneration = () => loadProjectionGroupGeneration(createProjectionAwarePool(pools.target), key);
+    const sets = [
+      {
+        projectionName: key.projectionName,
+        handlers: {
+          "target.recorded": async () => {
+            generations.push((await readGeneration())?.activeGeneration);
+          },
+        },
+      },
+    ];
+    await createPostgresEventStore({ pool: pools.target }).appendToStream({
+      streamId: "target.item-local",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "target.recorded", payload: {} }],
+    });
+    // Without a group sync there is no generation to advance.
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toBeNull();
+
+    await pools.target.query(
+      `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+       VALUES ('target', 'synthetic-local', 'active', now()), ('target', 'items', 'active', now())`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    // Once before the reset, for a rebuild that dies halfway, and once after the replay.
+    expect(generations).toEqual([undefined, "2"]);
+    await expect(readGeneration()).resolves.toMatchObject({ activeGeneration: "3", state: "active" });
+    await expect(
+      loadProjectionGroupGeneration(pools.target, { ...key, projectionName: "items" }),
+    ).resolves.toMatchObject({ activeGeneration: "1" });
+
+    await pools.target.query(
+      `UPDATE event_projection_group_generations SET state = 'rebuilding', rebuilding_generation = 4
+       WHERE projection_name = 'synthetic-local'`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toEqual({
+      activeGeneration: "3",
+      rebuildingGeneration: "4",
+      state: "rebuilding",
+    });
   });
 
   it.each([false, true])(

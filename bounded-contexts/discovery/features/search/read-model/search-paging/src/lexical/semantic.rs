@@ -173,11 +173,13 @@ pub fn compile(
                     item.display_badges,
                     item.blueprint_id, item.blueprint_name, item.status, item.category_names,
                     item.category_slugs, item.tags, item.image_urls, item.product_asset_sets,
-                    item.image_fallback, item.updated_at, -({distance}) AS semantic_similarity
+                    item.image_fallback, item.updated_at, -({distance}) AS semantic_similarity,
+                    {}
              FROM {}
              WHERE {}
              ORDER BY {distance} ASC, item.title ASC, item.catalog_item_id ASC
              LIMIT ${limit_slot}",
+            super::card_variant_column("item.catalog_item_id"),
             filter.from,
             conditions.join(" AND "),
         ),

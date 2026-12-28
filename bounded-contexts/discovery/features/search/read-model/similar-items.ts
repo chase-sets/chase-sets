@@ -5,6 +5,7 @@ import type {
   DiscoverySimilarItem,
   DiscoverySimilarItemsResponse,
 } from "../../../support/client-support/contracts";
+import { cardVariantColumnSql } from "./card-variant";
 
 export const DISCOVERY_SIMILAR_ITEMS_DEFAULT_LIMIT = 8;
 export const DISCOVERY_SIMILAR_ITEMS_MAX_LIMIT = 8;
@@ -22,6 +23,7 @@ type SimilarItemCandidateRow = Readonly<{
   slug: string;
   title: string;
   subtitle: string | null;
+  card_variant: string | null;
   image_urls: unknown;
   product_asset_sets: unknown;
   image_fallback: unknown;
@@ -124,7 +126,8 @@ async function findSemanticNeighbors(
   const result = await db.query<SimilarItemCandidateRow>(
     `SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
             -(search_embedding <#> $1::halfvec(1024)) AS semantic_similarity,
-            (category_slugs ?| $3::text[] OR category_names ?| $4::text[]) AS same_category
+            (category_slugs ?| $3::text[] OR category_names ?| $4::text[]) AS same_category,
+            ${cardVariantColumnSql("discovery_search_items.catalog_item_id")}
      FROM discovery_search_items
      WHERE status = 'active'
        AND catalog_item_id <> $2
@@ -153,7 +156,8 @@ async function findCategoryNeighbors(
   if (options.categorySlugs.length === 0 && options.categoryNames.length === 0) return [];
 
   const result = await db.query<SimilarItemCandidateRow>(
-    `SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback
+    `SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
+            ${cardVariantColumnSql("discovery_search_items.catalog_item_id")}
      FROM discovery_search_items
      WHERE status = 'active'
        AND catalog_item_id <> $1
@@ -171,6 +175,7 @@ function similarItemFromRow(row: SimilarItemCandidateRow): DiscoverySimilarItem 
     slug: row.slug,
     title: row.title,
     subtitle: row.subtitle,
+    card_variant: row.card_variant,
     image_urls: normalizeStrings(row.image_urls),
     product_asset_sets: Array.isArray(row.product_asset_sets)
       ? (row.product_asset_sets as DiscoveryProductAssetSet[])
