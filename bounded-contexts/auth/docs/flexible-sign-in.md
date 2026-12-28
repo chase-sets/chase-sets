@@ -30,6 +30,28 @@ Public `POST /api/auth/guest-checkout/start` always starts without Guest Contact
 
 Marketplace registration keeps passkey as the first path, but phone code, email magic link, password, and social login are first-class alternatives.
 
+## Setting Or Changing A Password
+
+A signed-in person sets or changes their own password with `POST /api/auth/password` (`currentPassword`, `newPassword`).
+
+- Only the person's own Auth Session may do it. Guest checkout and linked agents are refused whatever permissions they carry, and so is a post from another origin.
+- A current password that is sent must be right. It can be left out only within `PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES` (10) of the sign-in that started the Session, which is how somebody without a password, or who forgot it, sets one after an email link.
+- The new password follows the registration rule, which today only refuses an empty one.
+- Wrong current passwords are limited per User and per address, at the same rate as password sign-in.
+- The new hash replaces only the hash that was verified. Password sign-in's hash upgrade follows the same rule, so an overlapping sign-in cannot restore the old password.
+- The change then ends every other live Session of that User and voids their unfinished Account selections. It revokes each Session by itself; it does not advance the User Session Generation. A password sign-in that overlaps the change checks the stored password again after it starts and ends its own Session if the password no longer matches.
+- A request that failed part way can be sent again as it was: for 10 minutes after the change, the new password being stored already counts as the change having been made.
+
+No security notice is sent yet, because Auth has no message for it. Agent grants stay as they are; the person ends those under their agents.
+
+## Adding A Passkey
+
+A signed-in person adds a passkey with `POST /api/auth/passkeys/register` and `addToSignedInUser: true`. That needs what setting a password without the current one needs: the person's own Auth Session, started within the same 10 minutes. Guest checkout, linked agents and posts from another origin are refused before the challenge is used, and so is a request nobody is signed in for. Adding one ends no Session.
+
+Without `addToSignedInUser` the same call registers a new person, whoever the browser acts for. A shopper with a guest checkout gets a new Account like any visitor, and so does somebody who is already signed in. Nothing is added to the guest checkout, its orders or the signed-in User; saving a guest order to an Account stays the guest checkout claim. Every other registration method works the same way.
+
+Nothing removes a sign-in method yet.
+
 ## Phone Code
 
 A phone-code journey starts with `/api/auth/phone-code/request`. Auth normalizes the phone number, stores a short-lived challenge, and enqueues a security notification through `notification_outbox` with an `sms` channel.

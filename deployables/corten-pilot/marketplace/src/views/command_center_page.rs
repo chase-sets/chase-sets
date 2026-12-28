@@ -27,7 +27,7 @@ use platform::{
 
 use super::{
     batch_documents_page::ShipPackagesId,
-    packing_page::{handlers, status_label},
+    packing_page::{behind, handlers, status_label},
     postage_page::orders,
 };
 use crate::{
@@ -200,6 +200,23 @@ pub fn CommandCenterPage<'a>(
                 }
             </header>
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
+            if screen.center.is_none() {
+                let (title, description) = behind(t, p, &screen.outcome, screen.late);
+                <div class={Callout::INFO} role="status">
+                    <p class={Strong}>{title}</p>
+                    <p class={Muted}>{description}</p>
+                    if screen.late {
+                        let place = Place {
+                            check: Some(screen.outcome.settles().to_owned()),
+                            shipment: Some(screen.shipment.clone()),
+                            ..Place::default()
+                        };
+                        <p class={Actions}>
+                            <a class={outline()} href={url::SaleShipments { place }}>{p.packing_refresh()}</a>
+                        </p>
+                    }
+                </div>
+            }
             if screen.channel.is_none() {
                 <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{p.channel_work_unknown()}</p>
@@ -216,12 +233,7 @@ pub fn CommandCenterPage<'a>(
                 <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} leads={lead == Lead::Channel} />
             }
             match &screen.center {
-                None => {
-                    <div class={Callout::INFO} role="status">
-                        <p class={Strong}>{t.sale_shipment_update_pending_title()}</p>
-                        <p class={Muted}>{t.sale_shipment_update_pending_description()}</p>
-                    </div>
-                }
+                None => {}
                 Some(center) if center.total_needing_attention == 0 => {
                     // Only when the channel orders are known to need nothing either.
                     if screen.channel.is_some() && work.is_none() {

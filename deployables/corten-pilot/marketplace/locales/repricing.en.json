@@ -399,6 +399,8 @@
   "bulk.seller": "Seller",
   "bulk.unavailable": "Bulk reprice is not available for your account yet.",
   "bulk.unchanged": "Unchanged",
+  "bulk.unconfirmed": "Not confirmed",
+  "bulk.unconfirmed.check": "We couldn't confirm the price for some rows. Check those listings before you upload them again. The results file shows which rows.",
   "bulk.upload": "Upload CSV",
   "bulk.upload.a.csv": "Upload a CSV of seller SKUs or listing IDs with new prices. Unchanged rows are skipped automatically.",
   "bulk.upload.description": "Columns: sellerSku, listingId, newPrice. Provide either a sellerSku or a listingId per row.",

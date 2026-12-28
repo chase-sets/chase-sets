@@ -1210,6 +1210,88 @@ describe("fulfillment shipment runtime", () => {
     expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
   });
 
+  it("names the shipment's latest event when an attempt is looked up, so a page can wait for it", async () => {
+    const memory = createInMemoryEventStore();
+    // The label is bought between the lookup's read of the shipment and its read of the operation.
+    let buyLabel: (() => Promise<unknown>) | null = null;
+    const pages = createPostageOperationDb();
+    const db = {
+      query: async (sql: string, params?: readonly unknown[]) => {
+        if (buyLabel && sql.includes("operation.key_digest = $3")) {
+          const buy = buyLabel;
+          buyLabel = null;
+          await buy();
+          return { rows: [{ operation_kind: "purchase-label", status: "effect-applied" }] };
+        }
+        return pages.query(sql, params);
+      },
+    };
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      postageLabelProvider: {
+        providerName: "synthetic-postage",
+        providerMode: "test",
+        purchaseUspsLabel: vi.fn(async () => purchasedSandboxLabel),
+        voidLabel: vi.fn(),
+      } as unknown as PostageLabelProvider,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    const latest = () => {
+      const event = memory
+        .readAllEvents()
+        .filter((candidate) => candidate.streamId === "fulfillment.shipment-shp_1")
+        .at(-1)!;
+      return { eventId: event.eventId, globalPosition: String(event.globalPosition) };
+    };
+    const recover = (mutationAttemptId: string) =>
+      services.recoverShipmentMutation(
+        { shipmentId: "shp_1", sellerAccountId: "acc_seller", mutationAttemptId },
+        context,
+      );
+    await seedPackedShipmentAggregate(services, context);
+    const packed = latest();
+
+    await expect(recover("318f47d2-9d2a-4d68-8f33-6fb718c7829c")).resolves.toMatchObject({
+      receiptKind: "absent",
+      commitReceipt: packed,
+    });
+
+    buyLabel = () =>
+      services.purchaseUspsLabel(
+        { shipmentId: "shp_1", sellerAccountId: "acc_seller", serviceLevel: "USPS_GROUND_ADVANTAGE" },
+        context,
+      );
+    const purchase = await recover("418f47d2-9d2a-4d68-8f33-6fb718c7829c");
+    const labelled = latest();
+    expect(labelled).not.toEqual(packed);
+    expect(purchase).toMatchObject({
+      receiptKind: "postage-operation",
+      status: "succeeded",
+      shipmentStatus: "label-attached",
+      commitReceipt: labelled,
+    });
+
+    const problem = "518f47d2-9d2a-4d68-8f33-6fb718c7829c";
+    await services.raiseShipmentException(
+      {
+        shipmentId: "shp_1",
+        sellerAccountId: "acc_seller",
+        exceptionType: "other",
+        notes: "Synthetic problem.",
+        mutationAttemptId: problem,
+      } as never,
+      context,
+    );
+    const raised = latest();
+    expect(raised).not.toEqual(labelled);
+    await expect(recover(problem)).resolves.toMatchObject({ receiptKind: "shipment-attempt", commitReceipt: raised });
+  });
+
   it("closes a fresh operation without buying when the stored shipment is cancelled behind its page row", async () => {
     const memory = createInMemoryEventStore();
     const db = createPostageOperationDb();
