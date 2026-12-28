@@ -17,18 +17,8 @@ export function marketplaceRecoveryLoader<S, E extends DomainEvent>(
   evolve: (state: S, event: E) => S,
 ) {
   return async (streamId: string) => {
-    let readFailure: unknown;
     const history = await readMarketplaceRecoveryHistory(
-      {
-        readStream: async (request) => {
-          try {
-            return await store.readStream(request);
-          } catch (error) {
-            readFailure = error;
-            throw error;
-          }
-        },
-      },
+      store,
       streamId,
       { state: initial, version: 0, events: [] as E[], storedEvents: [] as StoredEvent[] },
       (loaded, event) => {
@@ -48,7 +38,7 @@ export function marketplaceRecoveryLoader<S, E extends DomainEvent>(
         "history_incomplete",
         "Marketplace recovery history is incomplete.",
         undefined,
-        readFailure === undefined ? undefined : { cause: readFailure },
+        "readFailure" in history ? { cause: history.readFailure } : undefined,
       );
     return history.state;
   };
