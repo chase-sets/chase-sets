@@ -5,7 +5,7 @@ import { historyRoutes } from "../api/history-route";
 import { coordinatorFixture } from "../../connector-client/tests/coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../../connector-client/domain/operation-coordinator";
 import { assertHistoryResult, historicalDetail, orderShipping, type HistoryWork } from "../domain/history";
-import { historyHeader, parseHistoryFile } from "../domain/history-file";
+import { HistoryFileError, historyHeader, parseHistoryFile } from "../domain/history-file";
 import { historicalRow, historyProgress } from "../read-model/history-summary";
 import { readHistory, parseHistoryWork } from "../../connector-client/domain/history-read";
 import { assertConnectorClaim, assertConnectorInbound } from "../../connector-feed/domain/transport";
@@ -201,6 +201,61 @@ describe("address-free history", () => {
       csv.replace("1.01", "-1.01"),
     ])
       expect(() => parseHistoryFile(value)).toThrow();
+  });
+  it("names what is wrong with a file, and the row and column it is in", async () => {
+    const problem = (value: string) => {
+      try {
+        parseHistoryFile(value);
+      } catch (error) {
+        if (error instanceof HistoryFileError) return error.problem;
+        throw error;
+      }
+      return null;
+    };
+    const row = "SHOP-1,2026-08-02T20:30:40Z,completed,101,1,1.01";
+    const one = (line: string) => `${historyHeader}\n${line}`;
+    const cases: [string, unknown][] = [
+      [csv, null],
+      ["", { reason: "empty" }],
+      [historyHeader, { reason: "empty" }],
+      [`${historyHeader}\n"SHOP-1"x`, { reason: "unreadable" }],
+      [[historyHeader, ...Array.from({ length: 501 }, () => row)].join("\n"), { reason: "too-many-lines" }],
+      [
+        [historyHeader, ...Array.from({ length: 101 }, (_, n) => row.replace("SHOP-1", `SHOP-${n}`))].join("\n"),
+        { reason: "too-many-orders" },
+      ],
+      [csv.replace("Order Time,", ""), { reason: "missing-column", column: "Order Time" }],
+      [csv.replace("USD", "USD,Buyer"), { reason: "unknown-column", column: "Buyer" }],
+      [csv.replace("USD", "USD,Status"), { reason: "repeated-column", column: "Status" }],
+      [one(`${row},9`), { reason: "row-length", row: 2 }],
+      [one(row.replace("SHOP-1", "")), { reason: "order-number", row: 2 }],
+      [one(row.replace("2026-08-02T20:30:40Z", "9/1/2026")), { reason: "order-time", row: 2 }],
+      [csv.replace("2026-07-01", "2026-02-30"), { reason: "order-time", row: 4 }],
+      [one(row.replace("completed", "sold")), { reason: "status", row: 2 }],
+      [one(row.replace(",1,", ",0,")), { reason: "quantity", row: 2 }],
+      [`${historyHeader},Currency\n${row},EUR`, { reason: "currency", row: 2 }],
+      [csv.replace("4.04", "4.049"), { reason: "amount", row: 3, column: "Gross Item Proceeds USD" }],
+      [`${historyHeader},Refund Amount USD\n${row},some`, { reason: "amount", row: 2, column: "Refund Amount USD" }],
+      [one(row.replace("101", "SV-1")), { reason: "item-id", row: 2, column: "SKU ID" }],
+      [csv.replace("completed", "shipped"), { reason: "order-mismatch", row: 3 }],
+    ];
+    for (const [value, expected] of cases) expect(problem(value)).toEqual(expected);
+    // The upload answers with the same, so the page can say it.
+    const app = new Hono<ChannelsApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { accountId: "seller", permissions: ["orders.view", "orders.manage", "listings.view"] });
+      await next();
+    });
+    app.route("/order-history", historyRoutes({} as never));
+    const response = await app.request("/order-history", {
+      method: "POST",
+      headers: { "Content-Type": "text/csv" },
+      body: one(row.replace("completed", "sold")),
+    });
+    expect([response.status, await response.json()]).toEqual([
+      400,
+      { error: { code: "invalid-history-file", reason: "status", row: 2 } },
+    ]);
   });
   it("does not claim a percentage when the denominator is unknown, drifting or stale", () => {
     const scan = { status: "importing", checked: 31, total: 50, last_attempt: null };
