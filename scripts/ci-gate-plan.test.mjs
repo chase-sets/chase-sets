@@ -1,6 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,63 +9,88 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { classifyChanges, listChangedFiles, resolveChangeScope, toOutputMap } from "./change-scope.mjs";
 import {
-  CI_GATE_CATEGORIES,
   CI_GATE_DEFINITIONS,
-  CI_GATE_EXECUTABILITY,
   CI_GATE_SELECTIONS,
   FULL_BATTERY_LABELS,
   ciGatePlanOutputMap,
   createCiGatePlan,
   validateCiGatePlan,
 } from "./ci-gate-plan.mjs";
-import {
-  batchE2eSuiteIds,
-  cortenAdminBrowserSelection,
-  cortenMarketplaceBrowserSelection,
-  e2eSuites,
-} from "./e2e-suites.mjs";
+import { batchE2eSuiteIds, e2eSuiteIdsForChangedFile, e2eSuites } from "./e2e-suites.mjs";
 import { listWorkspacePackages } from "./lib/repo.mjs";
 import { ALWAYS_RUN, VERIFY_STATIC_SURFACES } from "./verify-static-surfaces.mjs";
 import { prepareHostedResponsiveEvidenceArtifact } from "./validate-responsive-evidence-artifacts.mjs";
 
 const REPOSITORY_SCAN_TEST_TIMEOUT_MS = 120_000;
-const selectionFixture = JSON.parse(readFileSync("scripts/fixtures/ci-e2e-selection.json", "utf8"));
-const E2E_SELECTION_BASE_SHA = "6dd05a038a8863a1b28a96d68ccdb7906a16bed4";
-const priorPlannerSource = execFileSync("git", ["show", `${E2E_SELECTION_BASE_SHA}:scripts/ci-gate-plan.mjs`], {
-  encoding: "utf8",
-}).replace('"./e2e-suites.mjs"', JSON.stringify(pathToFileURL(path.resolve("scripts/e2e-suites.mjs")).href));
-const priorDirectory = mkdtempSync(path.join(os.tmpdir(), "ci-e2e-baseline-"));
-let priorPlanner;
-try {
-  const priorFile = path.join(priorDirectory, "ci-gate-plan.mjs");
-  writeFileSync(priorFile, priorPlannerSource);
-  priorPlanner = await import(pathToFileURL(priorFile).href);
-} finally {
-  rmSync(priorDirectory, { recursive: true, force: true });
-}
-const { createCiGatePlan: priorCreateCiGatePlan, ciGatePlanOutputMap: priorOutputMap } = priorPlanner;
 const workspaces = listWorkspacePackages();
-const scopedCases = selectionFixture.cases.map((entry) => ({
-  ...entry,
-  scope: classifyChanges({ changedFiles: entry.changedFiles, workspaces }),
-}));
+
+// One example of each kind of file that runs a suite in the E2E matrix.
+const matrixSelectionFiles = {
+  agent_apps: [
+    "deployables/agent-apps/tests/product-cards.chromium.spec.ts",
+    "bounded-contexts/discovery/features/search/ui/agent-product-cards-view.tsx",
+    "infrastructure/platform-runtime/mcp-widget-resources.ts",
+    "contracts/localization/locales/en/checkout.ts",
+    ".github/workflows/platform-pr.yml",
+    "scripts/playwright-chromium-install.mjs",
+  ],
+  platform_mcp_sdk: ["deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts"],
+  tcgplayer_connector_extension: [
+    "deployables/tcgplayer-connector-extension/package.json",
+    "bounded-contexts/channels/features/connector-client/api/client.ts",
+  ],
+  tcgplayer_operator_extension: [
+    "deployables/tcgplayer-operator-extension/package.json",
+    "bounded-contexts/catalog/client.ts",
+    "bounded-contexts/catalog/features/operator-session/domain/extension/background.ts",
+    "bounded-contexts/catalog/features/operator-session/tests/extension/fixture.ts",
+    "bounded-contexts/catalog/features/operator-session/ui/extension-popup/client.ts",
+    "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts",
+  ],
+};
+// Changes that run no matrix suite. The Corten browser jobs cover the application files among them.
+const outsideTheMatrix = [
+  "README.md",
+  "scripts/ci-gate-plan.mjs",
+  "bounded-contexts/catalog/features/operator-session/api/route.ts",
+  "bounded-contexts/checkout/features/cart/api/cart-readiness-observability.ts",
+  "deployables/platform-api/src/index.ts",
+  "packages/design-system/src/components/actions/navigation.tsx",
+  "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+  "deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts",
+  "infrastructure/digitalocean/platform/main.tf",
+];
+const e2eSelectionCases = [
+  ...Object.entries(matrixSelectionFiles).flatMap(([suite, files]) =>
+    files.map((file) => ({ changedFiles: [file], suites: [suite] })),
+  ),
+  ...outsideTheMatrix.map((file) => ({ changedFiles: [file], suites: [] })),
+  {
+    changedFiles: Object.values(matrixSelectionFiles).map(([file]) => file),
+    suites: Object.keys(matrixSelectionFiles),
+  },
+  {
+    changedFiles: [...outsideTheMatrix, "deployables/tcgplayer-connector-extension/package.json"],
+    suites: ["tcgplayer_connector_extension"],
+  },
+].map((entry) => ({ ...entry, scope: classifyChanges({ changedFiles: entry.changedFiles, workspaces }) }));
 
 const connectorBatches = ["tcgplayer_connector_extension_authority", "tcgplayer_connector_extension_restart_probe"];
 
 // Browser dispatch runs each connector extension Playwright project in its own batch.
-function expectedBrowserBatches(batches) {
-  return batches.flatMap((batch) => (batch === "tcgplayer_connector_extension" ? connectorBatches : [batch]));
+function expectedExecutedSuites(suites) {
+  return suites.flatMap((id) => (id === "tcgplayer_connector_extension" ? connectorBatches : [id])).sort();
 }
 
-function executedSuiteIds(plan, outputMap = ciGatePlanOutputMap) {
+function executedSuiteIds(plan) {
   const gate = plan.gates.find(({ id }) => id === "e2e-tests");
-  return outputMap(plan).e2e_tests_required === "true"
+  return ciGatePlanOutputMap(plan).e2e_tests_required === "true"
     ? gate.e2eBatches.flatMap((batch) => batch.split(",")).sort()
     : [];
 }
 
 function assertExecutableParity(planner = createCiGatePlan) {
-  for (const entry of scopedCases) {
+  for (const entry of e2eSelectionCases) {
     const group = executedSuiteIds(planner({ mode: "merge-group", scope: entry.scope }));
     for (const scenario of scenarios.filter(({ mode }) => mode === "pull-request")) {
       expect(
@@ -77,46 +101,28 @@ function assertExecutableParity(planner = createCiGatePlan) {
   }
 }
 
-function assertPreservedSelection(planner = createCiGatePlan) {
-  for (const entry of scopedCases) {
-    expect(entry.scope.e2eSuiteIds).toEqual(entry.suiteIds);
-    expect(entry.scope.cortenMarketplaceBrowserRequired, JSON.stringify(entry.changedFiles)).toBe(
-      entry.cortenMarketplaceBrowser,
-    );
+function assertMatrixSelection(planner = createCiGatePlan) {
+  for (const { changedFiles, suites, scope } of e2eSelectionCases) {
+    const label = JSON.stringify(changedFiles);
+    expect([...scope.e2eSuiteIds].sort(), label).toEqual([...suites].sort());
     for (const scenario of scenarios) {
-      const inputs = { ...scenario, scope: entry.scope };
-      const prior = priorCreateCiGatePlan(inputs);
-      const candidate = planner(inputs);
-      const expected = withPostBaseGates(structuredClone(prior), entry.scope);
-      const guard = expected.gates.find(({ id }) => id === "known-failure-guard");
-      expect(guard.selection).toBe("REQUIRED");
-      guard.category = "merge-group-only";
-      guard.selection = scenario.mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED";
-      guard.reason = scenario.mode;
-      const staticGate = expected.gates.find(({ id }) => id === "static");
-      expect(staticGate.name).toBe("Static Checks");
-      staticGate.name = "Static Source Checks";
-      const e2e = expected.gates.find(({ id }) => id === "e2e-tests");
-      expect(e2e.e2eBatches).toEqual(entry.batches);
-      e2e.e2eBatches = expectedBrowserBatches(entry.batches);
-      e2e.category = "scope-gated";
-      e2e.selection = entry.suiteIds.length > 0 ? "REQUIRED" : "NOT_REQUIRED";
-      e2e.reason = entry.suiteIds.length > 0 ? "scope" : "not-affected";
-      expect(candidate, `${JSON.stringify(entry.changedFiles)} ${JSON.stringify(scenario)}`).toEqual(expected);
-      expect(executedSuiteIds(candidate)).toEqual(
-        expectedBrowserBatches(entry.batches)
-          .flatMap((batch) => batch.split(","))
-          .sort(),
+      const plan = planner({ ...scenario, scope });
+      expect(
+        plan.gates.find(({ id }) => id === "e2e-tests"),
+        label,
+      ).toMatchObject(
+        suites.length > 0
+          ? { selection: "REQUIRED", reason: "scope" }
+          : { selection: "NOT_REQUIRED", reason: "not-affected", e2eBatches: [] },
       );
+      expect(executedSuiteIds(plan), label).toEqual(expectedExecutedSuites(suites));
     }
   }
 }
 
-// The gates added after both parity bases, in order right after E2E Tests, each selected only by its
-// own classifier flag: the Catalog UAT spec's synthetic tests, marketplace-web's kept browser specs
-// against the Corten marketplace, admin-web's kept browser specs against the Corten admin, and the
-// Corten pilot check.
-const postBaseGates = [
+// Gates that follow one Change Scope flag alone, with the name PR Required reports them by: the Catalog UAT
+// spec's synthetic tests, the kept browser specs against each Corten app, and the Corten pilot check.
+const singleFlagGates = [
   { id: "catalog-uat-synthetic", name: "Catalog UAT Synthetic Tests", capability: "catalogUatSyntheticRequired" },
   {
     id: "corten-marketplace-browser",
@@ -128,8 +134,8 @@ const postBaseGates = [
   { id: "corten-pilot-check", name: "Corten Pilot Check", capability: "cortenPilotCheckRequired" },
 ];
 
-function expectedPostBaseGate(id, scope) {
-  const { name, capability } = postBaseGates.find((gate) => gate.id === id);
+function expectedSingleFlagGate(id, scope) {
+  const { name, capability } = singleFlagGates.find((gate) => gate.id === id);
   return {
     id,
     name,
@@ -143,26 +149,6 @@ function expectedPostBaseGate(id, scope) {
   };
 }
 
-function expectedCatalogUatSyntheticGate(scope) {
-  return expectedPostBaseGate("catalog-uat-synthetic", scope);
-}
-
-function withPostBaseGates(plan, scope) {
-  const index = plan.gates.findIndex(({ id }) => id === "e2e-tests");
-  plan.gates.splice(index + 1, 0, ...postBaseGates.map(({ id }) => expectedPostBaseGate(id, scope)));
-  return plan;
-}
-
-function withPostBaseNeeds(ids) {
-  const index = ids.indexOf("e2e-tests");
-  return [...ids.slice(0, index + 1), ...postBaseGates.map(({ id }) => id), ...ids.slice(index + 1)];
-}
-
-const IMPLEMENTATION_BASE_SHA = "0b4bf3adde0adda5bae2060dd898443cb4dcdb21";
-execFileSync("git", ["cat-file", "-e", `${IMPLEMENTATION_BASE_SHA}^{commit}`], { stdio: "ignore" });
-const baseWorkflow = execFileSync("git", ["show", `${IMPLEMENTATION_BASE_SHA}:.github/workflows/platform-pr.yml`], {
-  encoding: "utf8",
-});
 const headWorkflow = readFileSync(".github/workflows/platform-pr.yml", "utf8");
 
 function workflowJobs(source) {
@@ -209,113 +195,83 @@ function requiredCalls(source) {
   ].map((match) => ({ helper: match[1], name: match[2], result: match[3], required: match[4] }));
 }
 
-function derivedCategories(source) {
-  const jobs = workflowJobs(source);
-  const idsByName = new Map(jobs.map(({ id, name }) => [name, id]));
-  const categories = new Map();
-  for (const call of requiredCalls(source)) {
-    const id = idsByName.get(call.name);
-    if (!id) throw new Error(`Required call has no job: ${call.name}`);
-    const category =
-      call.helper === "require_targeted_heavy_job"
-        ? "targeted-heavy"
-        : call.helper === "require_heavy_job"
-          ? "full-battery-only"
-          : call.required === "true"
-            ? "always-required"
-            : "scope-gated";
-    categories.set(id, category);
-  }
-  for (const id of requiredNeeds(source)) if (!categories.has(id)) categories.set(id, "pr-complement");
-  categories.set("pr-required", "aggregation");
-  return new Map([...requiredNeeds(source), "pr-required"].map((id) => [id, categories.get(id)]));
+// Every gate follows its own Change Scope flag unless it is listed here, so a new gate that follows its flag
+// needs no line, and one that runs by another rule has to say which.
+const gatesWithAnotherRule = {
+  "known-failure-guard": "merge-group-only",
+  "change-scope": "always-required",
+  typecheck: "always-required",
+  build: "full-battery-only",
+  "docker-image": "full-battery-only",
+  "terraform-preview-plan": "full-battery-only",
+  "terraform-staging-plan": "full-battery-only",
+  "terraform-production-plan": "full-battery-only",
+  "preview-deploy-smoke": "pr-complement",
+  "compose-preview-smoke": "pr-complement",
+  "pr-required": "aggregation",
+};
+const sharedScopeFlags = {
+  static: "localChecksRequired",
+  "terraform-preview-plan": "terraformRequired",
+  "terraform-staging-plan": "terraformRequired",
+  "terraform-production-plan": "terraformRequired",
+  "terraform-observability-plan": "terraformRequired",
+};
+
+function scopeFlag(id) {
+  return sharedScopeFlags[id] ?? `${id.replace(/-([a-z0-9])/g, (_, letter) => letter.toUpperCase())}Required`;
 }
 
-function scopeOutputs(scope) {
-  return {
-    local_checks: scope.localChecksRequired,
-    unit_tests: scope.unitTestsRequired,
-    db_tests: scope.dbTestsRequired,
-    e2e_tests: scope.e2eTestsRequired,
-    integration_risk_required: scope.integrationRiskRequired,
-    build: scope.buildRequired,
-    docker_image: scope.dockerImageRequired,
-    workflow_lint: scope.workflowLintRequired,
-    terraform: scope.terraformRequired,
-    cluster_preview: scope.clusterPreviewRequired,
-    compose_smoke: scope.composeSmokeRequired,
-  };
+function expectedDecision(id, { mode, labels, scope }) {
+  const rule = gatesWithAnotherRule[id] ?? "scope-gated";
+  if (rule === "always-required" || rule === "aggregation") return ["REQUIRED", "always"];
+  if (rule === "merge-group-only") return [mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED", mode];
+  if (!scope[scopeFlag(id)]) return ["NOT_REQUIRED", "not-affected"];
+  if (rule === "scope-gated") return ["REQUIRED", "scope"];
+  if (mode === "merge-group") return ["REQUIRED", "merge-group"];
+  return labels.length > 0 ? ["REQUIRED", "label"] : ["NOT_REQUIRED", "pr-fast-lane"];
 }
 
-function fullBattery(mode, labels) {
-  return mode === "merge-group" || labels.some((label) => FULL_BATTERY_LABELS.includes(label));
+function decision(id, inputs) {
+  const { selection, reason } = createCiGatePlan(inputs).gates.find((gate) => gate.id === id);
+  return [selection, reason];
 }
 
-function evaluateBaseExpression(expression, { mode, labels, provenance, scope }) {
-  let value = expression;
-  for (const label of FULL_BATTERY_LABELS) {
-    value = value.replaceAll(
-      `contains(github.event.pull_request.labels.*.name, '${label}')`,
-      JSON.stringify(labels.includes(label)),
-    );
-  }
-  value = value
-    .replaceAll(
-      "github.event.pull_request.head.repo.full_name == github.repository",
-      JSON.stringify(provenance === "same-repository"),
-    )
-    .replaceAll("github.event_name", JSON.stringify(mode === "pull-request" ? "pull_request" : "merge_group"));
-  const outputs = {
-    ...scopeOutputs(scope),
-    full_battery_required: fullBattery(mode, labels),
-  };
-  for (const [key, output] of Object.entries(outputs)) {
-    value = value.replaceAll(`needs['change-scope'].outputs.${key}`, JSON.stringify(String(output)));
-  }
-  if (/\b(?:github|needs|contains)\b/.test(value)) throw new Error(`Unresolved workflow expression: ${value}`);
-  if (!/^[\s()!&|='"a-z_-]+$/.test(value)) throw new Error(`Unsafe workflow expression: ${value}`);
-  return Function(`"use strict"; return Boolean(${value});`)();
-}
-
-function baseComplementExpression(source, variable) {
-  const match = workflowJob(source, "pr-required").text.match(
-    new RegExp(`^\\s+${variable}=\"\\$\\{\\{ (.+) \\}\\}\"$`, "m"),
+// A scope with every gate flag set to one value.
+function uniformScope(value) {
+  const scope = classifyChanges({ changedFiles: ["README.md"], workspaces });
+  return Object.fromEntries(
+    Object.entries(scope).map(([key, entry]) => [key, typeof entry === "boolean" ? value : entry]),
   );
-  if (!match) throw new Error(`Missing ${variable} expression`);
-  return match[1];
 }
 
-function baseSelection(id, inputs) {
-  if (["known-failure-guard", "change-scope", "typecheck", "pr-required"].includes(id)) return true;
-  if (id === "preview-deploy-smoke") {
-    return evaluateBaseExpression(baseComplementExpression(baseWorkflow, "preview_required"), inputs);
-  }
-  if (id === "compose-preview-smoke") {
-    return evaluateBaseExpression(baseComplementExpression(baseWorkflow, "compose_required"), inputs);
-  }
-  return evaluateBaseExpression(workflowCondition(baseWorkflow, id), inputs);
-}
-
-function expectedReason(id, category, required, { mode, labels, scope, provenance }) {
-  if (category === "merge-group-only") return mode;
-  if (category === "always-required" || category === "aggregation") return "always";
-  if (category === "pr-complement") {
-    if (mode === "merge-group") return "merge-group";
-    if (id === "preview-deploy-smoke") {
-      if (provenance === "fork") return "fork";
-      if (labels.includes("preview")) return "preview-label";
-      return required ? "scope" : "not-affected";
+// What keeps a gate from being enforced: PR Required has to wait for its job, check the job's result against the
+// gate's plan output, and the job has to run on that same output. A job outside PR Required must be advisory.
+function gateWiringProblems(source, definitions = CI_GATE_DEFINITIONS) {
+  const { jobs } = parseYaml(source);
+  const needs = [jobs["pr-required"].needs].flat();
+  const checks = JSON.stringify(jobs["pr-required"].steps);
+  const reads = (text, id) => new RegExp(`needs(?:\\['${id}'\\]|\\.${id})\\.result\\b`).test(text);
+  const problems = needs.filter((id) => !reads(checks, id)).map((id) => `PR Required never checks the result of ${id}`);
+  for (const { id, name } of definitions.filter((definition) => definition.id !== "pr-required")) {
+    const output = `${id.replaceAll("-", "_")}_required`;
+    const fromPlan = `needs['change-scope'].outputs.${output}`;
+    const calls = requiredCalls(source).filter(({ required }) => required === `\${{ ${fromPlan} }}`);
+    if (!needs.includes(id)) problems.push(`PR Required does not wait for ${id}`);
+    if (!calls.some(({ result }) => reads(result, id))) problems.push(`PR Required does not require ${id}`);
+    if (!calls.some((call) => call.name === name)) problems.push(`PR Required does not report ${id} as ${name}`);
+    if (jobs["change-scope"].outputs[output] !== `\${{ steps.gate-plan.outputs.${output} }}`) {
+      problems.push(`Change Scope does not publish the plan output of ${id}`);
     }
-    if (labels.includes("preview")) return "preview-label";
-    return required ? "scope" : "not-affected";
+    // These two decide the plan or run beside it, so they cannot wait for it.
+    if (["change-scope", "known-failure-guard"].includes(id)) continue;
+    if (!jobs[id]?.if?.includes(`${fromPlan} == 'true'`)) problems.push(`${id} does not run on its plan output`);
   }
-  const capability = CI_GATE_DEFINITIONS.find((entry) => entry.id === id).capability;
-  if (!scope[capability]) return "not-affected";
-  if (category === "scope-gated") return "scope";
-  if (!required) return "pr-fast-lane";
-  if (mode === "merge-group") return "merge-group";
-  if (labels.length > 0) return "label";
-  return `integration-risk: ${scope.integrationRiskReason}`;
+  for (const [id, job] of Object.entries(jobs)) {
+    if (id === "pr-required" || needs.includes(id) || job["continue-on-error"] === true) continue;
+    problems.push(`${id} is neither required nor advisory`);
+  }
+  return problems;
 }
 
 const corpus = [
@@ -348,137 +304,8 @@ const scenarios = [
 ];
 
 describe("shared E2E setup regression and enforcement", () => {
-  const baseSha = "4e22cd5906069f661bc129e7e15f4b43b3cdf780";
   const workflowPath = ".github/workflows/platform-pr.yml";
   const helperPath = "scripts/playwright-chromium-install.mjs";
-  const acquisitionRows = [
-    "M\t.github/workflows/platform-pr.yml",
-    "D\t.github/workflows/playwright-chromium-install-diagnostics.yml",
-    "M\tscripts/check-github-actions-runtime.mjs",
-    "M\tscripts/check-github-actions-runtime.test.mjs",
-    "D\tscripts/check-structure/playwright-chromium-install-diagnostics.test.mjs",
-    "D\tscripts/playwright-chromium-install-diagnostics.mjs",
-    "D\tscripts/playwright-chromium-install-diagnostics.test.mjs",
-    "M\tscripts/playwright-chromium-install.mjs",
-    "M\tscripts/playwright-chromium-install.test.mjs",
-    "M\tscripts/provider-browser-install-timeout.mjs",
-    "M\tscripts/provider-browser-install-timeout.test.mjs",
-    "M\tscripts/release-qualification-scope.mjs",
-  ];
-
-  it("turns the head-bound installation and revert regressions from unselected into required Chromium", async () => {
-    const historical = [
-      { sha: "6ffb36ec1cf50544038869348542157ad256f721", status: "A" },
-      { sha: "909dd142ae54a67f97be0b411ce7698b0b45a1b0", status: "D" },
-    ].map(({ sha, status }) => {
-      const rows = execFileSync(
-        "git",
-        ["diff-tree", "--no-commit-id", "--no-renames", "--name-status", "-r", `${sha}^`, sha],
-        { encoding: "utf8" },
-      )
-        .trim()
-        .split(/\r?\n/);
-      expect(rows).toEqual([
-        `M\t${workflowPath}`,
-        `${status}\tscripts/install-playwright-chromium.sh`,
-        `${status}\tscripts/install-playwright-chromium.test.mjs`,
-      ]);
-      return { head: sha, rows };
-    });
-    // The acquisition head is squash-prone: retain its independently captured rows, not a Git-object dependency.
-    expect(
-      createHash("sha256")
-        .update(`${acquisitionRows.join("\n")}\n`)
-        .digest("hex"),
-    ).toBe("8a526750040eb9cd9046f0d3f532b848e44d8bd25aacf4dd89158a330c8cba74");
-    const directory = mkdtempSync(path.join(os.tmpdir(), "setup-e2e-regression-"));
-    try {
-      const selectorFile = path.join(directory, "e2e-suites.mjs");
-      const classifierFile = path.join(directory, "change-scope.mjs");
-      writeFileSync(
-        selectorFile,
-        execFileSync("git", ["show", `${baseSha}:scripts/e2e-suites.mjs`], { encoding: "utf8" }).replace(
-          '"./lib/risk-policy-v1.mjs"',
-          JSON.stringify(pathToFileURL(path.resolve("scripts/lib/risk-policy-v1.mjs")).href),
-        ),
-      );
-      let source = execFileSync("git", ["show", `${baseSha}:scripts/change-scope.mjs`], { encoding: "utf8" });
-      for (const specifier of ["./lib/repo.mjs", "./lib/risk-policy-v1.mjs", "./lib/context-proof-sets.mjs"]) {
-        source = source.replace(
-          JSON.stringify(specifier),
-          JSON.stringify(pathToFileURL(path.resolve("scripts", specifier)).href),
-        );
-      }
-      source = source.replace(
-        'const rootDir = fileURLToPath(new URL("../", import.meta.url));',
-        `const rootDir = ${JSON.stringify(process.cwd())};`,
-      );
-      writeFileSync(
-        classifierFile,
-        source.replace('"./e2e-suites.mjs"', JSON.stringify(pathToFileURL(selectorFile).href)),
-      );
-      const baseline = await import(pathToFileURL(classifierFile).href);
-      const regressions = [...historical, { head: "31a3165b1c9ef49a1a0a903930a7a60f1b0314b9", rows: acquisitionRows }];
-      for (const { head, rows } of regressions) {
-        expect(
-          rows.every((row) => /^[AMD]\t[^\r\n]+$/.test(row)),
-          head,
-        ).toBe(true);
-        const files = rows.map((row) => row.split("\t")[1]);
-        for (const changedFiles of [files, [workflowPath]]) {
-          const previous = baseline.classifyChanges({ changedFiles, workspaces });
-          const scope = classifyChanges({ changedFiles, workspaces });
-          expect(previous.e2eSuiteIds, head).toEqual([]);
-          expect(baseline.toOutputMap(previous).e2e_suite_batches_json).toBe("[]");
-          // #11230 also drops the base's W1-W5 Platform API unit selection.
-          expect(scope).toEqual({
-            ...previous,
-            e2eSuiteIds: ["agent_apps"],
-            e2eTestsRequired: true,
-            unitTestsRequired: previous.affectedWorkspaces.length > 0,
-            catalogUatSyntheticRequired: false,
-            cortenMarketplaceBrowserRequired: false,
-            cortenAdminBrowserRequired: false,
-            cortenPublicBrowserRequired: changedFiles.includes(helperPath),
-            cortenPilotCheckRequired: false,
-          });
-          for (const mode of ["pull-request", "merge-group"]) {
-            const inputs = { mode, labels: [], provenance: "same-repository" };
-            expect(
-              createCiGatePlan({
-                ...inputs,
-                scope: {
-                  ...previous,
-                  catalogUatSyntheticRequired: false,
-                  cortenMarketplaceBrowserRequired: false,
-                  cortenAdminBrowserRequired: false,
-                  cortenPublicBrowserRequired: false,
-                  cortenPilotCheckRequired: false,
-                },
-              }).gates.find(({ id }) => id === "e2e-tests"),
-            ).toMatchObject({ selection: "NOT_REQUIRED", e2eBatches: [] });
-            const plan = createCiGatePlan({ ...inputs, scope });
-            expect(plan.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
-              selection: "REQUIRED",
-              e2eBatches: ["agent_apps"],
-            });
-            expect(ciGatePlanOutputMap(plan).e2e_tests_required).toBe("true");
-            expect(executedSuiteIds(plan)).toEqual(["agent_apps"]);
-          }
-        }
-      }
-      for (const changedFiles of [
-        ["scripts/install-playwright-chromium.sh", "scripts/install-playwright-chromium.test.mjs"],
-        [helperPath],
-      ]) {
-        expect(classifyChanges({ changedFiles }).e2eSuiteIds).toEqual(
-          changedFiles.includes(helperPath) ? ["agent_apps"] : [],
-        );
-      }
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
 
   it.each(
     [[workflowPath], [helperPath], [workflowPath, helperPath], ["README.md"]].flatMap((changedFiles) =>
@@ -556,39 +383,6 @@ describe("shared E2E setup regression and enforcement", () => {
       uses: "./.github/actions/publish-playwright-flake-report",
       with: { lane: "e2e-${{ strategy.job-index }}" },
     });
-
-    const pinned = {
-      landing: "ff0d9dba9bec81852185bf0a76caac58e2eeb102",
-      parent: "8f227bbda3c2a3379c694d41f3c2a6b4286a7193",
-      baseline: baseSha,
-    };
-    for (const [role, sha] of Object.entries(pinned)) {
-      expect(sha, `E2E_NEUTRALITY_PINNED_ROLE_INVALID: ${role}`).toMatch(/^[a-f0-9]{40}$/);
-      expect(
-        spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { encoding: "utf8" }).status,
-        `E2E_NEUTRALITY_OBJECT_MISSING: ${role}`,
-      ).toBe(0);
-    }
-    const parents = execFileSync("git", ["show", "-s", "--format=%P", pinned.landing], { encoding: "utf8" })
-      .trim()
-      .split(" ");
-    expect(parents, "E2E_NEUTRALITY_PARENTAGE_MISMATCH").toEqual([pinned.parent]);
-    const rows = execFileSync("git", ["diff", "--no-renames", "--name-status", pinned.parent, pinned.landing], {
-      encoding: "utf8",
-      maxBuffer: GIT_LISTING_MAX_BUFFER,
-    })
-      .trim()
-      .split(/\r?\n/);
-    expect(rows, "E2E_NEUTRALITY_CHANGED_ROWS_MISMATCH").toEqual([
-      "M\tscripts/change-scope.test.mjs",
-      "M\tscripts/ci-gate-plan.test.mjs",
-      "M\tscripts/e2e-suites.mjs",
-      "M\tscripts/fixtures/ci-e2e-selection.json",
-    ]);
-    for (const [role, sha] of Object.entries(pinned)) {
-      const blob = execFileSync("git", ["rev-parse", `${sha}:${workflowPath}`], { encoding: "utf8" }).trim();
-      expect(blob, `E2E_NEUTRALITY_WORKFLOW_BLOB_MISMATCH: ${role}`).toBe("849088b6d52a1dd508985ec337c4a83ff19988ae");
-    }
   });
 
   it.each(["failure", "skipped"])("publishes no responsive evidence for a selected %s producer", async (outcome) => {
@@ -644,34 +438,20 @@ describe("shared E2E setup regression and enforcement", () => {
 });
 
 describe("shared CI gate plan", () => {
-  it("incident #8493 executes the complete 29-path suite set before merge queue admission", () => {
-    expect(selectionFixture.incidentHead).toBe("6ad07d20f93f9e6fa5baef975583b71d9b4a1aac");
-    // Bound to the verified historical diff, without depending on retention of
-    // a squashed PR's branch in future CI checkouts.
-    expect(
-      createHash("sha256")
-        .update(`${selectionFixture.incident.join("\n")}\n`)
-        .digest("hex"),
-    ).toBe("2c6566fc3de548289721f453200a2e5cf04414ef1a94d9352bfe1b1dc860f3d7");
-    expect(selectionFixture.incident).toHaveLength(25);
-    const scope = classifyChanges({ changedFiles: selectionFixture.incident, workspaces });
-    expect(scope.integrationRiskRequired).toBe(false);
-    // marketplace_browse and catalog_admin_integrations retired with marketplace-web and admin-web; the same
-    // Catalog ownership now selects both Corten browser jobs, which run before merge queue admission.
-    expect(scope.e2eSuiteIds).toEqual([]);
-    expect(scope.cortenMarketplaceBrowserRequired).toBe(true);
-    expect(scope.cortenAdminBrowserRequired).toBe(true);
-    const inputs = { mode: "pull-request", provenance: "same-repository", labels: [], scope };
-    const baseline = priorCreateCiGatePlan(inputs);
-    expect(baseline.gates.find(({ id }) => id === "e2e-tests")).toMatchObject({
-      selection: "NOT_REQUIRED",
-      e2eBatches: [],
+  it("runs Catalog's browser coverage on the pull request instead of first in the merge queue", () => {
+    const scope = classifyChanges({
+      changedFiles: [
+        "bounded-contexts/catalog/features/operator-session/api/runtime.ts",
+        "bounded-contexts/catalog/features/source-observations/api/providers/tcgplayer/adapter.ts",
+      ],
+      workspaces,
     });
-    expect(executedSuiteIds(baseline, priorOutputMap)).toEqual([]);
+    expect(scope.integrationRiskRequired).toBe(false);
     for (const mode of ["pull-request", "merge-group"]) {
-      const plan = createCiGatePlan({ ...inputs, mode });
-      expect(plan.gates.find(({ id }) => id === "corten-marketplace-browser").selection).toBe("REQUIRED");
-      expect(plan.gates.find(({ id }) => id === "corten-admin-browser").selection).toBe("REQUIRED");
+      const plan = createCiGatePlan({ mode, provenance: "same-repository", labels: [], scope });
+      for (const id of ["corten-marketplace-browser", "corten-admin-browser"]) {
+        expect(plan.gates.find((gate) => gate.id === id).selection, `${id} ${mode}`).toBe("REQUIRED");
+      }
       expect(executedSuiteIds(plan)).toEqual([]);
     }
   });
@@ -708,85 +488,34 @@ describe("shared CI gate plan", () => {
     }
   });
 
-  it("enumerates every canonical mapping shape and its real executable territory", () => {
+  it("reaches every registered E2E suite from a tracked file, and names no file or folder that is gone", () => {
+    const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: GIT_LISTING_MAX_BUFFER })
+      .split("\0")
+      .filter(Boolean);
+    const registered = e2eSuites.map(({ id }) => id);
+    const selected = new Set(tracked.flatMap(e2eSuiteIdsForChangedFile));
+    expect(
+      registered.filter((id) => !selected.has(id)),
+      "registered suites that no tracked file selects",
+    ).toEqual([]);
+    expect(
+      [...selected].filter((id) => !registered.includes(id)),
+      "selected suites that are not registered",
+    ).toEqual([]);
+
+    // The selector compares some paths as plain text. When such a file or folder moves, its suite stops running.
     const source = readFileSync("scripts/e2e-suites.mjs", "utf8");
-    const names = [
-      "browserRuntimePatterns",
-      "contextSuiteOwnership",
-      "marketplaceContextRouteSuiteOwnership",
-      "adminContextRouteSuiteOwnership",
-      "e2eSpecSuiteOwnership",
-      "e2eNoSuiteExclusions",
-      "boundedContextRouteSuiteOwnership",
-    ];
-    // Inspect ownership data only; the real classifier remains the sole selector.
-    const inventory = runInNewContext(
-      source
-        .slice(source.indexOf("const suiteOrder"), source.indexOf("function normalizeFilePath"))
-        .replaceAll("export const", "const") + `\n({${names.join(",")}})`,
-      { e2eSuites, marketplaceBrowser: cortenMarketplaceBrowserSelection, adminBrowser: cortenAdminBrowserSelection },
-    );
-    const families = Object.entries(inventory).flatMap(([name, entries]) =>
-      [...entries].map((entry, index) => {
-        if (Array.isArray(entry)) {
-          const suffix =
-            name === "contextSuiteOwnership"
-              ? "features/[^/]+/(?:api|ui)/"
-              : name === "marketplaceContextRouteSuiteOwnership"
-                ? "routes/marketplace/"
-                : "routes/(?:admin|access-admin|catalog-admin)/";
-          return {
-            family: `${name}:${entry[0]}`,
-            pattern: String(new RegExp(`^bounded-contexts/${entry[0]}/${suffix}`)),
-            suites: entry[1],
-          };
-        }
-        return { family: `${name}:${index}`, pattern: String(entry.pattern ?? entry), suites: entry.suites ?? null };
-      }),
-    );
-    expect(families).toEqual(
-      selectionFixture.families.map(({ family, pattern, suites }) => ({ family, pattern, suites })),
-    );
-    const tracked = new Set(
-      execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: GIT_LISTING_MAX_BUFFER }).split("\0"),
-    );
-    for (const family of selectionFixture.families) {
-      const pattern = new RegExp(family.pattern.slice(1, -1));
-      expect(pattern.test(family.path), family.family).toBe(true);
-      expect(selectionFixture.cases.some(({ changedFiles }) => changedFiles.includes(family.path))).toBe(true);
-      if (!family.synthetic) expect(tracked.has(family.path), family.family).toBe(true);
-    }
-    // Every registered suite is reached by some case; rendered_copy only through a seed whose owning suites
-    // hold no sweep tuple, since its own corpus covers the rest.
-    expect(new Set(scopedCases.flatMap(({ suiteIds }) => suiteIds))).toEqual(new Set(e2eSuites.map(({ id }) => id)));
-    const prefixes = [...source.matchAll(/normalized\.startsWith\("([^"]+)"\)/g)].map((match) => match[1]);
-    expect(prefixes).toEqual([
-      "deployables/tcgplayer-operator-extension/",
-      "bounded-contexts/catalog/features/operator-session/domain/extension/",
-      "bounded-contexts/catalog/features/operator-session/ui/extension-popup/",
-      "bounded-contexts/catalog/features/operator-session/tests/extension/",
-      "deployables/tcgplayer-connector-extension/",
-      "bounded-contexts/channels/features/connector-client/",
-      "deployables/platform-api/",
-      "packages/design-system/",
-      "deployables/agent-apps/",
-    ]);
-    for (const prefix of prefixes)
-      expect(scopedCases.some(({ changedFiles }) => changedFiles.some((file) => file.startsWith(prefix)))).toBe(true);
-    const exactPaths = [...source.matchAll(/normalized === "([^"]+)"/g)].map((match) => match[1]);
-    for (const file of exactPaths) {
-      expect(tracked.has(file), file).toBe(true);
-      expect(
-        scopedCases.some(({ changedFiles }) => changedFiles.includes(file)),
-        file,
-      ).toBe(true);
-    }
-    // Three synthetic families named marketplace-web route paths and left with it; 28 more named the
-    // bounded-context marketplace route modules deleted with marketplace-web, four the route modules deleted
-    // with public-web, and two the feature UI only public-web rendered. Another 38 named the bounded-context
-    // admin route modules and admin-only feature UI deleted with admin-web. The last three named contract files
-    // deleted with the request clients of Discovery and Identity. They keep their ownership patterns.
-    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(78);
+    const files = [...source.matchAll(/normalized === "([^"]+)"/g)].map((match) => match[1]);
+    const folders = [...source.matchAll(/normalized\.startsWith\("([^"]+)"\)/g)].map((match) => match[1]);
+    expect(files).not.toEqual([]);
+    expect(folders).not.toEqual([]);
+    expect(
+      [
+        ...files.filter((file) => !tracked.includes(file)),
+        ...folders.filter((folder) => !tracked.some((file) => file.startsWith(folder))),
+      ],
+      "paths in scripts/e2e-suites.mjs that no longer exist",
+    ).toEqual([]);
   });
 
   it("selects identical executable E2E sets across modes, provenance and labels", () => {
@@ -800,9 +529,12 @@ describe("shared CI gate plan", () => {
       const temporary = mkdtempSync(path.join(os.tmpdir(), "ci-e2e-path-operations-"));
       const git = (args) =>
         execFileSync("git", args, { cwd: temporary, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-      const paths = scopedCases
-        .filter(({ changedFiles }) => changedFiles.length === 1)
-        .map(({ changedFiles }) => changedFiles[0]);
+      const suitesByFile = new Map(
+        e2eSelectionCases
+          .filter(({ changedFiles }) => changedFiles.length === 1)
+          .map(({ changedFiles, suites }) => [changedFiles[0], suites]),
+      );
+      const paths = [...suitesByFile.keys()];
       const writePaths = (content) => {
         for (const file of paths) {
           const target = path.join(temporary, file);
@@ -833,12 +565,8 @@ describe("shared CI gate plan", () => {
           const scope = classifyChanges({ changedFiles: files, workspaces });
           const batches = JSON.parse(toOutputMap(scope).e2e_suite_batches_json);
           const group = createCiGatePlan({ mode: "merge-group", scope });
-          const priorGroup = priorCreateCiGatePlan({ mode: "merge-group", scope });
-          expect(executedSuiteIds(group)).toEqual(
-            expectedBrowserBatches(priorGroup.gates.find((gate) => gate.id === "e2e-tests").e2eBatches)
-              .flatMap((batch) => batch.split(","))
-              .sort(),
-          );
+          const suites = [...new Set(files.flatMap((file) => suitesByFile.get(file)))];
+          expect(executedSuiteIds(group), JSON.stringify(files)).toEqual(expectedExecutedSuites(suites));
           expect(group.gates.find(({ id }) => id === "e2e-tests").e2eBatches).toEqual(batches);
           for (const scenario of scenarios.filter(({ mode }) => mode === "pull-request")) {
             expect(executedSuiteIds(createCiGatePlan({ ...scenario, scope }))).toEqual(executedSuiteIds(group));
@@ -861,14 +589,12 @@ describe("shared CI gate plan", () => {
         head = commit();
         check(base, head, paths);
         base = head;
-        const renameCase = scopedCases.find(
-          ({ changedFiles }) =>
-            changedFiles.length === 2 &&
-            changedFiles[0] === "bounded-contexts/catalog/features/operator-session/api/route.ts" &&
-            changedFiles[1] === "bounded-contexts/inventory/features/listings/ui/listing.tsx",
-        );
-        expect(renameCase, "Catalog-provider/Inventory-listing rename fixture must be present").toBeDefined();
-        const rename = renameCase.changedFiles;
+        // A rename runs the suites of both its old and its new path.
+        const rename = [
+          "deployables/tcgplayer-operator-extension/package.json",
+          "deployables/tcgplayer-connector-extension/moved-package.json",
+        ];
+        suitesByFile.set(rename[1], ["tcgplayer_connector_extension"]);
         mkdirSync(path.dirname(path.join(temporary, rename[1])), { recursive: true });
         git(["mv", rename[0], rename[1]]);
         head = commit();
@@ -879,9 +605,8 @@ describe("shared CI gate plan", () => {
     },
   );
 
-  it("locks baseline-versus-candidate selection with enumerated E2E and static label deltas", () => {
-    expect(selectionFixture.baseSha).toBe(E2E_SELECTION_BASE_SHA);
-    assertPreservedSelection();
+  it("runs each E2E matrix suite for its own files, and none for any other change", () => {
+    assertMatrixSelection();
   });
 
   it(
@@ -906,19 +631,17 @@ describe("shared CI gate plan", () => {
         gate.selection = "REQUIRED";
         gate.e2eBatches = batchE2eSuiteIds(e2eSuites.map(({ id }) => id));
       });
-      expect(() => assertPreservedSelection(blanketAllSuites)).toThrow();
+      expect(() => assertMatrixSelection(blanketAllSuites)).toThrow();
       const removeGroupShard = mutate((plan, inputs) => {
         if (inputs.mode === "merge-group") plan.gates.find(({ id }) => id === "e2e-tests").e2eBatches.pop();
       });
-      expect(() => assertPreservedSelection(removeGroupShard)).toThrow();
+      expect(() => assertMatrixSelection(removeGroupShard)).toThrow();
       assertExecutableParity();
-      assertPreservedSelection();
+      assertMatrixSelection();
     },
   );
 
   it("binds real PR github-output CLI admission to hosted E2E condition and scope batch wiring", () => {
-    // The #8493 incident now runs only in the Corten browser jobs, so a connector-extension change, which still
-    // selects a matrix suite, exercises the hosted E2E admission wiring.
     const scope = classifyChanges({
       changedFiles: [
         "deployables/tcgplayer-connector-extension/__tests__/harness/executors.harness.ts",
@@ -1096,141 +819,227 @@ describe("shared CI gate plan", () => {
     }
   });
 
-  it("matches the base workflow over the full parity corpus", () => {
-    const baseCategories = derivedCategories(baseWorkflow);
-    baseCategories.set("known-failure-guard", "merge-group-only");
-    const deltas = [];
-    for (const testCase of corpus) {
-      const scope = classifyChanges({ changedFiles: testCase.changedFiles });
-      for (const scenario of scenarios) {
-        const plan = createCiGatePlan({ ...scenario, scope });
-        for (const gate of plan.gates) {
-          // E2E Tests moved to scope-gated, and the post-base gates are new; each follows the scope alone.
-          const scopeOnly = {
-            "e2e-tests": "e2eTestsRequired",
-            ...Object.fromEntries(postBaseGates.map(({ id, capability }) => [id, capability])),
-          };
-          const category = gate.id in scopeOnly ? "scope-gated" : baseCategories.get(gate.id);
-          const required =
-            category === "merge-group-only"
-              ? scenario.mode === "merge-group"
-              : gate.id in scopeOnly
-                ? scope[scopeOnly[gate.id]]
-                : baseSelection(gate.id, { ...scenario, scope });
-          const expected = required ? "REQUIRED" : "NOT_REQUIRED";
-          const reason = expectedReason(gate.id, category, required, { ...scenario, scope });
-          if (gate.selection !== expected || gate.reason !== reason) {
-            deltas.push({ case: testCase.name, scenario, gate: gate.id, expected, actual: gate.selection, reason });
-          }
-          expect(gate.category).toBe(category);
-          expect(gate.affectedWorkspaces).toEqual(scope.affectedWorkspaces);
-          expect(gate.e2eBatches).toEqual(
-            gate.id === "e2e-tests" ? expectedBrowserBatches(batchE2eSuiteIds(scope.e2eSuiteIds)) : [],
+  it.each(CI_GATE_DEFINITIONS.filter(({ category }) => category !== "pr-complement"))(
+    "selects $id by its own rule, whatever else a change affects",
+    ({ id }) => {
+      const flag = scopeFlag(id);
+      const scopes = [
+        uniformScope(false),
+        uniformScope(true),
+        { ...uniformScope(false), [flag]: true },
+        { ...uniformScope(true), [flag]: false },
+        ...corpus.map(({ changedFiles }) => classifyChanges({ changedFiles, workspaces })),
+      ];
+      for (const scope of scopes) {
+        for (const scenario of scenarios) {
+          const inputs = { ...scenario, scope };
+          expect(decision(id, inputs), JSON.stringify({ ...scenario, files: scope.changedFiles })).toEqual(
+            expectedDecision(id, inputs),
           );
         }
       }
+    },
+  );
+
+  it.each([
+    { name: "a preview surface", on: ["clusterPreviewRequired"], preview: ["REQUIRED", "scope"] },
+    { name: "a Compose surface", on: ["composeSmokeRequired"], compose: ["REQUIRED", "scope"] },
+    { name: "neither surface", on: [] },
+    {
+      name: "both surfaces from a fork",
+      on: ["clusterPreviewRequired", "composeSmokeRequired"],
+      inputs: { provenance: "fork" },
+      preview: ["NOT_REQUIRED", "fork"],
+      compose: ["REQUIRED", "scope"],
+    },
+    {
+      name: "neither surface with the preview label",
+      on: [],
+      inputs: { labels: ["preview"] },
+      preview: ["REQUIRED", "preview-label"],
+      compose: ["NOT_REQUIRED", "preview-label"],
+    },
+    {
+      name: "a Compose surface with the preview label, which replaces it",
+      on: ["composeSmokeRequired"],
+      inputs: { labels: ["preview"] },
+      preview: ["REQUIRED", "preview-label"],
+      compose: ["NOT_REQUIRED", "preview-label"],
+    },
+    {
+      name: "both surfaces with the full-ci label",
+      on: ["clusterPreviewRequired", "composeSmokeRequired"],
+      inputs: { labels: ["full-ci"] },
+      preview: ["REQUIRED", "scope"],
+      compose: ["REQUIRED", "scope"],
+    },
+    { name: "neither surface with the full-ci label", on: [], inputs: { labels: ["full-ci"] } },
+    {
+      name: "the preview label from a fork",
+      on: ["clusterPreviewRequired"],
+      inputs: { labels: ["preview"], provenance: "fork" },
+      preview: ["NOT_REQUIRED", "fork"],
+      compose: ["NOT_REQUIRED", "preview-label"],
+    },
+    {
+      name: "both surfaces in a merge group",
+      on: ["clusterPreviewRequired", "composeSmokeRequired"],
+      inputs: { mode: "merge-group" },
+      preview: ["NOT_REQUIRED", "merge-group"],
+      compose: ["NOT_REQUIRED", "merge-group"],
+    },
+  ])(
+    "boots a preview or Compose for $name as stated",
+    ({ on, inputs, preview = ["NOT_REQUIRED", "not-affected"], compose = ["NOT_REQUIRED", "not-affected"] }) => {
+      const scope = { ...uniformScope(false), ...Object.fromEntries(on.map((flag) => [flag, true])) };
+      const plan = { mode: "pull-request", labels: [], provenance: "same-repository", ...inputs, scope };
+      expect(decision("preview-deploy-smoke", plan)).toEqual(preview);
+      expect(decision("compose-preview-smoke", plan)).toEqual(compose);
+    },
+  );
+
+  it("runs the full battery for merge groups and its labels, and names integration risk without widening it", () => {
+    const lanes = (inputs, scope = uniformScope(false)) => {
+      const plan = createCiGatePlan({ mode: "pull-request", provenance: "same-repository", ...inputs, scope });
+      return [plan.fullBatteryRequired, plan.fullBatteryReason, plan.targetedHeavyRequired, plan.targetedHeavyReason];
+    };
+    expect(lanes({})).toEqual([false, "pr-fast-lane", false, "pr-fast-lane"]);
+    expect(lanes({ mode: "merge-group" })).toEqual([true, "merge-group", true, "merge-group"]);
+    expect(FULL_BATTERY_LABELS).not.toEqual([]);
+    for (const label of FULL_BATTERY_LABELS) expect(lanes({ labels: [label] })).toEqual([true, "label", true, "label"]);
+    const risk = { ...uniformScope(false), integrationRiskRequired: true, integrationRiskReason: "Synthetic risk" };
+    expect(lanes({}, risk)).toEqual([false, "pr-fast-lane", true, "integration-risk: Synthetic risk"]);
+  });
+
+  it("tells every gate the affected workspaces, and only E2E Tests its batches", () => {
+    for (const { name, changedFiles } of corpus) {
+      const scope = classifyChanges({ changedFiles, workspaces });
+      for (const scenario of scenarios) {
+        for (const gate of createCiGatePlan({ ...scenario, scope }).gates) {
+          expect(gate.affectedWorkspaces, `${name} ${gate.id}`).toEqual(scope.affectedWorkspaces);
+          if (gate.id !== "e2e-tests") expect(gate.e2eBatches, `${name} ${gate.id}`).toEqual([]);
+        }
+      }
     }
-    expect(deltas).toEqual([]);
-    expect(IMPLEMENTATION_BASE_SHA).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  it("anchors the parity oracle to the immutable implementation base", () => {
-    expect(IMPLEMENTATION_BASE_SHA).toBe("0b4bf3adde0adda5bae2060dd898443cb4dcdb21");
-    expect(baseWorkflow).not.toBe(headWorkflow);
-    expect(baseWorkflow).toContain("require_heavy_job()");
-    expect(baseWorkflow).toContain("preview_required=");
-    expect(new Set(derivedCategories(baseWorkflow).values())).toEqual(
-      new Set(CI_GATE_CATEGORIES.filter((category) => category !== "merge-group-only")),
+  it("waits for, runs and checks every gate through PR Required", () => {
+    expect(gateWiringProblems(headWorkflow)).toEqual([]);
+  });
+
+  const dbCondition =
+    "    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'\n";
+  const dbRequiredCall =
+    '          require_job "DB Profile Tests" "${{ needs[\'db-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.db_tests_required }}"\n';
+  it.each([
+    {
+      name: "a gate PR Required does not wait for",
+      text: "      - native-crate-tests\n      - db-tests\n",
+      replacement: "      - native-crate-tests\n",
+      problem: "PR Required does not wait for db-tests",
+    },
+    {
+      name: "a gate whose result is never required",
+      text: dbRequiredCall,
+      replacement: "",
+      problem: "PR Required does not require db-tests",
+    },
+    {
+      name: "a gate reported under another name",
+      text: dbRequiredCall,
+      replacement: dbRequiredCall.replace("DB Profile Tests", "Database"),
+      problem: "PR Required does not report db-tests as DB Profile Tests",
+    },
+    {
+      name: "a gate that ignores its plan output",
+      text: dbCondition,
+      replacement: "    if: needs['change-scope'].result == 'success' && !cancelled()\n",
+      problem: "db-tests does not run on its plan output",
+    },
+    {
+      name: "a plan output Change Scope does not publish",
+      text: "      db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}\n",
+      replacement: "",
+      problem: "Change Scope does not publish the plan output of db-tests",
+    },
+    {
+      name: "a needed job outside the plan whose result is never checked",
+      text: "          NATIVE_CRATE_TESTS_RESULT: ${{ needs['native-crate-tests'].result }}\n",
+      replacement: "",
+      problem: "PR Required never checks the result of native-crate-tests",
+    },
+    {
+      name: "a job that is neither required nor advisory",
+      text: "  pr-required:\n",
+      replacement:
+        "  forgotten-check:\n    name: Forgotten Check\n    runs-on: ubuntu-latest\n    steps: []\n\n  pr-required:\n",
+      problem: "forgotten-check is neither required nor advisory",
+    },
+  ])("reports $name", ({ text, replacement, problem }) => {
+    expect(headWorkflow.split(text)).toHaveLength(2);
+    expect(gateWiringProblems(headWorkflow.replace(text, () => replacement))).toContain(problem);
+  });
+
+  it("accepts a new gate that is wired like the others", () => {
+    const definition = {
+      ...CI_GATE_DEFINITIONS.find(({ id }) => id === "db-tests"),
+      id: "new-check",
+      name: "New Check",
+    };
+    const wired = [
+      [
+        "  pr-required:\n",
+        `  new-check:\n    name: New Check\n${dbCondition.replace("db_tests", "new_check")}\n  pr-required:\n`,
+      ],
+      [
+        "      - native-crate-tests\n      - db-tests\n",
+        "      - native-crate-tests\n      - new-check\n      - db-tests\n",
+      ],
+      [
+        "      db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}\n",
+        "      db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}\n      new_check_required: ${{ steps.gate-plan.outputs.new_check_required }}\n",
+      ],
+      [
+        dbRequiredCall,
+        dbRequiredCall +
+          dbRequiredCall
+            .replace("DB Profile Tests", "New Check")
+            .replace("needs['db-tests']", "needs['new-check']")
+            .replace("db_tests_required", "new_check_required"),
+      ],
+    ].reduce((source, [text, replacement]) => source.replace(text, () => replacement), headWorkflow);
+    expect(gateWiringProblems(wired, [...CI_GATE_DEFINITIONS, definition])).toEqual([]);
+    expect(gateWiringProblems(headWorkflow, [...CI_GATE_DEFINITIONS, definition])).toContain(
+      "PR Required does not wait for new-check",
     );
-    const scope = classifyChanges({ changedFiles: ["README.md"] });
+  });
+
+  it("states why each hosted-only gate cannot run locally, and no reason for a local one", () => {
     expect(
-      baseSelection("static", { mode: "pull-request", labels: [], provenance: "same-repository", scope }),
-    ).toBeTypeOf("boolean");
+      CI_GATE_DEFINITIONS.filter(({ executability, hostedOnlyReason }) =>
+        executability === "HOSTED_ONLY" ? !hostedOnlyReason : hostedOnlyReason !== null,
+      ).map(({ id }) => id),
+    ).toEqual([]);
   });
 
-  it("derives six disjoint categories over the closed required-check universe", () => {
-    const needs = requiredNeeds(baseWorkflow);
-    const categories = derivedCategories(baseWorkflow);
-    const universe = [...needs, "pr-required"];
-    expect([...categories.keys()]).toEqual(universe);
-    expect(new Set(categories.values())).toEqual(
-      new Set(CI_GATE_CATEGORIES.filter((category) => category !== "merge-group-only")),
-    );
-    expect(categories.get("db-tests")).toBe("scope-gated");
-    expect(categories.get("terraform-observability-plan")).toBe("scope-gated");
-    expect(categories.get("e2e-tests")).toBe("targeted-heavy");
-    expect(CI_GATE_DEFINITIONS.find(({ id }) => id === "e2e-tests").category).toBe("scope-gated");
-    expect(new Set(CI_GATE_DEFINITIONS.map(({ category }) => category))).toEqual(
-      new Set(CI_GATE_CATEGORIES.filter((category) => category !== "targeted-heavy")),
-    );
-    expect(categories.get("preview-deploy-smoke")).toBe("pr-complement");
-    expect(categories.get("compose-preview-smoke")).toBe("pr-complement");
-    const outside = workflowJobs(baseWorkflow)
-      .map(({ id }) => id)
-      .filter((id) => !universe.includes(id));
-    expect(outside).toEqual(["release-status", "release-qualification-scope-advisory"]);
-
+  it("refuses a plan with a changed category, a missing gate or a changed executability", () => {
     const scope = classifyChanges({ changedFiles: ["README.md"] });
-    const forcePreviewIntoScopeGated = CI_GATE_DEFINITIONS.map((definition) =>
+    const inputs = { mode: "pull-request", provenance: "same-repository", scope };
+    const previewByScopeAlone = CI_GATE_DEFINITIONS.map((definition) =>
       definition.id === "preview-deploy-smoke"
         ? { ...definition, category: "scope-gated", capability: "clusterPreviewRequired" }
         : definition,
     );
-    expect(() =>
-      createCiGatePlan({
-        mode: "pull-request",
-        provenance: "same-repository",
-        scope,
-        definitions: forcePreviewIntoScopeGated,
-      }),
-    ).toThrow("GATE_CATEGORY_MISMATCH: preview-deploy-smoke");
-    const omitComplementCategory = CI_GATE_DEFINITIONS.filter(({ id }) => id !== "compose-preview-smoke");
-    expect(() =>
-      createCiGatePlan({
-        mode: "pull-request",
-        provenance: "same-repository",
-        scope,
-        definitions: omitComplementCategory,
-      }),
-    ).toThrow("UNKNOWN_OR_MISSING_GATE_IDS");
-  });
-
-  it("closes executability over the base's seventeen gates plus the two post-base gates", () => {
-    const universe = [...withPostBaseNeeds(requiredNeeds(baseWorkflow)), "pr-required"];
-    expect(CI_GATE_DEFINITIONS.map(({ id }) => id)).toEqual(universe);
-    expect([...requiredNeeds(headWorkflow), "pr-required"].filter((id) => universe.includes(id))).toEqual(universe);
-    expect(CI_GATE_DEFINITIONS.every(({ executability }) => CI_GATE_EXECUTABILITY.includes(executability))).toBe(true);
-    expect(
-      CI_GATE_DEFINITIONS.filter(({ executability }) => executability === "REPOSITORY_LOCAL").map(({ id }) => id),
-    ).toEqual([
-      "change-scope",
-      "static",
-      "typecheck",
-      "unit-tests",
-      "db-tests",
-      "e2e-tests",
-      "catalog-uat-synthetic",
-      "corten-marketplace-browser",
-      "corten-admin-browser",
-      "corten-public-browser",
-      "corten-pilot-check",
-      "build",
-    ]);
-    expect(
-      CI_GATE_DEFINITIONS.filter(({ executability, hostedOnlyReason }) =>
-        executability === "HOSTED_ONLY"
-          ? typeof hostedOnlyReason === "string" && hostedOnlyReason.length > 0
-          : hostedOnlyReason === null,
-      ),
-    ).toHaveLength(22);
-
-    const scope = classifyChanges({ changedFiles: ["README.md"] });
+    expect(() => createCiGatePlan({ ...inputs, definitions: previewByScopeAlone })).toThrow(
+      "GATE_CATEGORY_MISMATCH: preview-deploy-smoke",
+    );
+    const withoutCompose = CI_GATE_DEFINITIONS.filter(({ id }) => id !== "compose-preview-smoke");
+    expect(() => createCiGatePlan({ ...inputs, definitions: withoutCompose })).toThrow("UNKNOWN_OR_MISSING_GATE_IDS");
     const plan = createCiGatePlan({ mode: "merge-group", scope });
     expect(() => validateCiGatePlan({ ...plan, gates: plan.gates.slice(1) })).toThrow("UNKNOWN_OR_MISSING_GATE_IDS");
-    const hostedIndex = plan.gates.findIndex(({ executability }) => executability === "HOSTED_ONLY");
-    const executeHostedOnlyGate = structuredClone(plan);
-    executeHostedOnlyGate.gates[hostedIndex].executability = "REPOSITORY_LOCAL";
-    expect(() => validateCiGatePlan(executeHostedOnlyGate)).toThrow("GATE_EXECUTABILITY_MISMATCH");
+    const localPreview = structuredClone(plan);
+    localPreview.gates.find(({ id }) => id === "preview-deploy-smoke").executability = "REPOSITORY_LOCAL";
+    expect(() => validateCiGatePlan(localPreview)).toThrow("GATE_EXECUTABILITY_MISMATCH");
   });
 
   it("keeps DB and marketplace browser coverage scope-gated without broadening the targeted-heavy lane", () => {
@@ -1297,7 +1106,7 @@ describe("shared CI gate plan", () => {
         expect(
           plan.gates.find(({ id }) => id === "catalog-uat-synthetic"),
           changedFiles[0],
-        ).toEqual(expectedCatalogUatSyntheticGate(scope));
+        ).toEqual(expectedSingleFlagGate("catalog-uat-synthetic", scope));
         expect(ciGatePlanOutputMap(plan).catalog_uat_synthetic_required).toBe(String(required));
       }
     }
@@ -1392,7 +1201,7 @@ describe("shared CI gate plan", () => {
         expect(
           plan.gates.find(({ id }) => id === "corten-marketplace-browser"),
           changedFiles[0],
-        ).toEqual(expectedPostBaseGate("corten-marketplace-browser", scope));
+        ).toEqual(expectedSingleFlagGate("corten-marketplace-browser", scope));
         expect(ciGatePlanOutputMap(plan).corten_marketplace_browser_required).toBe(String(required));
       }
     }
@@ -1485,7 +1294,7 @@ describe("shared CI gate plan", () => {
         expect(
           plan.gates.find(({ id }) => id === "corten-admin-browser"),
           changedFiles[0],
-        ).toEqual(expectedPostBaseGate("corten-admin-browser", scope));
+        ).toEqual(expectedSingleFlagGate("corten-admin-browser", scope));
         expect(ciGatePlanOutputMap(plan).corten_admin_browser_required).toBe(String(required));
       }
     }
@@ -1555,7 +1364,7 @@ describe("shared CI gate plan", () => {
         expect(
           plan.gates.find(({ id }) => id === "corten-public-browser"),
           changedFiles[0],
-        ).toEqual(expectedPostBaseGate("corten-public-browser", scope));
+        ).toEqual(expectedSingleFlagGate("corten-public-browser", scope));
         expect(ciGatePlanOutputMap(plan).corten_public_browser_required).toBe(String(required));
       }
     }
@@ -1639,7 +1448,7 @@ describe("shared CI gate plan", () => {
         expect(
           plan.gates.find(({ id }) => id === "corten-pilot-check"),
           changedFiles[0],
-        ).toEqual(expectedPostBaseGate("corten-pilot-check", scope));
+        ).toEqual(expectedSingleFlagGate("corten-pilot-check", scope));
         expect(ciGatePlanOutputMap(plan).corten_pilot_check_required).toBe(String(required));
       }
     }
@@ -1881,16 +1690,6 @@ describe("shared CI gate plan", () => {
       selection: "UNDECIDABLE",
       reason: "missing-provenance",
     });
-    const forkInputs = { mode: "pull-request", labels: ["preview"], provenance: "fork", scope };
-    const previewExpression = baseComplementExpression(baseWorkflow, "preview_required");
-    const omitSameRepositoryInput = previewExpression.replace(
-      "github.event.pull_request.head.repo.full_name == github.repository && ",
-      "",
-    );
-    expect(omitSameRepositoryInput).not.toBe(previewExpression);
-    expect(evaluateBaseExpression(omitSameRepositoryInput, forkInputs)).toBe(true);
-    expect(fork.gates.find(({ id }) => id === "preview-deploy-smoke").selection).toBe("NOT_REQUIRED");
-    expect(baseSelection("preview-deploy-smoke", forkInputs)).toBe(false);
     const mergeGroup = createCiGatePlan({
       mode: "merge-group",
       labels: ["preview"],
