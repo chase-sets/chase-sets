@@ -12,7 +12,10 @@ it("gives the native API host the limits of the routes that have their own", asy
       expect(rest, routePath).toEqual({ exactDependencyMode: "enabled" });
       const path = `${mountPath}${routePath}`;
       expect(path).toMatch(/^(?:\/(?::\w+|[\w-]+))+$/u);
-      expect([timeoutMs, pollIntervalMs].every((limit) => Number.isSafeInteger(limit) && limit! > 0), path).toBe(true);
+      expect(
+        [timeoutMs, pollIntervalMs].every((limit) => Number.isSafeInteger(limit) && limit! > 0),
+        path,
+      ).toBe(true);
       return { path, timeoutMs, pollIntervalMs };
     },
   );
