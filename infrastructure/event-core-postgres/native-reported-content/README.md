@@ -10,7 +10,8 @@ typed id and instant checks they share with the other closed payload readers:
   and Identity's profile redaction reaction read it.
 - `listing_removal_directed`, for a Listing Removal Directive
   (`parsePlatformOperationsListingRemovalDirectedPayload`). Marketplace's
-  listing moderation reaction reads it.
+  listing moderation reaction reads it. The listing and the operator may have
+  any id their owner can hold; only the action's must be a canonical ULID.
 
 Its tests pin the contract's text, so a change there fails here until it is
 mirrored.

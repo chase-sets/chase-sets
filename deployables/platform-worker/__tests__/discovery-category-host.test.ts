@@ -67,6 +67,8 @@ import {
   sharedGroupFurtherContexts,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
+  sharedGroupReadsPrepaidSetting,
+  sharedGroupSocketVariable,
   sharedGroupSources,
   sharedGroupWakesVariable,
   type NativeSharedGroupName,
@@ -1370,6 +1372,7 @@ describe("Discovery category host configuration", () => {
       "channel-order",
       "label-postage",
       "payment-source",
+      "funding-source",
       "buyer-instrument",
       "instrument-check",
       "account-closure",
@@ -1408,6 +1411,7 @@ describe("Discovery category host configuration", () => {
       ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
       ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
       ["payment-source", "NATIVE_HOST_PAYMENT_SOURCE", ""],
+      ["funding-source", "NATIVE_HOST_FUNDING_SOURCE", ""],
       ["buyer-instrument", "NATIVE_HOST_BUYER_INSTRUMENT", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
@@ -1458,6 +1462,9 @@ describe("Discovery category host configuration", () => {
           { [name]: "/tmp/x/group-0.sock" },
           undefined,
           wakes === undefined ? undefined : (contextName) => (asked.push(contextName), wakes),
+          undefined,
+          ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
+          sharedGroupReadsPrepaidSetting(name) ? true : undefined,
         );
       expect(environment(true)).toMatchObject({
         [variable + "_SOCKET"]: "/tmp/x/group-0.sock",
@@ -1531,6 +1538,38 @@ describe("Discovery category host configuration", () => {
     expect(environment(false).NATIVE_HOST_LISTING_SUPPLY_WAKES).toBe("off");
     expect(asked).toEqual(["ordering", "ordering"]);
     expect(() => environment()).toThrow("refused");
+  });
+
+  it("tells the host whether this worker holds added funds only with the group that works by it", () => {
+    const contexts = Object.fromEntries(
+      ["payments", "settlement"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+    );
+    const environment = (name: NativeSharedGroupName, prepaidBalance?: boolean) => {
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, ...contexts }, false, [name]),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { [name]: "/tmp/x/group-0.sock" },
+        undefined,
+        () => true,
+        undefined,
+        ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
+        prepaidBalance,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("PREPAID")));
+    };
+    expect(environment("funding-source", true)).toEqual({ NATIVE_PREPAID_BALANCE: "on" });
+    expect(environment("funding-source", false)).toEqual({ NATIVE_PREPAID_BALANCE: "off" });
+    expect(() => environment("funding-source")).toThrow("refused");
+    expect(environment("payment-source", true)).toEqual({});
+    // The one group the host reads it for.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    expect(registry).toContain('pub const FUNDING_GROUP: &str = "funding-source";');
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    expect(names.filter(sharedGroupReadsPrepaidSetting)).toEqual(["funding-source"]);
   });
 
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
@@ -3764,66 +3803,72 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
-  it.each([undefined, false, true])(
-    "hosts offer acceptance only where zero-tax orders are allowed: %s",
-    async (allowed) => {
-      if (process.platform === "win32") return;
-      const root = await socketRoot();
-      const { children, spawnProcess } = fakeSpawn();
-      const errors: unknown[][] = [];
-      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
-      const { createServer } = await import("node:net");
-      const { startup } = await nativeStartup();
-      const reads = Object.fromEntries(
-        ["marketplace", "ordering"].map((context) => [
-          context,
-          url(`cs_production_${context}`, `chase_sets_production_${context}`),
-        ]),
-      );
-      const starting = startDiscoveryCategoryNative({
-        startup,
-        projectionGroups: [categoryGroup()],
-        urls: { ...urls, ...reads },
-        control: { query: async () => ({ rows: [] }) } as never,
-        logger: recording,
-        shared: ["offer-accept"],
-        commitWakes: () => false,
-        ...(allowed === undefined ? {} : { zeroTaxOrders: allowed }),
-        launch: {
-          spawnProcess,
-          socketRoot: root,
-          buildFile: await buildFile(root),
-          readyTimeoutMs: 5_000,
-          sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
-        },
-      });
-      await waitFor(() => children.length === 1, 5_000);
-      const offers = children[0]!.env.NATIVE_HOST_OFFER_ACCEPT_SOCKET;
-      expect(offers !== undefined).toBe(allowed === true);
-      const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(offers ? [offers] : [])].map((socket) => {
-        const server = createServer((client) => client.on("error", () => {}).end());
-        return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
-      });
-      await Promise.all(servers.map(({ listening }) => listening));
-      const native = await starting;
-      if (native.state !== "native") throw new Error("expected native");
-      expect(Object.keys(native.sharedDispatches)).toEqual([]);
-      // Where it is allowed the host is given the group, and only this fixture's silent socket refuses it.
-      expect(errors).toEqual([
-        [
-          expect.stringContaining("TypeScript runner keeps the group"),
-          expect.objectContaining({
-            type: "discovery-offer-accept-host.boot_refused",
-            stage: allowed ? "dispatcher" : "host",
-          }),
-        ],
-      ]);
-      for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
-      const stopping = native.host.stop();
-      children[0]!.exit(0);
-      await expect(stopping).resolves.toBe(true);
-    },
-  );
+  // Offer acceptance only where zero-tax orders are allowed, and added funds only once it is
+  // known whether this worker holds them.
+  it.each([
+    ["offer-accept", {}, false],
+    ["offer-accept", { zeroTaxOrders: false }, false],
+    ["offer-accept", { zeroTaxOrders: true }, true],
+    ["funding-source", {}, false],
+    ["funding-source", { prepaidBalance: false }, true],
+    ["funding-source", { prepaidBalance: true }, true],
+  ] as const)("hosts %s with the setting it works by: %o, %s", async (name, setting, hosted) => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const { startup } = await nativeStartup();
+    const reads = Object.fromEntries(
+      [NATIVE_SHARED_GROUPS[name].sourceContextName, NATIVE_SHARED_GROUPS[name].targetContextName].map((context) => [
+        context,
+        url(`cs_production_${context}`, `chase_sets_production_${context}`),
+      ]),
+    );
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls: { ...urls, ...reads },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      shared: [name],
+      commitWakes: () => false,
+      ...setting,
+      launch: {
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        readyTimeoutMs: 5_000,
+        sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+      },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    const own = children[0]!.env[sharedGroupSocketVariable(name)];
+    expect(own !== undefined).toBe(hosted);
+    const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(own ? [own] : [])].map((socket) => {
+      const server = createServer((client) => client.on("error", () => {}).end());
+      return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+    });
+    await Promise.all(servers.map(({ listening }) => listening));
+    const native = await starting;
+    if (native.state !== "native") throw new Error("expected native");
+    expect(Object.keys(native.sharedDispatches)).toEqual([]);
+    // With its setting the host is given the group, and only this fixture's silent socket refuses it.
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({
+          type: `discovery-${name}-host.boot_refused`,
+          stage: hosted ? "dispatcher" : "host",
+        }),
+      ],
+    ]);
+    for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
 
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;

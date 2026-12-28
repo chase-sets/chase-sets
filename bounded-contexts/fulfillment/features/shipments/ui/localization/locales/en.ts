@@ -142,7 +142,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.shipment.not.found": "Shipment not found.",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.unknown.intent": "Unknown packing action.",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.update.pending.description":
-    "Your last change is still being saved. Refresh in a moment to see it.",
+    "Your change is saved. This page will show it in a moment.",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.update.pending.title": "Updating this shipment",
   "fulfillment.features.shipments.api.route.authentication.context.missing": "Authentication context missing.",
   "fulfillment.features.shipments.api.route.authentication.context.missing.2": "Authentication context missing.",
@@ -301,9 +301,6 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.routes.marketplace.accountSaleShipment.request.failed": "Request failed.",
   "fulfillment.routes.marketplace.accountSaleShipment.sale.shipment.marketplace": "Sale Shipment | Marketplace",
   "fulfillment.routes.marketplace.accountSaleShipment.shipment.not.found": "Shipment not found.",
-  "fulfillment.routes.marketplace.accountSaleShipment.update.pending.description":
-    "Your last change is still being saved. Refresh in a moment to see it.",
-  "fulfillment.routes.marketplace.accountSaleShipment.update.pending.title": "Updating this shipment",
   "fulfillment.routes.marketplace.accountSaleShipments.no.sale.shipments.yet": "No sale shipments yet",
   "fulfillment.routes.marketplace.accountSaleShipments.sale.shipments": "Sale Shipments",
   "fulfillment.routes.marketplace.accountSaleShipments.sale.shipments.marketplace": "Sale Shipments | Marketplace",

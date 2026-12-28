@@ -46,6 +46,11 @@ function categoryListQuery(params: CategoryListParams) {
     extraConditions.push("parent_category_id IS NOT NULL");
   }
 
+  // Archived records stay out of the list until someone filters for them.
+  if (!params.status) {
+    extraConditions.push("status <> 'archived'");
+  }
+
   return buildFilteredQuery(
     "catalog_admin_category_list_pages",
     params,

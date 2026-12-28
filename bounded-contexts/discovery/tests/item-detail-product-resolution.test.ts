@@ -80,6 +80,61 @@ describe("item detail product search options", () => {
     });
   });
 
+  it("offers, keeps and accepts an option only while it applies to the other choices", () => {
+    const option = (optionId: string, appliesWhen?: { dimensionId: string; optionIds: string[] }[]) => ({
+      optionId,
+      code: optionId,
+      label: optionId,
+      displayOrder: 0,
+      numericValue: null,
+      ...(appliesWhen ? { appliesWhen } : {}),
+    });
+    const dimension = (dimensionId: string, required: boolean, allowedOptions: ReturnType<typeof option>[]) => ({
+      dimensionId,
+      dimensionName: dimensionId,
+      valueKind: "unordered" as const,
+      required,
+      appliesWhen: [],
+      allowedOptions,
+    });
+    // Only PSA grades to 10, and only a 10 has a gold label, which comes before the grade.
+    const slab: ProductSchema = {
+      canonicalDimensionOrder: ["company", "label", "grade"].map((id) => ({ dimensionId: id, dimensionName: id })),
+      dimensions: [
+        dimension("company", true, [option("psa"), option("cgc")]),
+        dimension("label", false, [option("gold", [{ dimensionId: "grade", optionIds: ["10"] }])]),
+        dimension("grade", false, [option("10", [{ dimensionId: "company", optionIds: ["psa"] }]), option("9")]),
+      ],
+    };
+    const describeProduct = (selections: Record<string, string>) =>
+      createDiscoveryProductDescriptor({
+        catalogItemId: "cat_card",
+        productSchema: slab,
+        selection: Object.entries(selections).map(([dimensionId, optionId]) => ({ dimensionId, optionId })),
+      });
+
+    const chosen = { company: "psa", label: "gold", grade: "10" };
+    expect(normalizeProductSearchOptionsForSchema(slab, chosen)).toEqual(chosen);
+    expect(isProductSelectionComplete(slab, chosen)).toBe(true);
+    expect(describeProduct(chosen).productId).toBe("cat_card::company:psa|label:gold|grade:10");
+
+    // Another company takes the 10 away; a 9 stays.
+    expect(normalizeProductSearchOptionsForSchema(slab, { company: "cgc", grade: "10" })).toEqual({ company: "cgc" });
+    expect(normalizeProductSearchOptionsForSchema(slab, { company: "cgc", grade: "9" })).toEqual({
+      company: "cgc",
+      grade: "9",
+    });
+    expect(() => describeProduct({ company: "cgc", grade: "10" })).toThrow(
+      "Selection must use an option for grade that applies to the other options.",
+    );
+
+    // The gold label outlives the 10 it depends on in one pass over the dimensions, but names no product.
+    expect(isProductSelectionComplete(slab, { company: "cgc", label: "gold", grade: "10" })).toBe(false);
+    expect(() => describeProduct({ company: "psa", label: "gold" })).toThrow(
+      "Selection must use an option for label that applies to the other options.",
+    );
+  });
+
   it("keeps ordered dimension options in schema order with values", () => {
     const condition = getOrderedActiveDimensions(schema, { form: "raw" }).find(
       (dimension) => dimension.dimensionId === "condition",

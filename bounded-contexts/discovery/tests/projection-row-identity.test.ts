@@ -14,6 +14,7 @@ import { buildDiscoveryCategoryProjectionHandlers } from "../features/categories
 import { buildDiscoveryItemDetailProjectionHandlers } from "../features/item-detail/read-model/projection";
 import { buildProductAlertPageProjectionHandlers } from "../features/product-alerts/read-model/projection";
 import { buildDiscoverySearchItemProjectionHandlers } from "../features/search/read-model/projection";
+import { previewBulkAddSearchResults } from "../features/search/read-model/queries";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "../features/google-shopping-operations/api/projection";
 import { buildDiscoveryMarketProjectionHandlers } from "../support/market-support/projection";
 import { discoverySchemaSql } from "../support/runtime-support/schema";
@@ -638,6 +639,7 @@ describeDb("discovery projection row identity", () => {
       "display_order": 0,
       "numeric_value": "9.5",
       "status": "active",
+      "applies_when": [],
       "updated_at": "2026-06-12T12:17:00.000Z"
     }
   ],
@@ -873,6 +875,7 @@ describeDb("discovery projection row identity", () => {
       "label": "Near Mint+",
       "display_order": 0,
       "numeric_value": "9.5",
+      "applies_when": [],
       "updated_at": "2026-06-12T12:17:00.000Z"
     }
   ],
@@ -1169,6 +1172,98 @@ describeDb("discovery projection row identity", () => {
       ["acc_badged"],
     );
     expect(afterRemove.rows[0]?.badges).toEqual([]);
+  });
+
+  it("follows an option's applicability on the item page and in search, and changes nothing without it", async () => {
+    const handlers = [
+      buildDiscoverySearchItemProjectionHandlers(pool),
+      buildDiscoveryItemDetailProjectionHandlers(pool),
+    ];
+    const apply = (type: string, streamId: string, data: TransportEvent["data"]) =>
+      projectAll(handlers, event(`catalog.${type}`, `catalog.${streamId}`, data));
+    const ten = (change: Record<string, unknown> = {}) => ({
+      optionId: "ten",
+      code: "10",
+      label: text("10"),
+      displayOrder: 0,
+      numericValue: 10,
+      ...change,
+    });
+    await apply("dimension.created", "dimension-form", { dimensionId: "form", name: text("Form") });
+    for (const optionId of ["raw", "slab"]) {
+      await apply("dimension.option-added", "dimension-form", { optionId, code: optionId, label: text(optionId) });
+    }
+    await apply("dimension.created", "dimension-grade", { dimensionId: "grade", name: text("Grade") });
+    await apply("dimension.option-added", "dimension-grade", ten());
+    await apply("blueprint.created", "blueprint-card", { blueprintId: "card", name: text("Card") });
+    await apply("blueprint.dimensions-set", "blueprint-card", {
+      dimensionRules: [
+        { dimensionId: "form", required: true, allowedOptionIds: ["raw", "slab"], appliesWhen: [] },
+        { dimensionId: "grade", required: false, allowedOptionIds: ["ten"], appliesWhen: [] },
+      ],
+    });
+    await apply("blueprint.product-resolution-rules-set", "blueprint-card", {
+      canonicalDimensionOrder: ["form", "grade"],
+    });
+    await apply("catalog-item.created", "item-item_1", { itemId: "item_1", title: text("Charizard") });
+    await apply("catalog-item.blueprint-assigned", "item-item_1", { blueprintId: "card" });
+    await apply("catalog-item.published", "item-item_1", {});
+
+    // The stored page and search document without the times of their refresh, and what the search page would add.
+    const read = async () => {
+      const page = await pool.query<{
+        row: { product_schema: { dimensions: { allowedOptions: unknown[] }[] } };
+      }>("SELECT to_jsonb(page) - 'updated_at' AS row FROM discovery_item_detail_pages AS page");
+      const document = await pool.query<Record<string, unknown>>(
+        "SELECT to_jsonb(item) - 'updated_at' - 'source_updated_at' AS row FROM discovery_search_items AS item",
+      );
+      const [raw, slab] = await Promise.all(
+        ["raw", "slab"].map((optionId) =>
+          previewBulkAddSearchResults(
+            pool,
+            {
+              status: "active",
+              dimensionFilters: [
+                { dimensionId: "form", optionId },
+                { dimensionId: "grade", optionId: "ten" },
+              ],
+            },
+            { expansions: {} },
+          ),
+        ),
+      );
+      return { page: page.rows, document: document.rows, raw, slab };
+    };
+    const offered = (state: Awaited<ReturnType<typeof read>>) =>
+      state.page[0]?.row.product_schema.dimensions[1]?.allowedOptions[0];
+
+    const before = await read();
+    const plainOption = {
+      optionId: "ten",
+      code: "10",
+      label_i18n: text("10"),
+      label: "10",
+      displayOrder: 0,
+      numericValue: 10,
+    };
+    expect(offered(before)).toEqual(plainOption);
+    expect(before.raw?.lines).toMatchObject([{ product_id: "item_1::form:raw|grade:ten" }]);
+
+    const appliesWhen = [{ dimensionId: "form", optionIds: ["slab"] }];
+    await apply("dimension.option-revised", "dimension-grade", ten({ appliesWhen }));
+    const guarded = await read();
+    expect(offered(guarded)).toEqual({ ...plainOption, appliesWhen });
+    expect(guarded.raw).toMatchObject({
+      lines: [],
+      skippedItems: [{ reason: "invalid-product-selection", message: "Grade does not match this item." }],
+    });
+    expect(guarded.slab).toEqual(before.slab);
+
+    // A revision that does not name the clauses keeps them; an empty list clears them.
+    await apply("dimension.option-revised", "dimension-grade", ten());
+    expect(await read()).toEqual(guarded);
+    await apply("dimension.option-revised", "dimension-grade", ten({ appliesWhen: [] }));
+    expect(await read()).toEqual(before);
   });
 });
 

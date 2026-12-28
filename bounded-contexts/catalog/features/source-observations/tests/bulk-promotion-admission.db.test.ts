@@ -97,10 +97,11 @@ async function waitFor(check: () => Promise<boolean>): Promise<void> {
   throw new Error("Condition was not reached within five seconds.");
 }
 
-/** A pool whose transaction clients pause after the admission's row lock until `release` resolves. */
-function pausingAfterRowLock(
+/** A pool whose transaction clients pause after the first statement that holds `marker` until `release` resolves. */
+function pausingAfter(
+  marker: string,
   pool: PgTransactionalPool,
-  locked: () => void,
+  reached: () => void,
   release: Promise<void>,
 ): PgTransactionalPool {
   return {
@@ -109,8 +110,8 @@ function pausingAfterRowLock(
       const client = (await pool.connect()) as PgPoolClient;
       const query = (async (text: string, values?: readonly unknown[]) => {
         const result = await client.query(text, values);
-        if (text.includes("FOR SHARE")) {
-          locked();
+        if (text.includes(marker)) {
+          reached();
           await release;
         }
         return result;
@@ -127,27 +128,27 @@ describeDb("bulk promotion admission through real Catalog services", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
   let catalogUrl: string;
-  const { retainedPlan } = usePromotionTargetExclusionFixture(
+  const { record, retainedPlan } = usePromotionTargetExclusionFixture(
     (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "bulk_promotion_admission", prepare),
     (fresh) => {
       ({ pool, services, databaseUrl: catalogUrl } = fresh);
     },
   );
 
-  async function confirmedPreview(observationId: string) {
+  async function confirmedPreview(observationId: string, promoteAsDraft = false) {
     const preview = await services.sourceObservations.previewPromoteObservations({
       observationIds: [observationId],
-      promoteAsDraft: false,
+      promoteAsDraft,
     });
     expect(preview).toMatchObject({ matched: 1, eligible: 1 });
     expect(preview.validation.diagnostics.filter((diagnostic) => diagnostic.blocking)).toEqual([]);
     return sourceObservationPromotionPreviewToken({ observationIds: [observationId] }, preview, confirmation);
   }
 
-  function admit(on: CatalogServices, observationId: string, previewToken: string) {
+  function admit(on: CatalogServices, observationId: string, previewToken: string, promoteAsDraft = false) {
     return on.sourceObservations.admitBulkPromotionJob({
       observationIds: [observationId],
-      promoteAsDraft: false,
+      promoteAsDraft,
       previewToken,
       confirmation,
       context,
@@ -168,6 +169,102 @@ describeDb("bulk promotion admission through real Catalog services", () => {
     } finally {
       await (oneConnection as unknown as { end: () => Promise<void> }).end();
     }
+  });
+
+  /** A card whose set has no record yet. Its title cannot name the set, so it is promoted as a draft. */
+  async function recordCardOfNewSet(observationId: string) {
+    await record(observationId, undefined, {
+      sourceImageUrls: [],
+      set: { id: "synthetic-new", name: "Synthetic New Set" },
+      mergeIdentity: { tcg: "pokemon", setId: "synthetic-new", cardNumber: "001", variant: "standard" },
+    });
+    const sets = await pool.query("SELECT 1 FROM event_store_events WHERE payload->>'key' = $1", ["synthetic-new"]);
+    expect(sets.rows).toEqual([]);
+  }
+
+  it("admits a card whose set has no record yet on a one-connection pool", async () => {
+    await recordCardOfNewSet("admit-new-set");
+    const previewToken = await confirmedPreview("admit-new-set", true);
+    const before = await writes(pool);
+    const oneConnection = createPgPool(catalogUrl, { max: 1, connectionTimeoutMillis: 500 });
+    try {
+      const job = await admit(sendingServices(oneConnection), "admit-new-set", previewToken, true);
+
+      expect(job).not.toBeNull();
+      await expectOneAdmittedJob(pool, before, job!.jobId);
+    } finally {
+      await (oneConnection as unknown as { end: () => Promise<void> }).end();
+    }
+  });
+
+  it("lets other events be appended while it admits a card whose set has no record yet", async () => {
+    await recordCardOfNewSet("admit-append");
+    const previewToken = await confirmedPreview("admit-append", true);
+    let enqueued!: () => void;
+    const jobWritten = new Promise<void>((resolve) => {
+      enqueued = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const admitting = sendingServices(
+      pausingAfter("INSERT INTO catalog_source_observation_bulk_review_jobs", pool, enqueued, released),
+    );
+    const admission = admit(admitting, "admit-append", previewToken, true);
+    let append: Promise<unknown> | undefined;
+    try {
+      // An admission that refuses never writes the job; its answer then ends the wait.
+      await Promise.race([jobWritten, admission]);
+      append = services.referenceData.referenceRecordCommandHandler({
+        streamId: "catalog.reference-record-ref_admission_unrelated",
+        command: {
+          type: "CreateReferenceRecord",
+          referenceRecordId: "ref_admission_unrelated" as never,
+          typeKey: "artist",
+          key: "admission-unrelated",
+          name: { defaultLocale: "en", values: { en: "Unrelated" } },
+        },
+        context,
+      });
+      const waited = new Promise((resolve) => setTimeout(() => resolve("still waiting"), 3000));
+      await expect(Promise.race([append.then(() => "appended"), waited])).resolves.toBe("appended");
+    } finally {
+      release();
+      await Promise.allSettled([admission, append]);
+    }
+    expect(await admission).not.toBeNull();
+  });
+
+  it("promotes a confirmed card into the set as execution finds it, whatever the preview could not see", async () => {
+    await recordCardOfNewSet("admit-late-holder");
+    const previewToken = await confirmedPreview("admit-late-holder", true);
+    // Another game takes the set's key, and no read model shows it when the card is admitted or promoted.
+    await services.referenceData.referenceRecordCommandHandler({
+      streamId: "catalog.reference-record-ref_admission_holder",
+      command: {
+        type: "CreateReferenceRecord",
+        referenceRecordId: "ref_admission_holder" as never,
+        typeKey: "set",
+        key: "synthetic-new",
+        name: { defaultLocale: "en", values: { en: "Holder" } },
+      },
+      context,
+    });
+    const job = await admit(sendingServices(pool), "admit-late-holder", previewToken, true);
+    expect(job).not.toBeNull();
+
+    await services.sourceObservations.promoteObservation({
+      observationId: "admit-late-holder",
+      promoteAsDraft: true,
+      context,
+    });
+    const created = await pool.query<{ key: string }>(
+      `SELECT payload->>'key' AS key FROM event_store_events
+       WHERE event_type = 'catalog.reference-record.created' AND payload->>'typeKey' = 'expansion'
+         AND payload->'name'->'values'->>'en' = 'Synthetic New Set'`,
+    );
+    expect(created.rows).toEqual([{ key: "pokemon-synthetic-new" }]);
   });
 
   it("refuses with no writes when a selected row changes before the admission locks it", async () => {
@@ -205,7 +302,7 @@ describeDb("bulk promotion admission through real Catalog services", () => {
     const released = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const admitting = sendingServices(pausingAfterRowLock(pool, locked, released));
+    const admitting = sendingServices(pausingAfter("FOR SHARE", pool, locked, released));
     const admission = admit(admitting, "admit-locked-first", previewToken);
     await rowLocked;
     const change = pool.query(

@@ -622,6 +622,9 @@ importers:
       '@chase-sets/product-measures':
         specifier: workspace:*
         version: link:../../contracts/product-measures
+      '@chase-sets/product-selection':
+        specifier: workspace:*
+        version: link:../../contracts/product-selection
       hono:
         specifier: ^4.13.28
         version: 4.13.28

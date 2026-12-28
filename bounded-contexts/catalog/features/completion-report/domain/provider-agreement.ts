@@ -1,6 +1,7 @@
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogMergeCandidateIdentity } from "../../source-observations/domain/catalog-merge-candidate";
 import {
+  competingMergeCandidateFieldEntries,
   extractMergeCandidateFieldValue,
   mergeCandidateFieldValuesEqual,
 } from "../../source-observations/api/promotion/catalog-merge-candidate-matcher";
@@ -64,14 +65,16 @@ export function classifyProviderAgreement(
     domain.candidateCount += 1;
     for (const factKey of providerAgreementFactKeys) {
       const valuesByProvider = new Map<string, JsonValue[]>();
-      for (const member of candidate.members) {
-        const extracted = extractMergeCandidateFieldValue(factKey, member.row, member.identity);
-        if (!extracted || extracted.fromFallback) continue;
-        const values = valuesByProvider.get(member.providerKey) ?? [];
-        if (!values.some((value) => mergeCandidateFieldValuesEqual(value, extracted.value))) {
-          values.push(extracted.value);
+      const entries = candidate.members.flatMap(({ providerKey, row, identity }) => {
+        const extracted = extractMergeCandidateFieldValue(factKey, row, identity);
+        return !extracted || extracted.fromFallback ? [] : [{ providerKey, row, value: extracted.value }];
+      });
+      for (const entry of competingMergeCandidateFieldEntries(factKey, entries)) {
+        const values = valuesByProvider.get(entry.providerKey) ?? [];
+        if (!values.some((value) => mergeCandidateFieldValuesEqual(value, entry.value))) {
+          values.push(entry.value);
         }
-        valuesByProvider.set(member.providerKey, values);
+        valuesByProvider.set(entry.providerKey, values);
       }
       const providerValues = [...valuesByProvider.entries()].sort(([left], [right]) => left.localeCompare(right));
       let outcome: ProviderAgreementOutcome;
