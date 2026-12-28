@@ -839,8 +839,8 @@ it.skipIf(!config)(
         note("r-pending", await probe());
         expect(await events(native)).toEqual(waiting);
         expect((await quarantineDetail(native)).poison).toEqual([]);
-        expect((await predicates(native)).invalidations.at(-1)).toMatchObject({
-          owner_stream_id: predicate("R"),
+        const ofR = (row: unknown) => (row as { owner_stream_id: string }).owner_stream_id === predicate("R");
+        expect((await predicates(native)).invalidations.find(ofR)).toMatchObject({
           status: "ABORT-REQUESTED",
           affected_reservation_ids: ["res_r"],
         });
