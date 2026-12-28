@@ -12,17 +12,17 @@
     "chase-sets-projection-runner"
   ],
   "consumers": {
-    "src/authored.rs": "354f63d07b873b456175120fa7a7df3cf1588d4625444308b4195afca1a04e61",
+    "src/authored.rs": "208a4ccd61ceabd0778fbb346c4656fbe2ee9964440345f3c3919e3537f8d035",
     "src/blueprints.rs": "e123f4f120ef35b3c326160605c596e031f019e19f99e491e29373e77bce6313",
     "src/bulk.rs": "a47bdc03e982dd2eff36b998ddec3a314f63d4fbc24a60b59515244d18cc7327",
-    "src/categories.rs": "4e0498bd96ce9bc3f4777a83d93d9301b51b6a472ac972c0eed7b3be98a7cd91",
+    "src/categories.rs": "e9eaaa76f4c1536634d48a61f9bbc0f4db0b1b107f6c8aa51bb3f6fe31d85d67",
     "src/command.rs": "27eb0a573ac051c9fab3d2d792d950f8ab10a2e9471777ba3e1de6a340c0865c",
     "src/components.rs": "0837b35d5bbc88624c237c10e354fa231bfe08f0e5bcbd472f7536b68e1aee36",
     "src/contents.rs": "5f9a7dd6037e7254d3362e07c902f572b724977f3d722a9435d910d81cd727ef",
     "src/dimensions.rs": "45643941ea0f1e62e9d33b821f433cbc86e87e16e43a514d533a9eee194fe241",
     "src/fields.rs": "27b9e034c5348603b9d12811dc129c9f9329c25b8fc6c6e47b0b193fcf37780a",
-    "src/incumbent_tests.rs": "7d0793667e335626c69e7f0471f78ddaa80646c7912c872738f5a035375d210c",
-    "src/item.rs": "0fd42a8c0b55976a6a22cc42e96b4f4d8dd192491032959cedac133364c0cfe6",
+    "src/incumbent_tests.rs": "d84758fc854409d9c8b0e24c92761f2b1167bb2dbd39e9b08266781697d39f55",
+    "src/item.rs": "d444eeafffef0c87f276b386545b4c38b6caa5ee80c7a46fbc0f1323fccd50f7",
     "src/items.rs": "6264745a9b3e58055e74b5c2cd82dfc70764456c8b0e6a33d81c69dc349749af",
     "src/lib.rs": "dc9bbd097ad4d278d62f51804aa321463dfb3a0aa3f1079b0181c594771aaa68",
     "src/lines.rs": "4911afa78c215b10112538a89c5beba10d75f789dd4bdffb72e3e86af0b5d06e",
@@ -33,7 +33,7 @@
     "src/sent.rs": "17d95a7fdfa37ef2dda138fd8b3c4737e00d6f2f5eb0718e96646cc7a49295ed",
     "src/structure.rs": "82a6073050c619ec61d83d4e0187e35e8db584429fb007f4796a2b168159b1cf",
     "src/table.rs": "4bb897d740a5021d8664d2d0f5c932c15f00805bda7028efc42eb35a39fe6da5",
-    "src/templates.rs": "effb4f9878fef56902b229b39ef012a2325a8bb859b005fad3a31631419c0847",
-    "src/text.rs": "cfce0247080c98228a9491876bade892500a454fc2172bfc5d6ec506c31ee4ed"
+    "src/templates.rs": "4ca2145baeff1a39995434a82f5f01660e02189e8a8be1526dd82ed0a268048c",
+    "src/text.rs": "68f9b5ed0ff981dba48119b8a541f2edd47f8a7beafe2a676543a945cf0a1105"
   }
 }

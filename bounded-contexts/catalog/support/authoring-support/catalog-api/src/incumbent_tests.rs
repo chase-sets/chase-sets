@@ -169,7 +169,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMPONENT_ROUTES,
             "export function componentRoutes(",
             "",
-            0xbae5_4896_2e14_beeb,
+            0xa23d_f7c5_6c68_cf5c,
         ),
         (
             COMPONENT_RUNTIME,
@@ -199,7 +199,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINT_ROUTES,
             "export function blueprintRoutes(",
             "",
-            0x7568_3191_b558_67ba,
+            0x7734_77f7_2baa_80f8,
         ),
         (
             BLUEPRINT_RUNTIME,
@@ -219,12 +219,18 @@ fn the_typescript_is_the_one_this_follows() {
             "\n};",
             0xa9c5_28bb_692d_fd94,
         ),
-        (CATEGORIES, "const INT32_MIN", "", 0xf131_d78f_8431_a8ec),
+        (CATEGORIES, "const INT32_MIN", "", 0x60f6_161a_ccb7_fe3e),
         (
             CATEGORY_ROUTES,
             "export function categoryRoutes(",
             "",
             0xb7b6_8185_49ae_6721,
+        ),
+        (
+            CATEGORY_RUNTIME,
+            "async function assertParentIsNotBelow(",
+            "\n  const projectors",
+            0x4e23_da78_f4f8_7380,
         ),
         (
             CATEGORY_RUNTIME,
@@ -248,13 +254,13 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0x4cd6_c3db_03e2_2a2d,
+            0x371c_a796_5fe7_83b5,
         ),
         (
             ITEM_ROUTES,
             "export function catalogItemRoutes(",
             "",
-            0x23c6_6168_8173_e113,
+            0x5621_70a7_1e38_60c7,
         ),
         (
             ITEM_RUNTIME,

@@ -8,7 +8,6 @@ use crate::{
     must, sent,
 };
 use chase_sets_api_mounts::{Answer, Body, Params};
-use chase_sets_event_store::Pool;
 use http::StatusCode;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value, json};
@@ -71,9 +70,15 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     /// What the event says, once the record is known to take it.
     fn payload(self, now: Option<&Written<Self>>) -> Result<Value, Refused>;
 
-    /// What has to hold besides, looked at before the status of the record is.
+    /// Whether the record `id` can be this, once it is known to take a change.
+    fn suits(&self, _id: &str) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    /// What has to hold besides, looked at before the status of the record `id` is.
     fn check(
-        _db: &Pool,
+        _commands: &Commands<'_>,
+        _id: &str,
         _now: Option<&Written<Self>>,
         _command: &Command<Self>,
     ) -> impl Future<Output = Result<(), Stop>> + Send {
@@ -161,6 +166,7 @@ impl<K: Kind> Command<K> {
         let (one, many, events) = (K::ONE, K::MANY, K::EVENTS);
         if let Self::Create(id, about) = self {
             must(now.is_none(), &format!("{one} has already been created."))?;
+            about.suits(&id)?;
             let mut payload = about.payload(None)?;
             payload[K::ID.1] = id.into();
             return Ok((events.created, payload));
@@ -171,6 +177,7 @@ impl<K: Kind> Command<K> {
             Self::Revise(about) => {
                 let is_over = now.status == Status::Archived;
                 must(!is_over, &format!("Archived {many} cannot be revised."))?;
+                about.suits(&now.id)?;
                 return Ok((events.revised, about.payload(Some(now))?));
             }
             Self::Publish => (Status::Draft, "draft", "published", events.published),
@@ -231,7 +238,7 @@ pub async fn command<K: Kind>(
     };
     let stream = format!("{}-{id}", K::EVENTS.stream);
     let seen = commands.look::<Written<K>>(&stream).await?;
-    K::check(commands.db, seen.now.as_ref(), &command).await?;
+    K::check(commands, &id, seen.now.as_ref(), &command).await?;
     let event = command.decide(seen.now.as_ref())?;
     let told = commands.change(&stream, &id, seen, event).await?;
     Ok(Some(Answer::new(status, told)))
