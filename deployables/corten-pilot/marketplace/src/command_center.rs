@@ -33,7 +33,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
     clock::Clock,
-    packing::{Failed, Outcome, check, failed},
+    packing::{Failed, Last, Outcome, failed, last},
     postage::{self, Work},
     recovery::attempt_text,
     text::ShipmentsMsg,
@@ -70,6 +70,8 @@ pub struct ActionInput {
 #[derive(Serialize, ToJson)]
 pub struct CenterScreen {
     pub center: Option<CommandCenter>,
+    /// The page has waited long enough for the center, and does not read itself again.
+    pub late: bool,
     pub channel: Option<Work>,
     pub after_write: Option<String>,
     pub outcome: Outcome,
@@ -86,13 +88,14 @@ pub(crate) async fn page(
     let place = route.place;
     let shipment = place.shipment.clone().unwrap_or_default();
     let caller = config.platform.caller(&headers, config.proto, None);
-    let outcome = match (&place.check, &place.done) {
-        (Some(attempt), _) if !shipment.is_empty() => check(&caller, &shipment, attempt).await,
-        (Some(attempt), _) => Outcome::Uncertain(attempt.clone()),
-        (None, Some(done)) => Outcome::Applied(done.clone()),
-        (None, None) => Outcome::Ready,
+    let last = match place.check {
+        // The API says what came of an attempt only for its shipment.
+        Some(attempt) if shipment.is_empty() => {
+            Last { outcome: Outcome::Uncertain(attempt), after_write: place.after_write, again: false }
+        }
+        check => last(&caller, &shipment, place.after_write, place.done, check).await,
     };
-    render(&req, &viewer, &config, &headers, place.after_write, outcome, shipment, StatusCode::OK).await
+    render(&req, &viewer, &config, &headers, last, shipment, StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,12 +104,11 @@ async fn render(
     viewer: &Viewer,
     config: &Shared,
     headers: &HeaderMap,
-    after_write: Option<String>,
-    outcome: Outcome,
+    last: Last,
     shipment: String,
     status: StatusCode,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(after_write.as_deref());
+    let receipt = last.receipt();
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let (center, channel) = tokio::join!(caller.command_center(), postage::work(config, headers));
     let center = match center {
@@ -116,10 +118,11 @@ async fn render(
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let pending = center.is_none();
-    let screen = CenterScreen { center, channel, after_write, outcome, shipment };
+    let Last { outcome, after_write, again } = last;
+    let screen = CenterScreen { center, late: pending && !again, channel, after_write, outcome, shipment };
     let t: ShipmentsMsg = req.t();
     let head = html! {
-        if pending {
+        if pending && again {
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
@@ -153,15 +156,14 @@ pub(crate) async fn act(
 ) -> HtmlResult {
     let attempt = attempt_text(&input.attempt).to_owned();
     let shipment = input.shipment.trim().to_owned();
-    let refuse = |message: String| Outcome::Refused { attempt: attempt.clone(), message };
     let t: ShipmentsMsg = req.t();
     // Packing's two are the packing page's; an action the pilot does not know is not sent.
     let action = input
         .intent
         .filter(|a| !matches!(a, ShipmentAction::StartPacking | ShipmentAction::CompletePacking | ShipmentAction::Other));
     let Some(action) = action.filter(|_| !shipment.is_empty()) else {
-        let outcome = refuse(t.sales_route_action_failed().to_owned());
-        return render(&req, &viewer, &config, &headers, None, outcome, shipment, StatusCode::UNPROCESSABLE_ENTITY).await;
+        let last = Last::refused(&attempt, t.sales_route_action_failed().to_owned(), None);
+        return render(&req, &viewer, &config, &headers, last, shipment, StatusCode::UNPROCESSABLE_ENTITY).await;
     };
     let fields = ActionFields { exception_type: input.exception_type, notes: input.notes, ..ActionFields::default() };
     let caller = config.platform.caller(&headers, config.proto, None);
@@ -169,9 +171,9 @@ pub(crate) async fn act(
         Ok(receipt) => applied(&req, &shipment, &attempt, receipt),
         Err(error) => match failed(&caller, &shipment, &attempt, error).await {
             Failed::AppliedBefore => applied(&req, &shipment, &attempt, None),
-            Failed::Refused(message) => {
-                let outcome = refuse(message);
-                render(&req, &viewer, &config, &headers, None, outcome, shipment, StatusCode::UNPROCESSABLE_ENTITY).await
+            Failed::Refused { message, after_write } => {
+                let last = Last::refused(&attempt, message, after_write);
+                render(&req, &viewer, &config, &headers, last, shipment, StatusCode::UNPROCESSABLE_ENTITY).await
             }
             Failed::Uncertain => {
                 let place = Place { check: Some(attempt.clone()), shipment: Some(shipment), ..Place::default() };

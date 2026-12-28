@@ -4875,8 +4875,13 @@ fn location_body(attempt: &str, name: &str) -> String {
 }
 
 fn receipt_at(position: &str) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
-    let receipt = format!(r#"{{"observedAtMs":{now},"commitPosition":"{position}","sources":{RECEIPT}}}"#);
+    receipt_aged(position, 0)
+}
+
+/// That receipt, `age` milliseconds old: past 30 seconds a page no longer waits for it.
+fn receipt_aged(position: &str, age: u128) -> String {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() - age;
+    let receipt = format!(r#"{{"observedAtMs":{at},"commitPosition":"{position}","sources":{RECEIPT}}}"#);
     percent_encoding::utf8_percent_encode(&receipt, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
@@ -12512,6 +12517,24 @@ async fn an_orders_view_shipments_opens_the_buyers_shipments_and_the_sellers_com
 const APPLIED_BEFORE: &str = "22222222-2222-4222-8222-222222222222";
 const NO_RECORD: &str = "33333333-3333-4333-8333-333333333333";
 const CHECK_DOWN: &str = "44444444-4444-4444-8444-444444444444";
+/// Two attempts on a shipment whose latest change (position 44) no read shows yet: one the API
+/// applied, which it answers again without a receipt, and one it refuses.
+const SENT_AGAIN: &str = "55555555-5555-4555-8555-555555555555";
+const REFUSED_BEHIND: &str = "66666666-6666-4666-8666-666666666666";
+
+/// What mutation-recovery says of `attempt`, with the shipment's latest event when it names one.
+fn recovered(attempt: &str) -> Response {
+    let latest = |position: &str| json!({ "eventId": format!("evt_{position}"), "globalPosition": position });
+    let found = match attempt {
+        APPLIED_BEFORE => json!({ "status": "succeeded", "commandKind": "start-packing", "commitReceipt": latest("42") }),
+        SENT_AGAIN => json!({ "status": "succeeded", "commitReceipt": latest("44") }),
+        REFUSED_BEHIND => json!({ "status": "failed-safe", "commitReceipt": latest("44") }),
+        NO_RECORD => json!({ "status": "confirming" }),
+        CHECK_DOWN => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        _ => json!({ "status": "failed-safe" }),
+    };
+    Json(found).into_response()
+}
 
 /// A shipment the seller packs: `shp_wait` awaits its package, `shp_pack` is packing with 2 of 3
 /// packed, `shp_full` is packing with all 3. Charizard's line holds 2. Each read carries the
@@ -12561,12 +12584,9 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         )),
         ("GET", "") => Some(Json(detail).into_response()),
-        ("GET", "mutation-recovery") => Some(match attempt {
-            APPLIED_BEFORE => Json(json!({ "status": "succeeded", "commandKind": "start-packing" })).into_response(),
-            NO_RECORD => Json(json!({ "status": "confirming" })).into_response(),
-            CHECK_DOWN => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            _ => Json(json!({ "status": "failed-safe" })).into_response(),
-        }),
+        ("GET", "mutation-recovery") => Some(recovered(attempt)),
+        ("POST", _) if attempt == SENT_AGAIN => Some(Json(json!({ "shipmentId": id })).into_response()),
+        ("POST", _) if attempt == REFUSED_BEHIND => rule("This shipment has moved on."),
         ("POST", _) if attempt == APPLIED_BEFORE => rule("This request was already processed with a different body."),
         ("POST", "packing/start") if detail["status"] == "awaiting-package" => Some(written(StatusCode::OK, id)),
         ("POST", "packing/start") => rule("Packing can only start while the shipment is awaiting its package."),
@@ -12650,6 +12670,9 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
     }
     let rest = rest.strip_prefix('/')?;
     if *method == Method::GET && matches!(rest, "shp_ex" | "shp_rtd" | "shp_lbl" | "shp_parcel") {
+        if waits_for(headers).as_deref() == Some("44") {
+            return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Not caught up."));
+        }
         return Some(Json(sale_shipment(rest)).into_response());
     }
     let (id, command) = rest.split_once('/')?;
@@ -12659,12 +12682,11 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let _ = body;
     Some(match (method.as_str(), id, command) {
-        ("GET", _, "mutation-recovery") => match attempt {
-            APPLIED_BEFORE => Json(json!({ "status": "succeeded" })).into_response(),
-            NO_RECORD => Json(json!({ "status": "confirming" })).into_response(),
-            CHECK_DOWN => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            _ => Json(json!({ "status": "failed-safe" })).into_response(),
-        },
+        ("GET", _, "mutation-recovery") => recovered(attempt),
+        ("POST", _, _) if attempt == SENT_AGAIN => Json(json!({ "shipmentId": id })).into_response(),
+        ("POST", _, _) if attempt == REFUSED_BEHIND => {
+            refusal(StatusCode::BAD_REQUEST, "validation_failed", "This shipment has moved on.")
+        }
         ("POST", _, _) if attempt == APPLIED_BEFORE => {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "This request was already processed.")
         }
@@ -13880,6 +13902,125 @@ async fn a_packing_page_not_caught_up_with_its_write_reads_itself_again() {
     let (status, _, html) = pilot.send(get(&page, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("data-corten-read-again=\"2\""), "the shipment's page too: {html}");
+}
+
+/// Every shipment step a seller posts: its form's address, the fields besides the attempt, the page
+/// it leads to, and that page's address when it asks about an attempt.
+const STEPS: [(&str, &str, &str); 9] = [
+    ("/account/sales/shipments/shp_wait/packing/start", "", "/account/sales/shipments/shp_wait/packing?check="),
+    ("/account/sales/shipments/shp_pack/packing/lines/spl_2", "&quantity=2", "/account/sales/shipments/shp_pack/packing?check="),
+    ("/account/sales/shipments/shp_pack/packing/scan", "&code=charizard", "/account/sales/shipments/shp_pack/packing?check="),
+    ("/account/sales/shipments/shp_full/pack", "&package_count=1", "/account/sales/shipments/shp_full?check="),
+    (
+        "/account/sales/shipments/shp_lbl",
+        "&intent=buy-label&service_level=USPS_GROUND_ADVANTAGE",
+        "/account/sales/shipments/shp_lbl?check=",
+    ),
+    ("/account/sales/shipments/shp_rtd", "&intent=void-label", "/account/sales/shipments/shp_rtd?check="),
+    ("/account/sales/shipments/shp_rtd", "&intent=dispatch", "/account/sales/shipments/shp_rtd?check="),
+    ("/account/sales/shipments/shp_ex", "&intent=return", "/account/sales/shipments/shp_ex?check="),
+    ("/account/sales/shipments", "&shipment=shp_rtd&intent=dispatch", "/account/sales/shipments?check="),
+];
+
+/// The page that cannot show a shipment's latest change yet: it says `words`, links to itself
+/// asking about `attempt`, reads itself again no more, and offers no step.
+fn assert_behind(html: &str, words: &str, refresh: &str, attempt: &str) {
+    let main = main_content_of(html);
+    assert!(text(main).contains(words), "{refresh}: {}", text(main));
+    assert!(!main.contains(r#"method="post""#), "{refresh}: the old step is offered again: {main}");
+    let link = hrefs(main, "Refresh");
+    assert_eq!(link.len(), 1, "{refresh}: {main}");
+    assert!(link[0].starts_with(&format!("{refresh}{attempt}")), "{link:?}");
+    assert!(!html.contains("data-corten-read-again") && !html.contains("http-equiv=\"refresh\""), "{refresh}: {html}");
+}
+
+const SAVED_NOT_SHOWN: &str = "Saved, but not shown yet Your change is saved.";
+const CHANGED_NOT_SHOWN: &str = "This shipment has changed This page can’t show its latest change yet.";
+
+#[tokio::test]
+async fn a_step_sent_again_waits_for_the_first_press_and_never_offers_the_step_again() {
+    for (form, fields, refresh) in STEPS {
+        for script in [false, true] {
+            // The API answers a repeat without a receipt, and no read shows the change yet.
+            let pilot = Pilot::new().await;
+            let body = format!("attempt={SENT_AGAIN}{fields}");
+            let (status, headers, html) = pilot.send(post(form, "shipper", &body, script)).await;
+            let to = headers.get(if script { "corten-location" } else { "location" });
+            let to = to.unwrap_or_else(|| panic!("{form}: {status} {html}")).to_str().unwrap();
+            let (status, _, html) = pilot.send(get(to.split('#').next().unwrap(), Some("shipper"))).await;
+            assert_eq!(status, StatusCode::OK, "{form}: {html}");
+            assert_behind(&html, SAVED_NOT_SHOWN, refresh, SENT_AGAIN);
+            // Refresh asks about the same attempt, and waits again.
+            let again = hrefs(main_content_of(&html), "Refresh")[0].replace("&amp;", "&");
+            let (_, _, html) = pilot.send(get(&again, Some("shipper"))).await;
+            assert_behind(&html, SAVED_NOT_SHOWN, refresh, SENT_AGAIN);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_step_applied_before_is_read_after_the_shipments_latest_change() {
+    for (form, fields, _) in STEPS {
+        let pilot = Pilot::new().await;
+        let (status, headers, html) =
+            pilot.send(post(form, "shipper", &format!("attempt={APPLIED_BEFORE}{fields}"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{form}: {html}");
+        let to = headers["location"].to_str().unwrap().split('#').next().unwrap();
+        let (status, _, html) = pilot.send(get(to, Some("shipper"))).await;
+        assert_eq!(status, StatusCode::OK, "{form}: {html}");
+        let read = shipment_calls(&pilot).into_iter().rfind(|c| !c.path.ends_with("/mutation-recovery")).unwrap();
+        assert_eq!(waits_for(&read.headers).as_deref(), Some("42"), "{form}: {}", read.path);
+        assert!(!text(&html).contains("not shown yet"), "{form}: {}", text(&html));
+    }
+}
+
+#[tokio::test]
+async fn a_refused_step_on_a_page_behind_its_shipment_says_why_without_the_old_step() {
+    for (form, fields, refresh) in STEPS {
+        // A refused Finish stays on the packing page, where its form is.
+        let refresh = if form.ends_with("/pack") { &refresh.replace("?", "/packing?") } else { refresh };
+        for script in [false, true] {
+            let pilot = Pilot::new().await;
+            let body = format!("attempt={REFUSED_BEHIND}{fields}");
+            let (status, headers, html) = pilot.send(post(form, "shipper", &body, script)).await;
+            // A line's refusal with the script changes a page that is behind, so it loads the page.
+            if let Some(to) = headers.get("corten-location") {
+                let to = to.to_str().unwrap();
+                assert!(to.starts_with(&format!("{refresh}{REFUSED_BEHIND}")), "{to}");
+                let (_, _, html) = pilot.send(get(to, Some("shipper"))).await;
+                assert_behind(&html, CHANGED_NOT_SHOWN, refresh, REFUSED_BEHIND);
+                continue;
+            }
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}: {html}");
+            assert!(text(&html).contains("This shipment has moved on."), "{form}: {}", text(&html));
+            assert_behind(&html, CHANGED_NOT_SHOWN, refresh, REFUSED_BEHIND);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_shipment_page_stops_reading_itself_again_once_its_receipt_is_too_old() {
+    for page in ["/account/sales/shipments/shp_wait/packing?", "/account/sales/shipments/shp_rtd?", "/account/sales/shipments?"] {
+        let shipment = if page.ends_with("shipments?") { "&shipment=shp_rtd" } else { "" };
+        let at = |age, attempt: &str| format!("{page}after_write={}&done={attempt}{shipment}", receipt_aged("44", age));
+        let refresh = format!("{page}check=");
+        let pilot = Pilot::new().await;
+        // While it is fresh the page reads itself again, and says the change is saved.
+        let (_, _, html) = pilot.send(get(&at(0, SENT_AGAIN), Some("shipper"))).await;
+        assert!(html.contains(r#"<meta http-equiv="refresh" content="2">"#), "{page}: {html}");
+        assert!(text(&html).contains("Your change is saved. This page will show it in a moment."), "{}", text(&html));
+        assert!(!main_content_of(&html).contains(r#"method="post""#), "{page}: {html}");
+        // Too old and still behind: the page says so and stops.
+        let (status, _, html) = pilot.send(get(&at(31_000, SENT_AGAIN), Some("shipper"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_behind(&html, SAVED_NOT_SHOWN, &refresh, SENT_AGAIN);
+        // Too old and caught up: the page, with its next step.
+        let (_, _, html) = pilot.send(get(&at(31_000, APPLIED_BEFORE), Some("shipper"))).await;
+        assert!(main_content_of(&html).contains(r#"method="post""#), "{page}: {html}");
+        // Too old, and the API cannot say what came of it: the steps are off.
+        let (_, _, html) = pilot.send(get(&at(31_000, CHECK_DOWN), Some("shipper"))).await;
+        assert!(text(&html).contains("We could not confirm your last"), "{page}: {}", text(&html));
+    }
 }
 
 const BOOK: &str = "/api/identity/accounts/acc_seller/shipping-addresses";

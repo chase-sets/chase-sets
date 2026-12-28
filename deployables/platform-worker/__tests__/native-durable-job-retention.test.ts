@@ -90,8 +90,8 @@ describe("native durable job retention", () => {
     const written = squeezed(imports.replaceAll('\\"', '"'));
     const others = (await incumbentStatements()).filter(({ sql }) => !PRUNED.test(sql));
     expect(others.map(({ context }) => context)).toEqual(others.map(() => "inventory"));
-    // The scan's two, the commit jobs', the staged inputs', the exports' two and the shadows'.
-    expect(others).toHaveLength(7);
+    // The scan's two, the commit jobs', the staged inputs', the exports' two and the shadows' two.
+    expect(others).toHaveLength(8);
     for (const { sql } of others) expect(written).toContain(sql);
   });
 });
