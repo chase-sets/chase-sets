@@ -1422,7 +1422,11 @@ it.skipIf(!config)(
           // Made by hand, so its own id is its title until it is published.
           untitled: { ...card, title: english("itm_untitled") },
           untitled_british: { ...card, title: english("itm_untitled_british"), language: "EN-gb" },
-          untitled_short: { fields: { fld_name: "Pikachu" }, blueprint: "bp_card", title: english("itm_untitled_short") },
+          untitled_short: {
+            fields: { fld_name: "Pikachu" },
+            blueprint: "bp_card",
+            title: english("itm_untitled_short"),
+          },
           bare: {},
           unapproved: { ...card, blueprint: "bp_draft" },
           unknown_blueprint: { ...card, blueprint: "bp_unknown" },

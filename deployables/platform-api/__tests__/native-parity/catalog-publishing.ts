@@ -125,7 +125,23 @@ export async function publishing(bench: Bench) {
   await meddle(held, "title = 'Another'");
   await meddle(unknown, "language_code = 'xx'");
   await meddle(renamed, "title = 'Another'");
-  const drafts = { any, plain, empty, blank, outdated, moved, broken, old, bereft, unknown, held, tagged, abroad, untitled, renamed };
+  const drafts = {
+    any,
+    plain,
+    empty,
+    blank,
+    outdated,
+    moved,
+    broken,
+    old,
+    bereft,
+    unknown,
+    held,
+    tagged,
+    abroad,
+    untitled,
+    renamed,
+  };
   for (const [name, itemId] of Object.entries({ ...drafts, unread })) await told(name, itemId);
   const some = [item.full, plain, bare, item.archived, empty, whole, outdated, unknown, abroad, item.missing, broken];
   await previewed("many", [...some, plain]);
