@@ -3136,7 +3136,7 @@ export function createChannelPostage(deps: Deps) {
         recordBought,
         closeUnbought,
         settleFound: async (claim, providerShipmentId, pkg, payer) => {
-          const found = await labelOn(providerShipmentId);
+          const found = await labelOn(providerShipmentId, {});
           if (found) await settleFound(claim, found, pkg, payer);
           return found !== undefined;
         },
