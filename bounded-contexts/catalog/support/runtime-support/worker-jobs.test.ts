@@ -139,10 +139,14 @@ function setup(
 describe("Catalog product measure sweep job", () => {
   const SWEEP_JOB = "catalog.product-measure-sweep";
   const swept = { checked: 50, resolved: 3, failed: 0, lastError: null as string | null };
-  const projectionsAt = (state: Partial<typeof currentProjection> = {}) => [
-    currentProjection,
-    { ...currentProjection, projectionName: "catalog-blueprint-projection", ...state },
-  ];
+  const projectionsAt = (behind?: string) =>
+    ["catalog-item-projection", "catalog-blueprint-projection", "catalog-dimension-projection"].map(
+      (projectionName) => ({
+        ...currentProjection,
+        projectionName,
+        ...(projectionName === behind ? { caughtUp: false, state: "behind", outstandingEventCount: "7" } : {}),
+      }),
+    );
 
   function setupSweep(result = swept, projections = projectionsAt()) {
     const sweepProductMeasures = vi.fn(
@@ -201,16 +205,19 @@ describe("Catalog product measure sweep job", () => {
     expect(job.runnerFor("landing")).toBeUndefined();
   });
 
-  it("holds and says why while a projection it reads is behind", async () => {
-    const job = setupSweep(swept, projectionsAt({ caughtUp: false, state: "behind", outstandingEventCount: "7" }));
+  it.each(["catalog-item-projection", "catalog-blueprint-projection", "catalog-dimension-projection"])(
+    "holds and says why while %s is behind",
+    async (behind) => {
+      const job = setupSweep(swept, projectionsAt(behind));
 
-    await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
+      await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
 
-    expect(job.logger.info).toHaveBeenCalledExactlyOnceWith(
-      "Catalog product measure sweep pass completed.",
-      expect.objectContaining({ held: "catalog-blueprint-projection: behind, 7 event(s) outstanding, 0 blocked" }),
-    );
-  });
+      expect(job.logger.info).toHaveBeenCalledExactlyOnceWith(
+        "Catalog product measure sweep pass completed.",
+        expect.objectContaining({ held: `${behind}: behind, 7 event(s) outstanding, 0 blocked` }),
+      );
+    },
+  );
 
   it("logs the outcome, then fails the runner when an item could not be published", async () => {
     const job = setupSweep({ ...swept, failed: 2, lastError: "cat_1: too large" });

@@ -8,6 +8,7 @@ import {
   type Phase,
   type Trace,
 } from "../api/search-response-parity.test-support";
+import { cardVariantColumnSql } from "./card-variant";
 
 type Row = Record<string, unknown>;
 type RecordedRead = Trace & { rows: readonly Row[] };
@@ -130,7 +131,8 @@ function exampleInput(
 }
 
 function postgresTextRankSql(incumbent: string) {
-  const prefix = "SELECT * FROM ( SELECT *,";
+  const printing = canonical(cardVariantColumnSql("candidate.catalog_item_id"));
+  const prefix = `SELECT *, ${printing} FROM ( SELECT *,`;
   const order =
     " ORDER BY search_exact_tier DESC, search_base_match DESC, search_rank DESC, title ASC, catalog_item_id ASC";
   assert(incumbent.startsWith(prefix));
@@ -141,7 +143,7 @@ function postgresTextRankSql(incumbent: string) {
   // Derive the only permitted delta from the mounted Hono statement, not
   // from candidate SQL. In particular the numeric keyset predicate stays exact.
   return (
-    `SELECT ${list} FROM ( SELECT *,` +
+    `SELECT ${list}, ${printing} FROM ( SELECT *,` +
     incumbent.slice(prefix.length, tail) +
     order.replace("search_rank DESC", "candidate.search_rank DESC") +
     incumbent.slice(tail + order.length)

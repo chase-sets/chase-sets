@@ -68,15 +68,17 @@ function readSuggestion(value: unknown): DiscoverySearchSuggestion {
   if (!isRecord(value)) {
     throw new Error();
   }
-  const { catalogItemId, title, subtitle, slug, category } = value;
+  // A reader released before this field existed leaves it out.
+  const { catalogItemId, title, subtitle, slug, category, cardVariant = null } = value;
   if (
     typeof catalogItemId !== "string" ||
     typeof title !== "string" ||
     (subtitle !== null && typeof subtitle !== "string") ||
     typeof slug !== "string" ||
-    (category !== null && typeof category !== "string")
+    (category !== null && typeof category !== "string") ||
+    (cardVariant !== null && typeof cardVariant !== "string")
   ) {
     throw new Error();
   }
-  return { catalogItemId, title, subtitle, slug, category };
+  return { catalogItemId, title, subtitle, slug, category, cardVariant };
 }

@@ -217,6 +217,11 @@ async fn render(
             (None, StatusCode::CONFLICT, Some(reason))
         }
     };
+    // Only listings without a custom label lead there, so the other pages wait for no second read.
+    let unlabelled = |legacy: &Legacy| legacy.rows.iter().any(|row| row.blocker.as_deref() == Some("missing-sku"));
+    let labels = !compact
+        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(unlabelled)
+        && crate::ebay_labels::offered(config, headers, id).await;
     if let Some(action) = req.action() {
         if compact {
             return action
@@ -225,7 +230,15 @@ async fn render(
         return action.patch_with_status(
             status,
             html! {
-                <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} adding={adding} />
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
             },
         );
     }
@@ -238,7 +251,15 @@ async fn render(
                 title={t.ebay_matches_title()}
                 head={html! { <meta name="robots" content="noindex"> }}
             >
-                <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} adding={adding} />
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
             </Layout>
         },
     )
