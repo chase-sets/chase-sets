@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
@@ -9,7 +10,11 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import { createBootstrapContext } from "../../../api";
+import type { UserId } from "@chase-sets/primitives/typed-ids";
 import { module as identityModule } from "../../../index";
+import { createIdentityServices } from "../../../support/runtime-support/services";
+import { DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY } from "../../account-capabilities/api/authority";
 import { buildUserProjectionHandlers } from "./projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -141,5 +146,60 @@ describeDb("who holds a contact method", () => {
       expect(holders.length).toBeGreaterThan(1);
       expect(holders).toEqual(holders.map(() => ["usr_first"]));
     });
+
+    it.each(["another addition", "a registration"])(
+      "belongs to whichever was recorded first when an addition and %s find it free at the same moment",
+      async (other) => {
+        const services = createIdentityServices(pool, {
+          capabilityAdministrationAuthority: DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY,
+        });
+        const { users, eventStore } = services;
+        const context = createBootstrapContext();
+        const names = { displayName: "Synthetic", givenName: "Synthetic", familyName: "User" };
+        const send = (userId: string, command: Parameters<typeof users.commandHandler>[0]["command"]) =>
+          users.commandHandler({ streamId: `identity.user-${userId}`, command, context });
+        const add = (userId: string) =>
+          send(userId, { type: "AddContactMethod", contactMethodId: `ctm_${userId}`, contactMethodType, value });
+        const create = (userId: string, type: "email" | "phone", own: string) =>
+          send(userId, { type: "CreateUser", userId: userId as UserId, ...names, primaryContactMethod: { type, value: own } });
+        const lookUp = () => (column === "email" ? users.getUserByEmail(value) : users.getUserByPhone(value));
+        const events = async () => eventStore!.readAll({ limit: 100 });
+        const replay = async () => {
+          await pool.query("TRUNCATE identity_users, identity_user_emails, identity_user_phones");
+          for (const event of await events()) {
+            await buildUserProjectionHandlers(pool)[event.eventType]?.(toTransportEvent(event));
+          }
+        };
+
+        await create("usr_added", "email", "added@example.test");
+        if (other === "another addition") await create("usr_other", "email", "other@example.test");
+        await replay();
+        expect(await Promise.all([lookUp(), lookUp()])).toEqual([null, null]);
+        await Promise.all([
+          add("usr_added"),
+          other === "another addition"
+            ? add("usr_other")
+            : create("usr_other", contactMethodType, value),
+        ]);
+
+        const recorded = (await events()).filter((event) => JSON.stringify(event.payload).includes(value));
+        expect(recorded).toHaveLength(2);
+        const [holder, loser] = recorded.map((event) => event.streamId.replace("identity.user-", ""));
+        await replay();
+        expect((await lookUp())?.user_id).toBe(holder);
+
+        // Both keep it on their own record, so either can still prove it: the first to do so has it for good.
+        for (const userId of [loser!, holder!]) {
+          const method = (await users.getUserState(userId))!.contactMethods.find((each) => each.value === value)!;
+          await send(userId, {
+            type: "VerifyContactMethod",
+            contactMethodId: method.contactMethodId,
+            verifiedAt: VERIFIED_AT,
+          });
+          await replay();
+          expect((await lookUp())?.user_id).toBe(loser);
+        }
+      },
+    );
   });
 });
