@@ -37,7 +37,6 @@ export {
   listConnectorLivenessCandidates,
 } from "./features/connector-feed/read-model/liveness";
 export { connectorAuditMiddleware } from "./features/connector-feed/api/routes";
-export { reserveReadyToShipCanary } from "./features/outbound-sync/api/ready-to-ship-canary";
 export { ebayListingChecksWaitingSql } from "./features/ebay-connection/read-model/waiting-listing-checks";
 export { ebayListingLabelsWaitingSql } from "./features/ebay-listing-labels/read-model/waiting-labels";
 export { outboundWorkWaitingSql } from "./features/outbound-sync/read-model/waiting-work";

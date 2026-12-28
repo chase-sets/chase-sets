@@ -118,7 +118,7 @@ async fn get_passes_the_incumbent_limit_and_host_setting_to_the_read() {
         ("?limit=100", 8),
         ("?limit=+%2B3.9", 3),
         ("?l%69mit=4", 4),
-        ("?l%69mit=4&limit=2&limit=7", 2),
+        ("?l%69mit=4&limit=2&limit=7", 4),
         ("?limit&limit=3", 8),
         ("?limit=%32%FF", 8),
     ] {

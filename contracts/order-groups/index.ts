@@ -1,7 +1,7 @@
 import type { DomainEventCodec } from "../event-core/codec";
 import type { EventStoreContext } from "../event-core/storage";
 import type { JsonObject } from "../primitives/json";
-import { parseStrictTypedUlid, type OrderId } from "../primitives/typed-ids";
+import { parseOrderId, parseShipmentId, parseStrictTypedUlid, type OrderId } from "../primitives/typed-ids";
 
 export const orderGroupContractVersion = "order-group-admission/v1";
 export const abortReasons = [
@@ -121,8 +121,8 @@ function instant(value: unknown): string {
   return input;
 }
 
-const orderId = (value: unknown) => parseStrictTypedUlid(text(value), "ord");
-const shipmentId = (value: unknown) => parseStrictTypedUlid(text(value), "shp");
+const orderId = (value: unknown) => parseOrderId(text(value));
+const shipmentId = (value: unknown) => parseShipmentId(text(value));
 const groupId = (value: unknown) => parseStrictTypedUlid(text(value), "ogr");
 const version = integer(1);
 export const parseAbortReason = oneOf(abortReasons);

@@ -30,7 +30,6 @@ export const checkedServerExports = new Map([
       "readAdmittedConnectorInboundEvents",
       "readConnectorLivenessAuthority",
       "readConnectorLivenessAuthorityInTransaction",
-      "reserveReadyToShipCanary",
     ]),
   ],
   ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
