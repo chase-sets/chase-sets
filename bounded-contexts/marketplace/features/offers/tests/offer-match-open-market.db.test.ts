@@ -149,10 +149,10 @@ describeDb("open-market Offer Matches on Postgres", () => {
       await expectVisibleEverywhere(offerId, "acc_seller_a", "lst_lowest");
     }
     const list = await listOfferMatches(db, { sellerAccountId: "acc_seller_a" });
-    expect(list.items.map((row) => [row.offer_id, row.offer_to_listing_price_bps])).toEqual([
-      ["off_highest", 2_147_483_647],
-      ["off_high", 2_147_483_647],
-      ["off_plain", 10_000],
+    expect(list.items).toMatchObject([
+      { offer_id: "off_highest", offer_to_listing_price_bps: 2_147_483_647 },
+      { offer_id: "off_high", offer_to_listing_price_bps: 2_147_483_647 },
+      { offer_id: "off_plain", offer_to_listing_price_bps: 10_000 },
     ]);
   });
 
