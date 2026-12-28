@@ -179,6 +179,7 @@ export type MarketplaceAcceptanceBatchOffer = Readonly<{ offerId: OfferId; listi
 
 /** Offers of one batch a request may name to be counted before its first acceptance. The rest are never refused. */
 export const MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT = 100;
+const BATCH_OFFER_LOADS_AT_ONCE = 5;
 
 export type MarketplaceOfferServices = Readonly<{
   applyManagedOfferPage: (
@@ -1080,16 +1081,22 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         shippingDestinationSnapshot: offer.shippingDestinationSnapshot!,
       });
       // The rest of the batch only sizes the request. Each one is checked when its own turn comes.
-      const batchOffers = acceptanceBatchId
-        ? await Promise.all(
-            (params.acceptanceBatchOffers ?? [])
-              .filter((offer) => offer.offerId !== params.offerId)
-              .map(async (offer) => ({
-                ...offer,
-                state: (await repository.load(`marketplace.offer-${offer.offerId}`)).state,
-              })),
-          )
+      const namedOffers = acceptanceBatchId
+        ? (params.acceptanceBatchOffers ?? [])
+            .filter((offer) => offer.offerId !== params.offerId)
+            .slice(0, Math.max(0, (params.acceptanceBatchSize ?? 1) - 1))
         : [];
+      const batchOffers: (MarketplaceAcceptanceBatchOffer & { state: MarketplaceOfferState })[] = [];
+      for (let start = 0; start < namedOffers.length; start += BATCH_OFFER_LOADS_AT_ONCE) {
+        batchOffers.push(
+          ...(await Promise.all(
+            namedOffers.slice(start, start + BATCH_OFFER_LOADS_AT_ONCE).map(async (offer) => ({
+              ...offer,
+              state: (await repository.load(`marketplace.offer-${offer.offerId}`)).state,
+            })),
+          )),
+        );
+      }
       const admission = await orderAdmission.admit({
         attemptId: admissionAttemptId,
         sellerAccountId: params.sellerAccountId,

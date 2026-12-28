@@ -103,6 +103,31 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     expect(f.port.admit.mock.calls[1]![0].offers).toHaveLength(1);
   });
 
+  it("reads no more named Offers than the batch holds, a few at a time", async () => {
+    const f = await fixture();
+    const named = Array.from({ length: 20 }, (_, index) => `off_named_${index}`);
+    const read: string[] = [];
+    let reading = 0;
+    let mostAtOnce = 0;
+    const readStream = f.store.readStream.bind(f.store);
+    vi.spyOn(f.store, "readStream").mockImplementation(async (...args) => {
+      const offerId = named.find((id) => JSON.stringify(args).includes(`marketplace.offer-${id}"`));
+      if (!offerId) return readStream(...args);
+      read.push(offerId);
+      mostAtOnce = Math.max(mostAtOnce, ++reading);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      reading -= 1;
+      return readStream(...args);
+    });
+    await f.accept({
+      acceptanceBatchId: "batch_one",
+      acceptanceBatchSize: 13,
+      acceptanceBatchOffers: named.map((offerId) => ({ offerId, listingId: "lst_other" })),
+    });
+    expect(read).toEqual(named.slice(0, 12));
+    expect(mostAtOnce).toBe(5);
+  });
+
   it("accepts nothing at the limit, says so in words, and accepts the same attempt once there is room", async () => {
     const f = await fixture();
     f.port.admit.mockResolvedValueOnce(refusal);
