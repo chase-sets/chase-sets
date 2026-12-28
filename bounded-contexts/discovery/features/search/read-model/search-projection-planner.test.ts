@@ -138,6 +138,13 @@ const cases: [string, string, Record<string, unknown>][] = [
     dimension,
     { optionId: "x", code: "xl", label: 123, displayOrder: -3, numericValue: 1.5, status: "inactive" },
   ],
+  [
+    "dimension.option-added",
+    dimension,
+    { optionId: "z", appliesWhen: [{ dimensionId: "form", optionIds: ["slab"] }, { dimensionId: "lang" }] },
+  ],
+  ["dimension.option-revised", dimension, { optionId: "z", appliesWhen: [] }],
+  ["dimension.option-revised", dimension, { optionId: "z", appliesWhen: null }],
   ["dimension.options-reordered", dimension, { optionIds: ["x", "y", "x"] }],
   ["category.created", other, { categoryId: "cat", name: "A" }],
   ["category.revised", category, { categoryId: "ignored", name: "Changed" }],

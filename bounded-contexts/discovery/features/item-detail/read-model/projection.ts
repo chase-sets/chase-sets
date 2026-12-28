@@ -119,11 +119,12 @@ const ITEM_DETAIL_DIMENSION_OPTION_COLUMNS = [
 ] as const;
 
 type FieldValue = Readonly<{ fieldId: string; value: unknown }>;
+type ApplicabilityClause = Readonly<{ dimensionId: string; optionIds?: string[] }>;
 type DimensionRule = Readonly<{
   dimensionId: string;
   required: boolean;
   allowedOptionIds?: string[];
-  appliesWhen?: Array<{ dimensionId: string; optionIds?: string[] }>;
+  appliesWhen?: ApplicabilityClause[];
 }>;
 
 type ItemDetailCatalogItemRow = Readonly<{
@@ -292,12 +293,17 @@ async function upsertItemDetailDimensionOption(
     label: string;
     displayOrder: number;
     numericValue: number | null;
+    appliesWhen: unknown;
     updatedAt: string;
   }>,
 ): Promise<void> {
   await upsertRow(db, {
     table: "discovery_item_detail_catalog_dimension_options",
-    insertColumns: ITEM_DETAIL_DIMENSION_OPTION_COLUMNS,
+    // An event without applicability keeps what is stored, and a new option without it always applies.
+    insertColumns:
+      input.appliesWhen == null
+        ? ITEM_DETAIL_DIMENSION_OPTION_COLUMNS
+        : ([...ITEM_DETAIL_DIMENSION_OPTION_COLUMNS, "applies_when"] as const),
     conflictColumns: ["option_id"],
     values: {
       option_id: input.optionId,
@@ -308,8 +314,9 @@ async function upsertItemDetailDimensionOption(
       display_order: input.displayOrder,
       numeric_value: input.numericValue,
       updated_at: input.updatedAt,
+      applies_when: input.appliesWhen,
     },
-    casts: { label_i18n: "jsonb" },
+    casts: { label_i18n: "jsonb", applies_when: "jsonb" },
   });
 }
 
@@ -327,6 +334,7 @@ type ChoiceDetailRow = Readonly<{
   label: string;
   display_order: number;
   numeric_value: number | null;
+  applies_when: unknown;
 }>;
 
 type DimensionDetailRow = Readonly<{
@@ -351,6 +359,10 @@ async function loadCategoryMap(
   );
 
   return new Map(result.rows.map((row) => [row.category_id, { name: row.name, slug: row.slug }]));
+}
+
+function toApplicability(clauses: readonly ApplicabilityClause[]) {
+  return clauses.map((clause) => ({ dimensionId: clause.dimensionId, optionIds: clause.optionIds ?? [] }));
 }
 
 async function buildProductSchema(db: PgQueryable, blueprintId: string): Promise<unknown | null> {
@@ -394,7 +406,7 @@ async function buildProductSchema(db: PgQueryable, blueprintId: string): Promise
     optionIds.length > 0
       ? (
           await db.query<ChoiceDetailRow>(
-            `SELECT option_id, code, label_i18n, label, display_order, numeric_value::float8 AS numeric_value
+            `SELECT option_id, code, label_i18n, label, display_order, numeric_value::float8 AS numeric_value, applies_when
            FROM discovery_item_detail_catalog_dimension_options
            WHERE option_id = ANY($1)`,
             [optionIds],
@@ -415,13 +427,11 @@ async function buildProductSchema(db: PgQueryable, blueprintId: string): Promise
       dimensionName: dimensionMap.get(rule.dimensionId)?.name ?? rule.dimensionId,
       valueKind: dimensionMap.get(rule.dimensionId)?.value_kind ?? "unordered",
       required: rule.required,
-      appliesWhen: (rule.appliesWhen ?? []).map((clause) => ({
-        dimensionId: clause.dimensionId,
-        optionIds: clause.optionIds ?? [],
-      })),
+      appliesWhen: toApplicability(rule.appliesWhen ?? []),
       allowedOptions: (rule.allowedOptionIds ?? [])
         .map((optionId, fallbackOrder) => {
           const detail = choiceMap.get(optionId);
+          const appliesWhen = toApplicability(asArray<ApplicabilityClause>(detail?.applies_when));
           return {
             optionId,
             code: detail?.code ?? optionId,
@@ -429,6 +439,7 @@ async function buildProductSchema(db: PgQueryable, blueprintId: string): Promise
             label: detail?.label ?? detail?.code ?? optionId,
             displayOrder: detail?.display_order ?? fallbackOrder,
             numericValue: detail?.numeric_value ?? null,
+            ...(appliesWhen.length > 0 ? { appliesWhen } : {}),
           };
         })
         .sort((left, right) => left.displayOrder - right.displayOrder || left.code.localeCompare(right.code)),
@@ -1381,13 +1392,14 @@ export function buildDiscoveryItemDetailProjectionHandlers(db: PgQueryable): Pro
     },
     "catalog.dimension.option-added": async (event, context) => {
       const dimensionId = extractIdFromStreamId(event.streamId, DIMENSION_STREAM_PREFIX);
-      const { optionId, code, label, labels, displayOrder, numericValue } = event.data as {
+      const { optionId, code, label, labels, displayOrder, numericValue, appliesWhen } = event.data as {
         optionId: string;
         code: string;
         label?: unknown;
         labels?: unknown;
         displayOrder?: number;
         numericValue?: number | null;
+        appliesWhen?: unknown;
       };
       const labelI18n = coerceDimensionOptionLabel(label ?? labels);
 
@@ -1399,6 +1411,7 @@ export function buildDiscoveryItemDetailProjectionHandlers(db: PgQueryable): Pro
         label: resolveLocalizedText(labelI18n),
         displayOrder: displayOrder ?? 0,
         numericValue: numericValue ?? null,
+        appliesWhen,
         updatedAt: event.timing.recordedAt,
       });
 
@@ -1406,13 +1419,14 @@ export function buildDiscoveryItemDetailProjectionHandlers(db: PgQueryable): Pro
     },
     "catalog.dimension.option-revised": async (event, context) => {
       const dimensionId = extractIdFromStreamId(event.streamId, DIMENSION_STREAM_PREFIX);
-      const { optionId, code, label, labels, displayOrder, numericValue } = event.data as {
+      const { optionId, code, label, labels, displayOrder, numericValue, appliesWhen } = event.data as {
         optionId: string;
         code: string;
         label?: unknown;
         labels?: unknown;
         displayOrder?: number;
         numericValue?: number | null;
+        appliesWhen?: unknown;
       };
       const labelI18n = coerceDimensionOptionLabel(label ?? labels);
 
@@ -1424,6 +1438,7 @@ export function buildDiscoveryItemDetailProjectionHandlers(db: PgQueryable): Pro
         label: resolveLocalizedText(labelI18n),
         displayOrder: displayOrder ?? 0,
         numericValue: numericValue ?? null,
+        appliesWhen,
         updatedAt: event.timing.recordedAt,
       });
 
