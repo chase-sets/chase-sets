@@ -369,15 +369,7 @@ mod tests {
         );
         assert_eq!(
             values,
-            [
-                "bpr_1",
-                "ja",
-                r#"["x\""]"#,
-                "tcg",
-                r"%a\%%",
-                "a%",
-                "draft"
-            ]
+            ["bpr_1", "ja", r#"["x\""]"#, "tcg", r"%a\%%", "a%", "draft"]
         );
         let sql = |query: &str| filter(&items::TABLE, query).0;
         assert_eq!(

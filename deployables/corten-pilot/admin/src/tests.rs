@@ -3781,7 +3781,9 @@ async fn a_create_sends_its_drawn_id_and_opens_the_new_record_with_the_receipt_a
     let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<div id="ui-toast">Dimension created</div>"#), "{html}");
-    assert!(pilot.catalog_calls().last().unwrap().headers.contains_key("chase-sets-read-after-write"));
+    let calls = pilot.catalog_calls();
+    let read = calls.iter().rfind(|call| call.path == "/api/catalog/dimensions/dim_01JZ").unwrap();
+    assert!(read.headers.contains_key("chase-sets-read-after-write"), "{calls:?}");
 }
 
 #[tokio::test]
@@ -5367,9 +5369,8 @@ async fn an_item_is_created_with_its_drawn_id_as_its_english_title() {
     assert!(html.contains(r#"name="item_id" value="cat_"#) && html.contains(r#"name="language_code" value="en""#), "{html}");
     assert!(html.contains("s name comes from those details."), "what comes next is said before Create: {html}");
     assert!(!html.contains(r#"name="description""#), "a name was typed there; the item's page has it: {html}");
-    let (status, headers, _) = pilot
-        .send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja", true))
-        .await;
+    let (status, headers, _) =
+        pilot.send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     created(&headers, "/catalog/catalog-items/cat_new");
     let sent = pilot.catalog_writes().remove(0);

@@ -193,8 +193,7 @@ async fn create(
     let draft = Draft { input, errors };
     let action = url::Templates::of(&query).href();
     let form = views::TemplateForm { t: req.t(), id: ids::CREATE, action: &action, create: true, form: &draft };
-    req.invalid(&draft.errors, form, || page_list(&req, &staff.viewer, &config, &headers, &query, Some(draft.clone())))
-        .await
+    req.invalid(&draft.errors, form, || page_list(&req, &staff.viewer, &config, &headers, &query, Some(draft.clone()))).await
 }
 
 /// What a display template's page reads after a write: its receipt and what it did.

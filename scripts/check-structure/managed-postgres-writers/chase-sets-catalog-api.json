@@ -32,7 +32,7 @@
     "src/routes.rs": "a25b60400562fda51fd9a15d9f34165b50026afdb3389d384fc1236a443c87e5",
     "src/sent.rs": "17d95a7fdfa37ef2dda138fd8b3c4737e00d6f2f5eb0718e96646cc7a49295ed",
     "src/structure.rs": "82a6073050c619ec61d83d4e0187e35e8db584429fb007f4796a2b168159b1cf",
-    "src/table.rs": "934d4dc02063380d3415bdb8614f0e404e9140906039ec6a70a80cd0c037f760",
+    "src/table.rs": "a4bfd3e259e41923ae9159a96bac00e499da5a450cdac33b1b61842932041277",
     "src/templates.rs": "67dd1aecd218d108bbf6a4e26cec9ff492158dbc2fb0148caabfbdaf7ecdf098",
     "src/text.rs": "cfce0247080c98228a9491876bade892500a454fc2172bfc5d6ec506c31ee4ed",
     "src/uses.rs": "6ba600e480bf88348f4dc8d15f3552e5e6f1ba0fe200579c24838b9df10e5633"
