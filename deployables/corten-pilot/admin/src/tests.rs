@@ -8758,8 +8758,13 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
         (Method::POST, "/rsh_1/complete") if body.contains(r#""expectedVersion":2"#) => {
             refusal(StatusCode::CONFLICT, "version_conflict", "The return shipment changed.")
         }
-        (Method::POST, "/rsh_1/complete") if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) => {
+        (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified")
+            if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) =>
+        {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "Custody identifier is already in use.")
+        }
+        (Method::POST, "/unidentified/uip_1/reconcile") if body.contains("rsh_elsewhere") => {
+            refusal(StatusCode::CONFLICT, "reconciliation_conflict", "Return shipment is not expected at this facility.")
         }
         (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified" | "/unidentified/uip_1/reconcile") => {
             written(StatusCode::OK, "rsh_1")
@@ -9303,6 +9308,137 @@ async fn a_refused_intake_redraws_the_station_and_sends_nothing_it_should_not() 
             .iter()
             .all(|c| !c.path.ends_with("/complete") || !c.body.contains("dock-2") || c.body.contains("CUST-"))
     );
+}
+
+/// The form of `html` that posts `intent`.
+fn intake_form<'a>(html: &'a str, intent: &str) -> &'a str {
+    let at = html.find(&format!(r#"name="intent" value="{intent}""#)).unwrap_or_else(|| panic!("no {intent} form: {html}"));
+    let form = &html[html[..at].rfind("<form").unwrap()..];
+    &form[..form.find("</form>").unwrap()]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_keeps_what_was_typed_and_asks_for_the_photos_again() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let again = "Add the photos again. They were not kept.";
+    let custody = [
+        r#"name="stationId" value="dock-9""#,
+        r#"name="zone" value="America/Chicago""#,
+        r#"name="receivedAt" value="2026-10-28T09:05""#,
+        "<small>America/Chicago</small>",
+        r#"<option value="opened" selected>"#,
+        r#"<option value="broken" selected>"#,
+        r#"name="measuredWeightOunces" value="7.5""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Inspect the corner""#,
+        "Corner &lt;crushed</textarea>",
+    ];
+    let typed = |intent, extra: &[(&'static str, &'static str)]| {
+        let mut fields = vec![
+            ("intent", intent),
+            ("facilityId", "fac_1"),
+            ("idempotencyKey", "rii_1"),
+            ("stationId", "dock-9"),
+            ("receivedAt", "2026-10-28T09:05"),
+            ("zone", "America/Chicago"),
+            ("packageCondition", "opened"),
+            ("sealCondition", "broken"),
+            ("measuredWeightOunces", "7.5"),
+            ("custodyIdentifier", "CUST-REFUSED"),
+            ("owner", "Night shift"),
+            ("nextAction", "Inspect the corner"),
+            ("notes", "Corner <crushed"),
+        ];
+        fields.extend_from_slice(extra);
+        fields
+    };
+
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let complete = typed(
+        "complete",
+        &[
+            ("returnShipmentId", "rsh_1"),
+            ("expectedVersion", "3"),
+            ("discrepancyType", "damaged"),
+            ("disposition", "quarantine"),
+            ("expectedItemReference", "line-1"),
+            ("observedItemReference", "line-2"),
+            ("quantity", "4"),
+        ],
+    );
+    // The browser is in another zone by now: the time is drawn again in the zone it was typed in.
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", Some("UTC"), &complete, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Custody identifier is already in use."), "{html}");
+    let form = intake_form(&html, "complete");
+    for text in custody.iter().chain(&[
+        r#"<option value="damaged" selected>"#,
+        r#"<option value="quarantine" selected>"#,
+        r#"name="expectedItemReference" value="line-1""#,
+        r#"name="observedItemReference" value="line-2""#,
+        r#"name="expectedVersion" value="3""#,
+        r#"value="4""#,
+        again,
+    ]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    // Too many photos stop the form before anything is sent; it is kept the same.
+    let many: Vec<(&str, &str, &str, &[u8])> = (0..11).map(|_| ("evidence", "p.jpg", "image/jpeg", b"p" as &[u8])).collect();
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", None, &complete, &many)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let form = intake_form(&html, "complete");
+    assert!(form.contains(r#"name="stationId" value="dock-9""#) && form.contains(again), "{form}");
+
+    let station = "/commerce/return-intake?facilityId=fac_1";
+    let unidentified = typed("unidentified", &[]);
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &unidentified, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "unidentified");
+    for text in custody.iter().chain(&[again]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+    assert!(!intake_form(&html, "reconcile").contains("dock-9"), "{html}");
+
+    let done = "/commerce/return-intake?facilityId=fac_1&identifier=RS-DONE";
+    let correct = [
+        ("intent", "correct"),
+        ("facilityId", "fac_1"),
+        ("returnShipmentId", "rsh_done"),
+        ("expectedVersion", "5"),
+        ("reason", "Label reprinted"),
+        ("owner", "Night shift"),
+        ("nextAction", "Reprint"),
+        ("custodyIdentifier", "CUST-REFUSED"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(done, "intake-manager", None, &correct, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "correct");
+    for text in [
+        "Label reprinted</textarea>",
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Reprint""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+    ] {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    let reconcile = [
+        ("intent", "reconcile"),
+        ("facilityId", "fac_1"),
+        ("unidentifiedPackageId", "uip_1"),
+        ("returnShipmentId", "rsh_elsewhere"),
+        ("reason", "Label found"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &reconcile, &[])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let form = intake_form(&html, "reconcile");
+    assert!(form.contains(r#"name="returnShipmentId" value="rsh_elsewhere""#), "{form}");
+    assert!(form.contains(r#"name="reason" value="Label found""#), "{form}");
+    let form = intake_form(&html, "unidentified");
+    assert!(form.contains(r#"name="owner" value="Fulfillment""#) && !form.contains(again), "a form not sent is new: {form}");
 }
 
 #[tokio::test]
