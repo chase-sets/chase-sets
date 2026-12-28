@@ -8190,7 +8190,7 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
         let body = format!("action={action}&note=Not+theirs%3A+%3Cb%3E%0D%0Asecond+line");
         let (answered, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
         assert_eq!(answered, status, "{action}: {html}");
-        assert!(html.contains(refused), "{action}: {html}");
+        assert!(html.replace("&#39;", "'").contains(refused), "{action}: {html}");
         assert!(html.contains(&note_field("Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
         assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
     }
