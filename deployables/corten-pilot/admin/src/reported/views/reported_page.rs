@@ -28,7 +28,7 @@ use crate::{
         url,
     },
     text::{Ops, Pilot},
-    views::{small, toned},
+    views::{RecordId, small, toned},
 };
 
 /// A status's words, else the status as it is (admin-web's `statusLabel`).
@@ -59,6 +59,21 @@ pub fn target_type(t: Ops, value: &str) -> String {
         other => return other.to_owned(),
     }
     .to_owned()
+}
+
+/// What a target's page is about. The read has no name for the target, only its type and its id.
+fn detail_title(t: Ops, value: &str) -> &str {
+    match value {
+        "listing" => t.reported_detail_title_listing(),
+        "review" => t.reported_detail_title_review(),
+        "account-profile" => t.reported_detail_title_account_profile(),
+        other => other,
+    }
+}
+
+/// An action's button, as a refusal names it.
+pub fn action_name(t: Ops, value: &str) -> &'static str {
+    if value == ACKNOWLEDGE { t.reported_acknowledge() } else { action(t, value).0 }
 }
 
 /// An action's button and the words the last action is told with (`actionPresentation`), and
@@ -232,7 +247,8 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
                                         </td>
                                         <td class={Words}>
                                             <CellLabel>{t.reported_target()}</CellLabel>
-                                            {format!("{} {}", target_type(t, &item.target_type), item.target_id)}
+                                            <span class={Strong}>{target_type(t, &item.target_type)}</span>
+                                            <RecordId t={t} place="queue" row={&item.target_id} id={&item.target_id} />
                                         </td>
                                         <td>
                                             <CellLabel>{t.reported_reports()}</CellLabel>
@@ -280,6 +296,23 @@ fn Fact<'a>(label: &'a str, value: &'a str) -> impl Render {
     }
 }
 
+/// A fact that is an id, to copy. `row` names it: an account profile's id is its owner's too.
+#[component(css = ReportedPage)]
+fn IdFact<'a>(t: Ops, row: &'static str, label: &'a str, id: Option<&'a str>) -> impl Render {
+    html! {
+        <div>
+            <dt>{label}</dt>
+            <dd>
+                if let Some(id) = id {
+                    <RecordId t={t} place="fact" row={row} id={id} />
+                } else {
+                    {t.reported_not_set()}
+                }
+            </dd>
+        </div>
+    }
+}
+
 #[component(css = ReportedPage)]
 pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
     let item = &screen.item;
@@ -287,13 +320,12 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
     let f = ActionForm::FIELDS;
     let here = url::Item { target_type: &item.target_type, target_id: &item.target_id, after_write: None };
     html! {
-        let title = t.reported_detail_title(crate::text::ops::ReportedDetailTitle { target_type: &kind, target_id: &item.target_id }).to_string();
-        let owner = item.target_owner_account_id.clone().unwrap_or_else(|| t.reported_not_set().to_owned());
+        let title = detail_title(t, &item.target_type);
         let last = item.last_action.as_deref().map(|a| t.reported_last_action(crate::text::ops::ReportedLastAction { action: action(t, a).1, timestamp: &when(t, item.last_action_at.as_deref()) }).to_string());
         <platform::section::BackHeader
             href={&url::Reported::default().href()}
             back={t.reported_back()}
-            title={&title}
+            title={title}
             description={t.reported_detail_description()}
         />
         if let Some(href) = &screen.marketplace_href {
@@ -302,7 +334,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
             </div>
         }
         if let Some(refusal) = &screen.refusal {
-            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert" tabindex="-1" autofocus>{refusal}</p>
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
@@ -311,6 +343,8 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
             <section class={Panel}>
                 <h2 class={PartTitle {}}>{t.reported_queue_item()}</h2>
                 <dl class={Facts}>
+                    <Fact label={t.reported_target_type()} value={&kind} />
+                    <IdFact t={t} row="target" label={t.reported_target_id()} id={Some(&item.target_id)} />
                     <Fact label={t.reported_severity()} value={&severity(t, &item.severity)} />
                     <Fact label={t.reported_acknowledge_due()} value={&when(t, item.acknowledge_due_at.as_deref())} />
                     <Fact label={t.reported_disposition_due()} value={&when(t, item.disposition_due_at.as_deref())} />
@@ -318,9 +352,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                     <Fact label={t.reported_response_state()} value={response(t, item)} />
                     <Fact label={t.reported_response_policy()} value={policy(item)} />
                     <Fact label={t.reported_status()} value={&status(t, &item.status)} />
-                    <Fact label={t.reported_target_type()} value={&kind} />
-                    <Fact label={t.reported_target_id()} value={&item.target_id} />
-                    <Fact label={t.reported_owner_account()} value={&owner} />
+                    <IdFact t={t} row="owner" label={t.reported_owner_account()} id={item.target_owner_account_id.as_deref()} />
                     <Fact label={t.reported_reports()} value={&item.report_count.to_string()} />
                     <Fact label={t.reported_distinct_reporters()} value={&item.distinct_reporter_count.to_string()} />
                     <Fact label={t.reported_first_reported()} value={&when(t, item.first_reported_at.as_deref())} />
@@ -337,7 +369,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                     }
                     <label class={Field}>
                         <span>{t.reported_action_note()}</span>
-                        <textarea name={f.note} rows="3" maxlength="1000"></textarea>
+                        <textarea name={f.note} rows="3" maxlength="1000">{&screen.note}</textarea>
                     </label>
                     <div class={Actions}>
                         for value in actions(&item.target_type) {
@@ -409,7 +441,7 @@ pub fn alert_kind(t: Ops, value: &str) -> String {
 }
 
 /// A response's words, else the response as it is.
-fn risk_action(t: Ops, value: &str) -> String {
+pub fn risk_action(t: Ops, value: &str) -> String {
     match value {
         "acknowledge" => t.risk_action_acknowledge(),
         "request-manual-payout-review" => t.risk_action_request_manual_payout_review(),
@@ -607,7 +639,7 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
             description={t.risk_detail_description()}
         />
         if let Some(refusal) = &screen.refusal {
-            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert" tabindex="-1" autofocus>{refusal}</p>
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
@@ -630,7 +662,7 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                 <form class={Moderate} method="post" action={&here}>
                     <label class={Field}>
                         <span>{t.risk_action_note()}</span>
-                        <textarea name={f.note} rows="3" maxlength="1000"></textarea>
+                        <textarea name={f.note} rows="3" maxlength="1000">{&screen.note}</textarea>
                     </label>
                     <div class={Actions}>
                         if alert.manual_payout_review_candidate {

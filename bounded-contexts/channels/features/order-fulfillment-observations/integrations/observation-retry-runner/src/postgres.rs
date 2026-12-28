@@ -172,14 +172,17 @@ pub(crate) const ISSUES: &str = "WITH read AS (
       SELECT CASE CASE
   WHEN line.checked_at IS NOT NULL THEN NULL
   WHEN line.state IN ('unmapped','refused','in-check') THEN line.state
+  WHEN line.state='recorded' AND line.detail='refunded' THEN 'refunded'
   WHEN line.state='recorded' AND line.cancelled THEN 'cancelled'
   WHEN line.state='recorded' AND line.detail='quantity-changed' THEN 'quantity-changed' END WHEN 'unmapped' THEN 'channel-order-unmapped'
+          WHEN 'refunded' THEN 'ebay-order-refunded'
           WHEN 'cancelled' THEN 'ebay-order-cancelled' WHEN 'in-check' THEN 'ebay-order-in-check-interval'
           ELSE 'ebay-order-recording-refused' END,line.line_item_id,to_jsonb(line.detail)
       FROM channels_ebay_order_lines line
       WHERE line.connection_id=$1 AND line.order_id=$2 AND CASE
   WHEN line.checked_at IS NOT NULL THEN NULL
   WHEN line.state IN ('unmapped','refused','in-check') THEN line.state
+  WHEN line.state='recorded' AND line.detail='refunded' THEN 'refunded'
   WHEN line.state='recorded' AND line.cancelled THEN 'cancelled'
   WHEN line.state='recorded' AND line.detail='quantity-changed' THEN 'quantity-changed' END IS NOT NULL
     ) contributions GROUP BY reason";

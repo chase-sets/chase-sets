@@ -3,6 +3,7 @@ import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/mone
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import type { ChannelSaleLineV1 } from "../../publication-port/domain/contracts";
 import type { ChannelExternalSaleUnmappableReason } from "../../reconciliation/read-model/sale-target";
+import { ebayLineRefunded } from "./refunds";
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -44,6 +45,8 @@ export type EbayOrderLine = Readonly<{
   unitPriceAmount: string | null;
   soldAt: string;
   cancelled: boolean;
+  /** The buyer got back what this line cost, so its stock may be with the seller again. Null when eBay does not say. */
+  refunded: boolean | null;
 }>;
 export type EbayOrders<T> = Readonly<{ total: number; orderIds: readonly string[]; orders: readonly T[] }>;
 
@@ -112,6 +115,7 @@ export function parseEbayOrders<T>(
         unitPriceAmount: unitPrice(line, quantity),
         soldAt,
         cancelled,
+        refunded: ebayLineRefunded(order, line),
       };
     });
     return read(order, lines, orderId, soldAt);
@@ -142,7 +146,9 @@ export type EbayOrderLineDetail =
   | "sku-missing"
   | "amount-unreadable"
   | "inventory-refused"
-  | "quantity-changed";
+  // The quantity, or a refund the seller already acted on, is no longer what it was.
+  | "quantity-changed"
+  | "refunded";
 export type StoredEbayOrderLine = Readonly<{
   state: EbayOrderLineState;
   detail: EbayOrderLineDetail | null;
@@ -174,34 +180,57 @@ function classify(
  * What a read of one order line changes. `null` leaves everything as it is; `"drop"` forgets a line
  * that was cancelled before its sale reached Inventory, or that turns out to have sold other stock. Once recording starts, the stored facts are
  * the ones Inventory was given, so a later difference asks the seller instead of rewriting them.
+ * A recorded sale that is refunded in full or cancelled asks about its stock once, whichever comes
+ * first. Only a refund that did not go through after all changes that: a question nobody answered is
+ * taken back, and the seller is asked to check the sale again once they may have acted on it, or once
+ * shipping has given the order up, even if this line never showed the refund.
  */
 export function planEbayOrderLine(
   line: EbayOrderLine,
   links: readonly EbaySaleLink[],
   stored: StoredEbayOrderLine | null,
+  /** Shipping was told that the order was refunded, and does not take it up again. */
+  givenUp = false,
 ): StoredEbayOrderLine | "drop" | null {
   if (stored?.state === "recording" || stored?.state === "recorded") {
+    const over = stored.cancelled || stored.detail === "refunded";
     const cancelled = stored.cancelled || line.cancelled;
-    const detail = line.quantity !== null && line.quantity !== stored.quantity ? "quantity-changed" : stored.detail;
+    const changed = line.quantity !== null && line.quantity !== stored.quantity;
+    const kept = !cancelled && line.refunded === false;
+    const undone = over && kept;
+    let { detail } = stored;
+    if (undone) detail = stored.checked || givenUp || changed ? "quantity-changed" : null;
+    // Noted at once, and asked as soon as Inventory has the sale.
+    else if (!over && line.refunded && !line.cancelled) detail = "refunded";
+    else if (!over && (changed || (givenUp && kept))) detail = "quantity-changed";
     if (cancelled === stored.cancelled && detail === stored.detail) return null;
-    return { ...stored, cancelled, detail, checked: false };
+    return { ...stored, cancelled, detail, checked: over && !undone && stored.checked };
   }
   if (line.cancelled) return stored ? "drop" : null;
   // eBay may name the SKU only later, and a later answer that leaves it out changes nothing.
   const variation = line.variation ?? stored?.variation ?? null;
+  const detail = (line.refunded ?? stored?.detail === "refunded") ? "refunded" : null;
+  if (stored?.checked) return null;
   if (
     stored &&
-    (stored.checked ||
-      (stored.variation === variation &&
-        stored.quantity === line.quantity &&
-        stored.unitPriceAmount === line.unitPriceAmount))
+    stored.variation === variation &&
+    stored.quantity === line.quantity &&
+    stored.unitPriceAmount === line.unitPriceAmount
   )
-    return null;
+    return stored.state === "pending" && stored.detail !== detail ? { ...stored, detail } : null;
   const plan = classify({ ...line, variation }, links);
   // The SKU may show that the line sold stock the seller does not manage here.
   if (!plan) return stored ? "drop" : null;
   const { quantity, unitPriceAmount } = line;
-  return { ...plan, variation, quantity, unitPriceAmount, cancelled: false, checked: false };
+  return {
+    ...plan,
+    detail: plan.state === "pending" ? detail : plan.detail,
+    variation,
+    quantity,
+    unitPriceAmount,
+    cancelled: false,
+    checked: false,
+  };
 }
 
 export type EbayOrderProgress = Readonly<{

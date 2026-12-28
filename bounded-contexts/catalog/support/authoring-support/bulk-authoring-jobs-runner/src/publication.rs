@@ -160,6 +160,8 @@ impl Refused {
 pub struct Rules {
     pub status: Option<String>,
     pub fields: Value,
+    /// The names of the fields its rules are about, by field id.
+    pub names: Value,
 }
 
 impl Rules {
@@ -169,6 +171,13 @@ impl Rules {
         let required = rules.filter(|rule| rule.get("required").is_some_and(truthy));
         let fields = required.filter_map(|rule| rule.get("fieldId").and_then(Value::as_str));
         fields.filter(|field| !field.is_empty()).collect()
+    }
+
+    /// `fieldName`: what a person calls a field. One that has no name, or is gone, keeps its id.
+    fn name(&self, field: &str) -> String {
+        let name = self.names.get(field).and_then(Value::as_str);
+        let name = name.map(js::trim).filter(|name| !name.is_empty());
+        name.map_or_else(|| format!("unnamed field ({field})"), str::to_owned)
     }
 
     /// `publicationPreconditionForRow` of an item in this status, whose blueprint
@@ -190,8 +199,9 @@ impl Rules {
         }
         let mut missing = self.required();
         missing.retain(|field| !populated.contains(field));
+        let names: Vec<_> = missing.iter().map(|field| self.name(field)).collect();
         (!missing.is_empty()).then(|| Unmet {
-            words: format!("Missing required field values: {}.", missing.join(", ")),
+            words: format!("Missing required field values: {}.", names.join(", ")),
             missing: missing.into_iter().map(str::to_owned).collect(),
         })
     }

@@ -210,6 +210,7 @@ export type ContextSubscriptionRunner = Readonly<{
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
   refreshStatus: () => Promise<ContextSubscriptionStatus>;
+  getSourcePool?: () => PgTransactionalPool;
   /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
   readSharedSourceHead?: () => Promise<GlobalPosition>;
   /** Unlike refreshStatus, counts only events this subscription handles, so other traffic never reads as backlog. */
@@ -839,6 +840,7 @@ export function createSubscriptionRunner(
         subscription.streamPrefixes,
       ),
     getStatus: () => ({ ...status }),
+    getSourcePool: () => sourcePool,
     readSharedSourceHead: () => readSharedSourceHeadGlobalPosition(sourcePool),
     readBacklog: async () => {
       // The checkpoint is read first: progress made during these reads can only overstate the backlog.
