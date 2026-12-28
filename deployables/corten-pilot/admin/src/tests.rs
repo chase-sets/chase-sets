@@ -4774,7 +4774,7 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
 async fn publishing_an_item_without_a_required_value_leads_to_where_it_is_set() {
     let pilot = Pilot::new().await;
     let fields = "/catalog/catalog-items/cat_named_unfilled/fields?field_id=fld_seed";
-    let link = format!(r#"<a href="{fields}">Set Field Value</a>"#);
+    let link = format!(r##"<a href="{fields}#item-field-dialog">Set Field Value</a>"##);
     for script in [false, true] {
         let (status, _, html) = pilot.send(post("/catalog/catalog-items/cat_named_unfilled/publish", "", script)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");

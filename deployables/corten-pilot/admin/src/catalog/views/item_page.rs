@@ -1163,7 +1163,8 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.item_publish_2()}</button>
             {form.errors.form_message()}
             if let Some(field) = &form.input.missing_field {
-                <p><a href={at::Fields { id, field_id: Some(field.clone()) }}>{t.item_set_field_value()}</a></p>
+                let at = at::Fields { id, field_id: Some(field.clone()) }.at(ids::FIELD_DIALOG);
+                <p><a href={at}>{t.item_set_field_value()}</a></p>
             }
             <KeyValues items={&status} />
             match naming {
