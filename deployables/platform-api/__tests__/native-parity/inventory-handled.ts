@@ -50,10 +50,7 @@ const of = ({ projectionName, subscriptionVersion }: Runner): Subscribed => [pro
 export async function handledEvents(bench: Bench) {
   const { compare } = bench;
   const sources = [...new Set(runners.map(({ sourceContextName }) => sourceContextName))];
-  compare.note(
-    "the sources",
-    [...sources].sort().join() === Object.keys(samples).sort().join() ? null : "are others",
-  );
+  compare.note("the sources", [...sources].sort().join() === Object.keys(samples).sort().join() ? null : "are others");
 
   /** Every read of `source` up to `position`: held by exactly these projections, or answered. */
   const read = async (
