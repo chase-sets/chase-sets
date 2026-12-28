@@ -1,12 +1,15 @@
 import { fail } from "./errors.mts";
 import type { TargetHonoUrlHelpers } from "./target-authority.mts";
 
-export type AcceptedPathProjection = Readonly<{
+// The expected route-collision results, derived with the installed Hono's own URL
+// helpers. The API mount tests compare the runtime's projection with this vector.
+
+type AcceptedPathProjection = Readonly<{
   acceptedPath: string;
   collisionPath: string;
 }>;
 
-export type CollisionProjection = Readonly<{
+type CollisionProjection = Readonly<{
   combinedPath: string;
   acceptedPathProjections: readonly AcceptedPathProjection[];
   collisionShape: readonly string[];
@@ -64,7 +67,7 @@ export function deriveCollisionProjection(
   };
 }
 
-export const COLLISION_VECTOR_SCHEMA = "chase-sets-route-collision-vector/v1" as const;
+const COLLISION_VECTOR_SCHEMA = "chase-sets-route-collision-vector/v1" as const;
 
 const collisionFixtureVectorSeeds = {
   schemaVersion: COLLISION_VECTOR_SCHEMA,

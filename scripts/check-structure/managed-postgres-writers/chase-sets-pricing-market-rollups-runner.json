@@ -5,7 +5,7 @@
   "consumers": {
     "examples/pricing_market_rollups_runner_parity.rs": "ff7bed77d9422403c5aac4e0dbe49ba034de2d41550e18e516d199c901d8f4f6",
     "src/lib.rs": "da65b60f3028d95bf2992fc3aac7f4d107e763077fb6ce9930d3c8b8560a7be6",
-    "src/postgres.rs": "04a3451cecb0765a5a600e68f07a0ff66a513c0973f7158912407978f110aedd",
-    "src/tests.rs": "c6f486eb8f8d2e5f4667211ea478d7f77a2c94bc145694e34460ba8e61beb509"
+    "src/postgres.rs": "ccc0ee1f053fc3b539e6baf293fc132940f7aa622aeb3c41d236342ff04bcb32",
+    "src/tests.rs": "0f57ae4c64f47b703cca9f73bc1c45a4c45479d91a2289b233ef559755f2c554"
   }
 }
