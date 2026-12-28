@@ -778,14 +778,15 @@ describe("Catalog integration rollout controls", () => {
     ).toThrow("Provider API emergency stop is active for the configured provider scope.");
   });
 
-  it("retains the approved provider-wide disables and registry-derived Lorcana unit stops", () => {
+  it("opens the provider-wide controls explicitly and retains the registry-derived Lorcana unit stops", () => {
     const shipped = shippedProductionEnvOverrides();
     for (const name of [
       "CATALOG_INTEGRATION_IMPORTS_DISABLED",
       "CATALOG_INTEGRATION_PROMOTION_DISABLED",
       "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     ]) {
-      expect(shipped[name]).toBe("tcgdex,ygoprodeck,ygojson");
+      // Unset would restore the Magic defaults, so an empty list is written as `open`.
+      expect(shipped[name]).toBe("open");
     }
     for (const name of ["CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED", "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED"]) {
       const lorcanaUnits = [
@@ -848,9 +849,7 @@ describe("Catalog integration rollout controls", () => {
     const signedPolicy = createCatalogIntegrationRolloutControlPolicyFromEnv({ ...signedProductionEnv, ...shipped });
     for (const version of catalogProviderIntegrationProfileVersions) {
       for (const capability of ["import", "promotion", "reapply"] as const) {
-        const stopped =
-          ["tcgdex", "ygoprodeck", "ygojson"].includes(version.providerKey) ||
-          (catalogProviderProfileVersionProductDomain(version) === "lorcana" && capability !== "reapply");
+        const stopped = catalogProviderProfileVersionProductDomain(version) === "lorcana" && capability !== "reapply";
         const decision = signedPolicy.decide({
           capability,
           providerKey: version.providerKey,
@@ -862,7 +861,7 @@ describe("Catalog integration rollout controls", () => {
     }
   });
 
-  it("keeps the live-shaped recorded references open without clearing write stops or activating Lorcana", () => {
+  it("admits every game with a recorded reference and keeps Lorcana blocked without one", () => {
     const policy = createCatalogIntegrationRolloutControlPolicyFromEnv({
       ...signedProductionEnv,
       ...shippedProductionEnvOverrides(),
@@ -887,14 +886,7 @@ describe("Catalog integration rollout controls", () => {
           providerKey: version.providerKey,
           unitKey: catalogProviderProfileVersionIngestionUnitKey(version),
         });
-        expect(decision.allowed).toBe(
-          game !== "lorcana" && !["tcgdex", "ygoprodeck", "ygojson"].includes(version.providerKey),
-        );
-        if (["tcgdex", "ygoprodeck", "ygojson"].includes(version.providerKey)) {
-          expect(decision.controls.map((item) => item.controlId)).toEqual([
-            capability === "import" ? "imports-disabled" : `${capability}-disabled`,
-          ]);
-        }
+        expect(decision.allowed).toBe(game !== "lorcana");
       }
     }
     for (const providerKey of ["tcgdex", "ygoprodeck", "ygojson"])
