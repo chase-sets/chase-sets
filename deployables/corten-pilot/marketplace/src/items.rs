@@ -449,10 +449,13 @@ pub fn normalize(schema: &Schema, picks: &Picks) -> Picks {
     next
 }
 
-/// Every required dimension that applies has an option (`isProductSelectionComplete`).
+/// Every required dimension that applies has an option, and every chosen option still applies
+/// (`isProductSelectionComplete`).
 fn is_complete(schema: &Schema, picks: &Picks) -> bool {
     let picks = normalize(schema, picks);
-    active_dimensions(schema, &picks).iter().all(|d| !d.required || picks.contains_key(&d.dimension_id))
+    active_dimensions(schema, &picks)
+        .iter()
+        .all(|d| if picks.contains_key(&d.dimension_id) { has_option(d, &picks) } else { !d.required })
 }
 
 /// The product id the options name (`createDiscoveryProductDescriptor`):
@@ -1498,4 +1501,60 @@ pub fn render(
             </views::Layout>
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Picks, Schema, is_complete, normalize, ordered_dimensions, ordered_options};
+
+    fn picks(chosen: &[(&str, &str)]) -> Picks {
+        chosen.iter().map(|(d, o)| ((*d).to_owned(), (*o).to_owned())).collect()
+    }
+
+    /// Discovery's schema for a slab: only PSA grades to 10, and only a 10 has a gold label, which
+    /// comes before the grade.
+    fn slab() -> Schema {
+        let option = |id: &str| json!({ "optionId": id, "code": id, "label": id, "displayOrder": 0, "numericValue": null });
+        let only_with = |id: &str, dimension: &str, other: &str| {
+            let mut option = option(id);
+            option["appliesWhen"] = json!([{ "dimensionId": dimension, "optionIds": [other] }]);
+            option
+        };
+        let dimension = |id: &str, required: bool, options: serde_json::Value| {
+            json!({ "dimensionId": id, "dimensionName": id, "valueKind": "unordered", "required": required,
+                    "appliesWhen": [], "allowedOptions": options })
+        };
+        serde_json::from_value(json!({
+            "canonicalDimensionOrder": [{ "dimensionId": "company" }, { "dimensionId": "label" }, { "dimensionId": "grade" }],
+            "dimensions": [
+                dimension("company", true, json!([option("psa"), option("cgc")])),
+                dimension("label", false, json!([only_with("gold", "grade", "10")])),
+                dimension("grade", false, json!([only_with("10", "company", "psa"), option("9")])),
+            ],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_option_is_offered_kept_and_complete_only_while_it_applies() {
+        let slab = slab();
+        let grades = |chosen: &[(&str, &str)]| -> Vec<String> {
+            let grade = ordered_dimensions(&slab).last().unwrap();
+            ordered_options(grade, &picks(chosen)).iter().map(|o| o.option_id.clone()).collect()
+        };
+        assert_eq!(grades(&[("company", "psa")]), ["10", "9"]);
+        assert_eq!(grades(&[("company", "cgc")]), ["9"]);
+
+        let chosen = picks(&[("company", "psa"), ("label", "gold"), ("grade", "10")]);
+        assert_eq!(normalize(&slab, &chosen), chosen);
+        assert!(is_complete(&slab, &chosen));
+        // Another company takes the 10 away; a 9 stays.
+        let other = |grade| picks(&[("company", "cgc"), ("grade", grade)]);
+        assert_eq!(normalize(&slab, &other("10")), picks(&[("company", "cgc")]));
+        assert_eq!(normalize(&slab, &other("9")), other("9"));
+        // The gold label outlives the 10 it depends on in one pass, but names no product.
+        assert!(!is_complete(&slab, &picks(&[("company", "cgc"), ("label", "gold"), ("grade", "10")])));
+    }
 }
