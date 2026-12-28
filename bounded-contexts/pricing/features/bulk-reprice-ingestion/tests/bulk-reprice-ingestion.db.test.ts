@@ -502,6 +502,59 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     ]);
   });
 
+  it.each([
+    { attempts: "each gave the job back", died: false, notReached: "failed" },
+    { attempts: "one worker died", died: true, notReached: "unconfirmed" },
+  ])("says which prices an exhausted job never sent when $attempts", async ({ died, notReached }) => {
+    await seedListings(pools.pricing);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pools.pricing });
+    // The first wave has 200 rows, so the last row is in one that no attempt reaches.
+    const filler = Array.from({ length: 199 }, () => ({ listingId: "lst_missing", newPriceAmount: "5.00" }));
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: [
+          { listingId: "lst_1", newPriceAmount: "12.00" },
+          ...filler,
+          { listingId: "lst_2", newPriceAmount: "22.00" },
+        ],
+      },
+      eventContext("acc_seller"),
+    );
+    for (let attempt = 1; attempt <= 11; attempt += 1) {
+      if (died && attempt === 5) {
+        // A worker that never came back used this attempt; nobody knows how far it got.
+        await pools.pricing.query("UPDATE pricing_bulk_reprice_jobs SET attempt_count = 5 WHERE job_id = $1", [
+          job.jobId,
+        ]);
+        continue;
+      }
+      await runtime.processNextBulkRepriceJob({
+        claimOwnerId: "worker_1",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => ({
+          applyBulkListingPriceUpdates: async () => {
+            throw lockTimeout;
+          },
+        }),
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+      await retryNow(job.jobId);
+    }
+    const rows = await runtime.listJobRows(job.jobId, { limit: 500 });
+    expect(rows[0]).toMatchObject({ outcome: "unconfirmed", resolved_listing_id: "lst_1" });
+    expect(rows[200]).toMatchObject({
+      outcome: notReached,
+      error_message: died
+        ? UNCONFIRMED_ROW
+        : "We stopped before this row and didn't change its price. You can upload it again.",
+    });
+    expect(await runtime.getJob(job.jobId)).toMatchObject({
+      status: "failed",
+      result: { failed: died ? 199 : 200, unconfirmed: died ? 2 : 1, total: 201 },
+    });
+  });
+
   it("lets the Marketplace append path suppress unchanged rows authoritatively", async () => {
     const pool = pools.pricing;
     await seedListings(pool);

@@ -61,7 +61,9 @@ mechanical:
    An error that passes (a lock timeout, a deadlock, a lost connection) does not end a job. It goes back to the queue
    until its attempts are used up. The next attempt leaves rows with a known result alone. It sends every other row
    that was already sent to the same listing under the same attempt key, so Marketplace answers from its receipt and
-   does not change a price twice.
+   does not change a price twice. After the last attempt the job ends, and a row that was sent without an answer is
+   `unconfirmed`. A row that was never sent is `failed` and says so when every attempt gave the job back. When a
+   worker died, nobody knows how far it got, so that row is `unconfirmed` too.
 5. **Guardrails**: one active job per account and a create-job rate limit, both declared in
    `domain/policy.ts` / `api/route.ts`; mid-run cancellation is checked at wave boundaries so a cancelled
    job stops promptly instead of finishing every remaining wave.

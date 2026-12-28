@@ -144,6 +144,11 @@ export type BulkRepriceJobProgress = Readonly<{
   completed: number;
   total: number;
   message: string | null;
+  /**
+   * How many attempts gave the job back after a passing error. When that is all of them, no worker died while it was
+   * sending, and every row that was sent is stored.
+   */
+  returnedAttempts?: number;
 }>;
 
 export type BulkRepriceJobResult = Readonly<{
@@ -305,7 +310,14 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
         // Workers kept stopping before they could end the job, so nobody else gives its rows their results. The store
         // calls this in the transaction that ends the job.
         onClaimExhausted: async (db, job) => {
-          const summary = await settleUnresolvedRows(db, job, await loadInputRows(job.payload.inputId, db));
+          const { sent } = await loadEarlierBulkRepriceRows(db, { jobId: job.jobId });
+          const inputRows = await loadInputRows(job.payload.inputId, db);
+          const allSentRowsStored = job.progress.returnedAttempts === job.attemptCount;
+          const summary = await settleUnresolvedRows(db, job, inputRows, {
+            sent,
+            notSentMessage: (index) =>
+              allSentRowsStored && !sent.has(inputRows[index]!.rowNumber) ? BULK_REPRICE_STOPPED_ROW : null,
+          });
           await writeEndedJob(db, job, summary, BULK_REPRICE_STOPPED_ERROR, BULK_REPRICE_STOPPED_ERROR);
         },
       },
@@ -606,6 +618,7 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
     let latestProgress = claimed.progress;
     let startedRows = 0;
     let wave: Promise<void> = Promise.resolve();
+    let waveRunning = false;
     const sent = new Map<number, BulkRepriceSentRow>();
     // Only the claim that started the job knows that no earlier worker sent the rows it did not reach.
     const firstClaim = claimed.startedAt === claimed.updatedAt;
@@ -682,7 +695,10 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
               marketplaceGateway,
               inventoryGateway,
             });
-            return wave;
+            waveRunning = true;
+            return wave.finally(() => {
+              waveRunning = false;
+            });
           },
           { renewIntervalMs: 5_000, claimLostMessage: "Bulk reprice job claim was lost while applying a wave." },
         );
@@ -730,10 +746,15 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
       if (!(await jobStore.renewClaim(claim))) return finishHandoff();
       if (isPgRetryableTransientError(error)) {
         // The store counts the attempts: after the last one it ends the job and gives every row its result.
+        const { returnedAttempts = 0, ...earlierProgress } = claimed.progress;
+        const allReturned = !waveRunning && returnedAttempts === claimed.attemptCount - 1;
         const released = await jobStore.releaseClaim({
           jobId: claimed.jobId,
           claimOwnerId: input.claimOwnerId,
-          progress: latestProgress,
+          progress: {
+            ...(latestProgress === claimed.progress ? earlierProgress : latestProgress),
+            ...(allReturned ? { returnedAttempts: claimed.attemptCount } : {}),
+          },
         });
         if (!released) return finishHandoff();
         input.onJobRetried?.(error, { jobId: claimed.jobId, attempt: claimed.attemptCount });
