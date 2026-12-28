@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { listingErrorResponse } from "./listing-errors";
 import { listingPhotoPublicUrl, listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
@@ -31,6 +32,44 @@ const onePixelPng = Uint8Array.from(
     "base64",
   ),
 );
+
+/** A card-like picture: a plain border that trims away, then soft shapes with camera-like noise and some alpha. */
+async function picture(format: "jpeg" | "png") {
+  const [width, height, border] = [420, 560, 20];
+  const pixels = Buffer.alloc(width * height * 4, 255);
+  let state = 0x7766;
+  for (let y = border; y < height - border; y++) {
+    for (let x = border; x < width - border; x++) {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+      const noise = (state >>> 28) - 8;
+      const offset = (y * width + x) * 4;
+      pixels[offset] = 110 + 70 * Math.sin(x / 31) + noise;
+      pixels[offset + 1] = 100 + 60 * Math.sin(y / 23) + noise;
+      pixels[offset + 2] = 90 + 50 * Math.sin((x + y) / 41) + noise;
+      if (format === "png" && x > 300) pixels[offset + 3] = 128;
+    }
+  }
+  const image = sharp(pixels, { raw: { width, height, channels: 4 } });
+  return new Uint8Array(await (format === "jpeg" ? image.jpeg({ quality: 90 }) : image.png()).toBuffer());
+}
+
+function assetStorage(putObject: (key: string, body: Uint8Array) => Promise<void>) {
+  return {
+    async putObject(input: Readonly<{ key: string; body: Uint8Array }>) {
+      await putObject(input.key, input.body);
+      return { key: input.key, publicUrl: `https://assets.test/${input.key}` };
+    },
+  };
+}
+
+const upload = {
+  storageBaseKey: "marketplace/listings/lst_1/lpho_1",
+  photoId: "lpho_1",
+  originalFilename: "front.jpg",
+  altText: null,
+  sortOrder: 0,
+  generatedAt: "2026-05-21T00:00:00.000Z",
+};
 
 describe("listingPhotoStorageBaseKey", () => {
   it("keys a Listing photo by its Listing and photo ids alone", () => {
@@ -139,5 +178,70 @@ describe("normalizeListingPhoto", () => {
     });
 
     await expect(photo).rejects.toMatchObject({ code: "pixel-budget-exceeded" });
+  });
+
+  it.each(["jpeg", "png"] as const)("keeps every pixel of a %s in the stored source", async (format) => {
+    const sourceBody = await picture(format);
+    const stored = new Map<string, Uint8Array>();
+    const photo = await normalizeListingPhoto({
+      ...upload,
+      sourceBody,
+      photoStorage: assetStorage(async (key, body) => void stored.set(key, body)),
+    });
+
+    const expected = await sharp(sourceBody)
+      .ensureAlpha()
+      .trim({ threshold: 8 })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const { source } = photo.assetSet;
+    const actual = await sharp(stored.get(source.storageKey)).ensureAlpha().raw().toBuffer();
+    expect(source).toMatchObject({ width: expected.info.width, height: expected.info.height });
+    expect(source.width).toBeLessThan(420);
+    expect(actual.equals(expected.data)).toBe(true);
+  });
+
+  it("stores all sizes at the same time and lists them in their own order", async () => {
+    let running = 0;
+    let mostRunning = 0;
+    let delay = 40;
+    const photo = await normalizeListingPhoto({
+      ...upload,
+      sourceBody: await picture("jpeg"),
+      photoStorage: assetStorage(async () => {
+        mostRunning = Math.max(mostRunning, ++running);
+        // The first write to start is the last to finish.
+        await new Promise((resolve) => setTimeout(resolve, (delay -= 5)));
+        running -= 1;
+      }),
+    });
+
+    expect(mostRunning).toBe(7);
+    expect(photo.assetSet.source).toMatchObject({ role: "source", density: null });
+    expect(photo.assetSet.variants.map(({ role, width, density }) => [role, width, density])).toEqual([
+      ["thumbnail", 96, 1],
+      ["thumbnail", 192, 2],
+      ["search-card", 160, 1],
+      ["search-card", 320, 2],
+      ["catalog-detail", 380, 1],
+      ["catalog-detail", 380, 2],
+    ]);
+  });
+
+  it("answers a failed write only when no other write is still running", async () => {
+    const finished: string[] = [];
+    const failure = new Error("Synthetic storage failure");
+    const photo = normalizeListingPhoto({
+      ...upload,
+      sourceBody: await picture("jpeg"),
+      photoStorage: assetStorage(async (key) => {
+        if (key.includes("/source-")) throw failure;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        finished.push(key);
+      }),
+    });
+
+    await expect(photo).rejects.toBe(failure);
+    expect(finished).toHaveLength(6);
   });
 });
