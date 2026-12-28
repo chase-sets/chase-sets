@@ -664,7 +664,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 data-theme="dark"
                 data-surface-role="discovery-feature"
             >
-                <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
+                <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high" data-own-fallback>
                 if let Some((href, title, image)) = &featured {
                     <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
                         <TileArt image={Some(image)} missing={t.page_default_product_image()} priority={true} />

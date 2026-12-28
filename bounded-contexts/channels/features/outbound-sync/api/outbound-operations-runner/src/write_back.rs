@@ -110,24 +110,33 @@ fn admitted(payload: &Map<String, Value>, tracked: bool) -> bool {
         value.is_some_and(|text| (1..=512).contains(&js::length(text)))
     };
     let is = |key: &str, wanted: &str| payload.get(key).and_then(Value::as_str) == Some(wanted);
-    let common = payload.get("version").and_then(Value::as_f64) == Some(1.0)
-        && is("providerKey", "tcgplayer")
-        && IDS.into_iter().all(text);
-    if !common {
+    if !is("providerKey", "tcgplayer") || !IDS.into_iter().all(text) {
         return false;
     }
-    let message = payload.get("shippedMessage");
+    let version = payload.get("version").and_then(Value::as_f64);
     if !tracked {
-        return payload.len() == 10
-            && is("kind", "ship-without-tracking")
-            && message == Some(&Value::Null);
+        // Only a letter's second version can have a message for its buyer.
+        let silent = payload.get("shippedMessage") == Some(&Value::Null);
+        let first = version == Some(1.0) && payload.len() == 10 && silent;
+        let second = version == Some(2.0) && payload.len() == 11 && messaged(payload);
+        return is("kind", "ship-without-tracking") && (first || second);
     }
+    version == Some(1.0)
+        && payload.len() == 13
+        && is("kind", "tracking-writeback")
+        && text("trackingIdentifier")
+        && CARRIERS.iter().any(|carrier| is("carrier", carrier))
+        && messaged(payload)
+}
+
+/// `assertShippedMessage`: a message has the page it leads to.
+fn messaged(payload: &Map<String, Value>) -> bool {
     let url = match payload.get("publicUrl") {
         Some(Value::Null) => None,
         Some(Value::String(url)) if public_page(url) => Some(url.as_str()),
         _ => return false,
     };
-    let message = match message {
+    match payload.get("shippedMessage") {
         Some(Value::Null) => true,
         Some(Value::String(message)) => {
             (1..=512).contains(&js::length(message))
@@ -135,12 +144,7 @@ fn admitted(payload: &Map<String, Value>, tracked: bool) -> bool {
                 && url.is_some_and(|url| message.contains(url))
         }
         _ => false,
-    };
-    payload.len() == 13
-        && is("kind", "tracking-writeback")
-        && text("trackingIdentifier")
-        && CARRIERS.iter().any(|carrier| is("carrier", carrier))
-        && message
+    }
 }
 
 /// `payloadDigest` of an admitted payload, which holds no array or object.

@@ -183,6 +183,7 @@ components:
     envOverrides:
       PROJECTION_INLINE_APPLY_ENABLED: "true"
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true"
     resources:
       requests:
         cpu: "250m"

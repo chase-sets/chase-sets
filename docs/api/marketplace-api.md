@@ -15,7 +15,7 @@ Cookie: chase_sets_session=...
 Authorization: Bearer ...
 ```
 
-An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
+An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. It acts only for the account and person that linked it, whatever their role. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
 
 Account-scoped endpoints resolve tenant, user, account, and permissions from the authenticated actor. Do not send `accountId` as an authority field in request bodies; bodies may include account IDs only when the owning business action explicitly models another participant.
 

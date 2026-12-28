@@ -13,6 +13,10 @@
 //! Each page gives its form one action id, which the API records the action under once: the page
 //! drawn after an action got no answer keeps it, so sending the action again cannot save it twice.
 //!
+//! The form also says which action was the latest its page showed (`seen`). The API refuses an
+//! action from a page that had not shown the latest one, and the page drawn then says who chose what
+//! and when, and keeps the note.
+//!
 //! Which actions a target type has is the published contract table
 //! (`platformOperationsReportedContentActionsByTargetType`, exported to
 //! `reported-content-actions.json`); the API checks it again, and that a note is there when the
@@ -26,6 +30,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use corten::{
     http::{HeaderMap, StatusCode},
+    i18n::parse_timestamp,
     prelude::*,
 };
 use platform::receipt::Receipt;
@@ -200,6 +205,10 @@ pub struct QueueItem {
     #[serde(default)]
     pub last_action_at: Option<String>,
     #[serde(default)]
+    pub last_action_note: Option<String>,
+    #[serde(default)]
+    pub last_action_by_user_id: Option<String>,
+    #[serde(default)]
     pub reports: Vec<Report>,
     #[serde(default)]
     pub distinct_reporter_count: u64,
@@ -274,20 +283,46 @@ async fn list(
 #[derive(Default)]
 struct Again {
     refusal: Option<String>,
+    outdated: Option<Outdated>,
     unconfirmed: Option<String>,
     note: String,
     action_id: Option<String>,
 }
 
+/// An action refused because its page had not shown the latest one: the name on its button, and what
+/// the page had shown.
+struct Outdated {
+    action: String,
+    seen: String,
+}
+
 impl Again {
     /// `action` is the name on its button. A refused action was not saved, so the next one is new.
-    fn refused(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
+    fn refused(req: &Req, action: &str, error: &ApiError, form: ActionForm) -> Self {
         let (t, p): (Ops, crate::text::Pilot) = (req.t(), req.t());
         let words = t.reported_action_refused(crate::text::ops::ReportedActionRefused {
             action,
             reason: error.refusal().unwrap_or(p.access_refused()),
         });
-        Again { refusal: Some(words.to_string()), note, ..Again::default() }
+        let outdated = (error.code() == Some("action_outdated")).then(|| Outdated { action: action.to_owned(), seen: form.seen });
+        Again { refusal: Some(words.to_string()), outdated, note: form.note, ..Again::default() }
+    }
+
+    /// The refusal to show beside the latest action: `latest` is its button's name, whose it was and
+    /// when. An outdated action's says that, once the page is read with it.
+    fn refusal(&mut self, t: Ops, me: &str, latest: Option<(&str, Option<&str>)>, at: Option<&str>) -> Option<String> {
+        match (self.outdated.take(), latest) {
+            (Some(outdated), Some((latest, by))) if seen(at) != outdated.seen => {
+                let words = crate::text::ops::ReportedActionOutdated {
+                    action: &outdated.action,
+                    person: views::person(t, by, me),
+                    latest,
+                    timestamp: &views::when(t, at),
+                };
+                Some(t.reported_action_outdated(words).to_string())
+            }
+            _ => self.refusal.take(),
+        }
     }
 
     /// No answer says whether the action was saved, so the page does not say that it failed.
@@ -296,6 +331,7 @@ impl Again {
         let t: Ops = req.t();
         Again {
             refusal: None,
+            outdated: None,
             unconfirmed: Some(t.reported_action_unconfirmed(action).to_string()),
             note: form.note,
             action_id: Some(form.action_id).filter(|id| !id.is_empty()),
@@ -356,7 +392,7 @@ async fn draw(
     headers: &HeaderMap,
     (target_type, target_id): (&str, &str),
     receipt: Option<Receipt>,
-    again: Again,
+    mut again: Again,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -377,17 +413,20 @@ async fn draw(
         .then(marketplace_origin)
         .flatten()
         .map(|origin| format!("{origin}/account/listings/{}", segment(&item.target_id)));
-    let Again { refusal, unconfirmed, note, action_id } = again;
+    let t: Ops = req.t();
+    let me = &viewer.user_id;
+    let latest = item.last_action.as_deref().map(|a| (views::action_name(t, a), item.last_action_by_user_id.as_deref()));
+    let refusal = again.refusal(t, me, latest, item.last_action_at.as_deref());
+    let Again { unconfirmed, note, action_id, .. } = again;
     let action_id = action_id.unwrap_or_else(|| new_id(ACTION_ID));
     let screen = ItemScreen { item, marketplace_href, refusal, unconfirmed, note, action_id, catching_up };
-    let t: Ops = req.t();
     let title = t
         .reported_detail_meta_title(crate::text::ops::ReportedDetailMetaTitle {
             target_type: &views::target_type(t, &screen.item.target_type),
             target_id: &screen.item.target_id,
         })
         .to_string();
-    let view = html! { <views::ItemPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::ItemPage t={t} p={req.t()} me={me} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
@@ -399,27 +438,44 @@ async fn draw(
     )
 }
 
-/// A moderation action: which, the note an action may need, and the id its page gave it.
+/// What a page that shows no action says it had shown.
+const NO_ACTION: &str = "none";
+
+/// What a page says it had shown: when the latest action was recorded, as it was read.
+pub fn seen(last_action_at: Option<&str>) -> &str {
+    last_action_at.unwrap_or(NO_ACTION)
+}
+
+/// A moderation action: which, the note an action may need, the id its page gave it, and the latest
+/// action the page had shown (`seen`).
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ActionForm {
     pub action: String,
     pub note: String,
     pub action_id: String,
+    pub seen: String,
 }
 
 impl ActionForm {
-    /// `request` with the action's id, or a bad request when it is not `prefix` and a ULID. A page
-    /// drawn before it made ids sends none.
-    fn identify(&self, prefix: &str, request: RequestBuilder) -> Result<RequestBuilder, corten::Error> {
-        if self.action_id.is_empty() {
-            return Ok(request);
+    /// `request` with the action's id and what its page had shown, or a bad request when the id is not
+    /// `prefix` and a ULID or the other is no time. A page drawn before it sent one sends none.
+    fn identify(&self, prefix: &str, mut request: RequestBuilder) -> Result<RequestBuilder, corten::Error> {
+        let wrong = || corten::Error::status(StatusCode::BAD_REQUEST);
+        if !self.action_id.is_empty() {
+            let ulid = self.action_id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_'));
+            if !ulid.is_some_and(|id| ulid::Ulid::from_string(id).is_ok_and(|ulid| ulid.to_string() == id)) {
+                return Err(wrong());
+            }
+            request = request.header("idempotency-key", &self.action_id);
         }
-        let ulid = self.action_id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_'));
-        if !ulid.is_some_and(|id| ulid::Ulid::from_string(id).is_ok_and(|ulid| ulid.to_string() == id)) {
-            return Err(corten::Error::status(StatusCode::BAD_REQUEST));
+        if !self.seen.is_empty() {
+            if self.seen != NO_ACTION && parse_timestamp(&self.seen).is_none() {
+                return Err(wrong());
+            }
+            request = request.header("if-match", format!("\"{}\"", self.seen));
         }
-        Ok(request.header("idempotency-key", &self.action_id))
+        Ok(request)
     }
 }
 
@@ -455,9 +511,7 @@ async fn act(
             let name = views::action_name(req.t(), &form.action);
             let (again, status) = match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-                Some(status) if status.is_client_error() => {
-                    (Again::refused(&req, name, &error, form.note), refused_status(status))
-                }
+                Some(status) if status.is_client_error() => (Again::refused(&req, name, &error, form), refused_status(status)),
                 _ => (Again::unconfirmed(&req, name, &error, form), StatusCode::BAD_GATEWAY),
             };
             draw(&req, &staff.viewer, &config, &headers, target, None, again, status).await

@@ -33,6 +33,7 @@ import {
   type ReferenceHierarchySourceObservationNormalized,
 } from "../features/source-observations/api/source-observation-promotion-reference-hierarchy";
 import { createReferenceDataMcpHandlers } from "../features/reference-data/api/mcp";
+import { findSetKeyHolders } from "../features/reference-data/api/set-keys";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
@@ -213,6 +214,116 @@ describeDb("set and expansion keys across games db", () => {
 
       // The key the Pokemon set gave up is free again.
       await author("ref_test_free", "set", "legendary-treasures", "Free");
+    });
+  });
+
+  describe("how far the read side can be trusted for a key's holders", () => {
+    const checkpoint = "catalog-reference-data-projection:catalog:v1";
+
+    const head = async () =>
+      (await pool.query<{ head: string }>("SELECT max(global_position)::text AS head FROM event_store_events")).rows[0]!
+        .head;
+
+    /** The worker's projection applied everything up to a position and is not being rebuilt. */
+    async function applied(through: string) {
+      await pool.query(
+        `INSERT INTO event_subscription_checkpoints (
+           checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, updated_at
+         ) VALUES ($1, 'catalog-reference-data-projection', 'catalog', 1, $2, now())
+         ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
+        [checkpoint, through],
+      );
+      await pool.query(
+        `INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at)
+         VALUES ('subscription', $1, $2, now())
+         ON CONFLICT (projection_kind, projection_key)
+         DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
+        [checkpoint, through],
+      );
+      await pool.query(
+        `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+         VALUES ('catalog', 'catalog-reference-data-projection', 'active', now())
+         ON CONFLICT (target_context_name, projection_name) DO UPDATE SET state = 'active'`,
+      );
+    }
+
+    async function holdersOf(key: string, beforeEvents: () => Promise<unknown> = async () => undefined) {
+      const eventStore = createPostgresEventStore({ pool });
+      const readFrom: string[] = [];
+      const holders = await findSetKeyHolders(
+        {
+          db: pool,
+          eventStore: {
+            ...eventStore,
+            readAll: async (input) => {
+              readFrom.push(String(input?.afterGlobalPosition));
+              const page = await eventStore.readAll(input);
+              if (readFrom.length === 1) {
+                await beforeEvents();
+              }
+              return page;
+            },
+          },
+        },
+        { key, referenceRecordId: "ref_test_asking" },
+      );
+      return { ids: holders.map((holder) => holder.referenceRecordId), readFrom };
+    }
+
+    const hide = (id: string) =>
+      pool.query("DELETE FROM catalog_reference_records WHERE reference_record_id = $1", [id]);
+
+    it("reads only the events its projection has not applied", async () => {
+      await author("ref_test_old", "set", "ltr", "Old");
+      await drain();
+      const through = await head();
+      await applied(through);
+      await author("ref_test_new", "set", "mom", "New");
+
+      const old = await holdersOf("ltr");
+      expect(old.ids).toEqual(["ref_test_old"]);
+      expect(old.readFrom[0]).toBe(through);
+      expect((await holdersOf("mom")).ids).toEqual(["ref_test_new"]);
+    });
+
+    it.each([
+      ["its first replay has not ended", "DELETE FROM event_projection_group_generations"],
+      [
+        "it is being rebuilt",
+        "UPDATE event_projection_group_generations SET state = 'rebuilding', rebuilding_generation = active_generation + 1",
+      ],
+      ["a crash emptied it", "DELETE FROM event_projection_recovery_markers"],
+      ["it never started", "DELETE FROM event_subscription_checkpoints"],
+      [
+        "the holder's stream waits for a repair",
+        `INSERT INTO event_projection_blocked_streams (
+           projection_key, stream_id, first_blocked_global_position, first_blocked_stream_version,
+           last_seen_global_position, state, updated_at
+         )
+         SELECT '${checkpoint}', stream_id, min(global_position), 1, max(global_position), 'blocked', now()
+         FROM event_store_events WHERE stream_id = 'catalog.reference-record-ref_test_holder' GROUP BY stream_id`,
+      ],
+    ])("finds a holder the read side does not show while %s", async (_, state) => {
+      await author("ref_test_holder", "set", "ltr", "Holder");
+      await author("ref_test_later", "set", "mom", "Later");
+      await drain();
+      await applied(await head());
+      await pool.query(state);
+      await hide("ref_test_holder");
+
+      expect((await holdersOf("ltr")).ids).toEqual(["ref_test_holder"]);
+    });
+
+    it("finds a holder that a rebuild hides while the check runs", async () => {
+      await author("ref_test_holder", "set", "ltr", "Holder");
+      await drain();
+      await applied(await head());
+
+      const { ids } = await holdersOf("ltr", async () => {
+        await pool.query("DELETE FROM event_subscription_checkpoints");
+        await hide("ref_test_holder");
+      });
+      expect(ids).toEqual(["ref_test_holder"]);
     });
   });
 

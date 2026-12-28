@@ -1826,6 +1826,65 @@ describe("source observation routes: integration discovery and profile administr
   });
 });
 
+describe("source observation routes: provider profiles that share a version", () => {
+  const providerKey = "scryfall";
+  const version = "2026.06.19";
+  const path = `/source-observations/provider-profiles/${providerKey}/${version}`;
+  const confirmed = (operation: string) => ({
+    lifecycleConfirmation: `confirm:provider-profile.${operation}:${providerKey}:${version}`,
+  });
+  const services = {
+    getSelectedOptionAuthoringSchema: async () => null,
+    getPromotionTargetAuthoringSchema: async () => null,
+    assertCatalogIntegrationRolloutAllowed: vi.fn(),
+  } as unknown as SourceObservationRouteServices;
+
+  it.each([
+    ["GET", "authoring", undefined],
+    ["PATCH", "sections/basics", { fields: { displayName: "Renamed" } }],
+    ["POST", "dry-run", { payload: {} }],
+    ["POST", "clone", { targetProfileVersion: "2026.12.01" }],
+    ["POST", "activate", undefined],
+    ["POST", "rollback", confirmed("rollback")],
+    ["POST", "deprecate", confirmed("deprecate")],
+    ["POST", "retire", confirmed("retire")],
+  ])("refuses %s %s that does not say which profile it means", async (method, action, body) => {
+    const store = mutableProfileStore();
+    const before = await store.listProfileVersions();
+
+    const response = await buildApp(services, store).request(`${path}/${action}`, {
+      method,
+      body: body && JSON.stringify(body),
+      headers: { "content-type": "application/json", "if-match": '"section-fingerprint"' },
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "profile_version_ambiguous", message: expect.stringContaining("Select a profileKey") },
+    });
+    expect(await store.listProfileVersions()).toEqual(before);
+  });
+
+  it("deprecates only the profile the request names", async () => {
+    const store = mutableProfileStore();
+
+    const response = await buildApp(services, store).request(
+      `${path}/deprecate?profileKey=mtg-card-print-reference-data`,
+      {
+        method: "POST",
+        body: JSON.stringify(confirmed("deprecate")),
+        headers: { "content-type": "application/json" },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ profileKey: "mtg-card-print-reference-data" });
+    expect(
+      Object.fromEntries((await store.listProfileVersions(providerKey)).map((row) => [row.profileKey, row.lifecycle])),
+    ).toEqual({ "mtg-card-image-evidence": "active", "mtg-card-print-reference-data": "deprecated" });
+  });
+});
+
 describe("source observation routes: provider profile review without a profile store", () => {
   it.each([
     ["/source-observations/provider-profiles", "{}"],

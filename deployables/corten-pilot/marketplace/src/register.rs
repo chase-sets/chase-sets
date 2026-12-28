@@ -275,7 +275,7 @@ fn classification(intent: &str, error: &ApiError) -> &'static str {
     match status.as_u16() {
         400 if code == Some("validation_failed") && intent.starts_with("phone-code-") => "FIELD",
         400 if consent && matches!(intent, "password" | "phone-code-consume" | "passkey-register") => "FORM",
-        401 if code.is_none_or(|c| c == "authentication_required") => "FORM",
+        401 if code.is_none_or(|c| matches!(c, "authentication_required" | "passkey_challenge_expired")) => "FORM",
         403 if matches!(code, Some("registration_admission_required" | "disposable_email_domain")) => "FORM",
         409 if code.is_none_or(|c| c == "conflict") => "FORM",
         429 if code.is_none_or(|c| c == "rate_limited") => "FORM",

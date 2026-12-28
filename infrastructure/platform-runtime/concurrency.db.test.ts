@@ -2356,6 +2356,11 @@ describe("busy-group-pass-attribution Postgres", () => {
     let handoffSequence: number | undefined;
     const targetRunnerName = createProjectionGroupRunnerName(fixture);
     const ownedTable = fixture.targetContextName === "auth" ? "auth_identity_users" : "busy_group_owned_items";
+    // The Auth projection owns these three; a route may wait on any of them.
+    const ownedTables =
+      fixture.targetContextName === "auth"
+        ? [ownedTable, "auth_identity_user_emails", "auth_identity_user_phones"]
+        : [ownedTable];
     const applicableChangedType =
       fixture.targetContextName === "auth" ? "identity.user.contact-method-verified" : "marketplace.item.changed";
     const activeHolders = new Map<string, WorkerHolderLifecycleEvent>();
@@ -2599,7 +2604,7 @@ describe("busy-group-pass-attribution Postgres", () => {
           {
             projectionName: fixture.projectionName,
             sourceContextNames: subscriptions.map((subscription) => subscription.sourceContextName),
-            ownedTables: [ownedTable],
+            ownedTables,
             resetStrategy: "truncate-owned-tables",
           },
           ...authSiblingGroups.map((sibling) => ({
@@ -2610,7 +2615,7 @@ describe("busy-group-pass-attribution Postgres", () => {
           })),
         ],
       },
-      schemaSql: [ownedTable, ...authSiblingGroups.flatMap((sibling) => sibling.ownedTables)]
+      schemaSql: [...ownedTables, ...authSiblingGroups.flatMap((sibling) => sibling.ownedTables)]
         .map(
           (table) =>
             `CREATE TABLE ${table} (stream_id text PRIMARY KEY, position bigint NOT NULL, event_id text NOT NULL)`,
