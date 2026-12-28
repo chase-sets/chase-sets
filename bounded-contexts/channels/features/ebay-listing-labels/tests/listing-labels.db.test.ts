@@ -6,6 +6,7 @@ import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
 import { createEbayListingLabels, type ListingLabelsView } from "../api/runtime";
 import { labelFile } from "../domain/feed-file";
+import { labelReadsPerDay } from "../domain/listing-labels";
 
 const f = fixture("listing_labels");
 const options = JSON.stringify([{ dimensionId: "condition", optionId: "nm" }]);
@@ -18,7 +19,14 @@ const generous = {
   windowSeconds: 86400,
 };
 
-type Listing = { sku: string | null; quantity: number; price: string; format: string; product: string };
+type Listing = {
+  sku: string | null;
+  quantity: number;
+  price: string;
+  format: string;
+  product: string;
+  kind?: "VariationListing";
+};
 type Outcome = "answers" | "lost-answer" | "never-arrives" | "refused" | "silent";
 
 /** eBay's side: the seller's listings, and the files it was handed. */
@@ -37,10 +45,10 @@ function fakeEbay() {
 
   const post: EbayPost = async () => {
     calls.push("listings");
-    const shown = [...listings].map(([listingId, { sku, quantity, price, format, product }]) => ({
+    const shown = [...listings].map(([listingId, { sku, quantity, price, format, product, kind }]) => ({
       listingId,
       listing: {
-        __typename: "SingleSkuListing",
+        __typename: kind ?? "SingleSkuListing",
         listingId,
         marketplace: "EBAY_US",
         listingOnHoldPolicies: null,
@@ -228,6 +236,7 @@ async function shop(cards: number) {
     await db.query(
       "UPDATE channels_ebay_label_runs SET due_at=due_at-make_interval(secs=>$1)," +
         "asked_at=asked_at-make_interval(secs=>$1),confirmed_at=confirmed_at-make_interval(secs=>$1)," +
+        "checked_at=checked_at-make_interval(secs=>$1)," +
         "task_created_at=task_created_at-make_interval(secs=>$1),upload_at=upload_at-make_interval(secs=>$1)",
       [seconds],
     );
@@ -240,12 +249,35 @@ async function shop(cards: number) {
   };
   const statuses = async () =>
     Object.fromEntries((await view()).labels.map(({ listingId, status }) => [listingId, status]));
-  return { db, ...r, target, ebay, hold, create, service, view, ask, list, confirm, pass, work, statuses };
+  /** How often the listings were read today, for labels and for the checks the seller asks for. */
+  const reads = async () => {
+    const { rows } = await db.query<{ labels: number; checks: number }>(
+      "SELECT count(*) FILTER (WHERE binding_id LIKE 'labels:%')::integer AS labels," +
+        "count(*) FILTER (WHERE binding_id NOT LIKE 'labels:%')::integer AS checks " +
+        "FROM channels_ebay_listing_census_reservations",
+    );
+    return rows[0]!;
+  };
+  /** Uses up a day's reads, of labels or of the checks the seller asks for. */
+  const useUp = (kind: "labels:" | "", count: number) =>
+    db.query(
+      "INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used) " +
+        "SELECT gen_random_uuid(),$1||binding_id,'review',1,1 FROM channels_ebay_seller_bindings," +
+        "generate_series(1,$2::integer) WHERE current_connection_id=$3",
+      [kind, count, connectionId],
+    );
+  const calls = (step: string) => ebay.calls.filter((call) => call === step).length;
+  const harness = { target, ebay, hold, create, service, view, ask, list, confirm, pass, work, statuses };
+  return { db, ...r, ...harness, reads, useUp, calls };
 }
 
 describe("custom labels for listings a seller already has", () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  beforeEach(() => void warn.mockClear());
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  beforeEach(() => {
+    warn.mockClear();
+    info.mockClear();
+  });
 
   it("labels the one listing the seller confirms, changes nothing else, and says so once the listing shows it", async () => {
     const s = await shop(3);
@@ -284,6 +316,18 @@ describe("custom labels for listings a seller already has", () => {
     await s.pass(10);
     await s.work();
     expect(await s.view()).toMatchObject({ stage: "done", chosen: 1, counts: [{ status: "accepted", count: 1 }] });
+    expect(info.mock.calls).toEqual([
+      [
+        "[channels] eBay's status for a label file",
+        {
+          connectionId: s.target.connectionId,
+          taskId: "task-1",
+          status: "COMPLETED",
+          secondsSinceTask: expect.any(Number),
+          secondsSinceUpload: expect.any(Number),
+        },
+      ],
+    ]);
     // eBay's word is not the end of it: the listing itself is read again.
     await s.pass(120);
     await s.work();
@@ -346,6 +390,45 @@ describe("custom labels for listings a seller already has", () => {
     await s.work();
     expect(await s.view()).toMatchObject({ stage: "done", labels: [{ status: "changed" }] });
     expect(s.ebay.calls).not.toContain("create");
+  });
+
+  it.each(["refused", "unread"] as const)(
+    "still says a listing changed when the others are %s after that",
+    async (end) => {
+      const s = await shop(2);
+      await s.confirm((await s.list()).list, 1, 2);
+      s.ebay.listings.get(number(1))!.price = "16.00";
+      s.ebay.next.create = "lost-answer";
+      await s.service.processListingLabels();
+      expect(await s.view()).toMatchObject({ stage: "confirmed", chosen: 1 });
+      expect(await s.statuses()).toEqual({ [number(1)]: "changed" });
+      // The listing is as the seller saw it again, but the page already said it was left out.
+      s.ebay.listings.get(number(1))!.price = "15.00";
+      s.ebay.next.create = "refused";
+      if (end === "unread") await s.useUp("labels:", labelReadsPerDay);
+      await s.pass(400);
+      await s.service.processListingLabels();
+      expect(await s.view()).toMatchObject(
+        end === "unread" ? { stage: "failed", reason: "seller-daily" } : { stage: "done", reason: null },
+      );
+      expect(await s.statuses()).toEqual({ [number(1)]: "changed", [number(2)]: "not-sent" });
+      expect(s.ebay.files()).toEqual([]);
+    },
+  );
+
+  it("leaves a listing with one variation alone", async () => {
+    const s = await shop(2);
+    s.ebay.listings.get(number(1))!.kind = "VariationListing";
+    const { list } = await s.list();
+    expect(list).toMatchObject({
+      choices: [{ listingId: number(2) }],
+      skipped: [{ reason: "variations", count: 1, titles: ["Card epid1"] }],
+    });
+    await s.confirm(list, 2);
+    s.ebay.listings.get(number(2))!.kind = "VariationListing";
+    await s.work();
+    expect(await s.view()).toMatchObject({ stage: "done", labels: [{ listingId: number(2), status: "changed" }] });
+    expect(s.calls("create")).toBe(0);
   });
 
   it("says why eBay refused one listing and labels the others", async () => {
@@ -467,6 +550,86 @@ describe("custom labels for listings a seller already has", () => {
     expect(s.ebay.files()).toHaveLength(1);
   });
 
+  it("goes by the last full read for a next try soon after, but looks at stock again each time", async () => {
+    const s = await shop(3);
+    s.ebay.next.create = "lost-answer";
+    await s.confirm((await s.list()).list, 1, 2, 3);
+    await s.service.processListingLabels();
+    expect([s.calls("listings"), await s.reads()]).toEqual([2, { labels: 2, checks: 0 }]);
+    await s.db.query("UPDATE channels_inventory_item_facts SET total_quantity=0 WHERE item_id='itm_1'");
+    await s.pass(120);
+    await s.service.processListingLabels();
+    expect([s.calls("listings"), await s.reads()]).toEqual([2, { labels: 2, checks: 0 }]);
+    expect(await s.statuses()).toEqual({ [number(1)]: "changed" });
+    // The read is too old by now, counted from when it was made and not from its last use.
+    s.ebay.listings.get(number(2))!.sku = "their-own";
+    s.ebay.next.create = "works";
+    await s.pass(181);
+    await s.service.processListingLabels();
+    expect([s.calls("listings"), await s.reads()]).toEqual([3, { labels: 3, checks: 0 }]);
+    expect(s.ebay.files()).toEqual([labelFile([{ listingId: number(3), label: "itm3" }])]);
+    const { rows } = await s.db.query("SELECT checkpoint,checked_at FROM channels_ebay_label_runs");
+    expect(rows).toEqual([{ checkpoint: null, checked_at: null }]);
+  });
+
+  it("keeps to a few reads a day of its own, whatever the seller's other checks used", async () => {
+    const s = await shop(2);
+    await s.useUp("", 24);
+    await s.confirm((await s.list()).list, 1);
+    await s.work();
+    await s.pass(10);
+    await s.work();
+    await s.pass(120);
+    await s.work();
+    expect(await s.statuses()).toEqual({ [number(1)]: "set" });
+    // One read for the list, one before the file and one to see the label.
+    expect(await s.reads()).toEqual({ labels: 3, checks: 24 });
+    await s.useUp("labels:", labelReadsPerDay - 3);
+    await s.ask({ intent: "read" });
+    await s.work();
+    expect(await s.view()).toMatchObject({ stage: "failed", reason: "seller-daily", list: null });
+    expect(s.calls("listings")).toBe(3);
+    // What all sellers ask of eBay together counts the reads for labels too.
+    await s.db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id LIKE 'labels:%'");
+    await s.ask({ intent: "read" });
+    await s.create({ censusLimits: { ...generous, appCallsPerDay: 24 + 32 } }).processListingLabels();
+    expect(await s.view()).toMatchObject({ stage: "failed", reason: "app-daily" });
+  });
+
+  it("counts only looks that read the listings", async () => {
+    const s = await shop(1);
+    s.ebay.next.applies = false;
+    await s.confirm((await s.list()).list, 1);
+    await s.work();
+    await s.pass(10);
+    await s.work();
+    const looks = async () => (await s.db.query("SELECT looks FROM channels_ebay_listing_labels")).rows[0]!.looks;
+    await s.useUp("labels:", labelReadsPerDay);
+    const down = s.create({ post: async () => Promise.reject(new TypeError("synthetic network failure")) });
+    await s.pass(120);
+    expect(await s.service.processListingLabels()).toBe(1);
+    expect([await looks(), s.calls("listings")]).toEqual([0, 2]);
+    await s.db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    for (let refused = 0; refused < 5; refused++) {
+      expect(await down.processListingLabels()).toBe(0);
+      await s.pass(3600);
+      expect(await down.processListingLabels()).toBe(1);
+    }
+    expect([await looks(), await s.statuses()]).toEqual([0, { [number(1)]: "accepted" }]);
+    await s.db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    for (const [seconds, count] of [
+      [3600, 1],
+      [600, 2],
+      [3600, 3],
+      [6 * 3600, 4],
+    ] as const) {
+      await s.pass(seconds);
+      expect(await s.service.processListingLabels()).toBe(1);
+      expect(await looks()).toBe(count);
+    }
+    expect(await s.statuses()).toEqual({ [number(1)]: "not-set" });
+  });
+
   it.each(["create", "upload"] as const)("calls labels not sent when eBay refuses the %s step", async (step) => {
     const s = await shop(1);
     s.ebay.next[step] = "refused";
@@ -474,6 +637,43 @@ describe("custom labels for listings a seller already has", () => {
     await s.work();
     expect(await s.view()).toMatchObject({ stage: "done", labels: [{ status: "not-sent" }] });
     expect(s.ebay.files()).toEqual([]);
+  });
+
+  it("sends nothing when the hour after the confirmation ends while the task is made", async () => {
+    const s = await shop(1);
+    await s.confirm((await s.list()).list, 1);
+    s.ebay.meanwhile.creating = () =>
+      s.db.query("UPDATE channels_ebay_label_runs SET confirmed_at=confirmed_at-interval '1 hour'");
+    await s.service.processListingLabels();
+    expect(s.calls("create")).toBe(1);
+    expect(await s.view()).toMatchObject({ stage: "done", labels: [{ status: "not-sent" }] });
+    expect(s.calls("upload_file")).toBe(0);
+  });
+
+  it("sends nothing when the seller disconnects eBay while the task is made", async () => {
+    const s = await shop(1);
+    await s.confirm((await s.list()).list, 1);
+    s.ebay.meanwhile.creating = () => s.feed.disconnectChannelConnection(s.target, context());
+    expect(await s.service.processListingLabels()).toBe(1);
+    expect([s.calls("create"), s.calls("upload_file")]).toEqual([1, 0]);
+    expect(await s.create().processListingLabels()).toBe(0);
+    expect((await s.db.query("SELECT 1 FROM channels_ebay_label_runs")).rows).toEqual([]);
+  });
+
+  it("leaves the upload to the worker that took a run over after the listings were read again", async () => {
+    const s = await shop(1);
+    await s.confirm((await s.list()).list, 1);
+    s.ebay.meanwhile.creating = async () => {
+      s.ebay.meanwhile.creating = null;
+      await s.db.query("UPDATE channels_ebay_label_runs SET due_at=now()");
+      expect(await s.create().processListingLabels()).toBe(1);
+    };
+    expect(await s.service.processListingLabels()).toBe(1);
+    expect([s.calls("create"), s.calls("upload_file"), s.ebay.files().length]).toEqual([2, 1, 1]);
+    expect(await s.view()).toMatchObject({ stage: "sent", labels: [{ status: "sending" }] });
+    await s.pass(10);
+    await s.work();
+    expect(await s.statuses()).toEqual({ [number(1)]: "accepted" });
   });
 
   it("sends nothing while changes to eBay are held, not even once a task is made, nor long after the seller asked", async () => {
@@ -531,8 +731,14 @@ describe("custom labels for listings a seller already has", () => {
     for (const value of [{ intent: "read" }, { intent: "confirm", proof: "a".repeat(64), listings: ["a".repeat(64)] }])
       await expect(off.listingLabels(s.target, { value, context: context() })).rejects.toThrow("unavailable");
     await s.confirm((await s.list()).list, 1);
+    // The worker's own switch decides: what the seller confirmed while the page was still on waits untouched.
+    const run = () => s.db.query("SELECT stage,attempts,lease_id FROM channels_ebay_label_runs");
+    const before = s.ebay.calls.length;
     expect(await off.processListingLabels()).toBe(0);
-    expect(s.ebay.files()).toEqual([]);
+    await s.pass(600);
+    expect(await off.processListingLabels()).toBe(0);
+    expect((await run()).rows).toEqual([{ stage: "confirmed", attempts: 0, lease_id: null }]);
+    expect(s.ebay.calls).toHaveLength(before);
     await s.service.processListingLabels();
     await s.pass(10);
     expect(await off.processListingLabels()).toBe(1);
@@ -543,10 +749,10 @@ describe("custom labels for listings a seller already has", () => {
 
   it("says what stops a list: old access, an unreadable answer or a day's reads used up", async () => {
     const s = await shop(1);
-    const spent = s.create({ censusLimits: { ...generous, sellerChecksPerDay: 0 } });
+    const spent = s.create({ censusLimits: { ...generous, appCallsPerDay: 0 } });
     await s.ask({ intent: "read" });
     await spent.processListingLabels();
-    expect(await s.view()).toMatchObject({ stage: "failed", reason: "seller-daily", list: null });
+    expect(await s.view()).toMatchObject({ stage: "failed", reason: "app-daily", list: null });
     const unreadable = s.create({ post: async () => ({ status: 200, body: { data: null } }) });
     await s.ask({ intent: "read" });
     await unreadable.processListingLabels();

@@ -19,6 +19,7 @@ export const ebayListingLabelMigrations: readonly BcSchemaMigration[] = [
   reason text, list jsonb, chosen jsonb, checkpoint text, census_reservation uuid,
   asked_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, confirmed_at timestamptz, confirmed_by text,
   task_id text, task_created_at timestamptz, upload_at timestamptz,
+  checked_at timestamptz,
   due_at timestamptz, lease_id uuid, attempts integer NOT NULL DEFAULT 0,
   CHECK ((due_at IS NOT NULL) = (stage IN ('reading','confirmed','sent'))),
   CHECK (stage <> 'sent' OR (task_id IS NOT NULL AND upload_at IS NOT NULL))
@@ -92,7 +93,7 @@ export async function requestLabelList(db: PgQueryable, target: Target) {
     `INSERT INTO channels_ebay_label_runs AS run(connection_id,account_id,stage,due_at) VALUES ($1,$2,'reading',now())
      ON CONFLICT(connection_id) DO UPDATE SET account_id=$2,stage='reading',due_at=now(),asked_at=now(),reason=NULL,
        list=NULL,chosen=NULL,checkpoint=NULL,census_reservation=NULL,read_at=NULL,confirmed_at=NULL,confirmed_by=NULL,
-       task_id=NULL,task_created_at=NULL,upload_at=NULL,lease_id=NULL,attempts=0
+       task_id=NULL,task_created_at=NULL,upload_at=NULL,checked_at=NULL,lease_id=NULL,attempts=0
      WHERE run.stage IN ('ready','done','failed')`,
     [target.connectionId, target.accountId],
   );
@@ -126,9 +127,13 @@ export type LabelRunClaim = Target &
     /** The confirmed listings; empty while a list is being read. */
     choices: readonly LabelChoice[];
     taskId: string | null;
-    /** Seconds since the seller asked for the list, confirmed it, the task was made and the upload started. */
+    /**
+     * Seconds since the seller asked for the list, confirmed it, their listings were read again in full, the task was
+     * made and the upload started.
+     */
     askedFor: number;
     confirmedFor: number | null;
+    checkedFor: number | null;
     taskFor: number | null;
     uploadedFor: number | null;
   }>;
@@ -154,6 +159,7 @@ export async function claimLabelRun(
          WITH ORDINALITY AS listed(choice,position) WHERE run.chosen ? (choice->>'key')),'[]'::jsonb) AS choices,
        extract(epoch FROM now()-run.asked_at)::float8 AS "askedFor",
        extract(epoch FROM now()-run.confirmed_at)::float8 AS "confirmedFor",
+       extract(epoch FROM now()-run.checked_at)::float8 AS "checkedFor",
        extract(epoch FROM now()-run.task_created_at)::float8 AS "taskFor",
        extract(epoch FROM now()-run.upload_at)::float8 AS "uploadedFor"`,
     [randomUUID(), environment, stages, leaseSeconds],
@@ -174,8 +180,9 @@ async function change(db: PgQueryable, claim: Held, assignments: string, values:
   if (!rows.length) throw new LabelLeaseLost("The label run is no longer held.");
 }
 
-export const saveLabelReservation = (db: PgQueryable, claim: Held, reservation: string) =>
-  change(db, claim, "census_reservation=$3", [reservation]);
+/** Starts reading eBay from the beginning. */
+export const startLabelReading = (db: PgQueryable, claim: Held, reservation: string) =>
+  change(db, claim, "census_reservation=$3,checkpoint=NULL,checked_at=NULL", [reservation]);
 
 /** Keeps what was read so far, and the lease while reading goes on. Getting further starts the count of tries again. */
 export const saveLabelProgress = (
@@ -191,9 +198,11 @@ export const saveLabelProgress = (
     [progress.checkpoint, progress.further, leaseSeconds],
   );
 
-/** The next try reads eBay from the start again. */
-export const endLabelReading = (db: PgQueryable, claim: Held) =>
-  change(db, claim, "checkpoint=NULL,census_reservation=NULL");
+/** Leaves only these listings to send, and keeps what was read for a next try that comes soon. */
+export const endLabelCheck = (db: PgQueryable, claim: Held, choices: readonly LabelChoice[]) =>
+  change(db, claim, "chosen=$3::jsonb,census_reservation=NULL,checked_at=coalesce(checked_at,now())", [
+    JSON.stringify(choices.map(({ key }) => key)),
+  ]);
 
 export const finishLabelList = (db: PgQueryable, claim: Held, list: LabelList) =>
   change(
@@ -222,21 +231,29 @@ export const saveLabelTask = (db: PgQueryable, claim: Held, taskId: string) =>
 
 /**
  * Commits that these labels may now be on their way, before eBay is asked. From here on the same file is never
- * uploaded again, whatever becomes of the answer.
+ * uploaded again, whatever becomes of the answer. False, with nothing changed, when the seller confirmed too long ago.
  */
 export async function startLabelUpload(
   db: PgQueryable,
   claim: Target & Held,
   choices: readonly LabelChoice[],
-  leaseSeconds: number,
-) {
+  seconds: Readonly<{ confirmation: number; lease: number }>,
+): Promise<boolean> {
+  const { rows } = await db.query<{ late: boolean }>(
+    `SELECT confirmed_at<clock_timestamp()-make_interval(secs=>$3) AS late FROM channels_ebay_label_runs
+     WHERE connection_id=$1 AND lease_id=$2 FOR UPDATE`,
+    [claim.connectionId, claim.lease, seconds.confirmation],
+  );
+  if (rows[0]?.late) return false;
   await change(
     db,
     claim,
-    "stage='sent',upload_at=clock_timestamp(),attempts=0,due_at=clock_timestamp()+make_interval(secs=>$3)",
-    [leaseSeconds],
+    "stage='sent',upload_at=clock_timestamp(),attempts=0,checkpoint=NULL,checked_at=NULL," +
+      "due_at=clock_timestamp()+make_interval(secs=>$3)",
+    [seconds.lease],
   );
   await writeLabels(db, claim, choices, "sending");
+  return true;
 }
 
 /** Records confirmed listings and whether their labels are on their way. */
@@ -292,20 +309,38 @@ export async function readOpenLabels(db: PgQueryable, connectionId: string) {
   return rows;
 }
 
-/** Takes one connection's labels that are due for a look at the listing, and plans the look after this one. */
-export async function claimLabelLook(db: PgQueryable, environment: ChannelEnvironment): Promise<Target | null> {
-  const { rows } = await db.query<Target>(
+/**
+ * Takes one connection's labels that are due for a look at the listing. A look that does not work is not counted, and
+ * comes round again after these seconds.
+ */
+export async function claimLabelLook(
+  db: PgQueryable,
+  environment: ChannelEnvironment,
+  againSeconds: number,
+): Promise<(Target & Readonly<{ listingIds: readonly string[] }>) | null> {
+  const { rows } = await db.query<Target & { listingIds: string[] }>(
     `WITH next AS (SELECT label.connection_id FROM channels_ebay_listing_labels label
        JOIN channels_connection_facts connection ON connection.connection_id=label.connection_id
          AND connection.environment=$1 AND connection.status='active'
-       WHERE label.look_at<=now() ORDER BY label.look_at,label.connection_id LIMIT 1)
-     UPDATE channels_ebay_listing_labels label SET looks=label.looks+1,
-       look_at=now()+make_interval(secs=>($2::integer[])[least(label.looks+2,cardinality($2::integer[]))])
-     FROM next WHERE label.connection_id=next.connection_id AND label.look_at<=now()
-     RETURNING label.connection_id AS "connectionId",label.account_id AS "accountId"`,
-    [environment, readBackDelays],
+       WHERE label.look_at<=now() ORDER BY label.look_at,label.connection_id LIMIT 1),
+     taken AS (UPDATE channels_ebay_listing_labels label SET look_at=now()+make_interval(secs=>$2)
+       FROM next WHERE label.connection_id=next.connection_id AND label.look_at<=now()
+       RETURNING label.connection_id,label.account_id,label.listing_id)
+     SELECT connection_id AS "connectionId",account_id AS "accountId",array_agg(listing_id) AS "listingIds"
+     FROM taken GROUP BY connection_id,account_id`,
+    [environment, againSeconds],
   );
   return rows[0] ?? null;
+}
+
+/** Counts a look that read the seller's listings, and plans the one after it. */
+export async function countLabelLook(db: PgQueryable, connectionId: string, listingIds: readonly string[]) {
+  await db.query(
+    `UPDATE channels_ebay_listing_labels SET looks=looks+1,
+       look_at=now()+make_interval(secs=>($3::integer[])[least(looks+2,cardinality($3::integer[]))])
+     WHERE connection_id=$1 AND listing_id=ANY($2::text[]) AND status IN ('accepted','unknown')`,
+    [connectionId, listingIds, readBackDelays],
+  );
 }
 
 export async function settleLabels(

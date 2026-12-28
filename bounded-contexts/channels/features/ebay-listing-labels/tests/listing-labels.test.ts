@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { EbayLegacyItem, EbayLegacyListing } from "../../ebay-connection/domain/legacy-listings";
 import type { EbayOffer, Stock } from "../../ebay-connection/domain/listing-matches";
 import { ebaySku, ebayVariation } from "../../ebay-connection/domain/sku";
-import { judgeListingLabels, parseLabelCommand, readBackDelays, settledStatus } from "../domain/listing-labels";
+import {
+  judgeListingLabels,
+  parseLabelCommand,
+  readBackDelays,
+  settledStatus,
+  singleListings,
+} from "../domain/listing-labels";
 
 const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
 const item: EbayLegacyItem = {
@@ -58,7 +64,8 @@ const judge = (
   offers: readonly EbayOffer[] = [],
   waiting: readonly string[] = [],
   within = scope,
-) => judgeListingLabels(within, offers, copies, null, listings, new Set(waiting));
+  single: readonly string[] = listings.map(({ listingId }) => listingId),
+) => judgeListingLabels(within, offers, copies, null, listings, new Set(single), new Set(waiting));
 
 describe("which listings can get a custom label", () => {
   it("offers a listing without one the SKU of the only inventory item it matches", () => {
@@ -118,6 +125,32 @@ describe("which listings can get a custom label", () => {
     const list = judge([listing(), listing({ listingId: "110987654321" })]);
     expect(list.choices).toEqual([]);
     expect(list.skipped).toEqual([{ reason: "listed-twice", count: 2, titles: ["Dragonite", "Dragonite"] }]);
+  });
+
+  it("leaves a listing with variations alone even when it has only one, and any whose kind eBay did not name", () => {
+    const [one, other] = [listing(), listing({ listingId: "110987654321" }, { product: "568" })];
+    const copies = [stock, { ...stock, product: "568", itemId: "itm_b", listingId: "lst_b" }];
+    expect(judge([one, other], copies, [], [], scope, ["110987654321"])).toMatchObject({
+      choices: [{ listingId: "110987654321", label: "itmb" }],
+      skipped: [{ reason: "variations", count: 1, titles: ["Dragonite"] }],
+    });
+    // It still counts as a second listing of the same card.
+    expect(judge([one, { ...other, items: one.items }], copies, [], [], scope, ["110987654321"]).skipped).toEqual([
+      { reason: "variations", count: 1, titles: ["Dragonite"] },
+      { reason: "listed-twice", count: 1, titles: ["Dragonite"] },
+    ]);
+  });
+
+  it("takes from eBay's answer only the listings it calls single", () => {
+    const page = (listings: unknown) => ({ data: { sellerListingSearch: { activeListings: { listings } } } });
+    const entry = (__typename: string, listingId: string) => ({ listingId, listing: { __typename, listingId } });
+    expect(
+      singleListings(
+        page([entry("SingleSkuListing", "1"), entry("VariationListing", "2"), entry("Other", "3"), null, {}]),
+      ),
+    ).toEqual(["1"]);
+    for (const body of [null, "text", {}, { data: null }, page(null), page("text"), page([{ listing: null }])])
+      expect(singleListings(body)).toEqual([]);
   });
 
   it("leaves a listing the Inventory API already manages out of the list", () => {

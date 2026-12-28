@@ -482,9 +482,16 @@ Account-deletion notices are still received and handled.
 ### Custom labels for listings made on eBay
 
 `EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
-(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. Set it for the API and
-the worker together, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and in the same way. With only the
-API on, a seller's list is never read.
+(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. The API and the worker
+each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and takes their confirmations.
+- The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
+  a confirmed one is never sent.
+
+To turn it on, set the worker's first and then the API's. To stop, set the worker's to `"false"`
+first, then the API's. A switch takes effect when its process restarts, so sending has stopped once
+no worker with the old setting runs any more.
 
 The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
 eBay and stock again, leaves out what changed, and uploads one file through eBay's
@@ -492,7 +499,22 @@ eBay and stock again, leaves out what changed, and uploads one file through eBay
 listing numbers and labels, so it cannot change a price, quantity or policy. A file is uploaded at
 most once. If eBay's answer is lost, the job asks eBay about the task, and then looks at the listings.
 
-Turn it on for the first time with one listing:
+Limits:
+
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch uses up to 6: the
+  list, the check before sending and up to 4 looks for the labels. These reads do not use up the
+  seller's own 24 listing checks, but count toward the daily limit for all sellers together.
+- If making the task fails, the next try goes by the last full read when that is at most 5 minutes
+  old. Stock and the seller's setup are always looked at again.
+- A confirmation older than an hour is not sent.
+- The connection is looked at in the transaction right before the upload. A seller who disconnects
+  in the moment between that and the upload may still get the labels they confirmed.
+
+#### The trial on one listing
+
+This has never run against eBay. The setting is for a whole environment, so do this while only one
+seller has eBay connected there. It must have passed before a second seller connects, or before the
+setting is on anywhere with more than one:
 
 1. Choose a connected seller who agreed to it, and one listing on their eBay without a custom label.
    Note its title, price, quantity, photos, shipping and policies.
@@ -502,14 +524,37 @@ Turn it on for the first time with one listing:
 4. Compare the listing in Seller Hub with the notes. Only the custom label may differ.
 5. Check eBay listings again in Chase Sets. The listing must now show the item it was matched to.
 
-If anything else changed, set the switch to `"false"` and stop. Never upload a file again by hand
-because its outcome is unknown: read the listing in Seller Hub first.
+The trial has to confirm what eBay's documentation leaves open. Write down each answer on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data:
 
-Turned off, sellers no longer see the page and nothing new is sent. The worker still follows files
-eBay already has. Labels already set stay on eBay, and the seller can change them in Seller Hub.
+- **The file.** eBay takes a file without a `Header` and `SiteID`. If it does not, the page says the
+  label was not sent or was refused, and the listing is unchanged.
+- **The task statuses.** Each `eBay's status for a label file` log line gives the status and the
+  seconds since the task was made and the upload began. Expect `QUEUED` or `IN_PROCESS`, then
+  `COMPLETED`, and then **Accepted by eBay** or **On eBay** on the page. `CREATED` after an upload
+  means that eBay has no file yet.
+- **The upload window.** The same line shows that the file followed its task within seconds and was
+  taken. That eBay takes no file more than an hour after the task was made comes from its
+  documentation alone, and the job relies on it: it calls a file that has not arrived after 65 minutes
+  not sent. A trial that works cannot show this, so note it as not confirmed.
+- **Only the label changed.** The comparison in step 4 found no other difference.
+
+If anything else changed, or an answer other than that last part of the window is missing, stop as
+described above. Never upload a file again by hand because its outcome is unknown: read the listing in
+Seller Hub first.
+
+With both switches off, sellers no longer see the page and nothing new is sent. The worker still
+follows files eBay already has. Labels already set stay on eBay, and the seller can change them in
+Seller Hub.
 
 A warning named `a step of an eBay label file did not work` gives the connection, the task, the step
 and eBay's error numbers. It never contains a token or eBay's full answer.
+
+Note of 2026-12-28: eBay will end the Trading API call this file is built on,
+[ReviseFixedPriceItem](https://developer.ebay.com/devzone/xml/docs/reference/ebay/ReviseFixedPriceItem.html),
+on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
+the feed itself. Check that page again before relying on this after that date.
 
 ### Closed Chase Sets accounts
 

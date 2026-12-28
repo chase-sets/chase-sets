@@ -13,6 +13,12 @@ import { ebaySku, ebayVariation } from "../../ebay-connection/domain/sku";
 /** The most listings shown, and so confirmed and sent, at once. eBay takes far larger files. */
 export const maximumLabels = 200;
 
+/**
+ * How often a seller's listings are read for labels in a rolling day, apart from the checks they ask for. A batch
+ * needs one read for the list, one before the file is sent and up to four to see the labels, so this is two batches.
+ */
+export const labelReadsPerDay = 12;
+
 /** A listing without a custom label (SKU), and the one it would get. */
 export type LabelChoice = Readonly<{
   /** Names exactly this listing as eBay shows it, this inventory item and this label. */
@@ -56,9 +62,25 @@ export const usableLabel = (label: string) => /^[A-Za-z0-9]{1,50}$/u.test(label)
 export const usableListingId = (listingId: string) => /^[0-9]{1,19}$/u.test(listingId);
 
 /**
+ * The listings on a page of the Listing API that eBay calls single
+ * (https://developer.ebay.com/develop/api/spec/listing.graphqls). Any other counts as one with variations.
+ */
+export function singleListings(body: unknown): string[] {
+  type Page = { data?: { sellerListingSearch?: { activeListings?: { listings?: unknown } | null } | null } | null };
+  const listings = (body as Page | null)?.data?.sellerListingSearch?.activeListings?.listings;
+  return (Array.isArray(listings) ? listings : []).flatMap(
+    (entry: { listing?: { __typename?: unknown; listingId?: unknown } | null } | null) =>
+      entry?.listing?.__typename === "SingleSkuListing" && typeof entry.listing.listingId === "string"
+        ? [entry.listing.listingId]
+        : [],
+  );
+}
+
+/**
  * Decides which of a seller's active listings can get a label. The listing check already knows how a listing
  * matches stock and what stops it, but it stops at a missing label. Here each listing without one is judged as if
- * it had a label nobody else uses, so whatever else is wrong with it still shows.
+ * it had a label nobody else uses, so whatever else is wrong with it still shows. A listing with variations may have
+ * only one, so just the ones eBay calls single count as such.
  */
 export function judgeListingLabels(
   scope: MatchScope,
@@ -66,6 +88,7 @@ export function judgeListingLabels(
   stock: readonly Stock[],
   previous: Scan | null,
   listings: readonly EbayLegacyListing[],
+  single: ReadonlySet<string>,
   waiting: ReadonlySet<string>,
 ): LabelList {
   const listed = new Set(offers.map((offer) => offer.listingId));
@@ -99,6 +122,7 @@ export function judgeListingLabels(
       if (listing.title && group.titles.length < shownTitles) group.titles.push(listing.title);
       skipped.set(reason, group);
     };
+    if (!single.has(listing.listingId)) return skip("variations");
     const [item] = listing.items;
     if (listing.items.length === 1 && item!.variation) return skip("labelled");
     const blocker = rows[index]!.blocker;

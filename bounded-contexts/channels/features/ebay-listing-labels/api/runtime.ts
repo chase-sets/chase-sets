@@ -31,9 +31,11 @@ import type { OutboundSyncRuntimeDependencies } from "../../outbound-sync/domain
 import { labelAnswers, labelFile, UnreadableResult } from "../domain/feed-file";
 import {
   judgeListingLabels,
+  labelReadsPerDay,
   maximumLabels,
   parseLabelCommand,
   settledStatus,
+  singleListings,
   type LabelChoice,
   type LabelList,
   type LabelStatus,
@@ -42,8 +44,9 @@ import {
   claimLabelLook,
   claimLabelRun,
   confirmLabels,
+  countLabelLook,
   countLabelRows,
-  endLabelReading,
+  endLabelCheck,
   failLabelRun,
   finishLabelList,
   finishLabelRun,
@@ -56,9 +59,9 @@ import {
   readOpenLabels,
   requestLabelList,
   saveLabelProgress,
-  saveLabelReservation,
   saveLabelTask,
   settleLabels,
+  startLabelReading,
   startLabelUpload,
   writeLabels,
   type LabelResult,
@@ -69,6 +72,8 @@ import {
 import { createLabelTask, EbayFeedError, readLabelResult, readLabelTask, uploadLabelFile } from "./feed";
 
 type Target = Readonly<{ connectionId: string; accountId: string }>;
+/** What was read so far, and which of those listings eBay calls single: the others have variations. */
+type LabelCheckpoint = ListingCheckpoint & { single: string[] };
 
 /** Why there is no list, or why nothing was sent. */
 export type LabelRunFailure =
@@ -78,7 +83,7 @@ export type LabelRunFailure =
   | "incomplete"
   // eBay answered in a way Chase Sets cannot read.
   | "unreadable"
-  // The seller, or all sellers together, asked eBay for as much as a day allows.
+  // The seller's labels, or all sellers together, asked eBay for as much as a day allows.
   | "seller-daily"
   | "app-daily";
 
@@ -105,6 +110,10 @@ const forgetMs = 10 * 60_000;
 const listSeconds = 900;
 /** A confirmation that could not be sent for this long is dropped rather than sent out of the blue. */
 const confirmationSeconds = 3600;
+/** A next try to send may still go by the last full read of the seller's listings for this long. */
+const freshSeconds = 300;
+/** The wait after a look at the listings that did not work. */
+const lookAgainSeconds = 3600;
 /** eBay takes a file within an hour of making its task, so a task without one after this never gets it. */
 const uploadWindowSeconds = 65 * 60;
 /** eBay works through a small file in minutes. After this its answer no longer counts as on its way. */
@@ -191,7 +200,7 @@ export function createEbayListingLabels(deps: {
     );
     if (claim) await work(claim);
     else {
-      const due = await claimLabelLook(deps.db, environment);
+      const due = await claimLabelLook(deps.db, environment, lookAgainSeconds);
       if (!due) return 0;
       await look(due);
     }
@@ -213,7 +222,7 @@ export function createEbayListingLabels(deps: {
     if (!found) return;
     await withPgTransaction(deps.db, async (db) => {
       await finishLabelList(db, claim, { ...found.list, choices: found.list.choices.slice(0, maximumLabels) });
-      await settleListingCensus(db, found.reservation);
+      if (found.reservation) await settleListingCensus(db, found.reservation);
     });
   }
 
@@ -221,13 +230,19 @@ export function createEbayListingLabels(deps: {
   async function readListings(claim: LabelRunClaim) {
     let { attempts, reservation } = claim;
     const late = claim.stage === "reading" && claim.askedFor > listSeconds;
+    // An earlier try read everything. Soon after, only stock and the seller's setup are looked at again.
+    const checked = claim.checkedFor !== null;
+    const fresh = checked && claim.checkedFor! <= freshSeconds;
     try {
       if (late || attempts > maximumAttempts) throw new EbaySetupError("incomplete");
       const before = await deps.ebayConnection.withSellerSetupCredential(claim, async (db, envelope, material) => {
         const state = await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
         if (!state.scope.writable || !state.census) throw new EbaySetupError("read-only");
-        const reserved = reservation ?? (await reserve(db, state.scope.bindingId));
-        if (!reservation) await saveLabelReservation(db, claim, reserved);
+        let reserved = reservation;
+        if (!reserved && !fresh) {
+          reserved = await reserve(db, state.scope.bindingId);
+          await startLabelReading(db, claim, reserved);
+        }
         return {
           ...state,
           reservation: reserved,
@@ -236,31 +251,44 @@ export function createEbayListingLabels(deps: {
         };
       });
       reservation = before.reservation;
-      const signal = AbortSignal.timeout(readMs);
-      let latest: ListingCheckpoint | undefined = claim.checkpoint ? JSON.parse(claim.checkpoint) : undefined;
-      const save = async (checkpoint: ListingCheckpoint) => {
-        const further =
-          checkpoint.checked > (latest?.checked ?? 0) || (checkpoint.legacy?.page ?? 0) > (latest?.legacy?.page ?? 0);
-        latest = checkpoint;
-        if (further) attempts = 1;
-        await saveLabelProgress(deps.db, claim, { checkpoint: JSON.stringify(checkpoint), further }, leaseSeconds);
+      let latest: LabelCheckpoint | undefined =
+        claim.checkpoint && (fresh || !checked) ? JSON.parse(claim.checkpoint) : undefined;
+      const single = new Set(latest?.single);
+      const readEbay = async (reserved: string) => {
+        const signal = AbortSignal.timeout(readMs);
+        const save = async (checkpoint: ListingCheckpoint) => {
+          const further =
+            checkpoint.checked > (latest?.checked ?? 0) || (checkpoint.legacy?.page ?? 0) > (latest?.legacy?.page ?? 0);
+          // The listings are read from the first page again.
+          if (!checkpoint.legacy?.page) single.clear();
+          latest = { ...checkpoint, single: [...single] };
+          if (further) attempts = 1;
+          await saveLabelProgress(deps.db, claim, { checkpoint: JSON.stringify(latest), further }, leaseSeconds);
+        };
+        const offers = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.grant, signal, {
+          resume: latest,
+          save,
+          prior: before.head?.payload.assigned ?? [],
+          previousSkus: before.skus,
+          skus: {},
+        });
+        const listings = await readCensus(
+          before.grant,
+          reserved,
+          signal,
+          { resume: latest?.legacy, save: (legacy) => save({ ...latest!, legacy }) },
+          (listingId) => single.add(listingId),
+        );
+        return { offers, listings };
       };
-      const offers = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.grant, signal, {
-        resume: latest,
-        save,
-        prior: before.head?.payload.assigned ?? [],
-        previousSkus: before.skus,
-        skus: {},
-      });
-      const listings = await readCensus(before.grant, before.reservation, signal, {
-        resume: latest?.legacy,
-        save: (legacy) => save({ ...latest!, legacy }),
-      });
+      const { offers, listings } = before.reservation
+        ? await readEbay(before.reservation)
+        : { offers: latest!.offers, listings: latest!.legacy!.listings };
       const judged = await deps.ebayConnection.withSellerSetupCredential(claim, async (db, envelope) => {
         const { scope, setup, head } = await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
         if (scope.bindingId !== before.scope.bindingId || scope.setupGeneration !== before.scope.setupGeneration)
           throw new EbaySetupError("incomplete");
-        await settle(db, claim.connectionId, listings);
+        if (before.reservation) await settle(db, claim.connectionId, listings);
         const identities = listings.flatMap((listing) =>
           listing.items.map(({ product, variation, certificate }) => ({
             product,
@@ -276,7 +304,7 @@ export function createEbayListingLabels(deps: {
           await deps.resolveBuffer(db),
         );
         const waiting = new Set((await readOpenLabels(db, claim.connectionId)).map(({ listingId }) => listingId));
-        return judgeListingLabels(scope, offers, stock, head?.payload ?? null, listings, waiting);
+        return judgeListingLabels(scope, offers, stock, head?.payload ?? null, listings, single, waiting);
       });
       return { list: judged, reservation: before.reservation };
     } catch (error) {
@@ -295,8 +323,12 @@ export function createEbayListingLabels(deps: {
   }
 
   async function reserve(db: PgQueryable, bindingId: string) {
-    // Counts like a check the seller asked for, but does not space the scans of the listing check.
-    const reserved = await reserveListingCensus(db, bindingId, "review", deps.censusLimits ?? censusLimits);
+    // Labels have their own small number of reads a day, so they never use up the checks a seller asks for. The calls
+    // still count toward what all sellers together may ask of eBay.
+    const reserved = await reserveListingCensus(db, "labels:" + bindingId, "review", {
+      ...(deps.censusLimits ?? censusLimits),
+      sellerChecksPerDay: labelReadsPerDay,
+    });
     if ("deferred" in reserved)
       throw new CensusRefused(reserved.deferred === "app-daily" ? "app-daily" : "seller-daily");
     return reserved.reservationId;
@@ -309,8 +341,9 @@ export function createEbayListingLabels(deps: {
     progress: { resume?: LegacyProgress; save: (progress: LegacyProgress) => Promise<void> } = {
       save: async () => undefined,
     },
+    single: (listingId: string) => void = () => undefined,
   ) =>
-    discoverLegacyListings(deps.post ?? postEbayJson, grant, signal, {
+    discoverLegacyListings(naming(deps.post ?? postEbayJson, single), grant, signal, {
       ...progress,
       spend: () => spendListingCensusCall(deps.db, reservation),
     });
@@ -337,9 +370,10 @@ export function createEbayListingLabels(deps: {
     ).held;
 
   async function send(claim: LabelRunClaim) {
+    let { choices } = claim;
     const giveUp = () =>
       withPgTransaction(deps.db, async (db) => {
-        await writeLabels(db, claim, claim.choices, "not-sent");
+        await writeLabels(db, claim, choices, "not-sent");
         await finishLabelRun(db, claim, [], "not-sent");
         if (claim.reservation) await settleListingCensus(db, claim.reservation);
       });
@@ -352,21 +386,17 @@ export function createEbayListingLabels(deps: {
     if (!found) return;
     // A key names the listing, the item and the label, so what changed since the seller looked is left out.
     const current = new Set(found.list.choices.map(({ key }) => key));
-    const wanted = claim.choices.filter(({ key }) => current.has(key));
+    const changed = choices.filter(({ key }) => !current.has(key));
+    choices = choices.filter(({ key }) => current.has(key));
     await withPgTransaction(deps.db, async (db) => {
-      await writeLabels(
-        db,
-        claim,
-        claim.choices.filter(({ key }) => !current.has(key)),
-        "changed",
-      );
-      await settleListingCensus(db, found.reservation);
-      await (wanted.length ? endLabelReading(db, claim) : finishLabelRun(db, claim, [], "not-sent"));
+      await writeLabels(db, claim, changed, "changed");
+      if (found.reservation) await settleListingCensus(db, found.reservation);
+      await (choices.length ? endLabelCheck(db, claim, choices) : finishLabelRun(db, claim, [], "not-sent"));
     });
-    if (!wanted.length) return;
+    if (!choices.length) return;
 
-    const file = labelFile(wanted);
-    let grant = await readGrant(claim);
+    const file = labelFile(choices);
+    const grant = await readGrant(claim);
     if (!grant) return postponeLabelRun(deps.db, claim, 60);
     let taskId: string;
     try {
@@ -379,17 +409,22 @@ export function createEbayListingLabels(deps: {
       return postponeLabelRun(deps.db, claim, 60 * claim.attempts);
     }
     await saveLabelTask(deps.db, claim, taskId);
-    grant = await deps.ebayConnection
+    // The last look at the connection, the hold and the age of the confirmation. The upload follows at once.
+    const upload = await deps.ebayConnection
       .withSellerSetupCredential(claim, async (db, envelope, material) => {
         await readEbayMatchState(claim, db, envelope.rowId, envelope.tokenGeneration);
         if (await held(claim, envelope.environment, db)) return null;
-        await startLabelUpload(db, claim, wanted, leaseSeconds);
-        return { environment: envelope.environment, accessToken: material.accessToken };
+        const started = await startLabelUpload(db, claim, choices, {
+          confirmation: confirmationSeconds,
+          lease: leaseSeconds,
+        });
+        return { started, grant: { environment: envelope.environment, accessToken: material.accessToken } };
       })
       .catch(unusable);
-    if (!grant) return postponeLabelRun(deps.db, claim, 120);
+    if (!upload) return postponeLabelRun(deps.db, claim, 120);
+    if (!upload.started) return giveUp();
     try {
-      await uploadLabelFile(transport, grant, taskId, file);
+      await uploadLabelFile(transport, upload.grant, taskId, file);
     } catch (error) {
       if (!(error instanceof EbayFeedError)) throw error;
       warn({ ...claim, taskId }, error);
@@ -410,6 +445,13 @@ export function createEbayListingLabels(deps: {
     if (!grant) return later();
     try {
       const status = await readLabelTask(transport, grant, taskId);
+      console.info("[channels] eBay's status for a label file", {
+        connectionId: claim.connectionId,
+        taskId,
+        status,
+        secondsSinceTask: Math.round(claim.taskFor!),
+        secondsSinceUpload: Math.round(uploadedFor),
+      });
       if (answered.includes(status)) {
         const file = await readLabelResult(transport, grant, taskId);
         const answers = labelAnswers(
@@ -462,8 +504,8 @@ export function createEbayListingLabels(deps: {
       }))
       .catch(unusable);
 
-  /** Reads the seller's listings back to see which of the sent labels they show. */
-  async function look(target: Target) {
+  /** Reads the seller's listings back to see which of the sent labels they show. Only a full read counts as a look. */
+  async function look({ listingIds, ...target }: Target & Readonly<{ listingIds: readonly string[] }>) {
     try {
       const { grant, reservation } = await deps.ebayConnection.withSellerSetupCredential(
         target,
@@ -478,7 +520,10 @@ export function createEbayListingLabels(deps: {
       );
       try {
         const listings = await readCensus(grant, reservation, AbortSignal.timeout(readMs));
-        await withPgTransaction(deps.db, (db) => settle(db, target.connectionId, listings));
+        await withPgTransaction(deps.db, async (db) => {
+          await countLabelLook(db, target.connectionId, listingIds);
+          await settle(db, target.connectionId, listings);
+        });
       } finally {
         await settleListingCensus(deps.db, reservation);
       }
@@ -491,6 +536,18 @@ export function createEbayListingLabels(deps: {
   return { listingLabels, processListingLabels };
 }
 export type EbayListingLabelServices = ReturnType<typeof createEbayListingLabels>;
+
+/**
+ * Names each listing eBay calls single as its pages come by. The listing check does not keep that, and a listing with
+ * only one variation otherwise looks like one without any.
+ */
+function naming(post: EbayPost, single: (listingId: string) => void): EbayPost {
+  return async (...request) => {
+    const answer = await post(...request);
+    for (const listingId of singleListings(answer.body)) single(listingId);
+    return answer;
+  };
+}
 
 function warn(claim: LabelRunClaim, { step, kind, status, errorIds }: EbayFeedError) {
   console.warn("[channels] a step of an eBay label file did not work", {
