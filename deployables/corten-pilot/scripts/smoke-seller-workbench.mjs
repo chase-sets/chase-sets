@@ -1904,12 +1904,16 @@ async function printedSlips() {
   const page = await context.newPage();
   const labels = sales + "/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
   const shipments = sales + "/packing-slips?shipmentIds=shp_done,shp_two";
-  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second.
+  const long = sales + "/packing-slips?shipmentIds=shp_prints,shp_done";
+  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second, and so
+  // do the first shipment's when each says its printing.
   for (const [session, path, format, paper, sheets] of [
     ["stock_shipper", labels, "letter", "612x792", 2],
     ["stock_shipper", labels, "thermal-4x6", "288x432", 3],
     ["shipper", shipments, "letter", "612x792", 2],
     ["shipper", shipments, "thermal-4x6", "288x432", 2],
+    ["shipper", long, "letter", "612x792", 2],
+    ["shipper", long, "thermal-4x6", "288x432", 3],
   ]) {
     await context.addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await visit(page, `${path}&format=${format}`);
@@ -1922,11 +1926,11 @@ async function printedSlips() {
     );
     assert.deepEqual(pages, Array(sheets).fill(paper), `${path} prints only its slips as ${format}`);
   }
-  // On paper too, each card says which printing goes in the package, inside its sheet.
+  // On paper too, each card says which printing goes in the package, inside its sheet. The 4x6 slip takes two pages.
   await page.emulateMedia({ media: "print" });
   for (const [format, width, height] of [
     ["letter", 816, 1056],
-    ["thermal-4x6", 384, 576],
+    ["thermal-4x6", 384, 2 * 576],
   ]) {
     await page.setViewportSize({ width, height });
     await visit(page, printedSlip + format);

@@ -12932,8 +12932,8 @@ fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
 }
 
 /// The stand-in's packing slips (`listSellerPackingSlips`): a slip per id `shipmentIds` names,
-/// `shp_done` with where it goes and where from, `shp_down` failing the batch and `shp_gone`
-/// left out, as the API leaves out a shipment that is not the seller's.
+/// `shp_done` and `shp_prints` with where they go and where from, `shp_down` failing the batch and
+/// `shp_gone` left out, as the API leaves out a shipment that is not the seller's.
 fn packing_slips(uri: &Uri) -> Response {
     let sent = uri.query().and_then(|q| q.strip_prefix("shipmentIds=")).unwrap_or_default();
     let sent = percent_encoding::percent_decode_str(sent).decode_utf8_lossy().into_owned();
@@ -12949,7 +12949,7 @@ fn packing_slips(uri: &Uri) -> Response {
             if *id == "shp_prints" {
                 slip = with_printings(slip);
             }
-            if *id == "shp_done" {
+            if ["shp_done", "shp_prints"].contains(id) {
                 slip["shipping_destination_snapshot"] = json!({
                     "name": "Collector Zero", "company": null, "line1": "1 Main St", "line2": "Apt 4",
                     "city": "Chicago", "state": "IL", "postalCode": "60601", "country": "US",
