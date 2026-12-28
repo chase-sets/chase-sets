@@ -1,7 +1,8 @@
 //! The listings that differ on a sales channel (Channels' `listing-differences`): each one whose
 //! price or quantity there is not Chase Sets' own, with both sides and one choice, use the Chase
 //! Sets values or leave it as it is. Listings with fewer for sale on the channel may have sold, so
-//! they are apart from the rest and no action on several at once includes them.
+//! they are apart from the rest and no action on several at once includes them. Listings that ended on
+//! the channel come last: the seller lists them again themselves, or says that they have seen it.
 //!
 //! Channels decides what differs and whether an answer still applies: each row's key names the
 //! difference the seller saw, and one that changed since is left alone and counted as such.
@@ -134,7 +135,9 @@ pub(crate) async fn settle(
 fn outcome(p: Pilot, restore: bool, done: SettledDifferences) -> String {
     let mut words = Vec::new();
     if done.settled > 0 {
-        words.push(if restore {
+        words.push(if restore && done.sending {
+            p.listing_differences_sending(done.settled).to_string()
+        } else if restore {
             p.listing_differences_restored(done.settled).to_string()
         } else {
             p.listing_differences_kept(done.settled).to_string()
