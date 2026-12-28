@@ -535,10 +535,11 @@ mod tests {
 
         let mut holder = other.session().await.unwrap();
         holder.begin().await.unwrap();
-        let lock = "LOCK TABLE event_subscription_checkpoints IN ACCESS EXCLUSIVE MODE";
+        let lock = "SET LOCAL idle_in_transaction_session_timeout = '10s'; \
+                    LOCK TABLE event_subscription_checkpoints IN ACCESS EXCLUSIVE MODE";
         holder.batch(lock).await.unwrap();
-        // The lock is let go only after the answer, so nothing but the limit can end the query. What
-        // has no requirement waits for its checkpoint.
+        // The lock is let go only after the answer, or by the server long after the limit: then the
+        // query would have succeeded. What has no requirement waits for its checkpoint.
         let locked = requirements(&hosted, &db, &behind).await;
         assert_eq!(locked, (BTreeMap::new(), true));
         assert_eq!(session().await, before);

@@ -316,12 +316,14 @@ describeDb("waits for handled events only", () => {
     expect((await single.shop.query(session)).rows).toEqual(before);
     const query = single.shop.query.bind(single.shop);
     const holder = await pools.shop.connect();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     // The wait has read the checkpoint by then, and asks for its health next. The lock is let go only
-    // after the answer, so nothing but the limit can end that query.
+    // after the answer, or long after the limit: then the query would have succeeded.
     const locked = vi.spyOn(single.shop, "query").mockImplementation((async (text: string, values?: unknown[]) => {
       if (text.includes("FROM (VALUES (")) {
         await holder.query("BEGIN");
         await holder.query("LOCK TABLE event_subscription_checkpoints IN ACCESS EXCLUSIVE MODE");
+        deadline = setTimeout(() => void holder.query("ROLLBACK"), 10_000);
       }
       return query(text, values);
     }) as never);
@@ -337,6 +339,7 @@ describeDb("waits for handled events only", () => {
       expect(after[0]!.statement_timeout).toBe(before[0]!.statement_timeout);
     } finally {
       locked.mockRestore();
+      clearTimeout(deadline);
       await holder.query("ROLLBACK");
       holder.release();
     }
