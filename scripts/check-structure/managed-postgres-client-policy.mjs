@@ -118,7 +118,7 @@ const nativeProof = {
         "../search-paging/Cargo.toml": "1f3c6c851de4b2a458e5674ec009628616b80039875e710db073679dd93b7f10",
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
-        "../search-paging/src/bulk_cart.rs": "9ccee571bae5bba596e89b1331eafdce4b866acff6cf189ea41ec102392f33b4",
+        "../search-paging/src/bulk_cart.rs": "6b5413ebc1cc41b7fc367b71f8b9394acb7d77536b329ebe4ca7049484a35a2e",
         "../search-paging/src/lexical.rs": "20c57a78a4e0a98f2c45e231e7d925f8ee81190803f6216cc0287766f9fb8076",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
@@ -361,7 +361,7 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "bcb34c12bfb254357abe90c36c32f889d32c19bca446feff860b7a89b3f63b41",
+    "src/projections/shared.rs": "7d9e7231e6fcf976d4dd384e5832dfdbe011a59bfca0b12bcafbc1795d759160",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "19510ccc2fc861693571a07eb67ed94da3b953f97ac7de7704778bc584bf3619",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -381,9 +381,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "155ea0a662ce5a007fbb38e8e4c4aba53c1ca91c9982ce613ccf8afbb52eadca",
+    "src/projections/tests.rs": "9349479831970c763ea2c4816f412129e3554d699fd2f65437eabe7d74880bd8",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "8b104934110e2a0e41ba37fadce00e133dad27adb5e4a7b9e2bf85fd61f8e5d7",
+    "src/bin/native-group-census.rs": "5d2907bbf6b6a5b1501907fad589139928b4aa9173dd0f906ba5040399190da8",
   },
 };
 const searchWriter = {
@@ -633,7 +633,7 @@ const marketWriter = {
     "src/postgres/checkout.rs": "adbcef116d9ea02de3679c0ff3ae80e76ed79318134855ed6c56d8b0196f25b2",
     "src/postgres/identity.rs": "fef303a32e36bebff56cf131b3795bc0e847264862b64b126cf78cc4f1b63c73",
     "src/postgres/inventory.rs": "de733170bb9fa4700df7665953382ed306b308941983199a06d7f8037ff0e7b3",
-    "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
+    "src/postgres/market.rs": "a900c6dc0ece8f3c475771d7ba82c9034a9c3510fdb8f24410f981f4a893ddcc",
     "src/postgres/marketplace.rs": "e00f4fec5bd458b9c8674d6a78519a5cda39d64de4252bb16738a21b068e8433",
     "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },

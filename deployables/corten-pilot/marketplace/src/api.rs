@@ -197,6 +197,8 @@ pub struct InventoryItem {
     #[serde(default)]
     pub item_subtitle: Option<String>,
     #[serde(default)]
+    pub card_variant: Option<String>,
+    #[serde(default)]
     pub language_code: Option<String>,
     #[serde(default)]
     pub product_summary: Option<String>,
@@ -3534,6 +3536,7 @@ pub struct AccountListing {
     pub catalog_catalog_item_id: String,
     pub catalog_item_slug: Option<String>,
     pub item_title: Option<String>,
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub ship_from_code: Option<String>,
     pub price_amount: String,
@@ -3564,6 +3567,9 @@ pub struct PublicListing {
     pub catalog_item_slug: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Which printing of a card it is, as in [`SimilarItem`].
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub ship_from_code: Option<String>,
     #[serde(default)]
     pub shipping_allowance_percentage_bps: u64,
@@ -3744,6 +3750,8 @@ pub struct BulkCartLine {
     pub product_id: String,
     pub title: String,
     pub subtitle: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub image_url: Option<String>,
     pub image_srcset: Option<String>,
     pub image_loading_url: Option<String>,
@@ -3760,6 +3768,8 @@ pub struct BulkCartLine {
 pub struct BulkCartSkipped {
     pub slug: Option<String>,
     pub title: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub message: String,
 }
 
@@ -4146,6 +4156,13 @@ struct Suggestions {
     items: Vec<Suggestion>,
 }
 
+impl Suggestion {
+    /// It in words, for the button that chooses it.
+    pub fn identity(&self) -> String {
+        crate::printing::identity(&self.title, self.subtitle.as_deref(), self.card_variant.as_deref())
+    }
+}
+
 /// A catalog item as Inventory reads it (`/api/inventory/catalog-items/{id}`): its words, whether
 /// it is active, and the product options a listing of it chooses.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -4154,10 +4171,22 @@ pub struct CatalogItem {
     pub title: String,
     pub subtitle: Option<String>,
     pub status: String,
+    #[serde(default)]
+    pub blueprint_id: Option<String>,
+    /// As Catalog keeps it, a sealed product's form included; [`CatalogItem::printing`] is the card's.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_schema: Option<Schema>,
     /// The options that make the product Graded, as Inventory names them. Absent from an older API.
     #[serde(default)]
     pub graded_selections: Vec<Selected>,
+}
+
+impl CatalogItem {
+    /// Which printing of a card it is.
+    pub fn printing(&self) -> Option<&str> {
+        crate::printing::of_card(self.blueprint_id.as_deref(), self.card_variant.as_deref())
+    }
 }
 
 /// A guest's listing draft an account claims (`MarketplaceAnonymousListingDraftIntent`): the form
@@ -12345,9 +12374,25 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// What eBay will not take a new listing with, as Channels found it.
+    pub problems: Vec<EbaySetupProblem>,
+    /// eBay shows something working again that the last check found broken, so it is checked now.
+    pub rechecking: bool,
     /// The seller lets Chase Sets create eBay inventory locations.
     #[serde(rename = "canCreateLocations")]
     pub can_create_locations: bool,
+}
+
+/// A chosen policy or location that stops new eBay listings (`SetupProblem`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbaySetupProblem {
+    /// `fulfillment`, `payment`, `return` or `location`.
+    pub item: String,
+    /// The policy ID, or the eBay location's key.
+    pub key: String,
+    /// `missing` from eBay, or `unusable`: a policy for vehicles only, or a location turned off.
+    pub reason: String,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.

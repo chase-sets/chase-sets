@@ -25,7 +25,7 @@ use platform::{
     },
 };
 
-use super::{WriteForm, listing_new_page::handlers as picker, product_options::options};
+use super::{WriteForm, listing_new_page::handlers as picker, printing_line::PrintingLine, product_options::options};
 use crate::{
     api::{InventoryItem, StockReviewStatus, UnlistedStock, segment},
     app::url,
@@ -36,6 +36,7 @@ use crate::{
     },
     items,
     listing_new::{Catalog, Draft, OPTION},
+    printing::named,
     recovery::{Family, Status},
     text::{InventoryMsg, Msg, Pilot},
     unlisted_stock::StockForm,
@@ -58,6 +59,11 @@ pub struct SaleOutcomeId;
 
 fn label(item: &InventoryItem) -> &str {
     item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id)
+}
+
+/// The item where only its name is said, so that a card's printings are told apart.
+fn name(item: &InventoryItem) -> String {
+    named(label(item), item.card_variant.as_deref())
 }
 
 /// A language code's name (`formatLanguageCodeLabel`).
@@ -361,6 +367,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                 if let Some(subtitle) = item.subtitle.as_ref().filter(|s| !s.trim().is_empty()) {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={item.printing()} said={item.subtitle.as_deref()} lead={false} />
                 if item.status != "active" {
                     <p class={Error} role="alert">{t.list_catalog_item_not_active()}</p>
                 }
@@ -457,6 +464,11 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                                 if let Some(about) = item.subtitle.as_ref().filter(|s| !s.trim().is_empty()) {
                                     <p class={Muted}>{about}</p>
                                 }
+                                <PrintingLine
+                                    printing={item.card_variant.as_deref()}
+                                    said={item.subtitle.as_deref()}
+                                    lead={false}
+                                />
                             </div>
                             <button
                                 class={outline()}
@@ -465,6 +477,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                                 value={&item.catalog_item_id}
                                 formmethod="get"
                                 formnovalidate
+                                aria-label={&format!("{}: {}", p.listing_new_choose(), item.identity())}
                             >
                                 {p.listing_new_choose()}
                             </button>
@@ -588,16 +601,18 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
     let id = item.item_id.as_str();
     let open = url::StockItem { id, place: Default::default(), check: Default::default() };
     let listing = format!("{}?inventoryItemId={}", url::NewListing.href(), segment(id));
+    let name = name(item);
     html! {
         <tr>
             <td class={Item}>
-                <a class={(Strong, Name)} href={&open}>{label(item)}</a>
+                <a class={(Strong, Name)} href={&open} aria-label={(name != label(item)).then_some(&name)}>{label(item)}</a>
                 if let Some(code) = &item.language_code {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                 }
                 if let Some(subtitle) = &item.item_subtitle {
                     <span class={Muted}>{subtitle}</span>
                 }
+                <PrintingLine printing={item.card_variant.as_deref()} said={item.item_subtitle.as_deref()} lead={false} />
                 if item.product_summary.is_some() {
                     <span class={Chips}>
                         for option in options(item.product_summary.as_deref()) {
@@ -613,13 +628,15 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
             <td data-label={t.list_acquisition_cost_2()}>{cost(t, item)}</td>
             <td class={Actions}>
                 if item.available_quantity > 0 {
-                    <a class={outline()} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={&listing} aria-label={&format!("{}: {name}", t.list_create_listing())}>
+                        {t.list_create_listing()}
+                    </a>
                 }
                 if screen.can_record_sale {
                     <a
                         class={outline()}
                         href={screen.place.selling(id)}
-                        aria-label={p.inventory_record_sale_for(label(item)).to_string()}
+                        aria-label={p.inventory_record_sale_for(&name).to_string()}
                     >
                         {t.sale_trigger()}
                     </a>
@@ -703,7 +720,7 @@ fn SaleDialog<'a>(
                 <h2 id="sale-title" class={PartTitle {}}>{t.sale_title()}</h2>
                 <a ref={back} class={ghost()} href={close}>{t.sale_close()}</a>
             </div>
-            <p id="sale-description" class={Muted}>{t.sale_sheet_description(label(item))}</p>
+            <p id="sale-description" class={Muted}>{t.sale_sheet_description(&name(item))}</p>
             <div role="alert">
                 <p class={Error} ref={said} hidden>{p.shell_not_sent()}</p>
             </div>

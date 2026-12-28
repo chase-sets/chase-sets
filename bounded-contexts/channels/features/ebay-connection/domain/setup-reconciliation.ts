@@ -2,9 +2,9 @@ import type { DomainEventCodec } from "@chase-sets/event-core/codec";
 import { definePolicy } from "@chase-sets/platform-policy/define-policy";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { healthDigest } from "../../connection-health/domain/identity";
-import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { closed } from "./oauth";
 import { EbaySetupError } from "./setup-material";
+import { decodeSetupProblems, type SetupProblem } from "./setup-problems";
 
 const tuple = Object.freeze({
   cadenceSeconds: 86400,
@@ -38,9 +38,12 @@ export type ChannelSellerSetupEligibility = Readonly<{
   result: SellerSetupResult;
   eligible: boolean;
   observedAt: string;
+  /** What stops new listings. An `unknown` result repeats what the last full answer said. */
+  problems?: readonly SetupProblem[];
 }>;
 
 export function decodeChannelSellerSetupEligibility(value: unknown): ChannelSellerSetupEligibility {
+  const problems = (value as Partial<ChannelSellerSetupEligibility> | null | undefined)?.problems;
   closed(value, [
     "schemaVersion",
     "connectionId",
@@ -49,6 +52,7 @@ export function decodeChannelSellerSetupEligibility(value: unknown): ChannelSell
     "result",
     "eligible",
     "observedAt",
+    ...(problems === undefined ? [] : ["problems"]),
   ]);
   const { schemaVersion, connectionId, setupGeneration, scheduleGeneration, result, eligible, observedAt } = value;
   if (
@@ -65,6 +69,7 @@ export function decodeChannelSellerSetupEligibility(value: unknown): ChannelSell
     scheduleGeneration < 1 ||
     (result !== "current" && result !== "attention-required" && result !== "unknown") ||
     eligible !== (result === "current") ||
+    (problems !== undefined && result === "current") ||
     typeof observedAt !== "string"
   )
     throw new EbaySetupError("invalid-selection");
@@ -76,6 +81,7 @@ export function decodeChannelSellerSetupEligibility(value: unknown): ChannelSell
     result,
     eligible,
     observedAt: parseIsoUtcTimestamp(observedAt),
+    ...(problems === undefined ? {} : { problems: decodeSetupProblems(problems) }),
   };
 }
 
@@ -110,10 +116,3 @@ export function sellerSetupNextSchedule(result: SellerSetupResult, attempt: numb
     ),
   };
 }
-
-/** Host approval for one exact Connection, separate from OAuth configuration. */
-export type EbaySellerSetupReconciliationAdmission = Readonly<{
-  environment: ChannelEnvironment;
-  connectionId: string;
-  accountId: string;
-}>;

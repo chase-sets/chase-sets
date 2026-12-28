@@ -1,6 +1,7 @@
 //! When a seller's setup is checked, and what one check is known by
 //! (`domain/setup-reconciliation.ts`). Every time is in milliseconds.
-use chase_sets_channels_connection_health_runner::health::{Outcome, health_digest};
+use crate::problems::Problem;
+use chase_sets_channels_connection_health_runner::health::{Outcome, Reason, State, health_digest};
 use serde_json::{Value, json};
 
 /// The policy whose revision every check names.
@@ -16,14 +17,18 @@ pub const BACKOFF: [i64; 4] = [60_000, 300_000, 1_800_000, 7_200_000];
 pub const ATTEMPTS: i32 = 5;
 /// The reason of a Connection's health that a check reports on.
 pub const REASON: &str = "seller-setup";
+/// The version of what a check records.
+pub const ELIGIBILITY: &str = "ChannelSellerSetupEligibility/v1";
+/// Every `Found` as it is recorded.
+pub const RESULTS: [&str; 3] = ["current", "attention-required", "unknown"];
 
 /// What a check came to (`SellerSetupResult`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
-    /// eBay has all of it as it was when the seller chose it.
+    /// eBay takes listings with all of it.
     Current,
-    /// Something is gone or was changed at eBay, so the seller has to look.
-    Changed,
+    /// It does not with some of it, so the seller has to look.
+    Broken,
     /// eBay did not say, or not all of it.
     Unknown,
 }
@@ -32,15 +37,8 @@ impl Found {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Current => "current",
-            Self::Changed => "attention-required",
+            Self::Broken => "attention-required",
             Self::Unknown => "unknown",
-        }
-    }
-
-    pub fn outcome(self) -> Outcome {
-        match self {
-            Self::Current => Outcome::Success,
-            Self::Changed | Self::Unknown => Outcome::Failure,
         }
     }
 }
@@ -83,17 +81,21 @@ impl Check {
         }
     }
 
-    /// `ChannelSellerSetupEligibility`
-    pub fn eligibility(&self, found: Found, at: &str) -> Value {
-        json!({
-            "schemaVersion": "ChannelSellerSetupEligibility/v1",
+    /// `ChannelSellerSetupEligibility`, with the problems that stand.
+    pub fn eligibility(&self, found: Found, problems: &[Problem], at: &str) -> Value {
+        let mut fact = json!({
+            "schemaVersion": ELIGIBILITY,
             "connectionId": self.connection,
             "setupGeneration": self.setup,
             "scheduleGeneration": self.cycle,
             "result": found.as_str(),
             "eligible": found == Found::Current,
             "observedAt": at,
-        })
+        });
+        if !problems.is_empty() {
+            fact["problems"] = problems.iter().map(Problem::stored).collect();
+        }
+        fact
     }
 
     /// The name health knows this check by, whichever attempt it is.
@@ -107,8 +109,24 @@ impl Check {
         ]))
     }
 
-    /// What it names as having failed: a Connection's setup, whichever choice it is.
-    pub fn fingerprint(&self) -> String {
-        health_digest(&json!(["ebay-seller-setup", self.connection]))
+    /// What health is told, which knows this much of the setup already, and the name of what
+    /// it is about (`setupHealthAnswer`). Nothing where eBay did not say, which is no fault
+    /// of the setup, nor of a problem it was told of: health pauses a Connection after
+    /// repeated failures, and a problem stops only new listings. One that starts after
+    /// another was over has a name of its own.
+    pub fn told(&self, found: Found, known: Option<&Reason>) -> Option<(Outcome, String)> {
+        match found {
+            Found::Unknown => None,
+            Found::Current => {
+                let known = known.map(|known| known.fingerprint.clone());
+                let named = || health_digest(&json!(["ebay-seller-setup", self.connection]));
+                Some((Outcome::Success, known.unwrap_or_else(named)))
+            }
+            Found::Broken if known.is_some_and(|known| known.state != State::Closed) => None,
+            Found::Broken => {
+                let named = json!(["ebay-seller-setup", self.connection, self.work()]);
+                Some((Outcome::Failure, health_digest(&named)))
+            }
+        }
     }
 }

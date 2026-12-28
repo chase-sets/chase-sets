@@ -1676,6 +1676,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "reserve-outcome",
             "payment-capture",
             "offer-accept",
+            "offer-batch-end",
             "offer-work",
             "collision-case",
             "measure-publish",
@@ -1829,6 +1830,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &orders::PAYMENT_REPLAY,
         ),
         ("offer-accept", "MARKETPLACE", "ordering", &accepted::REPLAY),
+        (
+            "offer-batch-end",
+            "CHECKOUT",
+            "ordering",
+            &accepted::ENDED_REPLAY,
+        ),
         ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
         (
             "collision-case",

@@ -26,6 +26,7 @@ use platform::{
 use super::{
     Fold, WriteForm,
     inventory_page::{SaleForm, SaleOutcome, language},
+    printing_line::PrintingLine,
     product_options::options,
 };
 use crate::{
@@ -210,6 +211,7 @@ pub fn InventoryItemPage<'a>(
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={item.card_variant.as_deref()} said={item.item_subtitle.as_deref()} lead={true} />
                 if item.language_code.is_some() || item.product_summary.is_some() {
                     <p class={Row}>
                         for option in options(item.product_summary.as_deref()) {
