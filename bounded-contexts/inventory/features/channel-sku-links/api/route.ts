@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { InventoryApiEnv } from "../../../api";
+import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { InventoryChannelSkuLinkServices } from "./runtime";
 
 function body(value: unknown): Record<string, unknown> | null {
@@ -21,6 +22,7 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
     const group = c.req.query("group");
     if (group !== "needs-you" && group !== "awaiting-form" && group !== "excluded") return c.json(refused, 400);
     const limit = c.req.query("limit");
+    if (pageNumber(limit, 0) === null) return c.json({ error: { code: "invalid_query" } }, 400);
     return c.json(
       await services.readReviewItems({
         accountId: c.get("actor").accountId,
