@@ -173,6 +173,7 @@ const HISTORY: &[(&str, &[&str])] = &[
         "payment-source",
         &["settlement.wallet-", "settlement.protection-reserve-"],
     ),
+    ("funding-source", &["settlement.wallet-"]),
     (
         "buyer-instrument",
         &["marketplace.buyer-payment-instrument-mirror-"],

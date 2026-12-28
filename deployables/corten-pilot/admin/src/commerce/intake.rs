@@ -17,7 +17,8 @@
 //! The receipt time is drawn in the operator's time zone (`DrawZone::from(req.zone())`, UTC until
 //! the browser has said, and named by the field), read in the zone the form sends back
 //! (`FormZone`), and a time that cannot be read or comes without that zone is refused, as admin-web
-//! refuses one.
+//! refuses one. A refused form is drawn again with what was typed, its time in the zone it was
+//! typed in; a browser cannot send a chosen file back, so the page asks for the photos again.
 //!
 //! Departure from admin-web: the unidentified-package form shows once a facility is open, since
 //! without one the API refuses it.
@@ -237,9 +238,10 @@ async fn station(
     let route = route.station;
     let result = route.result.as_deref().filter(|r| RESULTS.contains(r)).map(str::to_owned);
     let receipt = Receipt::from_param(route.after_write.as_deref());
-    draw(&req, &staff.viewer, &config, &headers, &route, receipt, None, result, StatusCode::OK).await
+    draw(&req, &staff.viewer, &config, &headers, &route, receipt, None, result, &IntakeForm::default(), StatusCode::OK).await
 }
 
+/// Draws the station; `typed` is the form that was refused, or a blank one.
 #[allow(clippy::too_many_arguments)]
 async fn draw(
     req: &Req,
@@ -250,6 +252,7 @@ async fn draw(
     receipt: Option<Receipt>,
     error: Option<String>,
     result: Option<String>,
+    typed: &IntakeForm,
     status: StatusCode,
 ) -> HtmlResult {
     let facility_id = route.facility_id.as_deref().unwrap_or_default().trim().to_owned();
@@ -303,9 +306,8 @@ async fn draw(
         }
     }
     let (t, p): (Com, Pilot) = (req.t(), req.t());
-    // No time is drawn again after a refusal, so the forms are always drawn in the request's zone.
-    let zone = DrawZone::from(req.zone());
-    let view = html! { <views::IntakePage t={t} p={p} zone={&zone} screen={&screen} /> };
+    let zone = typed.zone.as_ref().map_or_else(|| DrawZone::from(req.zone()), DrawZone::from);
+    let view = html! { <views::IntakePage t={t} p={p} zone={&zone} screen={&screen} typed={typed} /> };
     req.screen_with_status(
         status,
         &screen,
@@ -548,13 +550,19 @@ async fn act(
 ) -> HtmlResult {
     let (t, p): (Com, Pilot) = (req.t(), req.t());
     let route = route.station;
-    let refused = |message: String, status: StatusCode| {
-        draw(&req, &staff.viewer, &config, &headers, &route, None, Some(message), None, status)
+    let refused = |typed: IntakeForm, message: String, status: StatusCode| {
+        let (req, viewer, config, headers, route) = (&req, &staff.viewer, &config, &headers, &route);
+        async move { draw(req, viewer, config, headers, route, None, Some(message), None, &typed, status).await }
     };
     let (form, photos) = match read(upload).await {
         Ok((form, Some(photos))) => (form, photos),
-        Ok((_, None)) | Err(UploadError::TooLarge { .. }) => {
-            return refused(p.check_evidence_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
+        Ok((form, None)) => {
+            return refused(form, p.check_evidence_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
+        }
+        // Past the whole form's limit Corten gives back none of it, not even the fields before the photos.
+        Err(UploadError::TooLarge { .. }) => {
+            let blank = IntakeForm::default();
+            return refused(blank, p.intake_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
         }
         Err(other) => return Err(other.into()),
     };
@@ -573,7 +581,7 @@ async fn act(
             req.redirect(&to)
         }
         Err(Stop::SignIn) => sign_in(&req),
-        Err(Stop::Refused(message, status)) => refused(message, status).await,
+        Err(Stop::Refused(message, status)) => refused(form, message, status).await,
     }
 }
 

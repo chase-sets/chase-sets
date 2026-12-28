@@ -8,13 +8,13 @@
     "src/item.rs": "3ff14684b73abd859051991f302519964bb43206440739ccb60fddd0f92b4970",
     "src/lib.rs": "01794c33b6595a87bc58781be9899899f562cd8f4586d54e952ef73c30ca47a3",
     "src/lifecycle.rs": "44835f3bc1cc9396af345562e9a26751fcbf33999bf2c85b3e94f0869dce86d2",
-    "src/postgres.rs": "5e3d4879708dee2dac45f2eab9febdce363385517be45cae3c65e99b217d9c49",
+    "src/postgres.rs": "00bd7b93a2adb9316e27ddb1ddd24fdb3b60448197eed984db4515453f3cfc2a",
     "src/postgres/found.rs": "bce93d49fe965c3e2887077fbafe785e3d96ab64248691eae5932dab78dd1367",
     "src/postgres/publish.rs": "a112db5a957deb3b9dbbdb66ba0fe28afcdffd01b2c0acc604ce3dab05f36f4e",
     "src/postgres/whole.rs": "eacc9bdf007a19211fe58a6863bca878d79b25c205f5e5d71fef00e47caa59d1",
     "src/publication.rs": "9463149ae30406dc77b99340f44ddc88ed6674094f3b976c5176133e0e5c4a8d",
     "src/selection.rs": "a9000d55d718e9966b07615e2aedb2c0266531044ad5d13e49586a54e0f4f09c",
-    "src/tests.rs": "50650ce600269edf093f17dcd3bc2287d96e0433f75fe965156c1adaa7ace3b0",
+    "src/tests.rs": "152d9c694721d19122a6a1d31f5cafc8c534f1f406f08f912ae6df8bec3d83d3",
     "src/tests/publishing.rs": "315fbd26a3da9633f46483993e7ae683d94726b19ab1e3aa535889f7b8c897be"
   }
 }

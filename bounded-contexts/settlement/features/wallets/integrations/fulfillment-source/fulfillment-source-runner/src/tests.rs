@@ -368,6 +368,18 @@ fn the_rules_are_the_incumbent_text() {
             "export function subtractNonNegativeMoneyAmounts(",
             0xd867_6b8e_3560_b594,
         ),
+        (
+            DOMAIN,
+            "    case \"CreditPrepaidFunding\": {",
+            "    case \"ReservePrepaidRefund\": {",
+            0x4938_3bab_37a0_1086,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPrepaidDisputeLost\": {",
+            "    default:\n",
+            0xd2e8_24c7_0575_e920,
+        ),
         (MONEY, "function formatCents(", "", 0x0da2_6b76_084f_ff95),
     ];
     let changed: Vec<_> = pins

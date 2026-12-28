@@ -1460,6 +1460,14 @@ async fn operator_pages() {
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
 
+/// A refused intake form in a browser, with and without its script: what was typed stays, and the
+/// page starts at the refusal.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for return intake changes"]
+async fn return_intake_refusals() {
+    exercise_browser("../scripts/smoke-return-intake.mjs", "refusals").await;
+}
+
 /// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
 fn only_reads(calls: &Calls, opened: &[(&str, Value)]) {
     let draws = |call: &Call| {
@@ -2871,7 +2879,12 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
                 .into_response()
         }
         (Method::GET, "/source-observations/bulk-jobs/active") if query.contains("scp_paf") => Json(json!({
-            "items": [job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null)]
+            "items": [
+                job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null),
+                // Its counts so far come with its progress, and its result only once it ends.
+                { "jobId": "job_counted", "kind": "merge-candidate-promote", "status": "running", "result": null, "errorMessage": null,
+                  "progress": { "completed": 6, "total": 9, "counts": { "promoted": 3, "deferred": 0, "skippedNotEligible": 2, "failed": 1 } } }
+            ]
         }))
         .into_response(),
         (Method::GET, "/source-observations/merge-candidate-bulk-jobs/failed") if query.contains("scp_paf") => Json(json!({
@@ -6170,6 +6183,10 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     // The jobs: running, failed with its reason, completed with its Catalog Item once, and the next page.
     assert!(html.contains(r#"data-candidate-review-job-id="job_run""#) && html.contains("The candidate moved."), "{html}");
     assert_eq!(html.matches(r#"data-promoted-catalog-item-id="itm_1""#).count(), 1, "{html}");
+    // A running job says how many it has done of each, when its progress does, and lists nothing yet.
+    assert!(html.contains("3 promoted · 0 deferred · 2 skipped · 1 failed"), "{html}");
+    assert_eq!(html.matches("No outcome counts yet.").count(), 1, "{html}");
+    assert_eq!(html.matches("Listed when the job ends.").count(), 2, "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf?jobs=c2" rel="next""#), "{html}");
     // The editions: English canonical, Japanese open with its candidate and its commands.
     assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "only what needs a decision is open: {html}");
@@ -6202,9 +6219,11 @@ async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_w
     let pilot = Pilot::new().await;
     let action = |job: &str| format!("/catalog/scopes/scp_paf/review-jobs/{job}/cancel");
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
-    // Only the job still running offers Cancel.
-    assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
-    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
+    // Only the jobs still running offer Cancel.
+    for job in ["job_run", "job_counted"] {
+        assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action(job))), "{html}");
+    }
+    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 2, "{html}");
     assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
     assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
 
@@ -9004,8 +9023,13 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
         (Method::POST, "/rsh_1/complete") if body.contains(r#""expectedVersion":2"#) => {
             refusal(StatusCode::CONFLICT, "version_conflict", "The return shipment changed.")
         }
-        (Method::POST, "/rsh_1/complete") if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) => {
+        (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified")
+            if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) =>
+        {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "Custody identifier is already in use.")
+        }
+        (Method::POST, "/unidentified/uip_1/reconcile") if body.contains("rsh_elsewhere") => {
+            refusal(StatusCode::CONFLICT, "reconciliation_conflict", "Return shipment is not expected at this facility.")
         }
         (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified" | "/unidentified/uip_1/reconcile") => {
             written(StatusCode::OK, "rsh_1")
@@ -9549,6 +9573,186 @@ async fn a_refused_intake_redraws_the_station_and_sends_nothing_it_should_not() 
             .iter()
             .all(|c| !c.path.ends_with("/complete") || !c.body.contains("dock-2") || c.body.contains("CUST-"))
     );
+}
+
+/// The form of `html` that posts `intent`.
+fn intake_form<'a>(html: &'a str, intent: &str) -> &'a str {
+    let at = html.find(&format!(r#"name="intent" value="{intent}""#)).unwrap_or_else(|| panic!("no {intent} form: {html}"));
+    let form = &html[html[..at].rfind("<form").unwrap()..];
+    &form[..form.find("</form>").unwrap()]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_keeps_what_was_typed_and_asks_for_the_photos_again() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let again = "Add the photos again. They were not kept.";
+    let custody = [
+        r#"name="stationId" value="dock-9""#,
+        r#"name="zone" value="America/Chicago""#,
+        r#"name="receivedAt" value="2026-10-28T09:05""#,
+        "<small>America/Chicago</small>",
+        r#"<option value="opened" selected>"#,
+        r#"<option value="broken" selected>"#,
+        r#"name="measuredWeightOunces" value="7.5""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Inspect the corner""#,
+        "Corner &lt;crushed</textarea>",
+    ];
+    let typed = |intent, extra: &[(&'static str, &'static str)]| {
+        let mut fields = vec![
+            ("intent", intent),
+            ("facilityId", "fac_1"),
+            ("idempotencyKey", "rii_1"),
+            ("stationId", "dock-9"),
+            ("receivedAt", "2026-10-28T09:05"),
+            ("zone", "America/Chicago"),
+            ("packageCondition", "opened"),
+            ("sealCondition", "broken"),
+            ("measuredWeightOunces", "7.5"),
+            ("custodyIdentifier", "CUST-REFUSED"),
+            ("owner", "Night shift"),
+            ("nextAction", "Inspect the corner"),
+            ("notes", "Corner <crushed"),
+        ];
+        fields.extend_from_slice(extra);
+        fields
+    };
+
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let complete = typed(
+        "complete",
+        &[
+            ("returnShipmentId", "rsh_1"),
+            ("expectedVersion", "3"),
+            ("discrepancyType", "damaged"),
+            ("disposition", "quarantine"),
+            ("expectedItemReference", "line-1"),
+            ("observedItemReference", "line-2"),
+            ("quantity", "4"),
+        ],
+    );
+    // The browser is in another zone by now: the time is drawn again in the zone it was typed in.
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", Some("UTC"), &complete, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Custody identifier is already in use."), "{html}");
+    let form = intake_form(&html, "complete");
+    for text in custody.iter().chain(&[
+        r#"<option value="damaged" selected>"#,
+        r#"<option value="quarantine" selected>"#,
+        r#"name="expectedItemReference" value="line-1""#,
+        r#"name="observedItemReference" value="line-2""#,
+        r#"name="expectedVersion" value="3""#,
+        r#"value="4""#,
+        again,
+    ]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    // Too many photos stop the form before anything is sent; it is kept the same.
+    let many: Vec<(&str, &str, &str, &[u8])> = (0..11).map(|_| ("evidence", "p.jpg", "image/jpeg", b"p" as &[u8])).collect();
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", None, &complete, &many)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let form = intake_form(&html, "complete");
+    assert!(form.contains(r#"name="stationId" value="dock-9""#) && form.contains(again), "{form}");
+
+    let station = "/commerce/return-intake?facilityId=fac_1";
+    let unidentified = typed("unidentified", &[]);
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &unidentified, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "unidentified");
+    for text in custody.iter().chain(&[again]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+    assert!(!intake_form(&html, "reconcile").contains("dock-9"), "{html}");
+
+    let done = "/commerce/return-intake?facilityId=fac_1&identifier=RS-DONE";
+    let correct = [
+        ("intent", "correct"),
+        ("facilityId", "fac_1"),
+        ("returnShipmentId", "rsh_done"),
+        ("expectedVersion", "5"),
+        ("reason", "Label reprinted"),
+        ("owner", "Night shift"),
+        ("nextAction", "Reprint"),
+        ("custodyIdentifier", "CUST-REFUSED"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(done, "intake-manager", None, &correct, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "correct");
+    for text in [
+        "Label reprinted</textarea>",
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Reprint""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+    ] {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    let reconcile = [
+        ("intent", "reconcile"),
+        ("facilityId", "fac_1"),
+        ("unidentifiedPackageId", "uip_1"),
+        ("returnShipmentId", "rsh_elsewhere"),
+        ("reason", "Label found"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &reconcile, &[])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let form = intake_form(&html, "reconcile");
+    assert!(form.contains(r#"name="returnShipmentId" value="rsh_elsewhere""#), "{form}");
+    assert!(form.contains(r#"name="reason" value="Label found""#), "{form}");
+    let form = intake_form(&html, "unidentified");
+    assert!(form.contains(r#"name="owner" value="Fulfillment""#) && !form.contains(again), "a form not sent is new: {form}");
+}
+
+/// The tag that starts the page's focus, and there is only one.
+fn focused(html: &str) -> &str {
+    assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+    let at = html.find(" autofocus").unwrap();
+    &html[html[..at].rfind('<').unwrap()..at]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_starts_the_page_at_its_refusal() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let (_, _, html) = pilot.send(get(STATION, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="facilityId""#), "{html}");
+    let (_, _, html) = pilot.send(get(scanned, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="identifier""#), "ready for the next scan: {html}");
+
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-REFUSED");
+    for at in [scanned, STATION] {
+        let (status, _, html) = pilot.send(post_multipart(at, "intake-manager", None, &fields, &photo)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn a_station_form_past_its_whole_limit_says_that_nothing_was_kept() {
+    let pilot = Pilot::new().await;
+    let at = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-1");
+    let (head, body) = post_multipart(at, "intake-manager", None, &fields, &photo).into_parts();
+    let sent = body.collect().await.unwrap().to_bytes();
+    // Without its last boundary the photo goes on, past where the form is read no further.
+    let start = sent.slice(..sent.len() - 8);
+    let more = std::iter::repeat_n(bytes::Bytes::from(vec![b'p'; 1 << 20]), 170);
+    let pieces = std::iter::once(start).chain(more).map(Ok::<_, std::convert::Infallible>);
+    let body = Body::from_stream(futures_util::stream::iter(pieces));
+
+    let (status, _, html) = pilot.send(Request::from_parts(head, body)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let words = "The form was too large, so nothing you entered was kept. Fill it in again with up to 10 photos of 10 MB each.";
+    assert!(html.contains(words) && !html.contains("The photos are too large together."), "{html}");
+    assert!(focused(&html).contains(r#"role="alert""#), "{html}");
+    assert!(intake_form(&html, "complete").contains(r#"name="stationId" value="""#), "{html}");
+    assert!(!html.contains("Add the photos again."), "the whole form is to be filled in, not only its photos: {html}");
+    assert!(pilot.calls_to(RETURN_INTAKE).iter().all(|c| c.method == Method::GET), "nothing is sent");
 }
 
 #[tokio::test]

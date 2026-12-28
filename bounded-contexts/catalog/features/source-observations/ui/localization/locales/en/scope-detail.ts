@@ -34,6 +34,8 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.unknown":
     "No error details were recorded.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.none": "None",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.pending":
+    "Listed when the job ends.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.nextPage": "Older completed jobs",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.firstPage": "Newest completed jobs",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.title": "Scope journey",

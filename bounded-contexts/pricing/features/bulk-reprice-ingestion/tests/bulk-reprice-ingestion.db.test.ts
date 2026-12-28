@@ -9,9 +9,10 @@ import { buildPricingMarketplaceInputProjectionHandlers } from "../../recommenda
 import {
   BulkRepriceAttemptConflictError,
   createBulkRepriceIngestionRuntime,
+  toBulkRepriceJobStatus,
   type BulkRepriceMarketplaceListingGateway,
 } from "../api/runtime";
-import { listBulkRepriceRows, upsertBulkRepriceRows } from "../read-model/queries";
+import { listBulkRepriceRows, upsertBulkRepriceRows, type BulkRepriceRowOutcome } from "../read-model/queries";
 import { pricingBulkRepriceIngestionSchemaMigrations } from "../read-model/schema";
 
 // phantom-SQL rule: exercised against a real Postgres sandbox
@@ -20,6 +21,7 @@ const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
+const UNCONFIRMED_ROW = "We couldn't confirm this price. Check the listing before you upload it again.";
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 
 // Monotonic version stamped in delivery order so the projection's stream-version
@@ -194,7 +196,7 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
 
     const completedJob = await runtime.getJob(job.jobId);
     expect(completedJob?.status).toBe("completed");
-    expect(completedJob?.result).toEqual({ applied: 1, unchanged: 1, failed: 4, total: 6 });
+    expect(completedJob?.result).toEqual({ applied: 1, unchanged: 1, failed: 4, unconfirmed: 0, total: 6 });
     expect(marketplaceGateway.calls).toBe(1);
 
     const rows = await listBulkRepriceRows(pool, { jobId: job.jobId });
@@ -240,7 +242,7 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
 
     expect(marketplaceGateway.calls).toBe(1);
     const completedJob = await runtime.getJob(job.jobId);
-    expect(completedJob?.result).toEqual({ applied: 0, unchanged: 3, failed: 0, total: 3 });
+    expect(completedJob?.result).toEqual({ applied: 0, unchanged: 3, failed: 0, unconfirmed: 0, total: 3 });
   });
 
   it("re-drives only an explicit unknown target with its original wave batch and row attempt", async () => {
@@ -309,7 +311,7 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     });
   });
 
-  it("stops after one unknown re-drive without inventing a failed row or counting it as failed", async () => {
+  it("stores and counts a row that stays unknown after one re-drive as unconfirmed, not failed", async () => {
     const pool = pools.pricing;
     await seedListings(pool);
     const runtime = createBulkRepriceIngestionRuntime({ db: pool });
@@ -348,22 +350,330 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]).toEqual({ batchId: calls[0]?.batchId, updates: [calls[0]?.updates[2]] });
     const rows = await runtime.listJobRows(job.jobId);
-    expect(rows).toHaveLength(2);
     expect(rows).toMatchObject([
       { row_number: 1, outcome: "applied" },
       { row_number: 2, outcome: "unchanged" },
+      {
+        row_number: 3,
+        outcome: "unconfirmed",
+        requested_price_amount: "17.00",
+        resolved_listing_id: "lst_3",
+        previous_price_amount: "15.00",
+        error_message: UNCONFIRMED_ROW,
+      },
     ]);
-    expect(rows.find((row) => row.row_number === 3)).toBeUndefined();
-    expect(await runtime.getJob(job.jobId)).toMatchObject({
+    const message = "We couldn't confirm every price. Download the results to see which listings to check.";
+    const expected = {
       status: "failed",
-      progress: { phase: "failed", completed: 2, total: 3, message: expect.stringContaining("remain unknown") },
-      errorMessage: expect.stringContaining("may already have applied"),
-      result: { applied: 1, unchanged: 1, failed: 0, total: 3 },
+      progress: { phase: "failed", completed: 2, total: 3, message },
+      errorMessage: message,
+      result: { applied: 1, unchanged: 1, failed: 0, unconfirmed: 1, total: 3 },
+    };
+    expect(await runtime.getJob(job.jobId)).toMatchObject(expected);
+    // The stored job carries the same counts as the read.
+    const stored = await pool.query(
+      `SELECT status, progress, result FROM pricing_bulk_reprice_jobs WHERE job_id = $1`,
+      [job.jobId],
+    );
+    expect(stored.rows[0]).toMatchObject({ status: "failed", progress: expected.progress, result: expected.result });
+    expect(await runtime.getResultsCsv(job.jobId)).toContain(
+      `3,,lst_3,17.00,lst_3,15.00,unconfirmed,${UNCONFIRMED_ROW}`,
+    );
+
+    // A result that arrives later settles the row, and the read no longer says that a price is not confirmed.
+    await upsertBulkRepriceRows(pool, {
+      jobId: job.jobId,
+      rows: [
+        {
+          rowNumber: 3,
+          sellerSku: null,
+          listingId: "lst_3",
+          requestedPriceAmount: "17.00",
+          resolvedListingId: "lst_3",
+          previousPriceAmount: "15.00",
+          outcome: "applied",
+          errorMessage: null,
+        },
+      ],
     });
-    expect(await runtime.getResultsCsv(job.jobId)).not.toContain("lst_3");
+    const settledMessage = "Every price now has a result. Download the results to see what changed.";
+    expect(await runtime.getJob(job.jobId)).toMatchObject({
+      progress: { completed: 3, total: 3, message: settledMessage },
+      errorMessage: settledMessage,
+      result: { applied: 2, unchanged: 1, failed: 0, unconfirmed: 0, total: 3 },
+    });
+
+    // A new upload may include the row again, and it is a new attempt.
+    const again = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ listingId: "lst_3", newPriceAmount: "17.00" }] },
+      eventContext("acc_seller"),
+    );
+    await runtime.processNextBulkRepriceJob({
+      claimOwnerId: "worker_second_upload",
+      claimTtlMs: 30_000,
+      marketplaceListingGatewayForAccount: () => fakeMarketplaceGateway(),
+      inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+    });
+    expect((await runtime.getJob(again.jobId))?.result).toMatchObject({ applied: 1, unconfirmed: 0, total: 1 });
   });
 
-  it("retains earlier unknown outcomes and known counts when a later wave rejects", async () => {
+  it("replaces an unconfirmed row with its real result and never the other way round", async () => {
+    const pool = pools.pricing;
+    const row = (rowNumber: number, outcome: BulkRepriceRowOutcome) => ({
+      rowNumber,
+      sellerSku: null,
+      listingId: `lst_${rowNumber}`,
+      requestedPriceAmount: "11.00",
+      resolvedListingId: outcome === "unconfirmed" ? null : `lst_${rowNumber}`,
+      previousPriceAmount: null,
+      outcome,
+      errorMessage: outcome === "failed" ? "Listing changed." : outcome === "unconfirmed" ? UNCONFIRMED_ROW : null,
+    });
+    const settled = ["applied", "unchanged", "failed"] as const;
+    const write = (rows: ReturnType<typeof row>[]) => upsertBulkRepriceRows(pool, { jobId: "job_settles", rows });
+    const read = async () =>
+      (await listBulkRepriceRows(pool, { jobId: "job_settles" })).map(({ outcome, error_message }) => ({
+        outcome,
+        error_message,
+      }));
+
+    await write(settled.map((_, index) => row(index + 1, "unconfirmed")));
+    expect((await read()).map(({ outcome }) => outcome)).toEqual(["unconfirmed", "unconfirmed", "unconfirmed"]);
+    await write(settled.map((outcome, index) => row(index + 1, outcome)));
+    const real = [
+      { outcome: "applied", error_message: null },
+      { outcome: "unchanged", error_message: null },
+      { outcome: "failed", error_message: "Listing changed." },
+    ];
+    expect(await read()).toEqual(real);
+    await write(settled.map((_, index) => row(index + 1, "unconfirmed")));
+    expect(await read()).toEqual(real);
+  });
+
+  it("opens a job that ended before unconfirmed rows were stored with one result per row", async () => {
+    const pool = pools.pricing;
+    await seedListings(pool);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: ["lst_1", "lst_2", "lst_3"].map((listingId) => ({ listingId, newPriceAmount: "12.00" })),
+      },
+      eventContext("acc_seller"),
+    );
+    await pool.query(
+      `INSERT INTO pricing_bulk_reprice_rows (job_id, row_number, listing_id, outcome, updated_at)
+       VALUES ($1, 1, 'lst_1', 'applied', now()), ($1, 3, 'lst_3', 'unchanged', now())`,
+      [job.jobId],
+    );
+    await pool.query(
+      `UPDATE pricing_bulk_reprice_jobs
+       SET status = 'failed', completed_at = now(), result = '{"applied":1,"unchanged":1,"failed":0,"total":3}'::jsonb
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+
+    expect((await runtime.getJob(job.jobId))?.result).toEqual({
+      applied: 1,
+      unchanged: 1,
+      failed: 0,
+      unconfirmed: 1,
+      total: 3,
+    });
+    expect(await runtime.listJobRows(job.jobId, { limit: 1, offset: 1 })).toMatchObject([
+      { row_number: 2, outcome: "unconfirmed", error_message: UNCONFIRMED_ROW },
+    ]);
+    const lines = (await runtime.getResultsCsv(job.jobId)).split("\n");
+    expect(lines).toHaveLength(4);
+    expect(lines[2]).toBe(`2,,lst_2,12.00,,,unconfirmed,${UNCONFIRMED_ROW}`);
+  });
+
+  it("gives every row a result when workers keep stopping before they can end the job", async () => {
+    const pool = pools.pricing;
+    await seedListings(pool);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ listingId: "lst_1", newPriceAmount: "12.00" }, { listingId: "lst_2" }] },
+      eventContext("acc_seller"),
+    );
+    await pool.query(
+      `UPDATE pricing_bulk_reprice_jobs
+       SET status = 'running', attempt_count = 10, started_at = now() - interval '1 hour',
+           claimed_until = now() - interval '1 minute', next_eligible_at = now() - interval '1 minute'
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+    const gateway = fakeMarketplaceGateway();
+    expect(
+      await runtime.processNextBulkRepriceJob({
+        claimOwnerId: "worker_exhausted",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => gateway,
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      }),
+    ).toBe(0);
+    expect(gateway.calls).toBe(0);
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([
+      { row_number: 1, outcome: "unconfirmed", error_message: UNCONFIRMED_ROW },
+      { row_number: 2, outcome: "failed", error_message: "Row is missing a new price." },
+    ]);
+    expect(await runtime.getJob(job.jobId)).toMatchObject({
+      status: "failed",
+      progress: { phase: "failed", completed: 1, total: 2 },
+      errorMessage: expect.stringMatching(/^We couldn't finish updating these prices\./),
+      result: { applied: 0, unchanged: 0, failed: 1, unconfirmed: 1, total: 2 },
+    });
+  });
+
+  /** A pool that loses its connection once, at the first statement that matches. */
+  function losingConnectionAt(pool: PgTransactionalPool, statement: RegExp): PgTransactionalPool {
+    let lost = false;
+    const query = (target: Pick<PgTransactionalPool, "query">) =>
+      (async (text: string, values?: readonly unknown[]) => {
+        if (!lost && statement.test(text)) {
+          lost = true;
+          throw new Error("Connection terminated unexpectedly");
+        }
+        return target.query(text, values);
+      }) as PgTransactionalPool["query"];
+    return {
+      query: query(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return { query: query(client), release: (error) => client.release(error) };
+      },
+    };
+  }
+
+  it.each([
+    { when: "queued", at: "the rows", statement: /INSERT INTO pricing_bulk_reprice_rows/ },
+    { when: "running", at: "the rows", statement: /INSERT INTO pricing_bulk_reprice_rows/ },
+    { when: "queued", at: "the job", statement: /SET status = 'failed'/ },
+    { when: "running", at: "the job", statement: /SET status = 'failed'/ },
+    { when: "running", at: "the event", statement: /INSERT INTO pricing_bulk_reprice_job_events/ },
+  ])("a cancellation of a $when job that fails at $at ends neither the job nor a row", async ({ when, statement }) => {
+    const pool = pools.pricing;
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: ["lst_1", "lst_2", "lst_3"].map((listingId) => ({ listingId, newPriceAmount: "12.00" })),
+      },
+      eventContext("acc_seller"),
+    );
+    if (when === "running") {
+      await pool.query(
+        `UPDATE pricing_bulk_reprice_jobs
+         SET status = 'running', attempt_count = 1, started_at = now(), claim_owner_id = 'worker_1',
+             claimed_until = now() + interval '1 minute'
+         WHERE job_id = $1`,
+        [job.jobId],
+      );
+      await pool.query(
+        `INSERT INTO pricing_bulk_reprice_rows (job_id, row_number, listing_id, outcome, updated_at)
+         VALUES ($1, 2, 'lst_2', 'applied', now())`,
+        [job.jobId],
+      );
+    }
+    const before = await runtime.listJobRows(job.jobId);
+    const events = await runtime.listJobEvents(job.jobId);
+
+    await expect(
+      createBulkRepriceIngestionRuntime({ db: losingConnectionAt(pool, statement) }).cancelJob(job.jobId, "acc_seller"),
+    ).rejects.toThrow("Connection terminated unexpectedly");
+    expect((await runtime.getJob(job.jobId))?.status).toBe(when);
+    expect(await runtime.listJobRows(job.jobId)).toEqual(before);
+    expect(await runtime.listJobEvents(job.jobId)).toEqual(events);
+
+    // Cancelling again ends the job with a result for every row, and every reader and the stored event agree.
+    await runtime.cancelJob(job.jobId, "acc_seller");
+    const outcomes = when === "running" ? ["unconfirmed", "applied", "unconfirmed"] : ["failed", "failed", "failed"];
+    const result =
+      when === "running"
+        ? { applied: 1, unchanged: 0, failed: 0, unconfirmed: 2, total: 3 }
+        : { applied: 0, unchanged: 0, failed: 3, unconfirmed: 0, total: 3 };
+    const ended = await runtime.getJob(job.jobId);
+    expect(ended).toMatchObject({ status: "failed", result });
+    expect((await runtime.listJobRows(job.jobId)).map(({ outcome }) => outcome)).toEqual(outcomes);
+    const lines = (await runtime.getResultsCsv(job.jobId)).split("\n").slice(1);
+    expect(lines).toHaveLength(3);
+    outcomes.forEach((outcome, index) => expect(lines[index]).toContain(`,${outcome},`));
+    expect((await runtime.listJobEvents(job.jobId)).at(-1)?.job).toEqual(toBulkRepriceJobStatus(ended!));
+  });
+
+  it("rolls the end of an exhausted job back when its rows cannot be stored", async () => {
+    const pool = pools.pricing;
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ listingId: "lst_1", newPriceAmount: "12.00" }] },
+      eventContext("acc_seller"),
+    );
+    await pool.query(
+      `UPDATE pricing_bulk_reprice_jobs
+       SET status = 'running', attempt_count = 10, started_at = now() - interval '1 hour',
+           claimed_until = now() - interval '1 minute', next_eligible_at = now() - interval '1 minute'
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+    const claim = (db: PgTransactionalPool) =>
+      createBulkRepriceIngestionRuntime({ db }).processNextBulkRepriceJob({
+        claimOwnerId: "worker_exhausted",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => fakeMarketplaceGateway(),
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+    await expect(claim(losingConnectionAt(pool, /INSERT INTO pricing_bulk_reprice_rows/))).rejects.toThrow(
+      "Connection terminated unexpectedly",
+    );
+    expect((await runtime.getJob(job.jobId))?.status).toBe("running");
+
+    expect(await claim(pool)).toBe(0);
+    expect(await runtime.getJob(job.jobId)).toMatchObject({ status: "failed", result: { unconfirmed: 1, total: 1 } });
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([{ row_number: 1, outcome: "unconfirmed" }]);
+  });
+
+  it("cancels a queued job of 10,000 rows with a result for each", async () => {
+    const pool = pools.pricing;
+    const runtime = createBulkRepriceIngestionRuntime({ db: pool });
+    const totalRows = 10_000;
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: Array.from({ length: totalRows }, (_, index) => ({ listingId: `lst_${index}`, newPriceAmount: "1.00" })),
+      },
+      eventContext("acc_seller"),
+    );
+    expect((await runtime.cancelJob(job.jobId, "acc_seller")).result).toEqual({
+      applied: 0,
+      unchanged: 0,
+      failed: totalRows,
+      unconfirmed: 0,
+      total: totalRows,
+    });
+  });
+
+  it("widens the stored outcomes of a table that already exists", async () => {
+    const pool = pools.pricing;
+    await pool.query(
+      `ALTER TABLE pricing_bulk_reprice_rows
+         DROP CONSTRAINT pricing_bulk_reprice_rows_outcome_check,
+         ADD CONSTRAINT pricing_bulk_reprice_rows_outcome_check CHECK (outcome IN ('applied', 'unchanged', 'failed'))`,
+    );
+    const insert = (outcome: string) =>
+      pool.query(
+        `INSERT INTO pricing_bulk_reprice_rows (job_id, row_number, outcome, updated_at) VALUES ('job_old', 1, $1, now())`,
+        [outcome],
+      );
+    await expect(insert("unconfirmed")).rejects.toMatchObject({ code: "23514" });
+    const migration = pricingBulkRepriceIngestionSchemaMigrations.find(({ migrationId }) =>
+      migrationId.endsWith("_unconfirmed_rows"),
+    );
+    for (const statement of migration!.statements) await pool.query(statement);
+    await expect(insert("other")).rejects.toMatchObject({ code: "23514" });
+    await insert("unconfirmed");
+  });
+
+  it("gives every row a result and keeps known counts when a later wave rejects", async () => {
     const pool = pools.pricing;
     await seedListings(pool);
     await pool.query(
@@ -406,20 +716,21 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
 
     expect(calls).toHaveLength(3);
     expect(calls[1]).toEqual({ batchId: calls[0]?.batchId, updates: [calls[0]?.updates[1]] });
-    expect(await runtime.listJobRows(job.jobId)).toMatchObject([{ row_number: 1, outcome: "applied" }]);
-    expect(await runtime.listJobRows(job.jobId)).toHaveLength(1);
-    const message = expect.stringMatching(
-      /^We couldn't finish updating these prices\. Download the results.*1 .*remain unknown.*may already have applied/,
-    );
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([
+      { row_number: 1, outcome: "applied" },
+      { row_number: 2, outcome: "unconfirmed", error_message: UNCONFIRMED_ROW },
+      { row_number: 3, outcome: "unconfirmed", error_message: UNCONFIRMED_ROW },
+    ]);
+    const message = expect.stringMatching(/^We couldn't finish updating these prices\. Download the results/);
     expect(await runtime.getJob(job.jobId)).toMatchObject({
       status: "failed",
       progress: { phase: "failed", completed: 1, total: 3, message },
       errorMessage: message,
-      result: { applied: 1, unchanged: 0, failed: 0, total: 3 },
+      result: { applied: 1, unchanged: 0, failed: 0, unconfirmed: 2, total: 3 },
     });
     const csv = await runtime.getResultsCsv(job.jobId);
-    expect(csv).not.toContain("lst_2");
-    expect(csv).not.toContain("lst_3");
+    expect(csv.split("\n")).toHaveLength(4);
+    expect(csv).not.toContain("Later-wave transport failure");
   });
 
   it("processes a 10k-row CSV through the job and downloadable outcomes CSV", async () => {
@@ -484,7 +795,13 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
 
     console.log(JSON.stringify({ proof: "bulk-reprice-10k", totalRows, processMs, appliedUpdates }));
     expect(processed).toBe(1);
-    expect(completedJob?.result).toEqual({ applied: 1_000, unchanged: 9_000, failed: 0, total: totalRows });
+    expect(completedJob?.result).toEqual({
+      applied: 1_000,
+      unchanged: 9_000,
+      failed: 0,
+      unconfirmed: 0,
+      total: totalRows,
+    });
     expect(appliedUpdates).toBe(1_000);
     expect(resultsCsv.split("\n")).toHaveLength(totalRows + 1);
   }, 120_000);
@@ -577,7 +894,13 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
     });
 
-    expect((await runtime.getJob(job.jobId))?.result).toEqual({ applied: 1, unchanged: 0, failed: 1, total: 2 });
+    expect((await runtime.getJob(job.jobId))?.result).toEqual({
+      applied: 1,
+      unchanged: 0,
+      failed: 1,
+      unconfirmed: 0,
+      total: 2,
+    });
     expect(await runtime.listJobRows(job.jobId)).toEqual([
       expect.objectContaining({
         row_number: 1,
@@ -627,7 +950,7 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     });
   });
 
-  it("retains applied waves without inventing unresolved outcomes when cancelled mid-run", async () => {
+  it("retains applied waves and says the later rows were not processed when cancelled mid-run", async () => {
     const pool = pools.pricing;
     const accountId = "acc_cancel_mid_wave";
     const totalRows = 201;
@@ -671,20 +994,25 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     expect((await runtime.getJob(job.jobId))?.result).toEqual({
       applied: 200,
       unchanged: 0,
-      failed: 0,
+      failed: 1,
+      unconfirmed: 0,
       total: 201,
     });
     expect((await runtime.getJob(job.jobId))?.progress).toMatchObject({
-      completed: 200,
+      completed: 201,
       total: 201,
-      message: expect.stringContaining("may already have applied"),
+      message: "Cancelled by account.",
     });
-    expect((await runtime.getResultsCsv(job.jobId)).split("\n")).toHaveLength(201);
-    expect((await runtime.listJobRows(job.jobId)).some((row) => row.row_number === 201)).toBe(false);
+    expect((await runtime.getResultsCsv(job.jobId)).split("\n")).toHaveLength(202);
+    expect((await runtime.listJobRows(job.jobId))[200]).toMatchObject({
+      row_number: 201,
+      outcome: "failed",
+      error_message: "Row was not processed because the bulk reprice job was cancelled.",
+    });
   });
 
   it.each(["unknown", "rejected"] as const)(
-    "leaves an unresolved target without a terminal row when cancellation interrupts its %s re-drive",
+    "stores an unresolved target as unconfirmed when cancellation interrupts its %s re-drive",
     async (retry) => {
       const pool = pools.pricing;
       await seedListings(pool);
@@ -730,28 +1058,27 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       expect(calls).toHaveLength(2);
       expect(calls[1]).toEqual({ batchId: calls[0]?.batchId, updates: [calls[0]?.updates[2]] });
       const rows = await runtime.listJobRows(job.jobId);
-      expect(rows).toHaveLength(2);
       expect(rows).toMatchObject([
         { row_number: 1, outcome: "applied" },
         { row_number: 2, outcome: "unchanged" },
+        { row_number: 3, outcome: "unconfirmed", resolved_listing_id: "lst_3", error_message: UNCONFIRMED_ROW },
       ]);
-      expect(rows.some((row) => row.row_number === 3)).toBe(false);
       const expected = {
         status: "failed",
         progress: {
           phase: "failed",
           completed: 2,
           total: 3,
-          message: expect.stringMatching(/Cancelled.*1 .*remain unknown.*may already have applied/),
+          message: "Cancelled by account.",
         },
-        result: { applied: 1, unchanged: 1, failed: 0, total: 3 },
+        result: { applied: 1, unchanged: 1, failed: 0, unconfirmed: 1, total: 3 },
       };
       expect(await runtime.getJob(job.jobId)).toMatchObject(expected);
       expect(await runtime.cancelJob(job.jobId, "acc_seller")).toMatchObject(expected);
       const csv = await runtime.getResultsCsv(job.jobId);
       expect(csv).toContain("lst_1");
       expect(csv).toContain("lst_2");
-      expect(csv).not.toContain("lst_3");
+      expect(csv).toContain("lst_3");
     },
   );
 
