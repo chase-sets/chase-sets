@@ -206,6 +206,21 @@ function uploadedAt(photo: ReturnIntakeEvidenceAttachment, ms: number): ReturnIn
   };
 }
 
+describe("an unidentified package sent twice", () => {
+  it("is recorded once when both sends arrive together", async () => {
+    const at = await station();
+    const receivedAt = typed(Date.now());
+    const sent = unidentified(receivedAt, await at.photo());
+
+    const answers = await Promise.all([at.route.unidentified(sent), at.route.unidentified(sent)]);
+    expect(answers).toEqual([
+      { unidentifiedPackageId: "urp_01", version: 1 },
+      { unidentifiedPackageId: "urp_01", version: 1 },
+    ]);
+    expect(at.events(RECORDED)).toHaveLength(1);
+  });
+});
+
 describe.each(["route", "tool"] as const)("return intake times through the %s", (via) => {
   it.each([
     ["this minute", 0],

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { FulfillmentApiEnv } from "../../../api";
+import { FulfillmentDomainError } from "../domain/common";
 import { createReturnIntakeRoutes } from "./route";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 
@@ -135,6 +136,49 @@ describe("return intake API authorization", () => {
         }),
       }),
     );
+  });
+
+  const reconcile = (service: ReturnType<typeof services>) =>
+    appWithActor(service, ["return-intake.manage"]).request("/operations/return-intake/unidentified/urp_1/reconcile", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ returnShipmentId: "rsh_1", reason: "Label found" }),
+    });
+
+  it("tells a return that cannot be matched from a package that changed meanwhile", async () => {
+    const found = { getUnidentifiedPackage: vi.fn(async () => ({ facility_id: "fac_east" })) };
+    const elsewhere = await reconcile(services(found));
+    expect(elsewhere.status).toBe(409);
+    await expect(elsewhere.json()).resolves.toEqual({
+      error: { code: "reconciliation_conflict", message: "Return shipment is not expected at this facility." },
+    });
+
+    const refusing = (error: Error) =>
+      reconcile(
+        services({
+          ...found,
+          resolveForIntake: vi.fn(async () => expected),
+          unidentifiedPackageCommandHandler: vi.fn(async () => Promise.reject(error)),
+        }),
+      );
+    const matched = await refusing(
+      new FulfillmentDomainError("Package is already reconciled to another return shipment."),
+    );
+    expect(matched.status).toBe(409);
+    await expect(matched.json()).resolves.toEqual({
+      error: {
+        code: "reconciliation_conflict",
+        message: "Package is already reconciled to another return shipment.",
+      },
+    });
+
+    const changed = await refusing(Object.assign(new Error("Expected version 1."), { code: "concurrency_conflict" }));
+    expect(changed.status).toBe(409);
+    await expect(changed.json()).resolves.toMatchObject({ error: { code: "stale_intake" } });
+
+    const failed = await refusing(new Error("connection terminated"));
+    expect(failed.status).toBe(500);
+    await expect(failed.text()).resolves.not.toContain("connection terminated");
   });
 
   it("stops serving evidence at the retention boundary", async () => {

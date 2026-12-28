@@ -16,8 +16,16 @@ const evidence = {
   securityScanStatus: "clean" as const,
 };
 
-function record(times: Readonly<{ receivedAt?: string; recordedAt?: string }> = {}) {
-  return decideUnidentifiedReturnPackage(initialUnidentifiedReturnPackageState, {
+function record(
+  changes: Readonly<{
+    receivedAt?: string;
+    recordedAt?: string;
+    custodyIdentifier?: string;
+    facilityId?: string;
+  }> = {},
+  state = initialUnidentifiedReturnPackageState,
+) {
+  return decideUnidentifiedReturnPackage(state, {
     type: "RecordUnidentifiedReturnPackage",
     recordedAt: "2026-07-14T12:10:00.000Z",
     unidentifiedPackageId: "urp_1" as never,
@@ -33,7 +41,7 @@ function record(times: Readonly<{ receivedAt?: string; recordedAt?: string }> = 
     notes: "Label damaged",
     owner: "Fulfillment",
     nextAction: "Identify from carrier manifest",
-    ...times,
+    ...changes,
   });
 }
 
@@ -66,6 +74,17 @@ describe("UnidentifiedReturnPackage", () => {
     expect(reconciled.returnShipmentId).toBe("rsh_1");
     expect(reconciled.evidence).toEqual(recorded.evidence);
     expect(reconciled.receivedAt).toBe(recorded.receivedAt);
+  });
+
+  it("answers a repeated record with the first one and refuses another package under its id", () => {
+    const recorded = recordedState();
+    const again = (change: Readonly<{ custodyIdentifier?: string; facilityId?: string }> = {}) =>
+      record({ ...change }, recorded);
+    expect(again()).toEqual([]);
+    expect(again({ custodyIdentifier: " CUST-U-1 " })).toEqual([]);
+    const refusal = "This form already recorded package CUST-U-1. Open the station again to record another package.";
+    expect(() => again({ custodyIdentifier: "CUST-U-2" })).toThrow(refusal);
+    expect(() => again({ facilityId: "fac_west" })).toThrow(refusal);
   });
 
   it("cannot be reconciled to a second Return Shipment", () => {
