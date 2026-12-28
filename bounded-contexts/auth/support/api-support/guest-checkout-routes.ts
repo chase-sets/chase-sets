@@ -27,6 +27,7 @@ import {
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import {
   createIdentityMutations,
@@ -34,6 +35,7 @@ import {
   getBootstrapContext,
   jsonWithMutationReceipts,
   readIdentityDisplayNameRejection,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 
@@ -153,7 +155,10 @@ async function requireGuestCheckoutContext(services: AuthServices, request: Requ
   return { actor: guestActor, guestToken, tokenRecord };
 }
 
-/** The claiming person, and the Identity write that made them when the email had no account yet. */
+/**
+ * The claiming person, and the Identity write that made them when the email had
+ * no account yet. Null when that person is suspended.
+ */
 async function resolveClaimUser(
   services: AuthServices,
   identityMutations: ReturnType<typeof createIdentityMutations>,
@@ -164,6 +169,7 @@ async function resolveClaimUser(
 ) {
   const existingUser = await services.identity.getUserByEmail(params.email);
   if (existingUser) {
+    if (isUserUnavailable(existingUser)) return null;
     return { userId: existingUser.user_id, created: null };
   }
 
@@ -461,10 +467,12 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     }
 
     const displayName = normalizeDisplayName(body.displayName, record.email);
-    const { userId, created } = await resolveClaimUser(services, identityMutations, {
+    const claimant = await resolveClaimUser(services, identityMutations, {
       email: record.email,
       displayName,
     });
+    if (!claimant) return c.json(userUnavailable(), 403);
+    const { userId, created } = claimant;
 
     const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: context.actor.accountId,
@@ -498,10 +506,12 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       return c.json({ error: t("auth.support.apiSupport.guestCheckoutRoutes.claim.link.is.invalid.or.expired") }, 401);
     }
 
-    const { userId, created } = await resolveClaimUser(services, identityMutations, {
+    const claimant = await resolveClaimUser(services, identityMutations, {
       email: record.email,
       displayName: normalizeDisplayName(record.display_name, record.email),
     });
+    if (!claimant) return c.json(userUnavailable(), 403);
+    const { userId, created } = claimant;
 
     const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: record.account_id,
@@ -560,10 +570,12 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       );
     }
 
-    const { userId, created } = await resolveClaimUser(services, identityMutations, {
+    const claimant = await resolveClaimUser(services, identityMutations, {
       email,
       displayName,
     });
+    if (!claimant) return c.json(userUnavailable(), 403);
+    const { userId, created } = claimant;
     if (challenge.user_id && challenge.user_id !== userId) {
       return c.json(
         { error: t("auth.support.apiSupport.guestCheckoutRoutes.passkey.challenge.does.not.match.this.email") },

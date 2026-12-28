@@ -35,7 +35,7 @@ import {
   getAuthIdentityUser,
   getAuthIdentityUserByEmail,
   getAuthIdentityUserByPhone,
-  getActiveAuthMembershipForUserAccount,
+  getActingAuthMembershipForUserAccount,
   listActiveAuthAccountIds,
   listActiveAuthMembershipsForUser,
   listGrantedAuthAccountCapabilities,
@@ -80,6 +80,7 @@ import {
   type IdentityProjectionFreshnessWaiter,
 } from "./identity-projection-freshness";
 import { createSocialSignInProjectionFreshnessWaiter } from "./social-sign-in-projection-freshness";
+import { isUserUnavailable, UserUnavailableError } from "./user-availability";
 
 type AuthIdentityReadServices = Readonly<{
   bootstrapTenantId: string;
@@ -91,7 +92,7 @@ type AuthIdentityReadServices = Readonly<{
   getActiveMembershipForUserAccount: (
     userId: string,
     accountId: string,
-  ) => ReturnType<typeof getActiveAuthMembershipForUserAccount>;
+  ) => ReturnType<typeof getActingAuthMembershipForUserAccount>;
   getInvitation: (invitationId: string) => ReturnType<typeof getAuthIdentityInvitation>;
   findPendingInvitationByEmail: (email: string) => ReturnType<typeof getPendingAuthIdentityInvitationByEmail>;
   /**
@@ -327,7 +328,7 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
       getUserByPhone: (phone) => getAuthIdentityUserByPhone(db, phone),
       listActiveMembershipsForUser: (userId) => listActiveAuthMembershipsForUser(db, userId),
       getActiveMembershipForUserAccount: (userId, accountId) =>
-        getActiveAuthMembershipForUserAccount(db, userId, accountId),
+        getActingAuthMembershipForUserAccount(db, userId, accountId),
       getInvitation: (invitationId) => getAuthIdentityInvitation(db, invitationId),
       findPendingInvitationByEmail: (email) => getPendingAuthIdentityInvitationByEmail(db, email),
       listGrantedAccountCapabilities: (tenantId, accountId) =>
@@ -579,6 +580,7 @@ async function resolveSessionMemberships(
   services: AuthServices,
   params: Readonly<{ userId: string; membershipsOverride?: readonly AuthSessionMembership[] }>,
 ): Promise<readonly AuthSessionMembership[]> {
+  if (isUserUnavailable(await services.identity.getUser(params.userId))) throw new UserUnavailableError();
   if (!params.membershipsOverride) {
     return services.identity.listActiveMembershipsForUser(params.userId);
   }
