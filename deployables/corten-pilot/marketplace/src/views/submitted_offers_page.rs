@@ -30,6 +30,7 @@ use super::{
     MarketFollowing,
     account_frame::{AccountHeader, Fact, FactList, LastWrite, RecordActions},
     market_following::{AutomaticPricesId, On},
+    printing_line::PrintingLine,
     product_options::options,
     record_card::{RecordCard, RecordList},
 };
@@ -37,6 +38,7 @@ use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,
     clock::Clock,
+    printing::named,
     submitted_offers::{LifecycleForm, OfferPlace, OfferScreen, OffersScreen, Place, STATUSES, actions},
     text::{Pilot, SubmittedOffersMsg, pilot},
 };
@@ -227,10 +229,14 @@ pub fn SubmittedOffersPage<'a>(
     }
 }
 
+/// The item an offer is for, in words.
+pub fn item(offer: &SubmittedOffer) -> String {
+    named(&offer.item_title, offer.card_variant.as_deref())
+}
+
 /// The item a changed offer is for.
-fn title_of<'a>(screen: &'a OffersScreen, id: &str) -> Option<&'a str> {
-    let listed = screen.offers.items.iter().find(|o| o.offer_id == id).map(|o| o.item_title.as_str());
-    listed.or_else(|| screen.elsewhere.get(id).map(String::as_str))
+fn title_of(screen: &OffersScreen, id: &str) -> Option<String> {
+    screen.offers.items.iter().chain(&screen.elsewhere).find(|o| o.offer_id == id).map(item)
 }
 
 /// The offers in the form the bar and every card's change post, and the bar: how many are chosen
@@ -456,14 +462,24 @@ fn OfferCard<'a>(
     change: bool,
 ) -> impl Render {
     let f = LifecycleForm::FIELDS;
-    let (title, id) = (offer.item_title.as_str(), offer.offer_id.as_str());
+    let (name, id) = (item(offer), offer.offer_id.as_str());
+    let link = (name != offer.item_title).then(|| name.clone());
+    let pick = p.submitted_offers_select(&name).to_string();
     let standing = standing(&offer.status, managed, offer.offers_away);
     let can: &[&str] = if change { actions(&offer.status) } else { &[] };
     let label = standing.badge(t, p, &offer.status);
     let rating = rating(p, offer);
     html! {
         <RecordCard
-            name={html! { <a class={ItemLink} href={url::SubmittedOffer { id, place: OfferPlace::default() }}>{title}</a> }}
+            name={html! {
+                <a
+                    class={ItemLink}
+                    href={url::SubmittedOffer { id, place: OfferPlace::default() }}
+                    aria-label={link.as_deref()}
+                >
+                    {&offer.item_title}
+                </a>
+            }}
             retired={standing == Standing::Withdrawn}
             badges={html! {
                 <span class={Badge { tone: standing.tone(), emphasis: BadgeEmphasis::Soft }}>{label}</span>
@@ -474,7 +490,7 @@ fn OfferCard<'a>(
                             type="checkbox"
                             name={f.offer_ids}
                             value={id}
-                            aria-label={p.submitted_offers_select(title).to_string()}
+                            aria-label={pick.as_str()}
                         >
                     </label>
                 }
@@ -483,6 +499,7 @@ fn OfferCard<'a>(
             if let Some(subtitle) = &offer.item_subtitle {
                 <p class={Muted}>{subtitle}</p>
             }
+            <PrintingLine printing={offer.card_variant.as_deref()} said={offer.item_subtitle.as_deref()} lead={false} />
             <Tags summary={offer.product_summary.as_deref()} />
             <FactList>
                 <Fact name={p.submitted_offers_price_each()} value={price(p, offer)} />
@@ -509,7 +526,7 @@ fn OfferCard<'a>(
                         <a
                             class={outline()}
                             href={&order_href(order)}
-                            aria-label={p.submitted_offers_open_order_for(title).to_string()}
+                            aria-label={p.submitted_offers_open_order_for(&name).to_string()}
                         >
                             {p.submitted_offers_open_order()}
                         </a>
@@ -519,7 +536,7 @@ fn OfferCard<'a>(
                 </RecordActions>
             }
             if !can.is_empty() {
-                <OfferActions p={p} id={id} title={title} can={can} first={false} />
+                <OfferActions p={p} id={id} title={&name} can={can} first={false} />
             }
         </RecordCard>
     }
@@ -610,7 +627,7 @@ fn rating(p: Pilot, offer: &SubmittedOffer) -> Option<String> {
 /// What the change did, read first when the page comes back from one: a sentence for one offer, a
 /// list for several.
 #[component(css = SubmittedOffersPage)]
-fn Outcomes<'a, T: Fn(&str) -> Option<&'a str>>(p: Pilot, outcomes: &'a [LifecycleOutcome], title: T) -> impl Render {
+fn Outcomes<'a, T: Fn(&str) -> Option<String>>(p: Pilot, outcomes: &'a [LifecycleOutcome], title: T) -> impl Render {
     let count = |kind: &str| outcomes.iter().filter(|o| o.outcome == kind).count();
     let (changed, unchanged) = (count("changed"), count("unchanged"));
     let refused = outcomes.len() - changed - unchanged;
@@ -625,7 +642,7 @@ fn Outcomes<'a, T: Fn(&str) -> Option<&'a str>>(p: Pilot, outcomes: &'a [Lifecyc
     let lines: Vec<String> = if closed {
         vec![p.submitted_offers_refused_closed().to_owned()]
     } else {
-        outcomes.iter().map(|o| outcome_line(p, o, title(&o.offer_id))).collect()
+        outcomes.iter().map(|o| outcome_line(p, o, title(&o.offer_id).as_deref())).collect()
     };
     html! {
         <div class={Status} tabindex="-1" autofocus>
@@ -672,7 +689,7 @@ fn outcome_line(p: Pilot, outcome: &LifecycleOutcome, title: Option<&str>) -> St
 #[component(css = SubmittedOffersPage)]
 pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
-    let (id, title) = (offer.offer_id.as_str(), offer.item_title.as_str());
+    let (id, name) = (offer.offer_id.as_str(), item(offer));
     let standing = standing(&offer.status, screen.managed.as_deref(), offer.offers_away);
     let (heading, about) = match standing {
         Standing::Open => (p.submitted_offers_open_title(), p.submitted_offers_open_about()),
@@ -692,7 +709,8 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
     let subtitle = offer.item_subtitle.as_deref().unwrap_or_default();
     let panel = || CardPanel { size: CardSize::Md, surface: CardSurface::Outline };
     html! {
-        <AccountHeader p={p} title={title} description={subtitle} back={Some(back)} />
+        <AccountHeader p={p} title={&offer.item_title} description={subtitle} back={Some(back)} />
+        <PrintingLine printing={offer.card_variant.as_deref()} said={Some(subtitle)} lead={true} />
         <LastWrite
             p={p}
             outcome={screen.refusal.map(|said| (AlertVariant::Destructive, said))}
@@ -700,7 +718,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
             pending={None}
         />
         if let Some(outcomes) = &screen.outcomes {
-            <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then_some(title)} />
+            <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then(|| name.clone())} />
         }
         <div class={Overview}>
             <section class={(panel(), Part)} aria-labelledby="offer-standing" data-standing={standing.hidden().then_some("held")}>
@@ -722,7 +740,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
                 }
                 if !can.is_empty() {
                     <form method="post" action={url::SubmittedOffer { id, place: OfferPlace::default() }}>
-                        <OfferActions p={p} id={id} title={title} can={can} first={true} />
+                        <OfferActions p={p} id={id} title={&name} can={can} first={true} />
                     </form>
                 }
             </section>

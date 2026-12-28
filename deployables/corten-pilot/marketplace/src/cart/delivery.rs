@@ -5,7 +5,7 @@ use crate::{
     api::{Allocation, Checkout as _, DeliveredQuote, QuoteFigure, QuotedCart, Readiness},
     app::{Shared, url},
     auth::Buyer,
-    views,
+    printing, views,
 };
 use corten::{
     http::{HeaderMap, StatusCode},
@@ -114,7 +114,11 @@ pub(crate) async fn delivered(
     }
     let caller = config.platform.caller(&headers, config.proto, None);
     let presented = anonymous_cart(&headers);
-    let result = caller.delivered_cart(presented).await.map(quoted);
+    let mut answer = caller.delivered_cart(presented).await;
+    if let Ok(answer) = &mut answer {
+        printing::fill(&config, &mut answer.cart.items).await;
+    }
+    let result = answer.map(quoted);
     req.patch_or_with(
         |action| {
             let (req, result) = (&req, &result);
@@ -137,7 +141,8 @@ pub(crate) async fn delivered(
             match &result {
                 Ok(screen) => document(&req, &buyer, screen, None),
                 Err(_) => {
-                    let cart = caller.account_cart(presented).await.map_err(crate::app::api_refused)?;
+                    let mut cart = caller.account_cart(presented).await.map_err(crate::app::api_refused)?;
+                    printing::fill(&config, &mut cart.items).await;
                     let mut screen = CartScreen::of(cart);
                     screen.delivery = Delivery::Failed;
                     document(&req, &buyer, &screen, None)

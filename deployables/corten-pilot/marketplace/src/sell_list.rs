@@ -50,6 +50,7 @@ use crate::{
     clock::Clock,
     items::Raw,
     listing_new::{LIMITS, first},
+    printing::Printings,
     selling::{ANONYMOUS_SELL_LIST_COOKIE, SellListLine, account_sell_list},
     text::SellListMsg,
     uploads::{self, Over},
@@ -824,7 +825,7 @@ async fn render(
     // An add whose receipt has expired, and whose line is still not there, is "missing".
     let lapsed = matches!(&handoff, HandoffState::NotFreshWrite(h, Freshness::Expired) if adds_a_line(h));
     let mut recovery = None;
-    let list = match read {
+    let mut list = match read {
         Ok(list) => list,
         Err(error) if waiting && error.catching_up() => {
             outcomes.caught_up_with(&error, handoff.freshness(), "fresh-read");
@@ -860,9 +861,13 @@ async fn render(
         }
     }
     // A list with lines is reviewed by Checkout, payout readiness and all; an empty one has only
-    // the payout readiness to show.
+    // the payout readiness to show. The lines' printings are read beside the review.
+    let mut printings = Printings::default();
     let (review, payout) = if account && !list.items.is_empty() {
-        let review = match caller.sell_list_review(place.registration(), surface.path()).await {
+        let review = caller.sell_list_review(place.registration(), surface.path());
+        let (review, read) = tokio::join!(review, Printings::of(config, &list.items));
+        printings = read;
+        let review = match review {
             Ok(review) => review,
             Err(error) if waiting && error.catching_up() => {
                 outcomes.caught_up_with(&error, handoff.freshness(), "sell-list-composite-review");
@@ -877,17 +882,21 @@ async fn render(
         (CompositeReview::default(), payout)
     } else {
         let review = match guest.as_deref().filter(|_| !list.items.is_empty()) {
-            Some(id) => match caller.guest_sell_list_review(id).await {
-                Ok(review) => review,
-                Err(error) => {
-                    if waiting && error.catching_up() {
-                        outcomes.caught_up_with(&error, handoff.freshness(), "guest-sell-list-offer-reviews");
-                        recovery = recovery.or(Some(Recovery::Pending));
+            Some(id) => {
+                let (review, read) = tokio::join!(caller.guest_sell_list_review(id), Printings::of(config, &list.items));
+                printings = read;
+                match review {
+                    Ok(review) => review,
+                    Err(error) => {
+                        if waiting && error.catching_up() {
+                            outcomes.caught_up_with(&error, handoff.freshness(), "guest-sell-list-offer-reviews");
+                            recovery = recovery.or(Some(Recovery::Pending));
+                        }
+                        tracing::warn!("guest sell list review: {error}");
+                        CompositeReview::default()
                     }
-                    tracing::warn!("guest sell list review: {error}");
-                    CompositeReview::default()
                 }
-            },
+            }
             None => CompositeReview::default(),
         };
         (review, None)
@@ -896,6 +905,7 @@ async fn render(
         let available = payout.is_some() || review.screen.as_ref().is_some_and(|s| s.payout_readiness.is_some());
         outcomes.payout_readiness(available, Freshness::Valid);
     }
+    printings.fill(&mut list.items);
     let mut screen = SellListScreen::of(surface, account, list.items, review, payout);
     screen.registration = account && place.registration();
     screen.merged = merged.filter(|_| screen.registration);

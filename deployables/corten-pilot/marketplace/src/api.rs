@@ -641,6 +641,9 @@ pub struct CartLine {
     pub item_language_code: Option<String>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub item_image_url: Option<String>,
     pub item_image_srcset: Option<String>,
     pub product_summary: Option<String>,
@@ -1276,6 +1279,8 @@ pub struct SellListRow {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub quantity: u64,
@@ -2366,6 +2371,11 @@ pub struct SessionLine {
     pub item_title: String,
     #[serde(default)]
     pub item_subtitle: Option<String>,
+    #[serde(default)]
+    pub catalog_item_id: String,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub product_id: String,
     #[serde(default)]
@@ -3773,6 +3783,17 @@ pub struct BulkCartSkipped {
     pub message: String,
 }
 
+#[derive(Deserialize)]
+struct CardVariants {
+    items: Vec<CardVariant>,
+}
+
+#[derive(Deserialize)]
+struct CardVariant {
+    catalog_item_id: String,
+    card_variant: String,
+}
+
 /// Marketplace search's calls.
 pub trait Search {
     /// A page of results; `query` is the API's query string, without the `?`.
@@ -3786,6 +3807,9 @@ pub trait Search {
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
+    /// The printings of the catalog items `ids`, by item; the API takes 1 to 250. An item with none
+    /// is left out.
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
 }
 
 impl Search for Caller<'_> {
@@ -3795,6 +3819,12 @@ impl Search for Caller<'_> {
 
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError> {
         self.read(&format!("{ITEMS}/bulk-cart-preview?{query}"), DISCOVERY).await
+    }
+
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&ids.join(","));
+        let answer: CardVariants = self.read(&format!("{ITEMS}/card-variants?catalogItemIds={ids}"), DISCOVERY).await?;
+        Ok(answer.items.into_iter().map(|item| (item.catalog_item_id, item.card_variant)).collect())
     }
 
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
@@ -6820,6 +6850,9 @@ pub struct SellerListing {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// "Form: raw | Condition: near-mint".
     pub product_summary: Option<String>,
     /// A graded card's grading, without its certification number until the seller adds it.
@@ -6865,6 +6898,11 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
+    }
+
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
@@ -7339,6 +7377,9 @@ pub struct ListingRow {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub product_measure_snapshot: Option<serde_json::Value>,
     pub storage_location_name: Option<String>,
@@ -7363,6 +7404,11 @@ pub struct ListingRow {
 }
 
 impl ListingRow {
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
+    }
+
     /// See [`active_photos`].
     pub fn active_photos(&self) -> Vec<&ListingPhoto> {
         active_photos(&self.evidence)
@@ -7636,6 +7682,8 @@ pub struct OfferMatch {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub price_amount: String,
@@ -7753,6 +7801,8 @@ pub struct SubmittedOffer {
     pub selected_options: Vec<Selected>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub price_amount: String,
     pub price_currency_code: Option<String>,
