@@ -1892,14 +1892,19 @@ pub fn EbayLabelsPage<'a>(
                     (Some(stage @ ("reading" | "confirmed" | "sent")), _) => {
                         <section class={Card}>
                             <div role="status">
-                                if stage == "reading" {
-                                    <h2 class={PartTitle {}}>{p.ebay_labels_reading()}</h2>
-                                } else {
-                                    <h2 class={PartTitle {}}>{p.ebay_labels_sending(labels.chosen)}</h2>
+                                match stage {
+                                    "reading" => { <h2 class={PartTitle {}}>{p.ebay_labels_reading()}</h2> }
+                                    // Nothing goes to eBay before the ticked listings were read again.
+                                    "confirmed" => { <h2 class={PartTitle {}}>{p.ebay_labels_checking()}</h2> }
+                                    _ => { <h2 class={PartTitle {}}>{p.ebay_labels_sending(labels.chosen)}</h2> }
                                 }
                             </div>
                             <p class={Muted}>
-                                {if stage == "reading" { p.ebay_labels_reading_hint() } else { p.ebay_labels_sending_hint() }}
+                                {match stage {
+                                    "reading" => p.ebay_labels_reading_hint(),
+                                    "confirmed" => p.ebay_labels_checking_hint(),
+                                    _ => p.ebay_labels_sending_hint(),
+                                }}
                             </p>
                             <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
                                 <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
@@ -1916,8 +1921,8 @@ pub fn EbayLabelsPage<'a>(
                                 {match labels.reason.as_deref() {
                                     Some("access") => p.ebay_labels_failed_access(),
                                     Some("unreadable") => p.ebay_labels_failed_unreadable(),
-                                    Some("seller-daily") => t.ebay_matches_deferred_seller_daily(),
-                                    Some("app-daily") => t.ebay_matches_deferred_app_daily(),
+                                    Some("seller-daily") => p.ebay_labels_failed_seller_daily(),
+                                    Some("app-daily") => p.ebay_labels_failed_app_daily(),
                                     _ => p.ebay_labels_failed_incomplete(),
                                 }}
                             </p>

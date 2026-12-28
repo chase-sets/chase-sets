@@ -147,7 +147,7 @@ pub(crate) async fn write(
         // A plain post answers with the page's address, so Back never sends again.
         Ok(_) if req.action().is_none() => {
             let p: Pilot = req.t();
-            let notice = if confirming { p.ebay_labels_sent_notice() } else { p.ebay_labels_reading() };
+            let notice = if confirming { p.ebay_labels_confirmed_notice() } else { p.ebay_labels_reading() };
             req.redirect_with_notice(&EbayLabels { id, place: Place::default() }, notice)
         }
         Ok((labels, _)) => answer(&req, &viewer, id, Some(&labels), false, None),

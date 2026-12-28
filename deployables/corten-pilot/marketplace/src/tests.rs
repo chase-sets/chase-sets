@@ -34979,6 +34979,10 @@ fn ebay_labels(id: &str, body: &str) -> Response {
     match stage {
         "confirmed" | "sent" => view["chosen"] = json!(1),
         "failed" => view["reason"] = json!("incomplete"),
+        "seller-daily" | "app-daily" => {
+            view["stage"] = json!("failed");
+            view["reason"] = json!(stage);
+        }
         "ready" => {
             view["list"] = json!({"proof":"shown","total":230,"choices":[
                 {"key":"key-ponyta","listingId":"110001","title":"Ponyta <b>60</b>/102 PSA 9","quantity":1,"priceUsd":"45.00",
@@ -35027,7 +35031,7 @@ async fn ebay_labels_show_each_listing_beside_its_label_and_tick_none_unasked() 
         "New label: CSMUK2",
         "Showing the first 2.",
         "52 listings get no label here",
-        "Already has a custom label. We never change it.",
+        "It already has a custom label, so we leave it as it is.",
         "More than one item in your inventory fits",
         "This exact card isn’t in your inventory.",
         "Pidgey 57/102",
@@ -35072,7 +35076,8 @@ async fn ebay_labels_send_exactly_the_ticked_listings_of_the_list_shown() {
         pilot.send(post(path, "channeler", "intent=confirm&proof=shown&listings=key-ponyta&listings=key-muk", true)).await;
     assert_eq!(status, StatusCode::OK, "{patch}");
     assert!(headers.contains_key("corten-patch"), "{patch}");
-    assert!(patch.contains("Adding 1 label on eBay") && patch.contains(r#"method="get""#), "{patch}");
+    assert!(patch.contains("Nothing has been sent yet.") && patch.contains(r#"method="get""#), "{patch}");
+    assert!(!patch.contains("Adding 1 label on eBay"), "{patch}");
     assert!(!patch.contains(r#"value="confirm""#) && !patch.contains(r#"value="read""#), "{patch}");
     let (_, _, patch) = pilot.send(post(path, "channeler", "intent=read", true)).await;
     assert!(patch.contains("Reading your eBay listings"), "{patch}");
@@ -35102,8 +35107,11 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
         ("ebay_labels_none", "Find listings without a label", true),
         ("ebay_labels_access", "can only read your eBay account", false),
         ("ebay_labels_reading", "Nothing changes on eBay.", false),
+        ("ebay_labels_confirmed", "Checking the listings you ticked", false),
         ("ebay_labels_sent", "Adding 1 label on eBay", false),
         ("ebay_labels_failed", "We couldn’t read all of your eBay listings. Nothing was sent.", true),
+        ("ebay_labels_seller-daily", "as often as we do in one day. Nothing was sent. Try again tomorrow.", true),
+        ("ebay_labels_app-daily", "today’s eBay request limit. Nothing was sent. Try again tomorrow.", true),
         ("ebay_labels_done", "Labels you asked for", true),
         ("ebay_slabs", "isn’t available yet", false),
     ] {

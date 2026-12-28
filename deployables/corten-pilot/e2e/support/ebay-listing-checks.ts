@@ -225,6 +225,7 @@ export function registerEbayListingCheckTests() {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
       await muk.check();
       await page.getByRole("button", { name: "Add labels to ticked listings" }).click();
+      await expect(page.getByRole("heading", { name: "Checking the listings you ticked" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Adding 1 label on eBay" })).toBeVisible();
       await expect(muk).toHaveCount(0);
       await expect(page.getByText("On eBay: 1")).toBeVisible({ timeout: 15000 });
