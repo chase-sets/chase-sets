@@ -18652,9 +18652,9 @@ async fn a_saved_change_whose_listing_is_catching_up_is_preparing_too_and_reads_
     let pilot = Pilot::new().await;
     let body = format!("intent=pause&attempt={}", new_attempt());
     let (_, headers, _) = pilot.send(post("/account/listings/lst_active", "lister", &body, false)).await;
-    let reference: Value =
-        serde_json::from_str(&query(headers[header::LOCATION].to_str().unwrap())["listingRecovery"]).unwrap();
-    let late = |reference: &Value| format!("{}&afterWrite={}", naming("/account/listings/lst_active", reference), receipt_at("43"));
+    let reference: Value = serde_json::from_str(&query(headers[header::LOCATION].to_str().unwrap())["listingRecovery"]).unwrap();
+    let late =
+        |reference: &Value| format!("{}&afterWrite={}", naming("/account/listings/lst_active", reference), receipt_at("43"));
     let (status, _, html) = pilot.send(get(&late(&reference), Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
