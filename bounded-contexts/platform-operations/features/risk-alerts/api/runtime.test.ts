@@ -3,6 +3,7 @@ import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createId } from "@chase-sets/primitives/typed-ids";
 import type { PayoutReviewHoldCrossContextPort } from "./cross-context";
 import { createRiskAlertRuntime } from "./runtime";
 
@@ -132,6 +133,27 @@ describe("risk alert action runtime", () => {
           context,
         ),
       ).rejects.toMatchObject({ name: "RiskAlertActionRejectedError", code: "alert-not-found" });
+      expect(deps.placeRiskAlertHold).not.toHaveBeenCalled();
+      expect(deps.appendToStream).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses an id that is not a risk alert action's before it reads or holds anything", async () => {
+    for (const actionId of ["", "raa_1", createId("rca"), createId("raa").toLowerCase()]) {
+      const deps = createDeps({ candidate: true });
+      await expect(
+        createRiskAlertRuntime(deps).recordRiskAlertAction(
+          {
+            actionId,
+            alertId: "risk_synthetic_alert",
+            action: "request-manual-payout-review",
+            note: null,
+            operatorUserId: "usr_synthetic_operator",
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ name: "RiskAlertActionRejectedError", code: "invalid-request" });
+      expect(deps.query).not.toHaveBeenCalled();
       expect(deps.placeRiskAlertHold).not.toHaveBeenCalled();
       expect(deps.appendToStream).not.toHaveBeenCalled();
     }

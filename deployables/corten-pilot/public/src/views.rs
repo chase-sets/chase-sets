@@ -54,6 +54,8 @@ pub const COMPONENTS: &[Component] = &[
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::icon::Icon,
+    platform::ui::missing_picture::MissingPicture,
+    platform::ui::missing_picture::lost::COMPONENT,
     platform::ui::button::Button,
     platform::ui::badge::Badge,
     platform::ui::chip::Chip,
@@ -144,6 +146,7 @@ pub fn Layout<'a, T: Render, H: Render, C: Render>(req: &'a Req, title: T, head:
                 >
                     {children}
                 </main>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}
@@ -215,6 +218,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
                     </main>
                     <home_page::HomeFooter t={t} web={web} />
                 </div>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}

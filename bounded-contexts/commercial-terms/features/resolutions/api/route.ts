@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { CommercialTermsApiEnv } from "../../../api";
@@ -64,10 +65,9 @@ export function createResolutionRoutes(services: ResolutionServices) {
 
     try {
       const scope = body.scope === "order" ? "order" : "listing";
-      const accountId =
-        access.actor.roleKey === "platform-admin"
-          ? String(body.accountId ?? access.actor.accountId)
-          : access.actor.accountId;
+      const accountId = actsAsPlatformAdmin(access.actor)
+        ? String(body.accountId ?? access.actor.accountId)
+        : access.actor.accountId;
       const result =
         scope === "order"
           ? await services.previewOrderTerms({

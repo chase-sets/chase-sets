@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
@@ -7,10 +8,10 @@ import type { IdentityApiEnv } from "../../../api";
 import type { UserServices } from "./runtime";
 import { UserProfileFieldError } from "../domain/errors";
 import { hasPermission } from "../../../support/request-support/permissions";
-import { PLATFORM_ADMIN_ROLE_KEY, type AuthMethodKey } from "../../../support/runtime-support/common";
+import type { AuthMethodKey } from "../../../support/runtime-support/common";
 
 function canManageUser(actor: IdentityApiEnv["Variables"]["actor"], userId: string) {
-  return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.userId === userId;
+  return !actor || actsAsPlatformAdmin(actor) || actor.userId === userId;
 }
 
 function forbidden() {
@@ -195,7 +196,7 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
   app.get("/", async (c) => {
     const actor = c.var.actor;
     const { search, status, limit, offset } = c.req.query();
-    if (actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY) {
+    if (actor && !actsAsPlatformAdmin(actor)) {
       const user = await services.getUser(actor.userId);
       const items = user ? [user] : [];
       return c.json({ items, total: items.length, count: items.length });

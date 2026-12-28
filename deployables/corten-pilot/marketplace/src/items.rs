@@ -798,6 +798,13 @@ impl ItemScreen {
         self.listing_id.as_ref().and_then(|id| self.listings.iter().find(|l| &l.listing_id == id))
     }
 
+    /// Whether the Buy side of `address` has a product to make an offer on: the one the options
+    /// name, or else the one of the listing it shows.
+    pub fn can_offer(&self, address: &Address) -> bool {
+        let cleared = address.filtered && address.options.is_empty();
+        self.complete || (!cleared && !self.listings.is_empty())
+    }
+
     pub fn selected_offer(&self) -> Option<&Offer> {
         self.offer_id.as_ref().and_then(|id| self.offers.iter().find(|o| &o.offer_id == id))
     }

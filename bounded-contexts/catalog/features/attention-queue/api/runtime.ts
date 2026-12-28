@@ -25,9 +25,14 @@ import {
   type CatalogAttentionItemKind,
   type CatalogAttentionQueueWindow,
 } from "../read-model/attention-item";
-import { collectImportJobItems, collectProviderHealthItems } from "../read-model/collectors";
+import {
+  collectImportJobItems,
+  collectMissingRequiredFieldItems,
+  collectProviderHealthItems,
+} from "../read-model/collectors";
 import { buildCatalogAttentionDismissalProjectionHandlers } from "../read-model/dismissal-projection";
 import { listActiveAttentionDismissalKeys } from "../read-model/dismissal-queries";
+import { readCatalogMissingFieldAttentionRows } from "../read-model/missing-field-queries";
 import { assembleCatalogAttentionQueue, type CatalogAttentionQueueReadModel } from "./contracts";
 
 // The freshness window after which an unrefreshed active scope record counts as a
@@ -78,8 +83,8 @@ export function createCatalogAttentionQueueRuntime(
   ];
 
   // Readiness and the active-job snapshot, with the parked keys among the items
-  // they produce. Only these items are observed in memory; every other source
-  // excludes parked rows in SQL.
+  // they produce. These items and the missing fields are observed in memory; every
+  // other source excludes parked rows in SQL.
   async function readObservedControlPlane(context: EventStoreContext, now: string) {
     const [readiness, jobSnapshot] = await Promise.all([
       controlPlane.getReadiness(),
@@ -97,6 +102,12 @@ export function createCatalogAttentionQueueRuntime(
     return { readiness, unitActivity, completeness: jobSnapshot.completeness, parkedObservedItemKeys };
   }
 
+  async function readObservedMissingFields(now: string) {
+    const rows = await readCatalogMissingFieldAttentionRows(deps.db);
+    const itemKeys = collectMissingRequiredFieldItems(rows).map((item) => item.itemKey);
+    return { rows, parkedItemKeys: await listActiveAttentionDismissalKeys(deps.db, { now, itemKeys }) };
+  }
+
   return {
     catalogAttentionDismissalCommandHandler,
     getCatalogAttentionQueueReadModel: async ({ context, generatedAt, window = CATALOG_ATTENTION_SUMMARY_WINDOW }) => {
@@ -104,17 +115,24 @@ export function createCatalogAttentionQueueRuntime(
       const staleBefore = new Date(Date.parse(now) - CATALOG_ATTENTION_STALE_SCOPE_SYNC_MS).toISOString();
       const sourceWindow = (kind: CatalogAttentionItemKind) => ({ now, ...catalogAttentionKindWindow(window, kind) });
 
-      const [observed, proposedScopeMappings, mergeCandidates, pendingAliasCandidates, staleScopeRecords] =
-        await Promise.all([
-          readObservedControlPlane(context, now),
-          readProposedProviderScopeMappingAttentionWindow(deps.db, sourceWindow("unmapped-scope")),
-          readCatalogMergeCandidateAttentionWindow(deps.db, sourceWindow("merge-conflict")),
-          readPendingAliasCandidateAttentionWindow(deps.db, sourceWindow("alias-candidate")),
-          readStaleActiveCatalogScopeRecordAttentionWindow(deps.db, {
-            ...sourceWindow("stale-scope-sync"),
-            before: staleBefore,
-          }),
-        ]);
+      const [
+        observed,
+        proposedScopeMappings,
+        mergeCandidates,
+        pendingAliasCandidates,
+        staleScopeRecords,
+        missingFields,
+      ] = await Promise.all([
+        readObservedControlPlane(context, now),
+        readProposedProviderScopeMappingAttentionWindow(deps.db, sourceWindow("unmapped-scope")),
+        readCatalogMergeCandidateAttentionWindow(deps.db, sourceWindow("merge-conflict")),
+        readPendingAliasCandidateAttentionWindow(deps.db, sourceWindow("alias-candidate")),
+        readStaleActiveCatalogScopeRecordAttentionWindow(deps.db, {
+          ...sourceWindow("stale-scope-sync"),
+          before: staleBefore,
+        }),
+        readObservedMissingFields(now),
+      ]);
 
       return assembleCatalogAttentionQueue(
         {
@@ -124,8 +142,13 @@ export function createCatalogAttentionQueueRuntime(
           importJobs: { unitActivity: observed.unitActivity, completeness: observed.completeness },
           pendingAliasCandidates,
           staleScopeRecords,
+          missingFields: missingFields.rows,
         },
-        { generatedAt: now, parkedObservedItemKeys: observed.parkedObservedItemKeys, window },
+        {
+          generatedAt: now,
+          parkedObservedItemKeys: new Set([...observed.parkedObservedItemKeys, ...missingFields.parkedItemKeys]),
+          window,
+        },
       );
     },
     projectors,

@@ -233,6 +233,16 @@ describe("account domain", () => {
       },
     ],
     [
+      "support request id nothing can create",
+      {
+        type: "SuspendAccount",
+        enforcement: {
+          ...enforcement(ENFORCEMENT_A, "operator-other"),
+          reference: { kind: "support-request", supportRequestId: "sup_1" },
+        },
+      },
+    ],
+    [
       "malformed support request id",
       {
         type: "SuspendAccount",
@@ -296,6 +306,24 @@ describe("account domain", () => {
     }
     expect(readFileSync(new URL("./domain.ts", import.meta.url), "utf8")).not.toMatch(/\bcreateId\s*\(/);
   });
+
+  it.each(["sup_9f86d081884c7d659a2feaa0c5", "sup_seed_active_product_not_received"])(
+    "keeps the Support Request %s an action was taken for",
+    (supportRequestId) => {
+      const reference = {
+        kind: "support-request" as const,
+        supportRequestId: supportRequestId as typeof SUPPORT_REQUEST,
+      };
+      const recorded = { ...enforcement(ENFORCEMENT_A, "operator-other"), reference };
+      const active = rawCreatedAccountState();
+      expect(decideAccount(active, { type: "SuspendAccount", enforcement: recorded })).toEqual([
+        { type: "identity.account.suspended", data: { enforcement: recorded } },
+      ]);
+      expect(
+        evolveAccount(active, { type: "identity.account.suspended", data: { enforcement: recorded } }),
+      ).toMatchObject({ status: "suspended", lastEnforcementAction: { reference } });
+    },
+  );
 
   it("folds legacy lifecycle events without inventing or erasing enforcement facts", () => {
     const active = rawCreatedAccountState();

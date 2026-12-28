@@ -682,7 +682,7 @@ fn LineCard<'a>(
             data-ready={if ready.ready { "true" } else { "false" }}
         >
             <div class={Top}>
-                // The title beside it says what it is, so a photo that fails to load leaves a plain space.
+                // The title beside it says what it is, so the photo adds no words.
                 if let Some(src) = line.thumbnail() {
                     <img class={Thumb} src={src} alt="" width="96" height="96" loading="lazy" decoding="async">
                 }

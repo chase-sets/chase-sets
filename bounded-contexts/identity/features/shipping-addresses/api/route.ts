@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
@@ -6,7 +7,7 @@ import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { IdentityApiEnv } from "../../../api";
 import { hasPermission } from "../../../support/request-support/permissions";
-import { IdentityDomainError, PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
+import { IdentityDomainError } from "../../../support/runtime-support/common";
 import {
   SHIPPING_ADDRESS_REQUIRED_MESSAGES,
   ShippingAddressFieldError,
@@ -109,7 +110,7 @@ function canAccessAccount(actor: IdentityApiEnv["Variables"]["actor"], accountId
   if (!actor) {
     return false;
   }
-  if (actor.roleKey === PLATFORM_ADMIN_ROLE_KEY) {
+  if (actsAsPlatformAdmin(actor)) {
     return true;
   }
   if (actor.accountId !== accountId) {
