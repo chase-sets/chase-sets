@@ -226,15 +226,17 @@ export async function similar(bench: Bench) {
   for (const caller of ["owner", "agent", "unknown session"] as const)
     await compare.same(`items like one for ${caller}`, 200, at(alike(pikachu), caller));
 
-  await bench.restart({ DISCOVERY_SEARCH_EMBEDDINGS: " Off " });
-  for (const [reference, wanted] of [
-    [pikachu, "category,5"],
-    [item(searched.odd), "none,0"],
-  ] as const) {
-    const name = `items like ${reference} by category alone`;
-    const native = await compare.alone(name, "native", at(alike(reference), "nobody"), "front", 200);
-    const told = modeAndCount(native.json<Alike>());
-    compare.note(name, told === wanted ? null : `is ${told}, not ${wanted}`);
+  for (const setting of [" Off ", ""]) {
+    await bench.restart({ DISCOVERY_SEARCH_EMBEDDINGS: setting });
+    for (const [reference, wanted] of [
+      [pikachu, "category,5"],
+      [item(searched.odd), "none,0"],
+    ] as const) {
+      const name = `items like ${reference} by category alone with "${setting}"`;
+      const native = await compare.alone(name, "native", at(alike(reference), "nobody"), "front", 200);
+      const told = modeAndCount(native.json<Alike>());
+      compare.note(name, told === wanted ? null : `is ${told}, not ${wanted}`);
+    }
   }
   await bench.restart();
 }

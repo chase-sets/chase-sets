@@ -169,6 +169,7 @@ export async function nativeHosts(
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
+        DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),
