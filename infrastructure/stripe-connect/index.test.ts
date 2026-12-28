@@ -2125,33 +2125,38 @@ describe("money movement adapters", () => {
   it.each([
     ["v1", "/v1/accounts/acct_a%2F..%2Fb%3Fc"],
     ["v2", "/v2/core/accounts/acct_a%2F..%2Fb%3Fc"],
-  ] as const)("keeps an account reference inside its own path segment in Accounts %s mode", async (accountsApi, path) => {
-    const requests: string[] = [];
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      requests.push(`${init?.method} ${url}`);
-      return Response.json(url.endsWith("/v1/account_links") ? { url: "https://connect.test/link" } : { id: "acct_a" });
-    });
-    const adapter = createStripeConnectMoneyMovementGateway({
-      secretKey: "sk_test",
-      webhookSecret: "whsec_test",
-      apiBaseUrl: "https://stripe.test",
-      accountsApi,
-    });
+  ] as const)(
+    "keeps an account reference inside its own path segment in Accounts %s mode",
+    async (accountsApi, path) => {
+      const requests: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requests.push(`${init?.method} ${url}`);
+        return Response.json(
+          url.endsWith("/v1/account_links") ? { url: "https://connect.test/link" } : { id: "acct_a" },
+        );
+      });
+      const adapter = createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+        accountsApi,
+      });
 
-    await adapter.createPayoutSetupLink({
-      accountId: "acc_seller" as never,
-      providerReference: "acct_a/../b?c",
-      contactEmail: "seller@example.test",
-      returnUrl: "https://chasesets.test/return",
-      refreshUrl: "https://chasesets.test/refresh",
-      idempotencyKey: "link-key",
-    });
+      await adapter.createPayoutSetupLink({
+        accountId: "acc_seller" as never,
+        providerReference: "acct_a/../b?c",
+        contactEmail: "seller@example.test",
+        returnUrl: "https://chasesets.test/return",
+        refreshUrl: "https://chasesets.test/refresh",
+        idempotencyKey: "link-key",
+      });
 
-    const [update, retrieve] = requests;
-    expect(update).toBe(`POST https://stripe.test${path}`);
-    expect(retrieve?.split("?")[0]).toBe(`GET https://stripe.test${path}`);
-  });
+      const [update, retrieve] = requests;
+      expect(update).toBe(`POST https://stripe.test${path}`);
+      expect(retrieve?.split("?")[0]).toBe(`GET https://stripe.test${path}`);
+    },
+  );
 
   it("verifies every v1 signature and accepts configured previous secrets during rotation", async () => {
     const timestamp = Math.floor(Date.now() / 1000);
