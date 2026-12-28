@@ -517,7 +517,7 @@
         },
         {
           "id": "ship-pick",
-          "task": "Get the list of cards to take off the shelf for several orders at once.",
+          "task": "Get the list of cards to take off the shelf for several orders from your other sales channels at once.",
           "pages": ["marketplace:/account/sales/shipments/pick-list"]
         },
         {
@@ -529,11 +529,6 @@
           "id": "ship-label",
           "task": "Buy a shipping label for it, and print the label and the packing slip.",
           "pages": ["marketplace:/account/sales/shipments/{id}", "marketplace:/account/sales/shipments/packing-slips"]
-        },
-        {
-          "id": "ship-own-label",
-          "task": "For another order use postage you bought elsewhere, with a tracking number.",
-          "pages": ["marketplace:/account/sales/shipments/{id}"]
         },
         {
           "id": "ship-sent",
@@ -567,7 +562,7 @@
         },
         {
           "id": "ship-many",
-          "task": "Buy labels for several orders at once, fix an address that was refused, and print all the paperwork together.",
+          "task": "Buy labels for several orders from your other sales channels at once, fix an address that was refused, and print all the paperwork together.",
           "pages": [
             "marketplace:/account/sales/shipments/postage",
             "marketplace:/account/sales/shipments/postage/address",
@@ -772,6 +767,11 @@
           "pages": ["admin:/access/accounts/{id}"]
         },
         {
+          "id": "admin-shipping",
+          "task": "A seller has saved their shipping setup and still can't confirm a sale. Turn shipping on for them, and say why.",
+          "pages": ["admin:/access/accounts/{id}"]
+        },
+        {
           "id": "admin-sessions",
           "task": "End a person's old sign-in.",
           "pages": ["admin:/access/sessions", "admin:/access/sessions/{id}"]
@@ -881,6 +881,8 @@
           "pages": [
             "admin:/catalog/catalog-items",
             "admin:/catalog/catalog-items/{id}",
+            "admin:/catalog/catalog-items/{id}/blueprint",
+            "admin:/catalog/catalog-items/{id}/categories",
             "admin:/catalog/catalog-items/{id}/fields",
             "admin:/catalog/catalog-items/{id}/publish",
             "marketplace:/search",
@@ -957,7 +959,13 @@
         {
           "id": "catalog-component",
           "task": "Two models share the same details. Define the details once and use them in both.",
-          "pages": ["admin:/catalog/components", "admin:/catalog/components/{id}"]
+          "pages": [
+            "admin:/catalog/components",
+            "admin:/catalog/components/{id}",
+            "admin:/catalog/components/{id}/dimension-rules",
+            "admin:/catalog/components/{id}/field-rules",
+            "admin:/catalog/blueprints/{id}/components"
+          ]
         },
         {
           "id": "catalog-titles",
