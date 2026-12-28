@@ -7,13 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
 
-const memoryStores = vi.hoisted(() => new WeakMap<object, unknown>());
 vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@chase-sets/event-core-postgres")>();
   return {
     ...actual,
     createPostgresEventStore: (options: Parameters<typeof actual.createPostgresEventStore>[0]) =>
-      memoryStores.get(options.pool) ?? actual.createPostgresEventStore(options),
+      Reflect.get(options.pool, "syntheticEventStore") ?? actual.createPostgresEventStore(options),
   };
 });
 
@@ -49,8 +48,8 @@ async function supportCase(roleKey: string) {
       return { rows: [] };
     },
     connect: refused,
+    syntheticEventStore: store.eventStore,
   } as unknown as PgTransactionalPool;
-  memoryStores.set(support, store.eventStore);
   const runtime = createPlatformApiHost({
     pools: Object.fromEntries(
       getPlatformApiContextsForRuntimeProfile("public").map((context) => [
@@ -109,7 +108,7 @@ async function supportCase(roleKey: string) {
           refundAmount: "24.00",
           responsibility: "seller",
           evidenceBasis: { type: "operator-finding", reference: "support-test.finding.v1" },
-          responsibilityReasonCode: "product-not-received.not-delivered",
+          responsibilityReasonCode: "product-not-received.seller-did-not-ship",
         }),
       }),
   };
