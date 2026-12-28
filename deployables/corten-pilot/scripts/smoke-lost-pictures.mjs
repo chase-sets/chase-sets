@@ -93,7 +93,8 @@ async function visit(page, address, theme) {
 }
 
 async function reach(page) {
-  for (const picture of await pictures(page).all()) await picture.evaluate((img) => img.scrollIntoView({ block: "center" }));
+  for (const picture of await pictures(page).all())
+    await picture.evaluate((img) => img.scrollIntoView({ block: "center" }));
   await page.evaluate(() => scrollTo(0, 0));
 }
 
@@ -176,13 +177,9 @@ const [first, address, session] = PAGES[0];
 {
   const { page, theme, fail, run } = await open({ session, scripts: "hold" });
   await fail();
-  const loaded = page.goto(address, { waitUntil: "commit" });
-  await loaded;
-  await expect(pictures(page).first()).toBeAttached();
-  await expect
-    .poll(() => page.evaluate(() => document.readyState !== "loading" || document.images[0]?.complete))
-    .toBeTruthy();
-  await expect.poll(() => pictures(page).first().evaluate((img) => img.complete && !img.naturalWidth)).toBe(true);
+  await page.goto(address, { waitUntil: "commit" });
+  const one = pictures(page).first();
+  await expect.poll(() => one.evaluate((img) => img.complete && !img.naturalWidth)).toBe(true);
   assert.equal(await page.locator("[data-lost-picture]").count(), 0, "no script yet");
   await run();
   await page.waitForLoadState("domcontentloaded");

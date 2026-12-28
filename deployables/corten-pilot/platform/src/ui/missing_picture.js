@@ -18,8 +18,14 @@ function make(name, attributes, ...children) {
 function draw(img, outline) {
   const { color } = getComputedStyle(img);
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const roomy = img.clientWidth >= 7.5 * rem && img.clientHeight >= 6 * rem;
-  const lines = { fill: "none", stroke: color, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" };
+  const roomy = img.clientWidth >= 8.5 * rem && img.clientHeight >= 6 * rem;
+  const lines = {
+    fill: "none",
+    stroke: color,
+    "stroke-width": 2,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  };
   const glyph = outline.content.querySelector("svg")?.cloneNode(true).childNodes ?? [];
   // No size and no viewBox: the file has no shape of its own to give the page.
   const svg = make(

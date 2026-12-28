@@ -30,7 +30,11 @@
   color: var(--color-text-muted);
   filter: none !important;
 }
-/* Where neither the page nor the markup names a shape. */
+/* Only where the page says nothing itself: the outline takes a moment to draw, and until then the
+   browser would shrink an inline picture to its text. */
+:where(.lost) {
+  display: inline-block;
+}
 :where(.lost:not([height])) {
   aspect-ratio: 5 / 7;
 }
