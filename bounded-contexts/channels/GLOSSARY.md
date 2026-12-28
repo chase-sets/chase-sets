@@ -632,6 +632,16 @@ seller sees the last results with the reason. Reading listings to add custom lab
 has its own small daily number per seller, so it never uses up the seller's checks,
 and counts toward the same daily total for the application.
 
+## eBay Listing Stock
+
+**eBay Listing Stock** is the graded cards a seller already sells on eBay and can add to
+inventory from there. Channels reads the live listings into a list that is good for one
+hour, and offers only listings of one slab whose certificate number the last eBay listing
+check saw for sale and inventory does not know. The seller chooses the Catalog card for
+each; the title only suggests it. Inventory then adds one item of one with a draft listing
+at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
+Nothing changes on eBay, and matching the listing to the new item is still a separate step.
+
 ## eBay Listing Move
 
 An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's

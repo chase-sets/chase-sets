@@ -59,6 +59,7 @@ export type PlatformWorkerConfig = Readonly<{
   channelCredentialKeyring: ChannelCredentialKeyring | null;
   ebayOAuthConfiguration: EbayOAuthConfiguration | null;
   ebayListingLabelsEnabled: boolean;
+  ebayListingStockEnabled: boolean;
   ebayListingComparisonEnabled: boolean;
   runtimeProfile: PlatformWorkerRuntimeProfile;
   deploymentEnvironment: DeploymentEnvironment;
@@ -708,6 +709,7 @@ export function loadConfig(): PlatformWorkerConfig {
       getBooleanEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", false),
     ),
     ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
+    ebayListingStockEnabled: getBooleanEnv("EBAY_LISTING_STOCK_ENABLED", false),
     ebayListingComparisonEnabled: getBooleanEnv("EBAY_LISTING_COMPARISON_ENABLED", false),
     googleMerchant: loadGoogleMerchantConfig({
       syncEnabled: googleMerchantSyncEnabled,

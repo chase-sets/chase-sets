@@ -144,6 +144,22 @@ export function createChannelsEbayListingLabelRunners({
   });
 }
 
+export function createChannelsEbayListingStockRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayListingStock } = channels;
+  return createDurableJobLaneRunners({
+    workflowName: "channels.ebay-listing-stock",
+    laneCount: 1,
+    runLane: async () => ({
+      processed: await ebayListingStock.processStockLists(),
+      lastGlobalPosition: "0" as never,
+    }),
+  });
+}
+
 /** Notices what sellers changed on eBay itself. Off, no listing is looked at. */
 export function createChannelsEbayListingComparisonRunners({
   services,

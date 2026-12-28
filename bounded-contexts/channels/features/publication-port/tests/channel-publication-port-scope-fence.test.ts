@@ -15,6 +15,7 @@ describe("channel-publication-port-scope-fence", () => {
       "ebay-orders",
       "ebay-publication",
       "ebay-listing-labels",
+      "ebay-listing-stock",
       "ebay-account-deletion",
       "connector-feed",
       "connections",
@@ -109,6 +110,18 @@ describe("channel-publication-port-scope-fence", () => {
         providedBy: "platform-api, platform-worker",
         purpose:
           "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
+      },
+      {
+        portName: "ebayListingStockEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers add the graded cards in their eBay listings to inventory; absent or false, no listing is read for it and nothing is added.",
+      },
+      {
+        portName: "listedSlabs",
+        providedBy: "inventory",
+        purpose:
+          "Add one inventory item with its draft listing for each eBay listing a seller confirms; absent, sellers are offered nothing to add.",
       },
       {
         portName: "ebayListingComparisonEnabled",
