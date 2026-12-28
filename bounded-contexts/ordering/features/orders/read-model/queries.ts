@@ -715,21 +715,74 @@ export async function getSale(
   };
 }
 
-export async function hasOrderForSource(
+/** Whether the order page shows the order an Offer got on its own. Another seller can use its id for a batch. */
+export async function hasOrderForAcceptedOffer(
   db: PgQueryable,
-  sourceType: "cart-checkout" | "offer-acceptance" | "buy-now",
-  sourceReferenceId: string,
+  offer: Readonly<{ offerId: string; sellerAccountId: string; buyerAccountId: string; listingId: string }>,
 ): Promise<boolean> {
   const result = await db.query<{ order_id: string }>(
-    `SELECT order_id
-     FROM ordering_order_pages
-     WHERE source_type = $1
-       AND source_reference_id = $2
+    `SELECT page.order_id
+     FROM ordering_order_pages AS page
+     WHERE page.source_type = 'offer-acceptance'
+       AND page.source_reference_id = $1
+       AND page.seller_account_id = $2
+       AND page.buyer_account_id = $3
+       AND EXISTS (
+         SELECT 1
+         FROM ordering_order_line_pages AS line
+         WHERE line.order_id = page.order_id
+           AND line.listing_id = $4
+       )
      LIMIT 1`,
-    [sourceType, sourceReferenceId],
+    [offer.offerId, offer.sellerAccountId, offer.buyerAccountId, offer.listingId],
   );
 
   return Boolean(result.rows[0]?.order_id);
+}
+
+/**
+ * Whether the order page already shows these Offers of an acceptance batch as ordered. Other Offers may
+ * have been ordered under the same batch id, so an order for the id alone does not answer it: the ordered
+ * quantity has to cover everything the buyer sold offers for on these Listings under that id.
+ */
+export async function hasOrdersForAcceptedOffers(
+  db: PgQueryable,
+  acceptanceBatchId: string,
+  offerIds: readonly string[],
+): Promise<boolean> {
+  const result = await db.query<{ ordered: boolean }>(
+    `WITH accepted AS (
+       SELECT offer_id, buyer_account_id, seller_account_id, listing_id, quantity_requested
+       FROM ordering_offer_acceptance_inputs
+       WHERE acceptance_batch_id = $1
+         AND price_currency_code = 'USD'
+         AND offer_stream_version > 0
+     ),
+     needed AS (
+       SELECT buyer_account_id, seller_account_id, listing_id, SUM(quantity_requested) AS quantity
+       FROM accepted
+       GROUP BY buyer_account_id, seller_account_id, listing_id
+       HAVING BOOL_OR(offer_id = ANY($2::text[]))
+     ),
+     ordered AS (
+       SELECT page.buyer_account_id, page.seller_account_id, line.listing_id, SUM(line.quantity) AS quantity
+       FROM ordering_order_pages AS page
+       JOIN ordering_order_line_pages AS line
+         ON line.order_id = page.order_id
+       WHERE page.source_type = 'offer-acceptance'
+         AND (page.source_reference_id = $1 OR page.source_reference_id IN (SELECT offer_id FROM accepted))
+       GROUP BY page.buyer_account_id, page.seller_account_id, line.listing_id
+     )
+     SELECT NOT EXISTS (
+       SELECT 1
+       FROM needed
+       LEFT JOIN ordered USING (buyer_account_id, seller_account_id, listing_id)
+       WHERE needed.quantity > COALESCE(ordered.quantity, 0)
+     ) AS ordered`,
+    [acceptanceBatchId, offerIds],
+  );
+
+  return result.rows[0]?.ordered === true;
 }
 
 export async function listOrderIdsForSource(

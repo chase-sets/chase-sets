@@ -26,7 +26,7 @@ import { buildOrderingAccountProjectionHandlers } from "./support/account-suppor
 import { buildOrderingApi } from "./api";
 import { createOrderingOrderMcpHandlers } from "./features/orders/api/mcp";
 import { createOrderingPostagePolicyMcpHandlers } from "./features/postage-policies/api/mcp";
-import { hasOrderForSource } from "./features/orders/read-model/queries";
+import { hasOrderForAcceptedOffer, hasOrdersForAcceptedOffers } from "./features/orders/read-model/queries";
 import { OrderingDomainError } from "./features/orders/domain/common";
 import {
   buildOrderingInventorySupplyProjectionHandlers,
@@ -34,9 +34,11 @@ import {
 } from "./features/orders/integrations/supply/supply-projection";
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "./features/orders/integrations/fulfillment/fulfillment-projection";
 import {
+  acceptedOfferBatchSize,
   buildUnfinishedOfferBatchReactionHandlers,
   findEndedOfferBatchSize,
   lockAcceptedOfferBatch,
+  type AcceptedOfferBatch,
 } from "./features/orders/integrations/offer-acceptance/unfinished-offer-batch";
 import { buildOrderingReputationProjectionHandlers } from "./features/orders/integrations/reputation/reputation-projection";
 import { buildOrderingSupportCancellationReactionHandlers } from "./features/orders/integrations/support-cancellation/support-cancellation-reaction";
@@ -79,15 +81,30 @@ async function requireAcceptedOfferSupplyInputs(
   throw new OrderingDomainError(`Committed Listing ${listingId} is not available in Ordering.`);
 }
 
+async function listOffersInBatch(db: PgQueryable, batch: AcceptedOfferBatch) {
+  return (await listAcceptedOfferBatchInputs(db, batch.acceptanceBatchId)).filter(
+    (row) =>
+      row.seller_account_id === batch.sellerAccountId &&
+      acceptedOfferBatchSize(row.acceptance_batch_size) === batch.size,
+  );
+}
+
 /** Creates the orders for the accepted Offers recorded for a batch. The caller holds the batch's lock. */
 async function orderAcceptedOfferBatch(
   orders: OrderingServices["orders"],
   db: PgQueryable,
-  acceptanceBatchId: string,
+  batch: AcceptedOfferBatch,
   context: EventStoreContext,
 ): Promise<void> {
-  const batchRows = await listAcceptedOfferBatchInputs(db, acceptanceBatchId);
-  if (await hasOrderForSource(db, "offer-acceptance", acceptanceBatchId)) {
+  const { acceptanceBatchId } = batch;
+  const batchRows = await listOffersInBatch(db, batch);
+  if (
+    await hasOrdersForAcceptedOffers(
+      db,
+      acceptanceBatchId,
+      batchRows.map((row) => row.offer_id),
+    )
+  ) {
     return;
   }
   let retryableMiss: unknown;
@@ -311,19 +328,23 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
               onOfferAccepted: async (params, db) => {
                 if (params.acceptanceBatchId) {
                   await lockAcceptedOfferBatch(db, params.acceptanceBatchId);
-                  const batchRows = await listAcceptedOfferBatchInputs(db, params.acceptanceBatchId);
-                  const endedSize = await findEndedOfferBatchSize(db, params.acceptanceBatchId);
-                  const expectedSize = endedSize ?? params.acceptanceBatchSize ?? batchRows.length;
-                  // A batch whose sale ended early was already ordered without this Offer, so it gets its own order.
-                  if (endedSize === null || batchRows.length <= endedSize) {
-                    if (batchRows.length >= expectedSize) {
-                      await orderAcceptedOfferBatch(services.orders, db, params.acceptanceBatchId, params.context);
-                    }
+                  const batch: AcceptedOfferBatch = {
+                    acceptanceBatchId: params.acceptanceBatchId,
+                    sellerAccountId: params.sellerAccountId,
+                    size: acceptedOfferBatchSize(params.acceptanceBatchSize),
+                  };
+                  const accepted = (await listOffersInBatch(db, batch)).length;
+                  const endedSize = await findEndedOfferBatchSize(db, batch);
+                  const orderedWith = Math.min(endedSize ?? batch.size, batch.size);
+                  if (accepted < orderedWith) return;
+                  if (accepted === orderedWith) {
+                    await orderAcceptedOfferBatch(services.orders, db, batch, params.context);
                     return;
                   }
+                  // The batch was already ordered without this Offer, so it gets its own order.
                 }
 
-                if (await hasOrderForSource(db, "offer-acceptance", params.offerId)) {
+                if (await hasOrderForAcceptedOffer(db, params)) {
                   return;
                 }
                 await requireAcceptedOfferSupplyInputs(db, params, Date.parse(params.recordedAt));
@@ -365,8 +386,8 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
               },
             }),
           "checkout.ordering-unfinished-offer-batch": () =>
-            buildUnfinishedOfferBatchReactionHandlers(services.db, (db, acceptanceBatchId, context) =>
-              orderAcceptedOfferBatch(services.orders, db, acceptanceBatchId, context),
+            buildUnfinishedOfferBatchReactionHandlers(services.db, (db, batch, context) =>
+              orderAcceptedOfferBatch(services.orders, db, batch, context),
             ),
           "payments.ordering-payment-capture": () =>
             defineEventReactionHandlers<ChaseSetsEventPayloads>({
