@@ -640,6 +640,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
             "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_dark" => actor(&["listings.view"]),
+            // One that also has an address book.
+            "lookout_book" => actor(&["listings.view", "accounts.view"]),
             // The account's orders: `shopper` buys and may cancel, `merchant` sells too, `looker`
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
@@ -2542,8 +2544,10 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         _ => return None,
     };
     let guest = headers.get("x-checkout-anonymous-sell-list-id").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let has_lines =
-        matches!(session, "trader" | "lister" | "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_dark");
+    let has_lines = matches!(
+        session,
+        "trader" | "lister" | "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_dark" | "lookout_book"
+    );
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
         ("GET", "") if waits_for(headers).as_deref() == Some("43") => refusal(
@@ -30171,10 +30175,10 @@ async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_n
 #[tokio::test]
 async fn a_ship_from_typed_over_a_saved_address_is_sent_as_typed() {
     let pilot = Pilot::new().await;
-    let (_, _, html) = pilot.send(get(&sell_checkout("chk_one", "srs_1"), Some("trader"))).await;
+    let (_, _, html) = pilot.send(get(&sell_checkout("chk_one", "srs_1"), Some("lookout_book"))).await;
     assert!(html.contains(r#"name="shipFromDrawnAddressId" value="adr_home""#), "{html}");
     let ship_from = async |changes: &[(&str, &str)]| {
-        pilot.send(post("/checkout/sell/session/chk_one", "trader", &sell_form(changes), false)).await;
+        pilot.send(post("/checkout/sell/session/chk_one", "lookout_book", &sell_form(changes), false)).await;
         last_body(&pilot, "/api/marketplace/account/sell-list/readiness")["shipFrom"].clone()
     };
     let drawn = ("shipFromDrawnAddressId", "adr_home");
@@ -36890,7 +36894,7 @@ fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &Heade
                 json!({ "origin": origin, "labelPreference": "seller-label-later", "shipFromLocationId": "sfl_guest" }),
                 "missing",
             ),
-            (None, "trader" | "lookout" | "lookout_restricted") => read(
+            (None, "trader" | "lookout" | "lookout_restricted" | "lookout_book") => read(
                 json!({ "origin": { "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
                     "state": "IL", "postalCode": "60201", "country": "US" },
                     "labelPreference": "prepaid-label", "shipFromLocationId": "sfl_2" }),
