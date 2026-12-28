@@ -405,7 +405,8 @@ export const doksProductionWorkerNativeGroupsEnv = [
 ];
 
 // Staging hands the host the same groups and the payment page, then the read models of Channels and Public Presence,
-// on a binding each, then ten more read models that need no further binding. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
+// on a binding each, then ten more read models that need no further binding, then the first groups that queue notifications or append
+// events. It listed the first of these and the last groups above all at once, with ten scheduled jobs, for part of
 // 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -429,6 +430,25 @@ export const doksStagingNativeProjectionGroups = [
   "channel-listing",
   "channel-state",
   "support-return",
+  // Groups that queue notifications to people. Staging's email provider sends nothing.
+  "fraud-alert",
+  "order-email",
+  "payout-email",
+  "payment-email",
+  "refund-email",
+  "shipment-email",
+  "support-email",
+  "waitlist-email",
+  "alert-notify",
+  // Reactions that append events, and append nothing for a fact they have already followed.
+  "hold-reaction",
+  "scoring-reaction",
+  "moderate-review",
+  "moderate-listing",
+  "moderate-profile",
+  "founder-number",
+  "founders-window",
+  "payout-hold",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
