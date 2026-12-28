@@ -19,6 +19,10 @@ Product Contents rollout QA is tracked in [Product Contents QA/UAT](./runbooks/p
 
 Completed milestone evidence, signoff checklists, and audits live in the closing GitHub issue/PR and git history, not in this folder.
 
+New durable docs go where their subject lives: a local term in `bounded-contexts/<context>/GLOSSARY.md`, a cross-context term in [the marketplace glossary](./GLOSSARY.md), a context note in `bounded-contexts/<context>/docs/`, and API docs in `docs/api/`. Write an ADR only for a decision that is hard to reverse or surprising and has real trade-offs. Add a doc here when it belongs in this map.
+
+When a doc, the glossary and the code disagree, settle on one term or fact and name the context that owns it before building on it.
+
 ## Core References
 
 ### Product and language
