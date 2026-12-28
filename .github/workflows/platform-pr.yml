@@ -13,6 +13,11 @@ concurrency:
   group: platform-pr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+env:
+  # A git transfer below 1 kB/s for a minute aborts, and actions/checkout fetches again. A hung one used up the job.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   known-failure-guard:
     name: Known Failure Guard
