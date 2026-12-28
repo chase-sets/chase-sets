@@ -1,13 +1,19 @@
 # Ordering offer acceptance reaction runner
 
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
-step or an operator's blocked-stream retry of the
-`ordering-marketplace-offer-acceptance` reaction group (Marketplace into
-Ordering, revision 1) under the group lease
-`projection-group:ordering.ordering-marketplace-offer-acceptance` and the
-checkpoint `ordering-marketplace-offer-acceptance:marketplace:v4`, on the shared
-runner's `run_fenced`, `recover_fenced` and `retry_fenced`. The native host
-registers it as `offer-accept`, off unless a worker selects it.
+step or an operator's blocked-stream retry of either of Ordering's two offer
+acceptance reactions, on the shared runner's `run_fenced`, `recover_fenced` and
+`retry_fenced`. Both groups are at revision 1, and the native host registers
+each off unless a worker selects it:
+
+- `ordering-marketplace-offer-acceptance`, the host's `offer-accept`, reads
+  Marketplace into Ordering under the lease
+  `projection-group:ordering.ordering-marketplace-offer-acceptance` and the
+  checkpoint `ordering-marketplace-offer-acceptance:marketplace:v4`.
+- `ordering-unfinished-offer-batch`, the host's `offer-batch-end`, reads
+  Checkout into Ordering under the lease
+  `projection-group:ordering.ordering-unfinished-offer-batch` and the
+  checkpoint `ordering-unfinished-offer-batch:checkout:v1`.
 
 A `marketplace.offer.accepted` fact is kept in
 `ordering_offer_acceptance_inputs`, only over an older version of the offer. An
@@ -19,22 +25,26 @@ offer in dollars then becomes the orders the incumbent's
   arrives until the order pages show it, so an offer that arrives after that is
   never ordered, as with the incumbent. An offer or batch the order pages
   already show is not ordered again.
-- When Checkout ends a Sell List sale with part of a batch accepted, Ordering's
-  TypeScript reaction `ordering-unfinished-offer-batch` records in
-  `ordering_ended_offer_batches` how many offers the sale accepted, and orders
-  the batch if that many are here. It has no native runner and keeps running
-  beside this one. Both take the batch's transaction lock
-  (`lockAcceptedOfferBatch`) before they read its rows, and the target
-  transaction runs under READ COMMITTED, so a fact that waited for the lock
-  reads what the other committed. A batch fact reads that count
-  (`findEndedOfferBatchSize`) after the rows: with more rows than the count
-  the offer is ordered alone, as an offer outside a batch is, with its offer id
-  as the orders' source. Otherwise the count is the batch's size, so whichever
-  of the end and the last acceptance comes last orders the batch.
+- A `checkout.sell-list.checkout-confirmed` fact ends each batch its line
+  outcomes name as unfinished. `offer-batch-end` records in
+  `ordering_ended_offer_batches` how many offers the sale accepted, leaving out
+  those Ordering holds in another currency, and orders the batch if that many
+  are here. A batch that is whole already, or that has ended before, is left as
+  it is.
+- Both groups take the batch's transaction lock (`lockAcceptedOfferBatch`)
+  before they read its rows, as the incumbents do, so either group may run on
+  either host. The target transaction runs under READ COMMITTED, so a fact that
+  waited for the lock reads what the other committed. A batch fact reads the
+  ended batch's count (`findEndedOfferBatchSize`) after the rows: with more
+  rows than the count the offer is ordered alone, as an offer outside a batch
+  is, with its offer id as the orders' source. Otherwise the count is the
+  batch's size, so whichever of the end and the last acceptance comes last
+  orders the batch.
 - The listing, its item at the version the seller accepted against and that
   item's holds have to be here first. While they are not, a fact less than
   fifteen minutes old holds the whole group, as it does the incumbent's, and an
-  older one quarantines its offer. In a batch one overdue offer fails at once.
+  older one quarantines its offer, or the sale that ended its batch. In a batch
+  one overdue offer fails at once.
 - Every offer is checked and priced before anything is claimed: the committed
   listing, its supply, the buyer's purchase limits, and the fee the seller
   accepted, which has to be the one its terms give.
@@ -60,10 +70,10 @@ Purchase limits are read and not claimed, and no order carries an Evidence
 Window check or sales tax. The incumbent quotes tax through the worker's port:
 zero, or a refusal once production requires provider-backed quotes
 (`TAX_PROVIDER_BACKED_QUOTES_REQUIRED`). This runner knows only the zero-tax
-quote, so a worker that would refuse it keeps the group on TypeScript, which
-stops each offer's stream as
-`bounded-contexts/ordering/docs/production-tax-readiness.md` describes. The
-incumbent cannot be removed before this runner refuses or quotes tax itself.
+quote, so a worker that would refuse it keeps both groups on TypeScript, which
+stops each stream as `bounded-contexts/ordering/docs/production-tax-readiness.md`
+describes. The incumbents cannot be removed before this runner refuses or quotes
+tax itself.
 
 ## Differences from the incumbent
 
@@ -79,6 +89,10 @@ incumbent cannot be removed before this runner refuses or quotes tax itself.
 - Options under more than one dimension are sorted as `localeCompare` sorts
   letters, digits, `-` and `_`. A dimension id with any other character stalls
   the group rather than order an event's options another way.
+- A batch id or an accepted offer's id in a sale's outcomes that is not text
+  stalls the group rather than end a batch JavaScript would name or count by
+  its text. An outcome that is null, or outcomes that are no list, quarantine
+  the sale's stream as they do the incumbent's. No current source writes any.
 - An id that is not text, or a stored value the plan does not read as
   JavaScript would, stalls the group: a postage policy or a listing's measure
   without its members, or a grading company that is an object. No current source
@@ -87,14 +101,14 @@ incumbent cannot be removed before this runner refuses or quotes tax itself.
   which depends on the session's time zone. The host's sessions and the
   worker's both use the server's. Compare them before cutover.
 - The commit notification for the wake relay is sent only when the worker says
-  its own Ordering event store would send one, as `NATIVE_HOST_OFFER_ACCEPT_WAKES`.
-  It is not attested: it changes when a consumer hears of an event, never what
-  is stored.
+  its own Ordering event store would send one, as `NATIVE_HOST_OFFER_ACCEPT_WAKES`
+  and `NATIVE_HOST_OFFER_BATCH_END_WAKES`. It is not attested: it changes when a
+  consumer hears of an event, never what is stored.
 
 ## Evidence and cutover
 
 `offer-acceptance-native-runner-parity.db.test.ts` runs the example binary
-against the incumbent's own subscription runner and commands on separate schemas
+against the incumbents' own subscription runners and commands on separate schemas
 of one disposable database. It compares the accepted rows, the events and stream
 heads, the claims, the caps, the row count of every Ordering table, the ledger
 with its output positions, the checkpoints and the quarantine. An id either side
@@ -104,12 +118,16 @@ clock for the word now. It covers:
 - single offers with a trace, in another currency, with every optional member
   left out, by parcel under a capped fee, already ordered, and accepted twice
 - batches over buyers, addresses, sellers and origins, and without a size
-- batches whose sale ended, beside the incumbent's reaction to the end: the
+- batches whose sale ended, both groups native against both incumbents: the
   part accepted and an offer that arrives later, an end before any offer of
   its batch, an end that counts no offer, the acceptance that completes an
   ended batch and is retried after a failure, a batch whole before its end, an
   offer the end did not name arriving first, the same facts again, and the end
   and the last acceptance waiting on each other in both orders
+- one sale that ends several batches, sales that end none, an end that waits for
+  stock, one that is overdue and is retried, a seller at their cap, outcomes
+  that throw, and the end group's own notifications, failed ledger write,
+  handback, replay and rebuild
 - handback in both directions, commit notifications, and a lost recovery marker
   and an operator's rebuild, which order nothing again
 - each input a fact waits for, and the overdue ones, alone and in a batch
@@ -125,19 +143,23 @@ run `order-page` before it in the same report, because an offer the pages do not
 show is refused for its missing supply. Compare what it refuses with the offers
 the deployed group has quarantined.
 
-A replay finds each offer's row at its own version and orders nothing again. It
-is safe only while those rows are kept: never clear
-`ordering_offer_acceptance_inputs` to repair the group.
+Run `offer-batch-end` after `offer-accept` in the same report, for the offers it
+counts.
 
-Beside the grants every group needs, the target role needs:
+A replay finds each offer's row at its own version, and each batch already
+ended, and orders nothing again. It is safe only while those rows are kept: never
+clear `ordering_offer_acceptance_inputs` or `ordering_ended_offer_batches` to
+repair a group.
+
+Beside the grants every group needs, the target role of either needs:
 
 - SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
   `event_store_streams`, and USAGE on the events' position sequence
 - SELECT, INSERT and UPDATE on `ordering_offer_acceptance_inputs` and
   `ordering_seller_order_capacity_inputs`, and SELECT and INSERT on
-  `ordering_seller_open_order_claims`
+  `ordering_seller_open_order_claims` and `ordering_ended_offer_batches`
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,
-  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages`,
-  `ordering_ended_offer_batches` and `platform_policy_documents`
+  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages` and
+  `platform_policy_documents`
