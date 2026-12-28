@@ -485,7 +485,7 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
       .split("\0")
       .filter((f) => f.startsWith("scripts/") && extensions.test(f));
   const unreadable = [];
-  const files = tracked.flatMap((relativePath) => {
+  const rows = tracked.flatMap((relativePath) => {
     const file = path.join(root, relativePath);
     let source;
     try {
@@ -494,30 +494,19 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
       unreadable.push({ file: relativePath, line: 1, kind: "direct", status: "ambiguous", reason: "unreadable" });
       return [];
     }
+    // Only a file that names a listing command can produce a row, so the rest need no parsing.
+    if (!/ls-(?:files|tree)/.test(source)) return [];
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind(file));
     if (sf.parseDiagnostics?.length) {
       unreadable.push({ file: relativePath, line: 1, kind: "direct", status: "ambiguous", reason: "parse" });
       return [];
     }
-    return [file];
+    return sourceRows(sf, relativePath);
   });
-  const program = ts.createProgram({
-    rootNames: files,
-    options: { allowJs: true, noResolve: true, noLib: true, noEmit: true, types: [] },
-  });
-  program.getTypeChecker();
-  return [
-    ...unreadable,
-    ...tracked.flatMap((relativePath) => {
-      const file = path.join(root, relativePath);
-      const sourceFile = program.getSourceFile(file);
-      return sourceFile ? sourceRows(sourceFile, relativePath) : [];
-    }),
-  ];
+  return [...unreadable, ...rows];
 }
 
-// Workspace tests list the repository too, and Node's default limit fails them the same way. Only a file that names a
-// listing command can produce a row, so the rest of the workspaces need no parsing.
+// Workspace tests list the repository too, and Node's default limit fails them the same way.
 export function workspaceListingSources(root = repoRoot) {
   const patterns = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"].map((extension) => `*.${extension}`);
   return execFileSync(
