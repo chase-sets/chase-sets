@@ -1,3 +1,4 @@
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { escapeLikePattern, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type {
@@ -20,6 +21,8 @@ export type InventoryItemListRow = Readonly<{
   language_code: string | null;
   item_title: string | null;
   item_subtitle: string | null;
+  /** Which printing of a card it is, in Catalog's own words; null for a sealed product or when it has none. */
+  card_variant: string | null;
   selected_options: readonly InventorySelectedOptionEntry[];
   product_summary: string | null;
   graded_card: GradedCardDetails | null;
@@ -125,8 +128,20 @@ type CatalogItemSummaryRow = Readonly<{
   language_code: string;
   title: string;
   subtitle: string | null;
+  blueprint_id: string | null;
+  card_variant: string | null;
   product_schema: unknown;
 }>;
+
+const { blueprints } = catalogSeedIds;
+/** An imported sealed product keeps its form key, such as `booster-pack`, as its variant, so only cards have a printing. */
+const CARD_BLUEPRINT_IDS: readonly string[] = [
+  blueprints.pokemonCardSingle,
+  blueprints.magicCardPrint,
+  blueprints.onePieceCardPrint,
+  blueprints.lorcanaCardPrint,
+  blueprints.yugiohCardPrint,
+];
 
 async function loadCatalogItemSummaries(db: PgQueryable, catalogItemIds: readonly string[]) {
   if (catalogItemIds.length === 0) {
@@ -142,7 +157,7 @@ async function loadCatalogItemSummaries(db: PgQueryable, catalogItemIds: readonl
   }
 
   const result = await db.query<CatalogItemSummaryRow>(
-    `SELECT catalog_item_id, language_code, title, subtitle, product_schema
+    `SELECT catalog_item_id, language_code, title, subtitle, blueprint_id, card_variant, product_schema
      FROM inventory_catalog_items
      WHERE catalog_item_id = ANY($1::text[])`,
     [catalogItemIds],
@@ -171,6 +186,8 @@ function enrichInventoryItemRows(
       language_code: catalogItem?.language_code ?? null,
       item_title: catalogItem?.title ?? null,
       item_subtitle: catalogItem?.subtitle ?? null,
+      card_variant:
+        (CARD_BLUEPRINT_IDS.includes(catalogItem?.blueprint_id ?? "") && catalogItem?.card_variant?.trim()) || null,
       selected_options: selectedOptions,
       product_summary: summarizeSelectedOptions(productSchema, selectedOptions) || null,
       graded_card:
