@@ -22,11 +22,14 @@ import { keep } from "corten";
  * page's locale, with the records' plural name; and, in the same two states, the words of the buttons
  * that take the checked rows: Preview, and the one marked `data-checked` (Remove drafts), where a list
  * has it. The markup builds it, `js::Count { .. }`.
- * @typedef {{
- *   matching: string, entity: string, selected: Message<"count" | "entityName">,
- *   preview: string, previewing: Message<"count">,
- *   drafts: string, removing: Message<"count">,
- * }} Count
+ * @typedef {object} Count
+ * @property {string} matching
+ * @property {string} entity
+ * @property {Message<"count" | "entityName">} selected
+ * @property {string} preview
+ * @property {Message<"count">} previewing
+ * @property {string} drafts
+ * @property {Message<"count">} removing
  */
 
 /** The count's text the rows were last drawn with, kept by this BulkRows. */
