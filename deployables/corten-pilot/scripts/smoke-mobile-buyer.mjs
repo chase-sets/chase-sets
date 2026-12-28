@@ -496,6 +496,25 @@ async function emptyCatalog(page, js, theme) {
   await expect(page.locator("#item-dock")).toContainText("No listings");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
   if (js) await capture(page, "catalog-product-unlisted", theme);
+  // Someone who chose Sell to make an offer is one link from the offer.
+  for (const [width, height] of [
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/items/unlisted?market=sell&dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+    const none = page.getByText("There are no offers to accept right now.", { exact: true });
+    await none.scrollIntoViewIfNeeded();
+    await expect(page.getByText("Want to buy it? Make an offer", { exact: true })).toBeVisible();
+    if (js) await capture(page, "catalog-sell-unwanted", theme);
+    await page.getByRole("link", { name: "Make an offer", exact: true }).click();
+    await expect(page).toHaveURL(/#make-offer$/);
+    assert(!new URL(page.url()).searchParams.has("market"), "the offer is on the Buy side");
+    const offer = page.locator("#make-offer");
+    await expect(offer.locator("summary")).toBeInViewport({ ratio: 1 });
+    await offer.locator("summary").click();
+    await expect(offer.locator("#offer-price")).toBeVisible();
+  }
 }
 
 // A set's items: two tiles to a row on a phone, none of them pushing the page sideways, each with a
