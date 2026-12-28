@@ -334,6 +334,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     reaction: true,
     zeroTaxOrders: true,
   }),
+  // The same runner's other reaction: a sale that ended with part of its batch accepted orders that part.
+  "offer-batch-end": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-unfinished-offer-batch",
+    sourceContextName: "checkout",
+    reaction: true,
+    zeroTaxOrders: true,
+  }),
   "offer-work": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-managed-offer-reaction",
