@@ -127,6 +127,11 @@ impl Source {
         self.some("itemSubtitle").or_else(|| self.some("productSummary"))
     }
 
+    /// The card's printing, for the page to show; the session does not take it.
+    pub fn printing(&self) -> Option<&str> {
+        self.some(crate::buying::PRINTING)
+    }
+
     /// `parseQuantity`: a positive number, else 1.
     pub fn quantity(&self) -> f64 {
         let text = match self.kind {

@@ -436,11 +436,11 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
         return match caller.catalog_item(words).await {
             // Only an item the catalog still offers is a match to choose.
             Ok(Some(item)) if item.status == "active" => Catalog::Matches(vec![Suggestion {
+                card_variant: item.printing().map(str::to_owned),
                 catalog_item_id: item.catalog_item_id,
                 title: item.title,
                 subtitle: item.subtitle,
                 category: None,
-                card_variant: None,
                 slug: None,
             }]),
             Ok(_) => Catalog::NoMatch,

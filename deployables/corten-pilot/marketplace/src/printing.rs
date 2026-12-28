@@ -17,8 +17,12 @@ const CARDS: [&str; 5] = [
 
 /// The item's printing, from its fields.
 pub fn of(item: &Item) -> Option<&str> {
-    item.blueprint_id.as_deref().filter(|id| CARDS.contains(id))?;
-    item.field_values.iter().find(|field| field.field_id == FIELD)?.value.as_str()
+    of_card(item.blueprint_id.as_deref(), item.field_values.iter().find(|field| field.field_id == FIELD)?.value.as_str())
+}
+
+/// The value kept for an item of `blueprint`, when it is a card's.
+pub fn of_card<'a>(blueprint: Option<&str>, value: Option<&'a str>) -> Option<&'a str> {
+    value.filter(|_| blueprint.is_some_and(|id| CARDS.contains(&id)))
 }
 
 /// The printing, unless the line above it already says it.
@@ -31,6 +35,20 @@ pub fn unsaid<'a>(printing: Option<&'a str>, line: Option<&str>) -> Option<&'a s
         .match_indices(&words)
         .any(|(at, _)| ends(line[..at].chars().next_back()) && ends(line[at + words.len()..].chars().next()));
     (!said).then_some(printing)
+}
+
+/// The item in words, where only its title is said: "Acidic Slime, Foil".
+pub fn named(title: &str, printing: Option<&str>) -> String {
+    match unsaid(printing, Some(title)) {
+        Some(printing) => format!("{title}, {printing}"),
+        None => title.to_owned(),
+    }
+}
+
+/// The item in words with its set line: "Acidic Slime, Magic 2011 #161, Foil".
+pub fn identity(title: &str, subtitle: Option<&str>, printing: Option<&str>) -> String {
+    let subtitle = subtitle.map(str::trim).filter(|subtitle| !subtitle.is_empty());
+    std::iter::once(title).chain(subtitle).chain(unsaid(printing, subtitle)).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
@@ -47,6 +65,19 @@ mod tests {
         assert_eq!(unsaid(Some("1st Edition"), Some("Base Set, 1st Edition")), None);
         assert_eq!(unsaid(Some("  "), Some("Magic 2011")), None);
         assert_eq!(unsaid(None, Some("Magic 2011")), None);
+    }
+
+    #[test]
+    fn only_a_card_has_a_printing_and_its_name_says_it_once() {
+        assert_eq!(of_card(Some("bpr_seed_magic_card_print"), Some("Foil")), Some("Foil"));
+        assert_eq!(of_card(Some("bpr_seed_magic_sealed_product"), Some("booster-pack")), None);
+        assert_eq!(of_card(None, Some("Foil")), None);
+        assert_eq!(named("Acidic Slime", Some("Foil")), "Acidic Slime, Foil");
+        assert_eq!(named("Acidic Slime (Foil)", Some("Foil")), "Acidic Slime (Foil)");
+        assert_eq!(named("Acidic Slime", None), "Acidic Slime");
+        assert_eq!(identity("Acidic Slime", Some("Magic 2011 #161"), Some("Foil")), "Acidic Slime, Magic 2011 #161, Foil");
+        assert_eq!(identity("Charizard", Some("Base Set Shadowless"), Some("Shadowless")), "Charizard, Base Set Shadowless");
+        assert_eq!(identity("Charizard", Some(" "), None), "Charizard");
     }
 
     #[test]
