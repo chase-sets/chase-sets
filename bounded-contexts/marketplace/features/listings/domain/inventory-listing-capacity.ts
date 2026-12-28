@@ -143,7 +143,7 @@ export function assertActiveListingCapacity(
     : activeListingsFit(listings, sellableQuantity);
   if (!fits) {
     throw new MarketplaceListingDomainError(
-      "command-rejected",
+      "quantity-exceeds-stock",
       "Active listing quantity caps cannot exceed current sellable inventory.",
     );
   }

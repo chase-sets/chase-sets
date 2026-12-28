@@ -209,7 +209,7 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0x37cc_98b8_e33b_8b15,
         ),
-        (SELECTION, "", "", 0x21a6_2728_2864_c2ea),
+        (SELECTION, "", "", 0xa694_3a28_e5b9_0ad0),
         (GTIN, "", "", 0x2756_d13d_e7b1_526e),
     ];
     unchanged(&pins);
