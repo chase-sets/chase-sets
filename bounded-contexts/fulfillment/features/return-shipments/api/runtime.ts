@@ -28,6 +28,7 @@ import {
 import {
   storeReturnIntakeEvidence,
   verifyStoredReturnIntakeEvidence,
+  type ReturnIntakeEvidenceCanonicalizer,
   type ReturnIntakeEvidenceSecurityScanner,
   type ReturnIntakeEvidenceStorage,
   type ReturnIntakeEvidenceUpload,
@@ -71,6 +72,7 @@ type ReturnShipmentRuntimeDeps = Readonly<{
   postageLabelProvider?: PostageLabelProvider;
   facilityDirectory?: ReturnFacilityDirectory;
   evidenceStorage?: ReturnIntakeEvidenceStorage;
+  evidenceCanonicalizer?: ReturnIntakeEvidenceCanonicalizer;
   evidenceSecurityScanner?: ReturnIntakeEvidenceSecurityScanner;
 }>;
 
@@ -280,6 +282,7 @@ export function createFulfillmentReturnShipmentRuntime(
       storeReturnIntakeEvidence({
         ...input,
         storage: deps.evidenceStorage,
+        canonicalizer: deps.evidenceCanonicalizer,
         securityScanner: deps.evidenceSecurityScanner,
       }),
     getEvidence: async (storageKey) => deps.evidenceStorage?.getObject(storageKey) ?? null,

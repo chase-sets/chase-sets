@@ -5,7 +5,7 @@ use corten::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use platform::receipt::Receipt;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::{ApiError, Caller, Method, segment};
 
@@ -391,6 +391,17 @@ pub async fn write(caller: &Caller<'_>, method: Method, rest: &str, body: Option
     }
     let (_, receipt): (Value, _) = caller.write(req).await?;
     Ok(receipt)
+}
+
+/// Ask Auth to email an invitation's acceptance link
+/// (`POST /api/auth/invitations/acceptance-link/request`). `caller` carries the receipt of the
+/// write that saved the invitation, which Auth waits for, and the browser's address, which Auth
+/// limits these by.
+pub async fn invitation_link(caller: &Caller<'_>, invitation: &str) -> Result<(), ApiError> {
+    let body = json!({ "invitationId": invitation, "landingPath": format!("/invite/{}", segment(invitation)) });
+    let req = caller.request(Method::POST, "/api/auth/invitations/acceptance-link/request", "auth").json(&body);
+    let (_, _): (Value, _) = caller.write(req).await?;
+    Ok(())
 }
 
 /// A key's create or rotate: its one-time secret and the receipt. An answer without the secret
