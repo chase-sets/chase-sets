@@ -7,7 +7,7 @@ a library: Channels' native live export job calls `postgres::check` in a pass of
 own, on the shared runner's `Steps`. It has no lease, checkpoint, schedule or entry
 point, and Inventory's import worker still runs what it queues.
 
-Everything happens in one Inventory transaction, under the lock of the seller's
+The export is stored in one Inventory transaction, under the lock of the seller's
 connection:
 
 1. It writes the export's marker and marks the connection's older ones as replaced. An
@@ -18,7 +18,12 @@ connection:
    already gets only the work units it lacks.
 3. An export Inventory cannot read keeps the reason on its marker. That is an outcome,
    not an error.
-4. It clears away up to 20 of the connection's replaced checks that have ended.
+4. It clears away up to 20 of the connection's replaced checks that are over: finished, or
+   ended early at least five minutes ago.
+
+A second transaction ends the checks of the connection that are still open and that a newer
+export replaced. It waits for the row a worker is storing, so it holds no marker meanwhile.
+If the pass stops before it, the next export or Inventory's periodic import cleanup ends them.
 
 The same export always names the same batch, job and input, so checking it again changes
 nothing, and an end that is not confirmed is safe to repeat. The caller says how far into
@@ -29,10 +34,9 @@ again.
 
 The parity spec of the job that calls it grants exactly these, on Inventory:
 
-- SELECT, INSERT, UPDATE and DELETE on `inventory_import_connector_shadows` and
-  `inventory_import_batch_job_inputs`.
-- SELECT, INSERT and DELETE on `inventory_import_batch_jobs` and
-  `inventory_import_batches`.
+- SELECT, INSERT, UPDATE and DELETE on `inventory_import_connector_shadows`,
+  `inventory_import_batch_job_inputs` and `inventory_import_batch_jobs`.
+- SELECT, INSERT and DELETE on `inventory_import_batches`.
 - SELECT and INSERT on `inventory_import_batch_job_events`,
   `inventory_import_batch_work_units`, `inventory_import_snapshot_rows` and
   `inventory_import_source_cleanup`.
