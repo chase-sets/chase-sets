@@ -775,6 +775,8 @@ export function startObservability(config = loadObservabilityConfig()): Observab
     instrumentations: [
       getNodeAutoInstrumentations({
         "@opentelemetry/instrumentation-fs": { enabled: false },
+        // The worker polls all day outside any span. A trace of one such query explains nothing and costs CPU.
+        "@opentelemetry/instrumentation-pg": { requireParentSpan: true },
         "@opentelemetry/instrumentation-undici": {
           ignoreRequestHook: () => context.active().getValue(originOnlyFetchContextKey) === true,
         },

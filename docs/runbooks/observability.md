@@ -45,7 +45,7 @@ The application must continue serving traffic if telemetry export is unavailable
 
 ## Signals
 
-- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, and worker loops.
+- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, and worker loops. A database query gets a span only inside another span, such as a request or a worker pass; the queries of a polling loop get none.
 - Metrics: request count/duration, event-store operation count/duration, whether a worker is trying to complete a pass of each projection group and when the group last progressed, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
 - Logs: JSON stdout with `traceId` and `spanId` when an active span exists. The shared logger also exports sanitized structured logs to OTLP `/v1/logs` when observability is enabled. Local dev can also mirror logs to JSONL when `LOG_FILE_PATH` is set so the Collector can tail them into Loki.
 
