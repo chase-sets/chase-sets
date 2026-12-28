@@ -1081,35 +1081,55 @@ it.skipIf(!config)(
         await happened("card");
         await both("p-lifted");
         expect(await cards()).toEqual(every);
-        // The same over the generated Blueprints, and clauses the incumbent
-        // throws on.
-        await appliesWhen("d1", "x", [{ dimensionId: "d2", optionIds: ["x", "y", "7"] }]);
-        await appliesWhen("d1", "7", [{ dimensionId: "d1", optionIds: [7] }]);
-        await appliesWhen("d2", "x", [{ dimensionId: "d1", optionIds: ["x", "y"] }, { dimensionId: "d3" }]);
-        await appliesWhen("d2", "y", [{ dimensionId: "d3", optionIds: ["x", "z", "true"] }]);
-        await appliesWhen("d3", "z", [{ dimensionId: "d1", optionIds: ["x", "z"] }]);
-        await appliesWhen("d3", "x", null);
+        // The same over generated Blueprints, with and without clauses. The
+        // incumbent throws on the one that is no clause.
+        const dimensions = ["d1", "d2", "d3"];
+        const restrictions: readonly [string, string, readonly object[]][] = [
+          ["d1", "x", [{ dimensionId: "d2", optionIds: ["x", "y"] }]],
+          ["d1", "z", [{ dimensionId: "d1", optionIds: ["z"] }]],
+          [
+            "d2",
+            "x",
+            [
+              { dimensionId: "d1", optionIds: ["x", "y"] },
+              { dimensionId: "d3", optionIds: ["y", "z"] },
+            ],
+          ],
+          ["d2", "z", [{ dimensionId: "d3" }]],
+          ["d3", "z", [{ dimensionId: "d1", optionIds: ["x", "z", "z"] }]],
+        ];
+        for (const restriction of restrictions) await appliesWhen(...restriction);
         await appliesWhen("odd", "x", [null]);
         await blueprint("bp_odd", [{ dimensionId: "odd", allowedOptionIds: ["y"] }], ["odd"]);
         await item("odd", { blueprint: "bp_odd" });
         await append("odd");
-        for (let i = 0; i < 120; i++) await append("r" + i, "category-assigned");
+        for (let i = 0; i < 60; i++) {
+          const rules = dimensions.map((dimensionId) => ({
+            dimensionId,
+            required: random(2) === 0,
+            allowedOptionIds: ["x", "y", "z"].filter(() => random(4) > 0),
+            ...(random(4) ? {} : { appliesWhen: [{ dimensionId: pick(...dimensions), optionIds: ["x", "z"] }] }),
+          }));
+          await blueprint("bp_p" + i, rules, pick(dimensions, [...dimensions].reverse(), ["d2", "d3", "d1"]));
+          await item("p" + i, { blueprint: "bp_p" + i });
+          await append("p" + i);
+        }
         await itemsProjected();
+        const publishedSince = async (from: number) => {
+          const since = (await events(native)).slice(from);
+          const sizes = since.map((e) => (JSON.parse(e.payload) as { products: readonly unknown[] }).products.length);
+          return JSON.stringify([since.length, sizes.reduce((sum, n) => sum + n, 0)]);
+        };
         const restrictedFrom = (await events(native)).length;
-        await both("p-r");
-        await both("p-r-rest");
-        const fewer = (await events(native)).slice(restrictedFrom);
-        note(
-          "p-r-cases",
-          JSON.stringify([
-            fewer.length,
-            fewer.reduce(
-              (sum, e) => sum + (JSON.parse(e.payload) as { products: readonly unknown[] }).products.length,
-              0,
-            ),
-          ]),
-        );
+        await both("p-generated");
+        note("p-generated-cases", await publishedSince(restrictedFrom));
         expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(itemStream("odd"));
+        for (const [dimension, option] of restrictions) await appliesWhen(dimension, option, []);
+        for (let i = 0; i < 60; i++) await append("p" + i, "category-assigned");
+        await itemsProjected();
+        const liftedFrom = (await events(native)).length;
+        await both("p-generated-lifted");
+        note("p-generated-lifted-cases", await publishedSince(liftedFrom));
         console.info("p: Options that apply only with certain others");
 
         // With a blocked stream neither side completes a rebuild.
