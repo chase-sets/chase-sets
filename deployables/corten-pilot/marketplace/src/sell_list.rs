@@ -871,8 +871,7 @@ async fn render(
     let (review, payout) = if account && !list.items.is_empty() {
         let plain = config.platform.caller(headers, config.proto, None);
         let review = caller.sell_list_review(place.registration(), surface.path());
-        let (review, limit, read) =
-            tokio::join!(review, plain.reached_order_limit(), Printings::of(config, &list.items));
+        let (review, limit, read) = tokio::join!(review, plain.reached_order_limit(), Printings::of(config, &list.items));
         (order_limit, printings) = (limit, read);
         let review = match review {
             Ok(review) => review,
