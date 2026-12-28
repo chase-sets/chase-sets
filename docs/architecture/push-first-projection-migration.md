@@ -31,7 +31,7 @@ An explicit opt-out (`projectionPushOptOuts` in `projection-push-migration.ts`) 
 
 The validator also rejects opt-outs naming unknown projection groups and duplicates. **Current opt-out count: 0.** Every projection group on the platform is push-first eligible or enabled.
 
-## Projection Groups (207)
+## Projection Groups (208)
 
 Bold source contexts are staging-enabled in the registry. `Enabled` counts sources with relay fan-out enabled.
 
@@ -183,6 +183,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `ordering:ordering-inventory-reservation-outcomes` | Ordering | **inventory** | push-enabled | 1/1 |
 | `ordering:ordering-inventory-supply-input-projection` | Ordering | **inventory** | push-enabled | 1/1 |
 | `ordering:ordering-marketplace-offer-acceptance` | Ordering | **marketplace** | push-enabled | 1/1 |
+| `ordering:ordering-catalog-card-variant-projection` | Ordering | **catalog** | push-enabled | 1/1 |
 | `ordering:ordering-marketplace-supply-input-projection` | Ordering | **catalog**, **marketplace** | push-enabled | 2/2 |
 | `ordering:ordering-order-review-opportunity-projection` | Ordering | fulfillment, **marketplace**, **ordering**, **platform-operations** | push-eligible | 3/4 |
 | `ordering:ordering-order-money-timeline-projection` | Ordering | **payments**, **platform-operations**, **settlement** | push-enabled | 3/3 |
@@ -257,6 +258,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 
 | Route entry | Owning context | Risk | Freshness contract | Wave posture (staging) |
 | --- | --- | --- | --- | --- |
+| `auth.account-security-passkeys-fresh-read` | auth | important | exact wait | push-accelerated |
 | `auth.admin-current-session-fresh-read` | auth | important | exact wait | deferred until wave 3 |
 | `auth.browser-registration-identity-freshness-carrier` | auth | important | accepted exception (auth, review 2026-07-31) | deferred until wave 4 |
 | `auth.current-session-fresh-read` | auth | critical | exact wait | deferred until wave 4 |

@@ -456,8 +456,7 @@ export function classifyDeploymentRootCause(input = {}) {
     /Schema bootstrap|bootstrap (?:command )?(?:timed out|failed)|lock_timeout|lock was not acquired|migration.{0,60}(?:failed|timeout)|seed-api-host.{0,60}exceeded/i;
   const stagingAdvisoryPattern =
     /advisory.{0,40}(?:seed|e2e)|(?:seed|e2e).{0,40}advisory|end-to-end.{0,80}auth(?:entication|orization)|e2e.{0,80}(?:login|auth(?:entication|orization))/i;
-  const stagingBrowserInstallPattern =
-    /staging-browser-install|Playwright Chromium install failed|provider-browser-install-(?:refused|authority)|provider-boundary-setup-refused/i;
+  const stagingBrowserInstallPattern = /staging-browser-install|Playwright Chromium install failed/i;
   const stagingVerificationPattern =
     /projection.{0,80}(?:convergence|checkpoint|freshness).{0,80}(?:timed out|timeout|failed)|blocking verification/i;
   const productionMarkerIdentityPattern =

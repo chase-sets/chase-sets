@@ -12,7 +12,7 @@ export const publicTermsOfServicePublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: true,
-  contentFingerprint: "sha256:dbbf0f208b7de4f3b072123a44f7a1dc922d9a0a7d812b7940e72cc8c49fa054",
+  contentFingerprint: "sha256:171a7b3e5890096e95381711fe65f39a6dbfbaf3e5e6b5b873783ecd4daee373",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"terms-of-service">;
 

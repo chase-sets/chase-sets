@@ -474,6 +474,7 @@
     "bounded-contexts/ordering/features/orders/api/order-source-claims.ts",
     "bounded-contexts/ordering/features/orders/api/purchase-limits.ts",
     "bounded-contexts/ordering/features/orders/api/runtime.ts",
+    "bounded-contexts/ordering/features/orders/integrations/catalog/card-variant.ts",
     "bounded-contexts/ordering/features/orders/integrations/fulfillment/fulfillment-projection.ts",
     "bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-projection.ts",
     "bounded-contexts/ordering/features/orders/integrations/offer-acceptance/unfinished-offer-batch.ts",
