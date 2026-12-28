@@ -108,6 +108,17 @@ export const checkedServerExports = new Map([
   ["bounded-contexts/ordering", new Set(["productionTaxQuoteProviderMissingMessage"])],
   ["bounded-contexts/payments", new Set(["cardAuthenticationPolicy", "quoteMarketplaceCheckoutFee"])],
   [
+    "bounded-contexts/platform-operations",
+    new Set([
+      "SUPPORT_EVIDENCE_CLEANUP_RUNNER",
+      "attachmentOperationStreamId",
+      "createAttachmentManifest",
+      "createSupportEvidenceSeedContext",
+      "platformOperationsRealtimeManifest",
+      "platformOperationsRealtimeTopicPolicyManifest",
+    ]),
+  ],
+  [
     "bounded-contexts/pricing",
     new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
   ],
