@@ -811,7 +811,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "order-contributions.ts",
             include_str!("../../../../connection-attention/read-model/order-contributions.ts"),
-            "2b8a23d7a45143f4defe9bfeeee5550f7ffad59019d839938caa97f63eab7dea",
+            "b423b014009fe4aa2962da8e5c40e0ae8cd6bd2988d5edac1741eb8b4019a355",
         ),
     ] {
         assert_eq!(super::observation::sha256(text), pin, "{name}");
