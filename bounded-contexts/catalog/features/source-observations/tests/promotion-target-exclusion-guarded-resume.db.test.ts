@@ -502,6 +502,29 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       expect((await item()).imageUrls).toEqual([]);
     });
 
+    it.each([
+      ["another refused address", ["https://synthetic.invalid/other.jpg"]],
+      ["the same refused address and another", [unknownPicture, "https://synthetic.invalid/other.jpg"]],
+      ["the same refused address, with another fact", [unknownPicture]],
+    ])("writes no refused address when the record of such a promotion now names %s", async (_what, sourceImageUrls) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await serve("#884422");
+      const retained = await planOfBefore();
+      const session = await boundSession(id, retained);
+      await session.preparePlan(retained.plan);
+      await session.applyCommands(retained.plan.commands, context);
+      const written = await itemHistory(targetId);
+      await record(id, undefined, { ...revised("second"), sourceImageUrls });
+      vi.mocked(fetch).mockClear();
+
+      // Nothing finishes it, as for any record that changed at this point, and nothing is written.
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(promoteCard()).rejects.toThrow("promotion-target-partial-command-or-unrelated-suffix");
+      expect(await itemHistory(targetId)).toEqual(written);
+      expect(await status()).toEqual([{ status: "observed" }]);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
     it("never writes the refused address of a plan an earlier release bound but did not write", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const retained = await planOfBefore();

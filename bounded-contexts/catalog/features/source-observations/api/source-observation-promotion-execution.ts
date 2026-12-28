@@ -587,7 +587,11 @@ async function preparePromotionPicture(
  * its own, a refused one leaves the Item's as it is, unless the Item shows an address that is refused now.
  */
 function pictureToPlan(
-  input: Readonly<{ targetSession?: PromotionTargetSession; providerKey: string }>,
+  input: Readonly<{
+    targetSession?: PromotionTargetSession;
+    providerKey: string;
+    normalized: CatalogItemPromotableSourceObservationNormalized;
+  }>,
   mode: "create" | "refresh",
   made: PromotionPicture,
 ): Readonly<{ productAssetSet: ProductAssetSet | null; picturePlan?: CatalogProviderPromotionPicturePlan }> {
@@ -601,13 +605,16 @@ function pictureToPlan(
     );
   if (planned) return { productAssetSet: planned };
   if (!made.refused) return { productAssetSet: made.productAssetSet };
-  const refusedAddressShown = session && showsRefusedAddress(session);
+  const item = session?.evidence.items.get(session.targetId);
   if (mode === "create") {
-    // The Item already holds what the first try wrote, so repeating that plan writes nothing and finishes it.
-    return refusedAddressShown ? { productAssetSet: null, picturePlan: "unchecked" } : { productAssetSet: null };
+    // The Item already shows what the first try wrote, so repeating that plan writes nothing and finishes it. A record
+    // that names any other address gets no such plan.
+    return input.normalized.imageUrls.every((url) => item?.imageUrls.includes(url))
+      ? { productAssetSet: null, picturePlan: "unchecked" }
+      : { productAssetSet: null };
   }
-  return refusedAddressShown
-    ? { productAssetSet: session.evidence.items.get(session.targetId)?.productAssetSets[0] ?? null }
+  return session && showsRefusedAddress(session)
+    ? { productAssetSet: item?.productAssetSets[0] ?? null }
     : { productAssetSet: null, picturePlan: "kept" };
 }
 

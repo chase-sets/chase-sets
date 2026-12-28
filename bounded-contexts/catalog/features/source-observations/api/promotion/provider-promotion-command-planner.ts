@@ -135,8 +135,8 @@ type CatalogProviderPromotionPreflightBlocked = Extract<CatalogProviderPromotion
 
 /**
  * How a plan without a stored picture treats the Item's own, when not in the usual way. `kept` leaves it alone.
- * `unchecked` names every address of the provider, as earlier releases did: it only recognizes one of their plans
- * and is never carried out.
+ * `unchecked` names every address of the provider, as earlier releases did. It only recognizes or finishes one of
+ * their plans, for an Item that already shows each of these addresses, so it never writes one.
  */
 export type CatalogProviderPromotionPicturePlan = "kept" | "unchecked";
 
