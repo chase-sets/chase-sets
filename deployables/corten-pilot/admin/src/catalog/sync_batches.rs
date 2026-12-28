@@ -700,16 +700,14 @@ pub(crate) async fn act(
                 Err(error) => refused(&req, viewer, BatchInput::blank(), error),
             }
         }
-        "preview" => {
-            match post::<Preview>(&caller, &headers, "/preview", Some(input.request())).await {
-                Ok(preview) => {
-                    let mut screen = Screen::with(form());
-                    screen.preview = Some(preview);
-                    draw(&req, viewer, &screen, StatusCode::OK)
-                }
-                Err(error) => refused(&req, viewer, form(), error),
+        "preview" => match post::<Preview>(&caller, &headers, "/preview", Some(input.request())).await {
+            Ok(preview) => {
+                let mut screen = Screen::with(form());
+                screen.preview = Some(preview);
+                draw(&req, viewer, &screen, StatusCode::OK)
             }
-        }
+            Err(error) => refused(&req, viewer, form(), error),
+        },
         "confirm" => {
             let Some(plan) = required(&input.plan_fingerprint) else {
                 return incomplete(&req, viewer, form(), p.sync_plan_required());

@@ -9257,10 +9257,7 @@ async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chose
     let pilot = Pilot::new().await;
     let form = "intent=preview&selectionMode=ids&scopeRecordIds=scp_paf,scp_sv1";
     let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", form, false)).await;
-    assert!(
-        html.contains("1 of 2 scopes are already imported and will be skipped. The estimates still count them."),
-        "{html}"
-    );
+    assert!(html.contains("1 of 2 scopes are already imported and will be skipped. The estimates still count them."), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
     assert!(!html.contains(r#"type="hidden" name="importAgain""#), "{html}");
     let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
@@ -9271,10 +9268,7 @@ async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chose
     let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &again, false)).await;
     let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
     assert_eq!(body["importAgain"], json!(true));
-    assert!(
-        html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."),
-        "{html}"
-    );
+    assert!(html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true" checked"#), "{html}");
     assert!(html.contains(r#"type="hidden" name="importAgain" value="true""#), "{html}");
     let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc");
