@@ -419,6 +419,10 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   [
+    "deployables/platform-worker/__tests__/pricing-bulk-reprice-native-runner-parity.db.test.ts",
+    "typed-owner-fixture",
+  ],
+  [
     "deployables/platform-worker/__tests__/pricing-repricing-evaluation-native-runner-parity.db.test.ts",
     "typed-owner-fixture",
   ],
