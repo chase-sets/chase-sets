@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { menuWindowGivesFocusBack } from "./menu-windows.mjs";
 import { screenshotOnceDrawn } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -430,6 +431,30 @@ async function appearance() {
   }
 }
 
+async function appearanceGivesFocusBack() {
+  const context = await browser.newContext({ baseURL: origin, hasTouch: true, serviceWorkers: "block" });
+  await context.route("**/*", (route) => {
+    const request = route.request();
+    const allowed = new URL(request.url()).origin === origin && request.method() === "GET";
+    return allowed ? route.continue() : route.abort();
+  });
+  await context.addCookies([{ name: "chase_sets_session", value: "appearance-admin", url: origin }]);
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  const button = page.getByRole("button", { name: "Account menu" });
+  const window = page.getByRole("dialog", { name: "Appearance" });
+  await menuWindowGivesFocusBack(page, "/commerce/postage-policies", {
+    button,
+    opener: page.getByRole("menuitem", { name: "Appearance" }),
+    link: page.getByRole("menuitem", { name: "Sessions" }),
+    window,
+    choice: window.getByLabel("System", { exact: true }),
+    // Its menu closes as the window opens, so the menu's button takes the focus.
+    focused: button,
+  });
+  await context.close();
+}
+
 async function review() {
   await operator(390, "dark", false);
   for (const width of [390, 1280, 320, 768]) {
@@ -456,8 +481,10 @@ async function review() {
 }
 
 try {
-  if (process.argv[3] === "appearance") await appearance();
-  else await review();
+  if (process.argv[3] === "appearance") {
+    await appearance();
+    await appearanceGivesFocusBack();
+  } else await review();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
