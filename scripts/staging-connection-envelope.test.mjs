@@ -523,6 +523,7 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeHostPassSessions(" allocation , sell-list ", true)).toBe(5);
     // A single-source group that settles requests on another context's database opens a session there too.
     expect(nativeHostPassSessions("order-reserve", true)).toBe(4);
+    expect(nativeHostPassSessions("order-dispatch", true)).toBe(4);
     // One that reads three further contexts opens their sessions one at a time.
     expect(nativeHostPassSessions("channel-order", true)).toBe(4);
     // So does a job among these passes, and one that runs apart is counted there.
