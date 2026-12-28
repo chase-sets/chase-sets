@@ -122,10 +122,10 @@ pub enum StoreError {
     Conflict,
     /// `payload_too_large`. Nothing was sent.
     PayloadTooLarge,
-    /// One append names a stream twice. Nothing was sent.
+    /// One append names a stream or an event id twice. Nothing was sent.
     Repeated,
-    /// The stored history has a gap or a row that is not an event. No retry helps. From
-    /// [`read_to_head`] it may also be another writer's commit between two of its statements.
+    /// The stored history has a gap, a row that is not an event or another length than its head
+    /// says. No retry helps.
     History,
     /// The stream holds more events than its reader takes.
     TooLong,
@@ -137,7 +137,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::Conflict => f.write_str("another writer changed the stream first"),
             Self::PayloadTooLarge => write!(f, "an event payload is over {PAYLOAD_LIMIT} bytes"),
-            Self::Repeated => f.write_str("an append names a stream twice"),
+            Self::Repeated => f.write_str("an append names a stream or an event id twice"),
             Self::History => f.write_str("the stream's stored history is not valid"),
             Self::TooLong => f.write_str("the stream's stored history is too long"),
             Self::Db(error) => error.fmt(f),
@@ -188,7 +188,8 @@ pub async fn read_stream(
 }
 
 /// [`read_stream`] with each event's tenant and times, for a history that has to prove something. It
-/// is refused unless it is as long as the stream's head says.
+/// is refused unless it is as long as the stream's head says. Another writer may commit between the
+/// two statements, so a history that is shorter than the head is read once more.
 ///
 /// A lock not granted or a statement cut off is a conflict while the events are read, as it is to
 /// `readStreamInTransaction`. While the head is read it is [`StoreError::Db`].
@@ -198,7 +199,7 @@ pub async fn read_to_head(
     most: usize,
 ) -> Result<Vec<Recorded>, StoreError> {
     let version = |recorded: &Recorded| recorded.event.version;
-    let history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+    let mut history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
     let rows = session
         .query(HEAD, &[(&stream, Type::TEXT)])
         .await
@@ -207,7 +208,16 @@ pub async fn read_to_head(
         Some(row) => row.try_get(0).map_err(|_| StoreError::History)?,
         None => 0,
     };
-    if history.len() as i64 != head {
+    if head > history.len() as i64 {
+        history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+        // What was committed since the head was read is there as well.
+        return if history.len() as i64 >= head {
+            Ok(history)
+        } else {
+            Err(StoreError::History)
+        };
+    }
+    if head < history.len() as i64 {
         return Err(StoreError::History);
     }
     Ok(history)
@@ -302,11 +312,20 @@ pub async fn append_all(
 }
 
 /// [`append_all`] with the ids its caller chose. One that is stored already is a conflict, also
-/// where the stored event is the same.
+/// where the stored event is the same. One given twice is [`StoreError::Repeated`].
 pub async fn append_identified(
     session: &mut Session,
     appends: &[AppendIdentified<'_>],
 ) -> Result<Vec<Vec<Stored>>, StoreError> {
+    let ids = || {
+        appends
+            .iter()
+            .flat_map(|append| append.events)
+            .map(|given| &given.id)
+    };
+    if ids().collect::<HashSet<_>>().len() != ids().count() {
+        return Err(StoreError::Repeated);
+    }
     let appends = appends.iter().map(|append| {
         let events = append.events.iter();
         let events = events.map(|given| (given.id.clone(), &given.event));

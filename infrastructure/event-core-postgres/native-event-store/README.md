@@ -39,10 +39,11 @@ A command that stores a receipt, which names the events stored with it, needs tw
 
 1. `append_identified` is `append_all` with event ids its caller made with `create_id`. An id that is
    stored already is a conflict. `event-store.ts` answers with the stored event when all of it is
-   the same and the stream has the expected version.
+   the same and the stream has the expected version. An id given twice in one append is refused
+   before anything is sent; `event-store.ts` stores one event where the two are the same.
 2. `read_to_head` reads a history with each event's tenant and times, and refuses one that is not as
-   long as the stream's head says. That is also what it finds when another writer commits between its
-   statements, so a caller that has not locked the stream may try again.
+   long as the stream's head says. When another writer commits between the two statements, it reads
+   the history once more, where `fences.ts` refuses it.
 
 Inside an append, and while events are read, `event-store.ts` calls a lock that was not granted in
 time and a statement that was cut off a conflict, as it does another writer's version. `StoreError`

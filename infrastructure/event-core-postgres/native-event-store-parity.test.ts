@@ -368,6 +368,10 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
       // With the version it had before, neither does.
       const repeated = await both({ wakes: "catalog", identified: true, appends: [first, first] });
       expect(repeated.answers).toEqual(left.answers);
+      // Given twice in one append it is refused before anything is sent.
+      const twice = { ...first, events: [...first.events, ...first.events] };
+      const refused = await sides.native({ wakes: "catalog", identified: true, appends: [twice] });
+      expect(refused).toMatchObject({ answers: [{ error: "infrastructure_failure" }], events: [], streams: [] });
     });
 
     it("a stream locked for longer than the transaction waits", async () => {
@@ -380,8 +384,8 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
     });
 
     const stream = "catalog.category-cat_1";
-    /** What a read of a stream answers, with these events in the database and this version as its head. */
-    const readOf = async (versions: string, head: number | null, { most = 600, beside }: ReadAs = {}) => {
+    /** A read of a stream, with these events in the database and this version as its head. */
+    const stored = (versions: string, head: number | null, most = 600): Given => {
       const seed = `${head === null ? "" : `${writes(stream, head)};`}
         INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name,
           stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id)
@@ -389,8 +393,10 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
           jsonb_build_object('at', n), '{"b": 1, "a": 2}', '2026-03-01T01:02:03.456789Z'::timestamptz + n * interval '1 day',
           '1999-12-31T23:59:59.9999+05:30', 'usr_old', 'acc_old'
         FROM (${versions}) AS old (n) ORDER BY n`;
-      const given = { wakes: "catalog", patience: 500, seed, read: { stream, most }, appends: [] };
-      const { answers, notices } = await both(given, beside);
+      return { wakes: "catalog", patience: 500, seed, read: { stream, most }, appends: [] };
+    };
+    const readOf = async (versions: string, head: number | null, { most, beside }: ReadAs = {}) => {
+      const { answers, notices } = await both(stored(versions, head, most), beside);
       expect(notices).toEqual([]);
       return answers[0];
     };
@@ -428,6 +434,22 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
         [upTo(0), 1],
       ] as const)
         expect(await readOf(versions, head), `${versions}, ${head}`).toEqual({ error: "invalid_history" });
+    });
+
+    it("a history another writer adds to before its head is read", async () => {
+      const beside: Beside = [
+        "LOCK TABLE event_store_streams",
+        `INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name,
+            stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id)
+          SELECT 'evt_new', stream_id, 3, tenant_id, stream_context_name, stream_category, event_type, payload, metadata,
+            occurred_at, recorded_at, performed_by_user_id, for_account_id
+          FROM event_store_events WHERE stream_version = 2`,
+        "UPDATE event_store_streams SET current_version = 3",
+      ];
+      const given = stored(upTo(2), 2);
+      const [typescript, native] = [await sides.typescript(given, beside), await sides.native(given, beside)];
+      expect(typescript.answers).toEqual([{ error: "invalid_history" }]);
+      expect(native.answers).toMatchObject([{ history: [{ version: 1 }, { version: 2 }, { version: 3 }] }]);
     });
 
     it("a read that is cut off", async () => {

@@ -33,9 +33,9 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
 Here, for a route this host owns (`src/native.rs`):
 
-1. The relay layer matches method and path. A path with a dot segment, an empty segment, a trailing
-   slash or a backslash is never native. An escape is native in a parameter only, and only as
-   `encodeURIComponent` writes it.
+1. The relay layer matches method and path, and for some routes a query value or whether a header is
+   there. A path with a dot segment, an empty segment, a trailing slash or a backslash is never
+   native. An escape is native in a parameter only, and only as `encodeURIComponent` writes it.
 2. Logging, metrics and the trace context.
 3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
    a write from another site (403), and an answer takes at most 30 seconds.
