@@ -251,12 +251,14 @@ const follows = {
 /** A read that names what was just stored waits for the projections it is made of. */
 export async function readAfterWrite(bench: Bench) {
   const { compare } = bench;
-  /** The reads that wait for one projection alone. Every other one waits for all there is. */
-  const alone: Readonly<Record<string, string>> = {
-    [main]: "platform-policy-document-projection",
-    [schedule(schedules.held)]: "platform-policy-document-projection",
-    [agreement(agreements.running)]: "platform-policy-document-projection",
-    [options]: "commercial-terms-account-projection",
+  /** The reads that wait for some projections. Every other one waits for all there is. */
+  const policyPages = "platform-policy-document-projection";
+  const some: Readonly<Record<string, readonly string[]>> = {
+    [main]: [policyPages],
+    [schedule(schedules.held)]: [policyPages],
+    [agreement(agreements.running)]: [policyPages],
+    // Its path is also that of one agreement.
+    [options]: ["commercial-terms-account-projection", policyPages],
   };
   const rest = [
     allSchedules,
@@ -269,13 +271,13 @@ export async function readAfterWrite(bench: Bench) {
   const asks = (sources: Readonly<Record<string, number>>) => {
     const { headers } = after(bench, main, sources, "nobody");
     return [
-      ...[...Object.keys(alone), ...rest].map((path) => [path, after(bench, path, sources, operator)] as const),
+      ...[...Object.keys(some), ...rest].map((path) => [path, after(bench, path, sources, operator)] as const),
       ["the published fees", published(bench, "nobody", { headers })] as const,
     ];
   };
   const step = async (when: string, sources: Readonly<Record<string, number>>, behind: readonly string[]) => {
     for (const [name, ask] of asks(sources)) {
-      const waits = behind.some((projection) => projection === (alone[name] ?? projection));
+      const waits = behind.some((projection) => some[name]?.includes(projection) ?? true);
       await compare.same(`${name} ${when}`, waits ? 503 : 200, ask);
     }
   };
@@ -293,7 +295,7 @@ export async function readAfterWrite(bench: Bench) {
   }
   await step("when all is there", noted, []);
   const newer = { "commercial-terms": noted["commercial-terms"] + 1 };
-  await step("behind something newer", newer, ["platform-policy-document-projection"]);
+  await step("behind something newer", newer, [policyPages]);
   // It follows none of these.
   await step("beside others", { payments: 99, auth: 99 }, []);
 }

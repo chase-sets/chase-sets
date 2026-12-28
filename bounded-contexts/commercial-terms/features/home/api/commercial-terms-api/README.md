@@ -61,9 +61,9 @@ The host reads `DATABASE_URL_COMMERCIAL_TERMS`, besides what every context needs
 7. A document's revisions begin with the last one recorded. Those recorded at one moment follow the number
    of their id, the greatest first.
 8. A read that names the writes it must see waits for the projections in `routes.rs`. The home, one
-   schedule and one agreement wait for the policy documents alone, the accounts to choose from for the
-   accounts alone, and every other read for all there are. The permission is checked first, where the
-   TypeScript waits first.
+   schedule and one agreement wait for the policy documents alone. The accounts to choose from wait for
+   the accounts and the policy documents, because `/agreements/:id` takes their path too. Every other read
+   waits for all there are. The permission is checked first, where the TypeScript waits first.
 9. The home does not log what it could not tell.
 
 ## Proof
