@@ -103,6 +103,8 @@ const expectedInventory = [
   ["contracts/event-core/complete-stream.ts#readStream#1", "EVENT_STORE_READ_PAGE_SIZE_MAX"],
   // The owner-transaction adapter forwards the complete request unchanged.
   ["bounded-contexts/inventory/support/runtime-support/mutation-attempt.ts#readStream#1", null],
+  // Whether an item exists needs only its first event.
+  ["bounded-contexts/inventory/support/runtime-support/services.ts#readStream#1", "1"],
   // The non-DB shipping test seam forwards the complete read request to the in-memory store unchanged.
   ["bounded-contexts/fulfillment/features/seller-checkout-readiness/api/test-support.ts#readStream#1", null],
   // The Ordering test harness forwards the complete read request to a store without transactions unchanged.

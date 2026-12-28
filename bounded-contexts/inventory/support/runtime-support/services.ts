@@ -34,7 +34,6 @@ import {
 import { createInventoryItemRuntime } from "../../features/inventory-items/api/runtime";
 import {
   createListedSlabServices,
-  type ListedSlab,
   type ListedSlabServices,
 } from "../../features/inventory-items/api/listed-slab-intake";
 import type { StockMarketPriceReader } from "../../features/inventory-items/api/stock-intake";
@@ -190,7 +189,7 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
 }
 
 /** Channels adds the slabs a seller confirms from their eBay listings here, bound lazily to the mounted services. */
-export function createInventoryListedSlabPort(getInventoryServices: () => unknown): ListedSlabServices {
+export function createInventoryListedSlabPort(getInventoryServices: () => unknown) {
   const slabs = (): ListedSlabServices => {
     const services = getInventoryServices();
     if (services && typeof services === "object" && "listedSlabs" in services && services.listedSlabs)
@@ -198,8 +197,9 @@ export function createInventoryListedSlabPort(getInventoryServices: () => unknow
     throw new Error("Inventory listed slabs are unavailable.");
   };
   return {
-    readKnownSlabs: async (params) => slabs().readKnownSlabs(params),
-    addListedSlab: async (slab: ListedSlab, context) => slabs().addListedSlab(slab, context),
+    readKnownSlabs: async (params: Parameters<ListedSlabServices["readKnownSlabs"]>[0]) =>
+      slabs().readKnownSlabs(params),
+    addListedSlab: async (...input: Parameters<ListedSlabServices["addListedSlab"]>) => slabs().addListedSlab(...input),
   };
 }
 
