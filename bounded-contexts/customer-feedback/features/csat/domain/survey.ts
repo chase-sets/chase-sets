@@ -9,8 +9,7 @@
  *     experience-pulse / CES / NPS / public-review kinds) can never be mixed in.
  *
  * This module is the canonical, versioned survey registry for the context and is
- * consumed by the invitation, recording/CSAT, and dashboard slices via the
- * `./server` barrel.
+ * consumed by the invitation, recording/CSAT, and dashboard slices.
  */
 
 /** The instrument family a response belongs to. Only `transactional-csat` feeds CSAT. */
@@ -24,7 +23,6 @@ export type SurveyKind = (typeof surveyKinds)[number];
  * pulse. Kept here as a documented allow-list, never as a `SurveyKind`.
  */
 export const reservedFutureSurveyKinds = ["experience-pulse", "ces", "nps", "public-review"] as const;
-export type ReservedFutureSurveyKind = (typeof reservedFutureSurveyKinds)[number];
 
 /** Stable instrument version tag, e.g. `csat.v1`. Bumped on any answer-scale change. */
 export type SurveyVersionTag = string;
@@ -39,7 +37,6 @@ export type SurveyVersionId = Readonly<{
 }>;
 
 export type CsatRatingValue = 1 | 2 | 3 | 4 | 5;
-export const csatRatingValues = [1, 2, 3, 4, 5] as const satisfies readonly CsatRatingValue[];
 
 /**
  * The 1–5 answer scale contract. Encodes the accessibility/UX requirements as data

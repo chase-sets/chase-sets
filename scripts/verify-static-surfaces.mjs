@@ -796,7 +796,7 @@ export const VERIFY_STATIC_SURFACES = {
     evidence: [
       "vitest.scripts.config.mjs:3-10",
       "scripts/digitalocean-platform-config.test.mjs:8-18",
-      "scripts/check-structure/skill-mirror.test.mjs:15-16",
+      "scripts/label-registry.test.mjs:107-122",
     ],
   },
 };
