@@ -610,7 +610,7 @@ describe("public policy corpus compiler", () => {
     // citation to 997-1053, after the Stripe adapters' shared plumbing moved to stripe-config.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:a52784591df51c88cb43d69e2bf92578c5e4deb5210422242563aff25175a76a");
+    ).toBe("sha256:fd21bf1b3d1e907a0513de86316568d0851f06b7ca476f65e70fee4b97557c86");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
