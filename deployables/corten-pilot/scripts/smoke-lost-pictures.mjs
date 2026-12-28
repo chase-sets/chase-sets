@@ -10,7 +10,7 @@ const [origin, app] = process.argv.slice(2);
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 
 /** `[name, address, session]`, each with at least one product, listing or evidence picture. */
-const PAGES = {
+const APPS = {
   marketplace: [
     ["home", "/"],
     ["browse", "/search?q=orbit"],
@@ -32,7 +32,8 @@ const PAGES = {
   ],
   public: [["landing", "/"]],
   "public-examples": [["landing", "/"]],
-}[app];
+};
+const PAGES = APPS[app];
 assert(PAGES, `an app with pictures, not ${app}`);
 
 const WORDS = "Picture didn't load";
