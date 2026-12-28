@@ -17165,7 +17165,15 @@ async fn a_listing_only_for_other_channels_says_so_and_offers_nothing_marketplac
         page.contains("Only for your sales channels This listing is for the sales channels you&#39;ve connected. Buyers can&#39;t buy it on Chase Sets."),
         "{page}"
     );
-    for untrue in ["Not on sale yet", "Before you can publish it", "Publish", "Save price", "Change price", "Change quantity", "Limit how many"] {
+    for untrue in [
+        "Not on sale yet",
+        "Before you can publish it",
+        "Publish",
+        "Save price",
+        "Change price",
+        "Change quantity",
+        "Limit how many",
+    ] {
         assert!(!page.contains(untrue), "{untrue}: {page}");
     }
     // It can still be ended.
