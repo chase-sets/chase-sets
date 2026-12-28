@@ -39,6 +39,8 @@ export type OrderingOrderLine = Readonly<{
   itemSubtitle: string | null;
   selectedOptions: VersionSelectedOptionEntry[];
   productSummary: string | null;
+  /** The card's printing, as Catalog named it when the order was placed. Left out when Ordering didn't know it. */
+  cardVariant?: string;
   gradedCard: Readonly<{
     gradingCompany: string;
     grade: string;
@@ -413,6 +415,7 @@ function normalizeOrderLines(lines: readonly OrderingOrderLine[]) {
       itemSubtitle: normalizeOptionalText(line.itemSubtitle),
       selectedOptions: normalizeVersionSelection(line.selectedOptions),
       productSummary: normalizeOptionalText(line.productSummary),
+      ...(line.cardVariant ? { cardVariant: line.cardVariant } : {}),
       gradedCard: normalizeGradedCardSnapshot(line.gradedCard),
       unitPriceAmount: normalizeMoneyAmount(line.unitPriceAmount, {
         fieldName: "Unit price",

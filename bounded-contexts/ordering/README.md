@@ -53,6 +53,7 @@ Buyer and seller self-service cancellation are documented in [Self-Service Purch
 
 - Identity for transaction-party account references
 - Marketplace for active product supply and accepted offer decisions, and Checkout for Sell List sales that ended with part of an acceptance batch
+- Catalog for which printing a single card is. An order line keeps it as it was when the order was placed, and says nothing when Ordering had not heard it yet
 - Inventory reservation outcome events for post-commitment hold execution and release
 - Payments for refund progress and actual per-order refunded amounts
 - Platform Operations for support case resolution context

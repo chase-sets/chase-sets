@@ -87,6 +87,7 @@ impl ToSql for TextBind<'_> {
                 | Type::BOOL
                 | Type::JSONB
                 | Type::TIMESTAMPTZ
+                | Type::TEXT_ARRAY
         )
     }
     fn encode_format(&self, _: &Type) -> Format {
@@ -244,10 +245,11 @@ mod tests {
             Type::BOOL,
             Type::JSONB,
             Type::TIMESTAMPTZ,
+            Type::TEXT_ARRAY,
         ] {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::INT2, Type::JSON, Type::TEXT_ARRAY] {
+        for ty in [Type::INT2, Type::JSON] {
             assert!(!TextBind::accepts(&ty));
         }
     }
