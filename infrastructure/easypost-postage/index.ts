@@ -226,18 +226,17 @@ function labelCents(rate: unknown, insuredAmount: string | null | undefined) {
   return postage === null ? null : postage + insuranceCents(insuredAmount);
 }
 
-function providerInsuranceMatches(requestedAmount: string, providerAmount: unknown) {
-  if (typeof providerAmount !== "string") return false;
-  const requested = /^\d+(?:\.\d+)?$/.test(requestedAmount) ? Number(requestedAmount) : Number.NaN;
-  const match = /^(\d+)\.(\d+)$/.exec(providerAmount);
-  if (!Number.isFinite(requested) || !match || match[2].length < 2) return false;
-  const fraction = match[2];
-  return Number(`${match[1]}.${fraction.slice(0, 2)}`) === requested && /^0*$/.test(fraction.slice(2));
+/** An insured amount in whole cents, however many decimals it is written with. Null when it is not one. */
+function insuredCents(value: unknown) {
+  if (typeof value !== "string") return null;
+  const match = /^(\d+)(?:\.(\d{1,2})0*)?$/.exec(value.trim());
+  return match ? BigInt(match[1] + (match[2] ?? "").padEnd(2, "0")) : null;
 }
 
-/** Whether a bought shipment has the insurance asked for. One that asked for none always does. */
+/** Whether a bought shipment has the insurance asked for. One that asked for none, or for zero, always does. */
 function isInsuredAsAsked(requestedAmount: string | null | undefined, shipment: EasyPostShipment) {
-  return !requestedAmount || providerInsuranceMatches(requestedAmount, shipment.insurance);
+  const asked = insuredCents(requestedAmount || "0");
+  return asked === 0n || (asked !== null && asked === insuredCents(shipment.insurance));
 }
 
 function validateProviderInsurance(
