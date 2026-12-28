@@ -591,6 +591,58 @@
           "behavior": "Participant support case redirects carry the command receipt so the detail loader waits for the support request projection before showing the updated timeline and next action."
         }
       }
+    },
+    {
+      "id": "platform-operations.reported-content-detail-fresh-read",
+      "owner": "platform-operations",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "reported-content-detail",
+        "actions": ["Record moderation action", "Acknowledge"],
+        "command": "Reported content moderation commands",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "reported-content-detail",
+        "apiContextName": "platform-operations",
+        "apiRoutePath": "/reported-content/:targetType/:targetId",
+        "readModelTables": ["platform_operations_reported_content_queue_pages"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Moderation redirects carry the Platform Operations command receipt, and the detail read waits for the reported content queue projection alone. When it times out, the page is read without the action, says it is saved but not shown yet, and offers to read again."
+        }
+      }
+    },
+    {
+      "id": "platform-operations.risk-alert-detail-fresh-read",
+      "owner": "platform-operations",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "risk-alert-detail",
+        "actions": ["Request manual payout review", "Acknowledge"],
+        "command": "Risk alert response commands",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "risk-alert-detail",
+        "apiContextName": "platform-operations",
+        "apiRoutePath": "/risk-alerts/:alertId",
+        "readModelTables": ["platform_operations_risk_alert_queue_pages"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Risk alert redirects carry the Platform Operations command receipt, and the detail read waits for the risk alert queue projection alone. When it times out, the page is read without the response, says it is saved but not shown yet, and offers to read again."
+        }
+      }
     }
   ],
   "hostPorts": [
@@ -682,6 +734,24 @@
           "dependencies": [
             {
               "readModelTable": "experience_platform_feedback_pages"
+            }
+          ]
+        },
+        {
+          "routePath": "/reported-content/:targetType/:targetId",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_operations_reported_content_queue_pages"
+            }
+          ]
+        },
+        {
+          "routePath": "/risk-alerts/:alertId",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_operations_risk_alert_queue_pages"
             }
           ]
         }
