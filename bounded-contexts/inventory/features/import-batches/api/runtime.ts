@@ -107,6 +107,7 @@ import {
   CONNECTOR_SHADOW_STORED_STATUS,
   holdsConnectorShadow,
   isConnectorShadowSql,
+  endReplacedConnectorShadowChecks,
   removeSupersededConnectorShadows,
 } from "../read-model/connector-shadows";
 import { CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
@@ -979,6 +980,19 @@ async function refreshBatchCounts(db: PgQueryable, batchId: string) {
      ) AS counts
      WHERE batch.batch_id = $1`,
     [batchId],
+  );
+}
+
+/** Counts one more row of a batch that is being checked. The last of them has all rows counted again. */
+async function countStoredBatchRow(db: PgQueryable, batchId: string, status: InventoryImportRowStatus) {
+  await db.query(
+    `UPDATE inventory_import_batches
+     SET total_count = total_count + 1,
+         accepted_count = accepted_count + CASE WHEN $2 = 'accepted' THEN 1 ELSE 0 END,
+         rejected_count = rejected_count + CASE WHEN $2 = 'rejected' THEN 1 ELSE 0 END,
+         updated_at = now()
+     WHERE batch_id = $1`,
+    [batchId, status],
   );
 }
 
@@ -2425,7 +2439,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     validated: ValidatedImportRow,
   ): Promise<InventoryImportBatchWorkUnitResult> {
     const rowId = rowIdForBatchRow(batchId, row.rowNumber);
-    await queryable.query(
+    const stored = await queryable.query(
       `INSERT INTO inventory_import_batch_rows (
         row_id,
         batch_id,
@@ -2496,10 +2510,33 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         validated.heldReason,
       ],
     );
-    await refreshBatchCounts(queryable, batchId);
+    if (Number(stored.rowCount ?? 0) > 0) await countStoredBatchRow(queryable, batchId, validated.status);
     return { rowId, status: validated.status };
   }
 
+  /**
+   * What a check says while rows are left, at the same cost however many there are; null once none is.
+   * For a transaction that holds the job's row, so its own count of the rows that ended is current.
+   */
+  async function openCreateParentUpdate(queryable: PgQueryable, jobId: string) {
+    const open = await queryable.query<{ completed: number; total: number }>(
+      `SELECT (job.progress->>'completed')::integer AS completed, (job.progress->>'total')::integer AS total
+       FROM inventory_import_batch_jobs AS job
+       WHERE job.job_id = $1
+         AND EXISTS (
+           SELECT 1 FROM inventory_import_batch_work_units AS unit
+           WHERE unit.job_id = job.job_id AND unit.state IN ('queued', 'running'))`,
+      [jobId],
+    );
+    const job = open.rows[0];
+    if (!job) return null;
+    return {
+      parentProgress: importBatchJobProgress("processing", job.completed + 1, job.total, null, "Validated row."),
+      completeJob: false,
+    };
+  }
+
+  /** Counts and compares every row: for a check that has no row left, or that failed. */
   async function importBatchCreateParentUpdateFromWorkUnits(
     queryable: PgQueryable,
     job: Readonly<{
@@ -2515,6 +2552,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       completeJob: boolean;
     }>
   > {
+    await refreshBatchCounts(queryable, batchId);
     const counts = await queryable.query<{ total: number; terminal: number; failed: number; outcomes: number }>(
       `SELECT COUNT(*)::integer AS total,
         COUNT(*) FILTER (WHERE unit.state IN ('completed', 'failed', 'skipped'))::integer AS terminal,
@@ -2688,10 +2726,14 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     resolveRow: (params, context) => resolveBatchRow(params, context),
     commitBatch: (params, context) => commitBatchRows(params, context),
     enqueueCreateBatchJob,
-    ingestConnectorLiveSnapshot: (input) => {
+    ingestConnectorLiveSnapshot: async (input) => {
       const ingest = () => ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input);
       // The marker, the supersede and the batch land together, so no read sees half of them.
-      return deps.runInTransaction ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest) : ingest();
+      const receipt = await (deps.runInTransaction
+        ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest)
+        : ingest());
+      await endReplacedConnectorShadowChecks(deps.db, input);
+      return receipt;
     },
     createSavedListImportBatch: async (params, context) => {
       if (context.audit.forAccountId !== params.accountId) {
@@ -2846,7 +2888,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         completedBefore,
         parseRetentionInstant(stagedInputCreatedBefore),
       );
-      // A superseded shadow that finished validating after its connection's last export goes here.
+      // Also ends the checks an export left open when it stopped right after it was stored.
+      await endReplacedConnectorShadowChecks(deps.db, null);
+      // A superseded shadow whose validation ended after its connection's last export goes here.
       const connectorShadows = await removeSupersededConnectorShadows(
         deps.db,
         null,
@@ -3266,7 +3310,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         ? null
         : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add", stagedInput.sourceKey);
       throwIfImportBatchJobCancelled(input);
-      const batch = await finishCreateBatchWorkUnit({
+      await finishCreateBatchWorkUnit({
         jobId: claim.job.jobId,
         batchId,
         accountId: stagedInput.accountId,
@@ -3285,7 +3329,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           if (validated) await validateAndStoreCreateBatchRow(queryable, batchId, row, validated);
         },
       });
-      void batch;
       return { processed: 1 };
     } catch (error) {
       if (error instanceof InventoryImportBatchClaimLostError) throw error;
@@ -3330,7 +3373,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     parentProgress: InventoryImportBatchJobProgress;
     parentResult: InventoryImportBatchJobResult | null;
     persist: (queryable: PgQueryable) => Promise<void>;
-  }): Promise<{ complete: boolean }> {
+  }): Promise<void> {
     const completed = await workUnitStore.recordTerminal({
       jobId: input.jobId,
       unitId: input.unitId,
@@ -3342,6 +3385,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       parentResult: input.parentResult,
       resolveParentUpdate: async (queryable) => {
         await input.persist(queryable);
+        const open = await openCreateParentUpdate(queryable, input.jobId);
+        if (open) return open;
         const parentUpdate = await importBatchCreateParentUpdateFromWorkUnits(
           queryable,
           {
@@ -3365,11 +3410,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         return parentUpdate;
       },
     });
-    if (completed !== "recorded") {
+    // A job that ended meanwhile, as when a newer export replaced it, keeps nothing of the row.
+    if (!isDurableJobWorkUnitTerminalAccepted(completed)) {
       throw new InventoryImportBatchClaimLostError("Import create claim no longer owns the validation outcome.");
     }
-    const summary = await workUnitStore.summarize({ jobId: input.jobId });
-    return { complete: summary.total > 0 && summary.total === summary.completed + summary.failed + summary.skipped };
   }
 }
 
