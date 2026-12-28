@@ -448,8 +448,13 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
     let mut cases: Vec<Case> = each("version", vec![json!(2), json!("1"), json!(null)]).collect();
     for key in ["reportId", "targetId", "reporterAccountId"] {
         cases.extend(each(key, text()));
-        cases.extend(each(key, vec![json!("acc_1"), json!(RCA)]));
+        cases.extend(each(key, vec![json!("acc_"), json!(RCA)]));
     }
+    cases.extend(each("reportId", vec![json!("acc_1")]));
+    cases.extend(each(
+        "targetId",
+        vec![json!("acc_a.b"), json!(format!("acc_{}", "a".repeat(129)))],
+    ));
     cases.extend(each("targetType", vec![json!("listing"), json!(null)]));
     cases.extend(each("reporterAccountId", vec![json!(ACC)]));
     cases.extend(each("reason", vec![json!("stolen-photos"), json!(null)]));
@@ -466,6 +471,16 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
     ));
     cases.extend(each("submittedAt", times()));
     refuses(PROFILE_REPORTED, &profile_report(), cases);
+    // An account may have a name of up to 128 characters in place of a ULID.
+    let longest = format!("acc_{}", "a".repeat(128));
+    for (key, id) in [
+        ("targetId", "acc_system"),
+        ("targetId", &longest),
+        ("reporterAccountId", "acc_Seed-1"),
+    ] {
+        let named = with(profile_report(), key, Some(json!(id)));
+        assert!(plan_of(PROFILE_REPORTED, named).is_ok(), "{id}");
+    }
     // A thousand UTF-16 units is the longest.
     let longest = with(
         profile_report(),
@@ -519,7 +534,7 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
     let dismissed = action_payload("listing", "lst_1", "dismiss", json!(null));
     refuses(ACTION_RECORDED, &dismissed, cases);
     // A profile's target is its account.
-    for id in ["acc_1", RPT] {
+    for id in ["acc_", RPT] {
         assert_eq!(
             plan_of(
                 ACTION_RECORDED,
@@ -1301,7 +1316,7 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const identityAccountProfileReportReasons",
             "export type IdentityEventPayloads",
-            (4946, 0x5723_f377_6718_775e),
+            (4924, 0x97c1_312f_2a15_d8e8),
         ),
         (
             include_str!(
@@ -1317,13 +1332,19 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const platformOperationsReportedContentActionsByTargetType",
             "export type PlatformOperationsListingRemovalDirectedPayload",
-            (7085, 0x2cc6_6c35_2d5b_b199),
+            (7062, 0x433a_e0c4_0fa2_ffdb),
         ),
         (
             include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
             "export function parseStrictTypedUlid",
             "export type EventId",
             (614, 0x0c75_33ce_1e42_af09),
+        ),
+        (
+            include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
+            "export function parseAccountId",
+            "\n}\n",
+            (251, 0x5e94_bbaf_df80_4b51),
         ),
         (
             include_str!("../../../api/contracts.ts"),
