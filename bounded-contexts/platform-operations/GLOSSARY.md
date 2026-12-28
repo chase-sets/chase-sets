@@ -30,7 +30,7 @@ A **Support Request Participant Attempt** is one account's intended mutation of 
 
 ## Any-case Evidence Access
 
-**Any-case Evidence Access** requires the current Identity `support.evidence.any-case` assignment on the Auth-resolved actor and the independent Support base permission. A role or capability declaration grants no access. Without that assignment, attachment access is limited to buyer or seller participation in the authoritative Support Request stream. Audit reads and operations submissions with attachments require the assignment; participant submissions with attachments remain participant-only.
+**Any-case Evidence Access** requires the current Identity `support.evidence.any-case` assignment on the Auth-resolved actor and, independently, the staff permission `support.platform.view` (to read) or `support.platform.manage` (to change). A role or capability declaration grants no access. Without that assignment, attachment access is limited to buyer or seller participation in the authoritative Support Request stream. Audit reads and operations submissions with attachments require the assignment; participant submissions with attachments remain participant-only.
 
 ## Evidence Access Attempt
 
@@ -44,7 +44,7 @@ A **Reference Claim** binds one Support Attachment Operation's complete ordered 
 
 A **Support Attachment Operation** identifies one photo batch with `sao_` plus a canonical ULID, created by the client before dispatch and retained through retries. Only an explicit new-photo-batch action replaces it. Ownership is tenant, initiating account and Support Request together; the id alone is never access authority. The required `x-support-attachment-operation-id` header names the operation.
 
-It durably stages one ordered canonical evidence manifest on `support.attachment-operation-{supportRequestId}-{operationId}` before any storage write. Its fingerprint binds the owner, client operation, canonical hashes, profile and encoder fingerprint. Each put has a version-guarded admission and is settled only by an actual provider response; ambiguous outcomes remain unresolved. Only independent byte verification records Stored. Exact retries match the manifest, resume unstored items and never re-put a stored item. Known failures record CleanupRequired at once, as do a support.manage any-case human request and 24 hours without activity; only a Cleanup Claim removes bytes.
+It durably stages one ordered canonical evidence manifest on `support.attachment-operation-{supportRequestId}-{operationId}` before any storage write. Its fingerprint binds the owner, client operation, canonical hashes, profile and encoder fingerprint. Each put has a version-guarded admission and is settled only by an actual provider response; ambiguous outcomes remain unresolved. Only independent byte verification records Stored. Exact retries match the manifest, resume unstored items and never re-put a stored item. Known failures record CleanupRequired at once, as do a support.platform.manage any-case human request and 24 hours without activity; only a Cleanup Claim removes bytes.
 
 ## Cleanup Claim
 

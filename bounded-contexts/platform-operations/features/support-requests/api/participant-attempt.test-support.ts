@@ -6,7 +6,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { canonicalParticipantRequest, type ParticipantAction } from "../domain/participant-attempt";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 import { createSupportRequestRuntime } from "./runtime";
 import { buildSupportApi, type SupportApiEnv } from "./http";
 import type { SupportEvidenceAttachmentStorage } from "./attachments";
@@ -46,7 +46,7 @@ export async function responseFixture(responseType: SupportResponseType, summary
 }
 export async function operationsResponseFixture(responseType: SupportResponseType, summary: string) {
   const fixture = await responseFixture(responseType, summary);
-  const operator = evidenceActor("owner", ["support.view", "support.manage"], true, "acc_operator");
+  const operator = staffEvidenceActor();
   fixture.setActor(operator);
   fixture.db.query.mockResolvedValue({ rows: [{ support_request_id: fixture.id, resolution: null }] } as never);
   return { ...fixture, operator };

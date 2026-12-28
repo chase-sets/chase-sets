@@ -2845,6 +2845,60 @@ describe("Stripe payment processor gateway", () => {
     });
   });
 
+  it.each([
+    [
+      "setup",
+      {
+        kind: "saved-payment-setup-failed",
+        processorSetupReference: "cs_expired",
+        internalPaymentId: null,
+        processorStatus: "expired",
+        failureMessage: "Payment method setup expired before confirmation.",
+        savedPaymentConsentId: "consent_expired",
+        savedPaymentMethod: null,
+      },
+    ],
+    [
+      "payment",
+      {
+        kind: "payment-cancelled",
+        internalPaymentId: "pay_expired",
+        processorStatus: "unpaid",
+        failureMessage: "Payment session expired before confirmation.",
+      },
+    ],
+  ])("reports an expired Checkout Session in %s mode as what it was for", async (mode, expected) => {
+    const now = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_expired",
+      type: "checkout.session.expired",
+      created: now,
+      data: {
+        object: {
+          id: "cs_expired",
+          mode,
+          status: "expired",
+          payment_status: mode === "setup" ? "no_payment_required" : "unpaid",
+          metadata: mode === "setup" ? { saved_payment_consent_id: "consent_expired" } : { payment_id: "pay_expired" },
+        },
+      },
+    });
+    const gateway = createStripePaymentProcessorGateway({
+      secretKey: "sk_test",
+      publishableKey: "pk_test",
+      webhookSecret: "whsec_test",
+    });
+
+    await expect(
+      gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", now) }),
+    ).resolves.toMatchObject({
+      eventId: "evt_expired",
+      processorPaymentKind: "checkout-session",
+      processorPaymentReference: "cs_expired",
+      ...expected,
+    });
+  });
+
   it("captures synchronous paid Checkout Session completion webhooks", async () => {
     const gateway = createStripePaymentProcessorGateway({
       secretKey: "sk_test",

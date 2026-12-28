@@ -73,7 +73,7 @@ describe("Channels marketplace route contributions", () => {
     });
   });
 
-  it("gates the admin support entry on support.manage", () => {
+  it("gates the admin support entry on support.platform.manage", () => {
     expect(manifest().shellContributions?.filter((contribution) => contribution.deployable === "admin-web")).toEqual([
       {
         deployable: "admin-web",
@@ -85,7 +85,7 @@ describe("Channels marketplace route contributions", () => {
         section: "support",
         order: 7,
         visibility: "signed-in",
-        requiredPermissions: ["support.manage"],
+        requiredPermissions: ["support.platform.manage"],
       },
     ]);
   });
