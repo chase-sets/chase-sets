@@ -60,7 +60,12 @@ import {
 } from "../domain/domain";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 import { buildInventoryItemLedgerProjectionHandlers } from "../read-model/ledger-projection";
-import { getInventoryItem, getInventoryItemForListingStock, listInventoryItems } from "../read-model/queries";
+import {
+  getInventoryItem,
+  getInventoryItemForListingStock,
+  hasSlabInStock,
+  listInventoryItems,
+} from "../read-model/queries";
 import type { InventoryEnsuredListingStock } from "./contracts";
 import { createStockIntakeServices, type StockIntakeServices } from "./stock-intake";
 
@@ -304,6 +309,18 @@ export function createInventoryItemRuntime(
           itemId,
           version: existing.version,
         };
+      }
+      if (
+        gradedCard?.certificationNumber &&
+        (await hasSlabInStock(deps.db, {
+          accountId: params.accountId,
+          gradingCompany: gradedCard.gradingCompany,
+          certificationNumber: gradedCard.certificationNumber,
+        }))
+      ) {
+        throw new InventoryDomainError(
+          `${gradedCard.gradingCompany} certification number ${gradedCard.certificationNumber} is already in your inventory.`,
+        );
       }
 
       const result = await commandHandler({

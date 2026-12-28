@@ -14,6 +14,7 @@ import { parseIsoUtcTimestamp, type IsoUtcTimestamp } from "@chase-sets/primitiv
 import { createId, type AccountId, type EventId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type {
+  SellerCheckoutLabelPreference,
   SellerCheckoutReadinessKey,
   SellerCheckoutReadinessOwner,
   SellerCheckoutReadinessReader,
@@ -41,6 +42,13 @@ export type SellerShippingSetupResult = Readonly<{
   revision: number | null;
   recordedAt: IsoUtcTimestamp | null;
   supportStatus: "enabled" | "missing" | "revoked" | "invalidated";
+}>;
+/** What an operator sees before changing an account's shipping support: never the seller's address. */
+export type SellerShippingSupportStatus = Readonly<{
+  /** The label choice in the seller's saved setup, or null when none is saved. */
+  labelPreference: SellerCheckoutLabelPreference | null;
+  /** Each label choice's support, or null when support was never initialized. */
+  support: Readonly<Record<SellerCheckoutLabelPreference, "enabled" | "revoked">> | null;
 }>;
 export type SellerShippingOriginResolution = Readonly<
   | { status: "accepted"; key: SellerCheckoutReadinessKey; sourceRevision: number; sourceTimestamp: IsoUtcTimestamp }
@@ -236,6 +244,24 @@ export function createSellerShippingSetupServices(
   const { pool, operatorAuthority } = options;
   const eventStore = options.eventStore ?? createPostgresEventStore({ pool });
 
+  async function platformAdmin(actor: ResolvedActor | null): Promise<Readonly<{ membershipId: string }>> {
+    if (!actor) throw new SellerShippingError("forbidden");
+    let decision;
+    try {
+      decision = await operatorAuthority?.(actor);
+    } catch {
+      throw new SellerShippingError("authority-unavailable");
+    }
+    if (!decision) throw new SellerShippingError("authority-unavailable");
+    if (
+      decision.kind !== "granted" ||
+      decision.roleKey !== "platform-admin" ||
+      decision.membershipId !== actor.membershipId
+    )
+      throw new SellerShippingError("forbidden");
+    return { membershipId: decision.membershipId };
+  }
+
   async function mutate(
     owner: SellerCheckoutReadinessOwner,
     operation: JsonObject,
@@ -379,26 +405,25 @@ export function createSellerShippingSetupServices(
       });
       return setupResult(record);
     },
+    async readSupport(actor: ResolvedActor | null, accountId: unknown): Promise<SellerShippingSupportStatus> {
+      await platformAdmin(actor);
+      const record = await loadSellerShippingState(pool, parseShippingOwner({ kind: "account", accountId }));
+      const support = record?.state.support;
+      return {
+        labelPreference: record?.state.setup?.labelPreference ?? null,
+        support: support
+          ? { "prepaid-label": support["prepaid-label"], "seller-label-later": support["seller-label-later"] }
+          : null,
+      };
+    },
     async changeSupport(
       actor: ResolvedActor | null,
       input: unknown,
       context: EventStoreContext,
     ): Promise<Readonly<{ support: SellerShippingSupport; revision: number; recordedAt: IsoUtcTimestamp }>> {
-      if (!actor) throw new SellerShippingError("forbidden");
-      let decision;
-      try {
-        decision = await operatorAuthority?.(actor);
-      } catch {
-        throw new SellerShippingError("authority-unavailable");
-      }
-      if (!decision) throw new SellerShippingError("authority-unavailable");
+      const decision = await platformAdmin(actor);
       if (
-        decision.kind !== "granted" ||
-        decision.roleKey !== "platform-admin" ||
-        decision.membershipId !== actor.membershipId
-      )
-        throw new SellerShippingError("forbidden");
-      if (
+        !actor ||
         !actor.membershipId.trim() ||
         actor.membershipId.length > 160 ||
         context.tenantId !== actor.tenantId ||

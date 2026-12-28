@@ -32,6 +32,9 @@ import {
   type PromotionTargetKey,
 } from "./promotion-target-identity";
 import { canonicalPromotionReferenceText } from "./promotion-reference-canonicalization";
+import { describesDifferentCards } from "./catalog-merge-candidate-matcher";
+
+const sourceStreamPrefix = "catalog.source-observation-";
 
 export const promotionTargetBindingSchema = z
   .object({
@@ -77,8 +80,23 @@ export type PromotionTargetSource = Readonly<{
   /** The stream version that completed the revision at the same index. */
   revisionVersions: readonly number[];
 }>;
+/**
+ * An item id that one provider gives to different cards. It identifies neither of them, so it
+ * never finds or claims an Item.
+ */
+export type SharedPromotionReference = Readonly<{
+  key: PromotionReferenceKey;
+  /** The Item that claimed the id before a second card carried it. */
+  binding: PromotionTargetBinding | null;
+  /** The Items linked to the id now, whether or not they claimed it. */
+  holders: ReadonlySet<string>;
+  /** False once the provider's latest records no longer give the id to different cards. */
+  current: boolean;
+}>;
 export type PromotionTargetDiscovery = Readonly<{
+  /** The keys that identify the target. A shared reference is never one of them. */
   keys: ReadonlyMap<string, PromotionTargetKey>;
+  shared: ReadonlyMap<string, SharedPromotionReference>;
   histories: ReadonlyMap<string, readonly StoredEvent[]>;
   sources: ReadonlyMap<string, PromotionTargetSource>;
   items: ReadonlyMap<string, CatalogItemState>;
@@ -187,6 +205,71 @@ export function locatedPromotionSourceTargets(
   return targets;
 }
 
+function referencePair({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) {
+  return { providerKey, externalKey };
+}
+
+/** Whether one provider gives this item id to different cards, now or in earlier revisions. */
+function promotionReferenceSharing(
+  key: PromotionReferenceKey,
+  sources: readonly PromotionTargetSource[],
+): Readonly<{ current: boolean }> | null {
+  const identity = promotionTargetKeyIdentity(key);
+  const byProvider = new Map<string, { retained: SourceObservationState[]; current: SourceObservationState[] }>();
+  for (const { revisions } of sources) {
+    const index = revisions
+      .map((revision) =>
+        sourceObservationTargetKeys(revision).some((carried) => promotionTargetKeyIdentity(carried) === identity),
+      )
+      .lastIndexOf(true);
+    const revision = revisions[index];
+    if (!revision) continue;
+    const provider = canonicalPromotionReferenceText(revision.providerKey);
+    const carriers = byProvider.get(provider) ?? { retained: [], current: [] };
+    carriers.retained.push(revision);
+    if (index === revisions.length - 1) carriers.current.push(revision);
+    byProvider.set(provider, carriers);
+  }
+  const differ = (carriers: readonly SourceObservationState[]) =>
+    describesDifferentCards(carriers.map(({ normalized }) => normalized!));
+  const providers = [...byProvider.values()];
+  return providers.some(({ retained }) => differ(retained))
+    ? { current: providers.some(({ current }) => differ(current)) }
+    : null;
+}
+
+/** The identities of the item references that one provider gives to different cards. */
+export async function findSharedPromotionReferences(input: {
+  eventStore: EventStore;
+  references: readonly PromotionReferenceKey[];
+  locate: (key: PromotionReferenceKey) => Promise<readonly string[]>;
+}): Promise<ReadonlySet<string>> {
+  const shared = new Set<string>();
+  const sources = new Map<string, PromotionTargetSource>();
+  for (const reference of input.references) {
+    const key = canonicalPromotionTargetKey(reference);
+    if (key.level !== "item") continue;
+    const located: PromotionTargetSource[] = [];
+    for (const streamId of await input.locate(key)) {
+      if (!streamId.startsWith(sourceStreamPrefix)) continue;
+      const source =
+        sources.get(streamId) ??
+        foldPromotionTargetSource(
+          streamId.slice(sourceStreamPrefix.length),
+          await readCompleteStream(input.eventStore, {
+            streamId,
+            maxEvents: 100000,
+            omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+          }),
+        );
+      sources.set(streamId, source);
+      located.push(source);
+    }
+    if (promotionReferenceSharing(key, located)) shared.add(promotionTargetKeyIdentity(key));
+  }
+  return shared;
+}
+
 export async function discoverPromotionTargets(input: {
   eventStore: EventStore;
   keys: readonly PromotionTargetKey[];
@@ -194,6 +277,7 @@ export async function discoverPromotionTargets(input: {
   locate: (key: PromotionReferenceKey) => Promise<readonly string[]>;
 }): Promise<PromotionTargetDiscovery> {
   const keys = new Map<string, PromotionTargetKey>();
+  const shared = new Map<string, SharedPromotionReference>();
   const histories = new Map<string, readonly StoredEvent[]>();
   const sources = new Map<string, PromotionTargetSource>();
   const items = new Map<string, CatalogItemState>();
@@ -206,8 +290,32 @@ export async function discoverPromotionTargets(input: {
   const candidateTargets = new Set(input.additionalTargetIds);
   const expandedItems = new Set<string>();
   const sourceLocatedBy = new Map<string, Set<string>>();
+  const foldedSources = new Map<string, PromotionTargetSource>();
+  const retainedStreamKeys = new Map<string, string>();
+  const settledStreams = new Set<string>();
+  const readHistory = async (streamId: string) => {
+    const known = histories.get(streamId);
+    if (known) return known;
+    if (histories.size > 10000) throw new Error("promotion-target-discovery-budget-exceeded");
+    const history = await readCompleteStream(input.eventStore, {
+      streamId,
+      maxEvents: 100000,
+      omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+    });
+    histories.set(streamId, history);
+    return history;
+  };
+  const readSource = async (streamId: string) => {
+    const known = foldedSources.get(streamId);
+    if (known) return known;
+    const history = await readHistory(streamId);
+    if (history.length === 0) throw new Error(`promotion-target-missing-source:${streamId}`);
+    const source = foldPromotionTargetSource(streamId.slice(sourceStreamPrefix.length), history);
+    foldedSources.set(streamId, source);
+    return source;
+  };
   const recordSourceLocator = (streamId: string, key: PromotionTargetKey) => {
-    if (!streamId.startsWith("catalog.source-observation-")) return;
+    if (!streamId.startsWith(sourceStreamPrefix)) return;
     const locatedBy = sourceLocatedBy.get(streamId) ?? new Set<string>();
     locatedBy.add(promotionTargetKeyIdentity(key));
     sourceLocatedBy.set(streamId, locatedBy);
@@ -228,9 +336,13 @@ export async function discoverPromotionTargets(input: {
   const pendingStreams = new Set(input.additionalTargetIds.map((id) => `catalog.item-${id}`));
   const addKey = (key: PromotionTargetKey) => {
     const retainedStream = retainedPromotionTargetBindingStream(key);
-    if (retainedStream !== promotionTargetBindingStream(key)) pendingStreams.add(retainedStream);
-    key = canonicalPromotionTargetKey(key);
-    keys.set(promotionTargetKeyIdentity(key), key);
+    const identity = promotionTargetKeyIdentity(key);
+    if (retainedStream !== promotionTargetBindingStream(key)) {
+      pendingStreams.add(retainedStream);
+      retainedStreamKeys.set(retainedStream, identity);
+    }
+    if (shared.has(identity)) return;
+    keys.set(identity, canonicalPromotionTargetKey(key));
     if (keys.size > 10000) throw new Error("promotion-target-discovery-budget-exceeded");
   };
   input.keys.forEach(addKey);
@@ -243,35 +355,66 @@ export async function discoverPromotionTargets(input: {
       const history = await readCompleteStream(input.eventStore, { streamId: stream, maxEvents: 100000 });
       histories.set(stream, history);
       const binding = foldPromotionTargetBinding(stream, history);
+      const locatedStreams = key.level === "member" ? [] : await input.locate(key);
+      if (key.level === "item") {
+        const carriers: PromotionTargetSource[] = [];
+        for (const located of locatedStreams)
+          if (located.startsWith(sourceStreamPrefix)) carriers.push(await readSource(located));
+        const sharing = promotionReferenceSharing(key, carriers);
+        if (sharing) {
+          // The carriers' histories stay guarded evidence, but nominate no owner.
+          const holders = new Set<string>();
+          for (const located of locatedStreams) {
+            if (!located.startsWith("catalog.item-")) continue;
+            const id = located.slice("catalog.item-".length);
+            const item = foldPromotionTargetItem(id, await readHistory(located));
+            if (
+              item.externalCatalogItemReferences.some(
+                (reference) => promotionTargetKeyIdentity({ level: "item", ...referencePair(reference) }) === identity,
+              )
+            )
+              holders.add(id);
+          }
+          shared.set(identity, { key, binding, holders, ...sharing });
+          keys.delete(identity);
+          // An older binding is under the spelling its carrier recorded.
+          for (const { revisions } of carriers)
+            for (const carried of revisions.flatMap(sourceObservationTargetKeys))
+              if (promotionTargetKeyIdentity(carried) === identity) addKey(carried);
+          continue;
+        }
+      }
       bindings.set(identity, binding);
       if (binding) {
         candidateTargets.add(binding.targetId);
         pendingStreams.add(`catalog.item-${binding.targetId}`);
       }
       if (key.level === "member") {
-        const sourceStream = `catalog.source-observation-${key.observationId}`;
+        const sourceStream = `${sourceStreamPrefix}${key.observationId}`;
         pendingStreams.add(sourceStream);
         recordSourceLocator(sourceStream, key);
       } else {
-        for (const located of await input.locate(key)) {
+        for (const located of locatedStreams) {
           pendingStreams.add(located);
           recordSourceLocator(located, key);
         }
       }
     }
     for (const streamId of pendingStreams) {
-      if (histories.has(streamId)) continue;
-      if (histories.size > 10000) throw new Error("promotion-target-discovery-budget-exceeded");
-      const history = await readCompleteStream(input.eventStore, {
-        streamId,
-        maxEvents: 100000,
-        omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
-      });
-      histories.set(streamId, history);
+      if (settledStreams.has(streamId)) continue;
+      const retainedKey = retainedStreamKeys.get(streamId);
+      // The next pass decides whether a new key is shared; only then can its retained binding nominate.
+      if (retainedKey && !bindings.has(retainedKey) && !shared.has(retainedKey)) continue;
+      settledStreams.add(streamId);
+      const history = await readHistory(streamId);
       if (streamId.startsWith("catalog.promotion-target-")) {
         if (history.length === 0) continue;
         const binding = foldPromotionTargetBinding(streamId, history);
         if (!binding) continue;
+        if (retainedKey && shared.has(retainedKey)) {
+          retainedBindings.push(binding);
+          continue;
+        }
         addKey(binding.key);
         const identity = promotionTargetKeyIdentity(binding.key);
         const current = bindings.get(identity);
@@ -279,10 +422,9 @@ export async function discoverPromotionTargets(input: {
         retainedBindings.push(binding);
         candidateTargets.add(binding.targetId);
         pendingStreams.add(`catalog.item-${binding.targetId}`);
-      } else if (streamId.startsWith("catalog.source-observation-")) {
-        if (history.length === 0) throw new Error(`promotion-target-missing-source:${streamId}`);
-        const id = streamId.slice("catalog.source-observation-".length);
-        const source = foldPromotionTargetSource(id, history);
+      } else if (streamId.startsWith(sourceStreamPrefix)) {
+        const id = streamId.slice(sourceStreamPrefix.length);
+        const source = await readSource(streamId);
         const targets = new Set<string>([sourceObservationTargetId(id)]);
         for (const revision of source.revisions) {
           if (revision.promotedCatalogItemId) targets.add(revision.promotedCatalogItemId);
@@ -360,12 +502,18 @@ export async function discoverPromotionTargets(input: {
     if (
       !reAdmittedSource &&
       [...keys.keys()].every((key) => bindings.has(key)) &&
-      [...pendingStreams].every((stream) => histories.has(stream))
+      [...pendingStreams].every((stream) => settledStreams.has(stream))
     )
       break;
   }
   for (const binding of retainedBindings) {
     const identity = promotionTargetKeyIdentity(binding.key);
+    const sharedReference = shared.get(identity);
+    if (sharedReference) {
+      if (!sharedReference.binding && !isReleasedFromTargets(binding.key, new Set([binding.targetId]), histories))
+        shared.set(identity, { ...sharedReference, binding });
+      continue;
+    }
     const current = bindings.get(identity);
     if (current && current.targetId !== binding.targetId) throw new Error("promotion-target-conflicting-binding");
     if (!current) {
@@ -383,7 +531,7 @@ export async function discoverPromotionTargets(input: {
       .map(({ eventType, payload }) => ({ eventType, payload }));
     if (!isDeepStrictEqual(actual, expected)) throw new Error("promotion-target-conflicting-binding-execution");
   }
-  return { keys, histories, sources, items, bindings };
+  return { keys, shared, histories, sources, items, bindings };
 }
 
 /** Accepts a history read without its provider payloads, which can be megabytes for every old revision. */
