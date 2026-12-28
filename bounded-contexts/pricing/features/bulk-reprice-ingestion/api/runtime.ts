@@ -907,8 +907,9 @@ async function processBulkRepriceWave(params: {
 
     if (earlierSentRow) {
       listing = listingsByListingId.get(earlierSentRow.resolvedListingId);
-      // Its price may have changed, so only Marketplace can say that this row failed.
-      if (!listing) continue;
+      // Its price may have changed, so only Marketplace can say that this row failed. When the same request cannot be
+      // made again, the row stays unconfirmed. None of the checks below applies to a row that passes here.
+      if (!listing?.price_currency_code || claimedListingIds.has(listing.listing_id)) continue;
     } else if (row.listingId) {
       listing = listingsByListingId.get(row.listingId);
       if (!listing) {
@@ -1025,7 +1026,11 @@ async function processBulkRepriceWave(params: {
 
     for (const [listingId, entry] of updatesByListingId) {
       const rowNumber = entry.rowNumber;
-      const decision = bulkRepriceRowDecision(outcomeByListingId.get(listingId));
+      const answer = outcomeByListingId.get(listingId);
+      // Marketplace also answers "conflict" when the first request under this key was another one, for example in the
+      // listing's earlier currency. That one may have changed the price.
+      if (earlierSent?.has(rowNumber) && answer?.outcome === "conflict") continue;
+      const decision = bulkRepriceRowDecision(answer);
       const sentRow = sent.get(rowNumber);
       if (!decision || !sentRow) continue;
       const sourceRow = candidateRowByNumber.get(rowNumber);

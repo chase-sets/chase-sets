@@ -438,6 +438,81 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     ]);
   });
 
+  const lst1 = "UPDATE pricing_market_listing_inputs SET";
+  it.each([
+    { now: "has no currency", change: `${lst1} price_currency_code = NULL WHERE listing_id = 'lst_1'`, asked: false },
+    { now: "is gone", change: "DELETE FROM pricing_market_listing_inputs WHERE listing_id = 'lst_1'", asked: false },
+    {
+      now: "belongs to another account",
+      change: `${lst1} seller_account_id = 'acc_other' WHERE listing_id = 'lst_1'`,
+      asked: false,
+    },
+    {
+      now: "is also the target of an earlier row",
+      change: `UPDATE pricing_bulk_reprice_rows SET outcome = 'unconfirmed', resolved_listing_id = 'lst_1'`,
+      asked: false,
+    },
+    {
+      now: "has another currency",
+      change: `${lst1} price_currency_code = 'EUR' WHERE listing_id = 'lst_1'`,
+      asked: true,
+    },
+    {
+      now: "is withdrawn",
+      change: `${lst1} status = 'withdrawn' WHERE listing_id = 'lst_1'`,
+      asked: true,
+      applied: true,
+    },
+  ])("does not call a sent price failed when its listing $now", async ({ change, asked, applied = false }) => {
+    await seedListings(pools.pricing);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pools.pricing });
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: [
+          { listingId: "lst_missing", newPriceAmount: "5.00" },
+          { listingId: "lst_1", newPriceAmount: "12.00" },
+        ],
+      },
+      eventContext("acc_seller"),
+    );
+    const receipts = new Map<string, string>();
+    let asks = 0;
+    const run = () =>
+      runtime.processNextBulkRepriceJob({
+        claimOwnerId: "worker_1",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => ({
+          // Marketplace answers a known key from its receipt, and refuses it for another request.
+          applyBulkListingPriceUpdates: async ({ updates }) => {
+            const first = receipts.size === 0;
+            const items = updates.map(({ listingId, idempotencyKey, priceAmount, priceCurrencyCode }) => {
+              const request = `${priceAmount} ${priceCurrencyCode}`;
+              const known = receipts.get(idempotencyKey!);
+              if (known === undefined) receipts.set(idempotencyKey!, request);
+              else asks += 1;
+              const outcome = known === undefined || known === request ? ("applied" as const) : ("conflict" as const);
+              return { listingId, outcome };
+            });
+            if (first) throw lockTimeout;
+            return { items };
+          },
+        }),
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+    await run();
+    await pools.pricing.query(change);
+    await retryNow(job.jobId);
+    await run();
+    expect(asks).toBe(asked ? 1 : 0);
+    expect((await runtime.listJobRows(job.jobId)).at(-1)).toMatchObject({
+      row_number: 2,
+      outcome: applied ? "applied" : "unconfirmed",
+      resolved_listing_id: "lst_1",
+      error_message: applied ? null : UNCONFIRMED_ROW,
+    });
+  });
+
   it("does not send a row again that already has its result", async () => {
     await seedListings(pools.pricing);
     const { db, arm } = poolFailingOnce(lockTimeout, (sql) => sql.includes("GROUP BY outcome"));
