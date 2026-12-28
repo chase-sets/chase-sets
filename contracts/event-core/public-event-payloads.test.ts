@@ -20,6 +20,7 @@ import {
   parsePlatformOperationsListingRemovalDirectedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type {
+  CatalogEventPayloads,
   ChannelOrderFulfillmentAcceptedInPartsPayload,
   ChannelOrderFulfillmentAcceptedPayload,
   ChannelOrderFulfillmentStatusChangedPayload,
@@ -1139,6 +1140,7 @@ const aggregateTypeIdentity = {
 } as const;
 
 type IndependentlyComposedPublicEventKeys =
+  | keyof CatalogEventPayloads
   | keyof ChannelsEventPayloads
   | keyof AuthEventPayloads
   | keyof IdentityEventPayloads
