@@ -138,7 +138,8 @@ export function createEbayNewListings(deps: {
             : null;
     const setupProblems = await readSetupProblems(db, target, state.scope.setupGeneration);
     // A listing that may already be up still has to be looked for, so a broken setup keeps its scope.
-    const needs = missing ?? (setupProblems.some(({ item }) => item !== "location") ? "setup" : null);
+    const needs: NewListingNeed | null =
+      missing ?? (setupProblems.some(({ item }) => item !== "location") ? "setup" : null);
     const listing: NewListingScope | null =
       missing === null
         ? {
