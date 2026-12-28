@@ -1,12 +1,14 @@
 //! Categories: where an item is found, each under at most one other. `features/categories`.
 
 use crate::{
-    Refused,
-    authored::{Events, Kind, Written, events, paths},
+    Refused, Stop,
+    authored::{Command, Events, Kind, Written, events, paths},
+    command::Status,
     must, sent,
     table::Table,
-    text,
+    text, uses,
 };
+use chase_sets_event_store::Pool;
 use serde_json::{Value, json};
 
 paths!("/api/catalog/categories");
@@ -19,6 +21,7 @@ pub static TABLE: Table = Table {
     id: "category_id",
     plural: "Categories",
     begin: ("publish", "published"),
+    drafts_end: true,
     order: "display_order ASC, key ASC, category_id ASC",
     searched: &["key", "name"],
     equal: &[("parent_category_id", "parentCategoryId")],
@@ -55,6 +58,7 @@ impl Kind for Category {
         "parentCategoryId",
         "displayOrder",
     ];
+    const DRAFTS_END: bool = true;
 
     fn sent(body: &Value) -> Result<Self, Refused> {
         let name = text::localized(body.get("name"))?;
@@ -89,6 +93,20 @@ impl Kind for Category {
         }
         Ok(payload)
     }
+
+    /// A draft is archived while nothing published uses it.
+    async fn check(
+        db: &Pool,
+        now: Option<&Written<Self>>,
+        command: &Command<Self>,
+    ) -> Result<(), Stop> {
+        match now {
+            Some(now) if matches!(command, Command::Archive) && now.status == Status::Draft => {
+                uses::none(db, uses::CATEGORY, &now.id).await
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 /// `categoryDisplayOrder`
@@ -106,10 +124,7 @@ fn place(sent: &Value) -> Result<i32, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authored::{
-        Command,
-        tests::{Life, lives},
-    };
+    use crate::authored::tests::{Life, lives};
 
     fn sent(more: Value) -> Result<Category, Refused> {
         let mut body =

@@ -283,11 +283,14 @@ export async function previewCatalogItemPromotionPlan(input: {
   promoteAsDraft: boolean;
   productAssetSet?: ProductAssetSet | null;
   currentItem?: CatalogPromotionCurrentItem | null;
+  /** See `resolvePromotionReferenceHierarchyReadOnly`. */
+  projectedSetsOnly?: boolean;
 }): Promise<CatalogProviderPromotionCommandPlanResult> {
   const { targetReferenceRecordId } = await resolvePromotionReferenceHierarchyReadOnly({
     deps: input.deps,
     profile: input.providerProfile,
     normalized: input.normalized,
+    projectedSetsOnly: input.projectedSetsOnly,
   });
   const metadata = await formatCatalogItemPromotionMetadata({
     deps: input.deps,
@@ -340,6 +343,8 @@ export async function resolveDuplicatePreventionReference(input: {
   deps: CatalogRuntimeDeps;
   profile: CatalogProviderIntegrationProfile;
   normalized: CatalogItemPromotableSourceObservationNormalized;
+  /** See `resolvePromotionReferenceHierarchyReadOnly`. */
+  projectedSetsOnly?: boolean;
 }): Promise<CatalogProviderDuplicatePreventionResolvedReference | undefined> {
   const typeKey = promotionReferenceFieldKey(input.normalized.kind);
   if (!typeKey) {
@@ -488,26 +493,20 @@ async function executeCatalogItemPromotionCommandPlan(input: {
 /**
  * Every promotion writer's item-command boundary. The bound session folds the
  * complete target stream and its recorded executions, so a resumed plan in any
- * mode runs only the commands its exact suffix has not committed, each under a
- * version check; unrelated or partial suffixes refuse inside `preparePlan`.
+ * mode runs only the commands its exact suffix has not committed. Those commit
+ * together under one check of every guarded stream, so an interruption leaves
+ * all of them or none. Earlier releases committed each command on its own; a
+ * plan they left half-applied resumes the same way. Unrelated or partial
+ * suffixes refuse inside `preparePlan`.
  */
 export async function executeCatalogItemPromotionCommands(input: {
   targetSession: PromotionTargetSession;
   plan: PromotionTargetPlan;
   context: EventStoreContext;
 }): Promise<void> {
-  const streamId = `catalog.item-${input.plan.catalogItemId}`;
   const completedCommands = await input.targetSession.preparePlan(input.plan);
-  let expectedVersion: number | undefined;
-  for (const command of input.plan.commands.slice(completedCommands)) {
-    const result = await input.targetSession.commandHandler({
-      streamId,
-      command,
-      expectedVersion,
-      context: input.context,
-    });
-    expectedVersion = result.version;
-  }
+  const remaining = input.plan.commands.slice(completedCommands);
+  if (remaining.length > 0) await input.targetSession.applyCommands(remaining, input.context);
 }
 
 async function formatCatalogItemPromotionMetadata(input: {

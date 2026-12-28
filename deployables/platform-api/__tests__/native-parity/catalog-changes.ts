@@ -45,13 +45,42 @@ export async function lives(
   begin: "activate" | "publish" = "activate",
 ) {
   const lifecycle = [begin, "deprecate", "archive"] as const;
+  // These end as a draft too, which `drafts` asks for.
+  const endsAsDraft = kind === "blueprints" || kind === "categories";
   const step = (action: string, status: number, name: string, more?: More) =>
     change(`${kind}: ${action} ${name}`, status, ["POST", `/${kind}/${recordId}/${action}`], undefined, more);
   for (const [n, action] of lifecycle.entries()) {
-    for (const other of lifecycle) if (other !== action) await step(other, 400, `before ${action}`);
+    for (const other of lifecycle)
+      if (other !== action && !(endsAsDraft && action === begin && other === "archive"))
+        await step(other, 400, `before ${action}`);
     await step(action, 200, "in its turn", n === 1 ? { door: "back" } : {});
   }
   for (const action of lifecycle) await step(action, 400, "when all is over");
+}
+
+/** A draft that nothing uses is archived. One that something published uses is kept, and what uses it is named. */
+export async function drafts(
+  bench: Bench,
+  kind: "blueprints" | "categories" | "items",
+  [unused, used, templateId]: readonly [unused: string, used: string, templateId: string],
+) {
+  const change = changing(bench);
+  const target = { blueprints: "blueprint", categories: "category", items: "catalog-item" }[kind];
+  await change("a template for a draft", 201, ["POST", "/display-templates"], {
+    displayTemplateId: templateId,
+    key: `for a draft of the ${kind}`,
+    name: `For a draft of the ${kind}`,
+    target: { kind: target, id: used },
+    titleTemplate: "a",
+  });
+  const archive = (name: string, status: number, recordId: string, more?: More) =>
+    change(`a draft archived ${name}`, status, ["POST", `/${kind}/${recordId}/archive`], undefined, more);
+  await change("the template published", 200, ["POST", `/display-templates/${templateId}/publish`]);
+  await bench.sync();
+  await archive("while a template in use is for it", 400, used);
+  await archive("while a template in use is for it, at the other host", 400, used, { door: "back" });
+  await archive("that nothing uses", 200, unused);
+  await archive("again", 400, unused);
 }
 
 export async function dimensions(bench: Bench) {
