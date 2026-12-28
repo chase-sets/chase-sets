@@ -10,9 +10,14 @@ import { ProjectionFreshnessTimeoutError, waitForProjectionFreshness } from "./i
 describe("freshness by handled events", () => {
   function fixture() {
     const checkpoints = [{ rows: [] }, { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] }];
+    const source = { head: "9", events: [] as Record<string, string>[] };
     const query = vi.fn(
       async (text: string): Promise<unknown> =>
-        text.includes("FROM event_store_events") ? [{ rows: [] }, { rows: [] }] : checkpoints,
+        text.includes("pg_sequence_last_value")
+          ? [{ rows: [] }, { rows: [{ head: source.head }] }]
+          : text.includes("FROM event_store_events")
+            ? [{ rows: [] }, { rows: source.events }]
+            : checkpoints,
     );
     const pool = { query } as never;
     const runner = {
@@ -23,7 +28,6 @@ describe("freshness by handled events", () => {
       getSourcePool: () => pool,
       refreshStatus: async () => ({
         lastGlobalPosition: "8",
-        sourceHeadGlobalPosition: "9",
         state: "behind",
         lastError: null,
       }),
@@ -48,7 +52,7 @@ describe("freshness by handled events", () => {
       pollIntervalMs: 1,
       handledEventsOnly: true,
     };
-    return { checkpoints, query, runner, group, input };
+    return { source, query, runner, group, input };
   }
   const kept = { skipped: 0, keptCheckpointRule: 1, queryFailed: false };
 
@@ -66,7 +70,7 @@ describe("freshness by handled events", () => {
       workSignalErrorPresent: false,
       handledEventWaits: { skipped: 1, keptCheckpointRule: 0, queryFailed: false },
     });
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -82,22 +86,22 @@ describe("freshness by handled events", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it.each([null, "8"])("keeps the checkpoint rule when the source's safe head is %s", async (head) => {
-    const { input, runner, query } = fixture();
-    const status = await runner.refreshStatus();
-    runner.refreshStatus = async () => ({ ...status, sourceHeadGlobalPosition: head as string });
-    await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({ details: { handledEventWaits: kept } });
-    expect(query).not.toHaveBeenCalled();
+  it.each([
+    ["a head it does not have", null],
+    ["a head below the receipt", "8"],
+  ])("keeps the checkpoint rule, without a scan, when the source answers %s", async (_what, head) => {
+    const { source, input, query } = fixture();
+    source.head = head as string;
+    await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({
+      details: { handledEventWaits: { ...kept, queryFailed: head === null } },
+    });
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   it("reads every stream when the subscription names no prefix", async () => {
-    const { checkpoints, input, runner, query } = fixture();
+    const { source, input, runner } = fixture();
     runner.streamPrefixes = undefined;
-    query.mockImplementation(async (text) =>
-      text.includes("FROM event_store_events")
-        ? [{ rows: [] }, { rows: [{ position: "9", event_type: "ordering.order-placed", stream_id: "other-1" }] }]
-        : checkpoints,
-    );
+    source.events = [{ position: "9", event_type: "ordering.order-placed", stream_id: "other-1" }];
     await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({
       details: { handledEventWaits: { skipped: 0, keptCheckpointRule: 0, queryFailed: false } },
     });
@@ -244,31 +248,41 @@ describe("reaction output freshness", () => {
         sources: [{ sourceContextName: "marketplace", maxGlobalPosition: "1000", eventIds: [] }],
       },
     };
-    const at = (lastGlobalPosition: string, sourceHeadGlobalPosition: string) => ({
-      lastGlobalPosition,
-      sourceHeadGlobalPosition,
-      state: "behind",
-      lastError: null,
-    });
+    const at = (lastGlobalPosition: string) => ({ lastGlobalPosition, state: "behind", lastError: null });
+    const query = vi.fn(async () => ({ rows: [{ last: "40" }] }));
+    Object.assign(destination, { getSourcePool: () => ({ query }) });
 
     reaction.refreshStatus.mockResolvedValue({ lastGlobalPosition: "999", state: "behind", lastError: "private" });
-    destination.refreshStatus.mockResolvedValue(at("40", "40"));
+    destination.refreshStatus.mockResolvedValue(at("40"));
     await expect(waitForProjectionFreshness(large)).rejects.toMatchObject({
       details: { pending: [expect.objectContaining({ projectionName: "reaction" })] },
     });
+    expect(query).not.toHaveBeenCalled();
 
     reaction.refreshStatus.mockResolvedValue({ lastGlobalPosition: "1000", state: "caught-up", lastError: "private" });
-    destination.refreshStatus.mockResolvedValue(at("39", "40"));
+    destination.refreshStatus.mockResolvedValue(at("39"));
     await expect(waitForProjectionFreshness(large)).rejects.toMatchObject({
       details: { pending: [expect.objectContaining({ projectionName: "orders", requiredGlobalPosition: "40" })] },
     });
 
-    // The head keeps moving under other people's writes; the read waits only for where it first stood.
+    // Other people keep writing; the read waits only for where the events ended when it first looked.
     destination.refreshStatus.mockReset();
-    destination.refreshStatus.mockResolvedValueOnce(at("39", "40")).mockResolvedValue(at("40", "75"));
+    destination.refreshStatus.mockResolvedValueOnce(at("39")).mockResolvedValue(at("40"));
+    query.mockReset();
+    query.mockResolvedValueOnce({ rows: [{ last: "40" }] }).mockResolvedValue({ rows: [{ last: "75" }] });
     await expect(waitForProjectionFreshness({ ...large, timeoutMs: 100 })).resolves.toBeDefined();
+    expect(query).toHaveBeenCalledTimes(1);
     expect(reaction.readReceiptApplicationOutputs).not.toHaveBeenCalled();
     expect(destination.readOutputApplicationStatus).not.toHaveBeenCalled();
+  });
+
+  it("never takes a large write's readers for fresh when it cannot ask where their events end", async () => {
+    const { input, destination } = fixture();
+    destination.refreshStatus.mockResolvedValue({ lastGlobalPosition: "40", state: "behind", lastError: null });
+    const sources = [{ sourceContextName: "marketplace", maxGlobalPosition: "1000", eventIds: [] }];
+    await expect(
+      waitForProjectionFreshness({ ...input, receipt: { ...input.receipt, sources } }),
+    ).rejects.toMatchObject({ details: { pending: [expect.objectContaining({ projectionName: "orders" })] } });
   });
 
   it("freezes exact outputs and adds only one newly pending destination wake batch", async () => {
@@ -975,11 +989,12 @@ describe("bounded context projection freshness waits", () => {
     expect(outcome).toEqual({ wakeRequestCount: 1, workSignalErrorPresent: true });
   });
 
-  it("dedupes wake requests by checkpoint and clamps forged positions to the durable source head", async () => {
+  it("dedupes wake requests by checkpoint and lowers forged positions to the source's last committed one", async () => {
+    const query = vi.fn(async () => ({ rows: [{ last: "9" }] }));
     const wakeCalls: { requests: readonly { checkpointKey: string; requiredPosition: string }[] }[] = [];
 
     // The forged source position can never become fresh, so the wait itself
-    // times out; the wake request must still be deduped and clamped.
+    // times out; the wake request must still be deduped and lowered.
     await expect(
       waitForProjectionFreshness({
         projectionGroups: [
@@ -990,9 +1005,9 @@ describe("bounded context projection freshness waits", () => {
               {
                 sourceContextName: "marketplace",
                 checkpointKey: "marketplace-listing-projection:marketplace:v1",
+                getSourcePool: () => ({ query }) as never,
                 refreshStatus: async () => ({
                   lastGlobalPosition: "1",
-                  sourceHeadGlobalPosition: "9",
                   state: "behind",
                   lastError: null,
                 }),
@@ -1025,5 +1040,6 @@ describe("bounded context projection freshness waits", () => {
       checkpointKey: "marketplace-listing-projection:marketplace:v1",
       requiredPosition: "9",
     });
+    expect(query).toHaveBeenCalledTimes(1);
   });
 });
