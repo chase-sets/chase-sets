@@ -706,8 +706,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // An account that may change its shipping addresses (`watcher` may only read them).
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
-            // A user on its security page: its names and API keys.
-            "guard" => Json(json!({ "actor": {
+            // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password.
+            "guard" | "guard_email" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller", "sessionId": "ses_here",
                 "permissions": ["security.manage"],
             } }))
@@ -3726,7 +3726,9 @@ fn social_login(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
 /// `clash` conflicts with the attempt, `short` is refused and `lost` leaves it ambiguous, whose
 /// status is confirming; a passkey's credential `created` accepts it too. A passkey challenge is
 /// `cmd_1`; a sign-in with the credential `signed` starts a session, and a registration with
-/// `created` creates `new@..`'s account or adds a passkey to `known@..`, starting no session.
+/// `created` creates `new@..`'s account or adds a passkey to `known@..`, starting no session. A new
+/// password is saved with Identity's receipt, unless the current one is `wrong` or the new one names
+/// the refusal (`REFUSED_PASSWORDS`).
 fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
     if *method == Method::GET && path == "/api/auth/registration-consent" {
         return Some(Json(json!({ "resolutionId": "rcr_1", "requirements": [] })).into_response());
@@ -3758,6 +3760,13 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             ("limited@example.test", _) => refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Slow down."),
             ("broken@example.test", _) => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
             _ => unknown(),
+        },
+        "/api/auth/password" => match (text("currentPassword").as_str(), text("newPassword").as_str()) {
+            ("wrong", _) => refusal(StatusCode::FORBIDDEN, "current_password_incorrect", "No."),
+            (_, new) => match REFUSED_PASSWORDS.iter().find(|(named, ..)| *named == new) {
+                Some((_, status, code)) => refusal(*status, code, "No."),
+                None => committed(StatusCode::OK, "identity", "42", json!({ "endedSessionCount": 2 })),
+            },
         },
         "/api/auth/register" => match text("email").as_str() {
             "new@example.test"
@@ -3833,6 +3842,14 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             ("known@example.test", "created") => {
                 (StatusCode::CREATED, Json(json!({ "credentialId": "crd_2", "userId": "usr_known", "authResult": null })))
                     .into_response()
+            }
+            // The user signed in adds one: their session says who they are, so no email is sent.
+            ("", "late") => refusal(StatusCode::FORBIDDEN, "recent_sign_in_required", "No."),
+            ("", "other-session") => refusal(StatusCode::FORBIDDEN, "session_required", "No."),
+            ("", "signed-out") => (StatusCode::CONFLICT, Json(json!({ "error": "Sign in first." }))).into_response(),
+            ("", "broken") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
+            ("", answer) if text("challengeId") == "cmd_1" && answer != "expired" => {
+                committed(StatusCode::CREATED, "identity", "42", json!({ "credentialId": "crd_3", "userId": "usr_seller" }))
             }
             _ => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Passkey challenge is invalid or expired."),
         },
@@ -14820,12 +14837,18 @@ fn identity_security(method: &Method, uri: &Uri, headers: &HeaderMap, attempt: &
     if path == USER_API {
         return Some(match method.as_str() {
             "GET" if waits_for(headers).as_deref() == Some("45") => catching_up(),
-            "GET" => Json(json!({
-                "user_id": "usr_seller", "display_name": "Synthetic Seller", "given_name": "Syn", "family_name": "Seller",
-                "primary_email": "seller@chasesets.test", "status": "active", "contact_methods": [],
-                "auth_methods": ["password", "passkey", "hardware-token"], "updated_at": "2026-10-24T03:53:46.180Z",
-            }))
-            .into_response(),
+            "GET" => {
+                let without_password =
+                    headers.get(header::COOKIE).is_some_and(|c| c.to_str().unwrap().contains("chase_sets_session=guard_email"));
+                let methods =
+                    if without_password { json!(["magic-link"]) } else { json!(["password", "passkey", "hardware-token"]) };
+                Json(json!({
+                    "user_id": "usr_seller", "display_name": "Synthetic Seller", "given_name": "Syn", "family_name": "Seller",
+                    "primary_email": "seller@chasesets.test", "status": "active", "contact_methods": [],
+                    "auth_methods": methods, "updated_at": "2026-10-24T03:53:46.180Z",
+                }))
+                .into_response()
+            }
             "PUT" if matches!(attempt, NO_RECORD | APPLIED_BEFORE | CHECK_DOWN) => indeterminate(),
             "PUT" if sent["displayName"].as_str().is_some_and(|v| v.trim().is_empty()) => {
                 let message = "Display name is required.";
@@ -15073,6 +15096,205 @@ async fn a_key_write_without_an_answer_is_asked_about_and_its_lost_secret_is_sai
     let (status, _, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+}
+
+const PASSWORD_API: &str = "/api/auth/password";
+
+/// The new passwords the stand-in Auth refuses: with which status and code.
+const REFUSED_PASSWORDS: [(&str, StatusCode, &str); 9] = [
+    ("", StatusCode::BAD_REQUEST, "new_password_required"),
+    ("typed-same", StatusCode::BAD_REQUEST, "new_password_unchanged"),
+    ("typed-unasked", StatusCode::FORBIDDEN, "current_password_required"),
+    ("typed-late", StatusCode::FORBIDDEN, "recent_sign_in_required"),
+    ("typed-other-session", StatusCode::FORBIDDEN, "session_required"),
+    ("typed-clash", StatusCode::CONFLICT, "password_change_conflict"),
+    ("typed-limited", StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+    ("typed-broken", StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    ("typed-ended", StatusCode::UNAUTHORIZED, "authentication_required"),
+];
+
+/// The security page's password form.
+fn password_form(html: &str) -> &str {
+    let (before, after) = html.split_once(r#"value="set-password""#).expect("a password form");
+    let start = before.rfind("<form").unwrap();
+    &html[start..before.len() + after.find("</form>").unwrap()]
+}
+
+/// The input named `name` in `form`, as its tag is written.
+fn input_named<'a>(form: &'a str, name: &str) -> Option<&'a str> {
+    let at = form.find(&format!(r#"name="{name}""#))?;
+    let start = form[..at].rfind("<input").unwrap();
+    Some(&form[start..at + form[at..].find('>').unwrap()])
+}
+
+#[tokio::test]
+async fn the_security_page_offers_to_change_or_set_a_password_without_a_script() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let form = password_form(&html);
+    assert!(form.contains(r#"method="post""#) && form.contains(r#"action="/account/security""#), "a plain post: {form}");
+    let current = input_named(form, "current_password").expect("the current password is asked for");
+    assert!(current.contains(r#"type="password""#) && current.contains(r#"autocomplete="current-password""#), "{current}");
+    assert!(!current.contains("required"), "a recent sign-in stands in for it: {current}");
+    let new = input_named(form, "new_password").unwrap();
+    assert!(new.contains(r#"type="password""#) && new.contains(r#"autocomplete="new-password""#), "{new}");
+    assert!(new.contains("required"), "{new}");
+    assert!(text(form).contains("Change password"), "{}", text(form));
+    assert!(
+        form.contains(r#"href="/sign-in?returnTo=%2Faccount%2Fsecurity&amp;signInMethod=magic-link""#),
+        "whoever forgot it signs in by email and comes back: {form}"
+    );
+
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_email"))).await;
+    let form = password_form(&html);
+    assert!(input_named(form, "current_password").is_none(), "there is none to ask for: {form}");
+    assert!(text(form).contains("You don&#39;t have a password yet.") && text(form).contains("Set password"), "{}", text(form));
+}
+
+#[tokio::test]
+async fn a_new_password_is_sent_as_the_browser_sent_it_and_is_in_no_address() {
+    let pilot = Pilot::new().await;
+    for (script, answered, address) in
+        [(false, StatusCode::SEE_OTHER, "location"), (true, StatusCode::NO_CONTENT, "corten-location")]
+    {
+        let mut req =
+            post(SECURITY, "guard", "intent=set-password&current_password=typed-old+1&new_password=+typed-new%26", script);
+        req.headers_mut().insert(header::ORIGIN, "http://localhost:7791".parse().unwrap());
+        req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
+        let (status, headers, _) = pilot.send(req).await;
+        assert_eq!(status, answered);
+        assert!(headers["cache-control"].to_str().unwrap().contains("no-store"), "{headers:?}");
+        let to = headers[address].to_str().unwrap().to_owned();
+        assert!(!to.contains("typed"), "no password in an address: {to}");
+        assert_eq!(query(&to)["done"], "password");
+        assert!(query(&to)["after_write"].contains("\"commitPosition\":\"42\""), "{to}");
+
+        let call = auth_calls(&pilot, PASSWORD_API).pop().unwrap();
+        let sent: Value = serde_json::from_str(&call.body).unwrap();
+        assert_eq!(sent, json!({ "currentPassword": "typed-old 1", "newPassword": " typed-new&" }), "as they were typed");
+        assert_eq!(call.headers["origin"], "http://localhost:7791", "Auth checks where the post came from");
+        assert_eq!(call.headers["sec-fetch-site"], "same-origin");
+        assert_eq!(call.headers["host"], "localhost:7791");
+        assert_eq!(call.headers[header::COOKIE], "chase_sets_session=guard", "as the person's own session");
+
+        let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("Your password was saved. You&#39;re signed out everywhere else."), "{}", text(&html));
+    }
+}
+
+#[tokio::test]
+async fn a_refused_password_is_said_beside_its_field_and_never_drawn_again() {
+    let pilot = Pilot::new().await;
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
+    for (current, new, status, says, field) in [
+        ("wrong", "typed-new", unprocessable, "That isn&#39;t your current password.", Some("current_password")),
+        ("", "typed-unasked", unprocessable, "Enter your current password. If you forgot it,", Some("current_password")),
+        ("typed-old", "", unprocessable, "Enter a new password.", Some("new_password")),
+        ("typed-old", "typed-same", unprocessable, "Choose a password that isn&#39;t your current one.", Some("new_password")),
+        ("", "typed-late", unprocessable, "Sign in again, then set your password within 10 minutes.", None),
+        ("typed-old", "typed-other-session", unprocessable, "We couldn&#39;t change your password. Sign in again,", None),
+        ("typed-old", "typed-clash", StatusCode::CONFLICT, "Your password was changed somewhere else just now.", None),
+        ("typed-old", "typed-limited", StatusCode::TOO_MANY_REQUESTS, "Too many wrong passwords. Wait a few minutes", None),
+        ("typed-old", "typed-broken", StatusCode::BAD_GATEWAY, "Enter the same passwords again to finish.", None),
+    ] {
+        for script in [false, true] {
+            let body = format!("intent=set-password&current_password={current}&new_password={new}");
+            let (answered, _, html) = pilot.send(post(SECURITY, "guard", &body, script)).await;
+            assert_eq!(answered, status, "{new}: {html}");
+            let form = password_form(&html);
+            assert!(text(form).contains(says), "{new}: {}", text(form));
+            assert!(!html.contains("typed-") && !html.contains(r#"value="wrong""#), "what was typed is not drawn: {html}");
+            for name in ["current_password", "new_password"] {
+                let input = input_named(form, name).unwrap();
+                for says in [r#"aria-invalid="true""#, " autofocus"] {
+                    assert_eq!(input.contains(says), field == Some(name), "{new}: {name}: {says}: {form}");
+                }
+            }
+        }
+    }
+
+    // Auth asks for a password Identity's list does not have yet: the form asks for it too.
+    let body = "intent=set-password&new_password=typed-unasked";
+    let (_, _, html) = pilot.send(post(SECURITY, "guard_email", body, false)).await;
+    assert!(input_named(password_form(&html), "current_password").is_some(), "{html}");
+
+    let body = "intent=set-password&new_password=typed-ended";
+    let (status, headers, _) = pilot.send(post(SECURITY, "guard", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "a session that ended signs in again");
+    assert!(headers["location"].to_str().unwrap().contains("/sign-in?returnTo=%2Faccount%2Fsecurity"), "{headers:?}");
+}
+
+#[tokio::test]
+async fn a_password_from_another_site_or_without_the_permission_is_not_sent() {
+    let pilot = Pilot::new().await;
+    let body = "intent=set-password&current_password=typed-old&new_password=typed-new";
+    let mut cross = post(SECURITY, "guard", body, false);
+    cross.headers_mut().insert(header::ORIGIN, "https://elsewhere.example".parse().unwrap());
+    cross.headers_mut().insert("sec-fetch-site", "cross-site".parse().unwrap());
+    let (status, _, _) = pilot.send(cross).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = pilot.send(post(SECURITY, "addresser", body, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(auth_calls(&pilot, PASSWORD_API).is_empty());
+}
+
+#[tokio::test]
+async fn the_security_page_adds_the_passkey_the_browser_created() {
+    const REGISTER: &str = "/api/auth/passkeys/register";
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
+    let form = html.split(r#"value="add-passkey""#).nth(1).expect("a passkey form").split("</form>").next().unwrap();
+    for field in ["challenge_id", "challenge", "external_credential_id", "webauthn_response"] {
+        assert!(input_named(form, field).is_some_and(|input| input.contains(r#"value="""#)), "{field}: {form}");
+    }
+    assert!(form.contains(r#"href="/sign-in?returnTo=%2Faccount%2Fsecurity""#), "{form}");
+
+    let credential = |response: &str| {
+        format!(
+            "intent=add-passkey&challenge_id=cmd_1&challenge=Y2hhbGxlbmdl&external_credential_id=cred_1&webauthn_response={response}"
+        )
+    };
+    let mut req = post(SECURITY, "guard", &credential("created"), false);
+    req.headers_mut().insert(header::ORIGIN, "http://localhost:7791".parse().unwrap());
+    let (status, headers, _) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers["location"].to_str().unwrap().to_owned();
+    assert_eq!(query(&to)["done"], "passkey");
+    assert!(query(&to)["after_write"].contains("\"commitPosition\":\"42\""), "{to}");
+    let call = auth_calls(&pilot, REGISTER).pop().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&call.body).unwrap(),
+        json!({
+            "challengeId": "cmd_1", "challenge": "Y2hhbGxlbmdl", "externalCredentialId": "cred_1",
+            "webauthnResponse": "created", "label": "Passkey", "addToSignedInUser": true,
+        })
+    );
+    assert_eq!(call.headers["origin"], "http://localhost:7791");
+    assert_eq!(call.headers["host"], "localhost:7791", "Auth checks the credential against the page's origin");
+    let (_, _, html) = pilot.send(get(&to, Some("guard"))).await;
+    assert!(text(&html).contains("Your passkey was added. You can sign in with it now."), "{}", text(&html));
+
+    for (response, status, says) in [
+        ("late", StatusCode::UNPROCESSABLE_ENTITY, "Sign in again, then add your passkey within 10 minutes."),
+        ("other-session", StatusCode::UNPROCESSABLE_ENTITY, "We couldn&#39;t add your passkey. Sign in again,"),
+        ("expired", StatusCode::UNPROCESSABLE_ENTITY, "That took too long. Add your passkey again."),
+        ("broken", StatusCode::BAD_GATEWAY, "We couldn&#39;t confirm that your passkey was added."),
+    ] {
+        let (answered, _, html) = pilot.send(post(SECURITY, "guard", &credential(response), false)).await;
+        assert_eq!(answered, status, "{response}: {html}");
+        assert!(text(&html).contains(says), "{response}: {}", text(&html));
+    }
+    let (status, headers, _) = pilot.send(post(SECURITY, "guard", &credential("signed-out"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers["location"].to_str().unwrap().contains("/sign-in?returnTo=%2Faccount%2Fsecurity"), "{headers:?}");
+
+    let sent = auth_calls(&pilot, REGISTER).len();
+    let (status, _, html) = pilot.send(post(SECURITY, "guard", "intent=add-passkey", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "without a script: {}", text(&html));
+    assert_eq!(auth_calls(&pilot, REGISTER).len(), sent, "nothing to send");
 }
 
 const SESSIONS_API: &str = "/api/auth/sessions";
@@ -25917,6 +26139,36 @@ async fn a_passkey_registration_lands_on_the_new_account_or_says_to_sign_in_with
     assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "{html}");
     assert!(html.contains(r#"value="New Seller""#) && html.contains(r#"aria-current="page">Passkey"#), "{html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/passkeys/register").len(), 2);
+}
+
+/// Auth sees who the browser acts for on every call, so registering never asks it to add to them.
+#[tokio::test]
+async fn whoever_the_browser_acts_for_registers_a_new_person() {
+    let pilot = Pilot::new().await;
+    let credential = "challengeId=cmd_1&challenge=Y2hhbGxlbmdl&externalCredentialId=cred_1&webauthnResponse=created";
+    let forms = [
+        (
+            "/api/auth/passkeys/register",
+            format!("intent=passkey-register&displayName=New+Seller&email=new%40example.test&{credential}"),
+        ),
+        ("/api/auth/register", "intent=password&displayName=New+Seller&email=new%40example.test&password=long-enough".to_owned()),
+        ("/api/auth/phone-code/consume", "intent=phone-code-consume&tokenId=pc_1&phone=%2B15550100&code=123456".to_owned()),
+    ];
+    for cookie in ["chase_sets_guest_checkout=gst_1", "chase_sets_session=seller"] {
+        let challenge = "purpose=passkey-register&email=new%40example.test";
+        let (status, _, _) = pilot.send(sign_in_post("/sign-in/passkey", Some(cookie), challenge)).await;
+        assert_eq!(status, StatusCode::OK);
+        let sent = auth_calls(&pilot, "/api/auth/passkeys/challenge").pop().unwrap();
+        assert_eq!(sent.headers["cookie"], cookie);
+        for (path, form) in &forms {
+            let (status, headers, html) = pilot.send(sign_in_post("/register", Some(cookie), form)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{path} with {cookie}: {html}");
+            assert!(cookies_set(&headers).contains_key("chase_sets_session"), "{path} with {cookie}: {headers:?}");
+            let sent = auth_calls(&pilot, path).pop().unwrap();
+            assert_eq!(sent.headers["cookie"], cookie, "{path}");
+            assert!(!sent.body.contains("addToSignedInUser"), "{path}: {}", sent.body);
+        }
+    }
 }
 
 #[tokio::test]
