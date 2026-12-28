@@ -9,33 +9,33 @@ import type {
 
 const refusals = {
   "not-found": () => ({
-    status: 404,
+    status: 404 as const,
     code: "not_found",
     message: t("settlement.features.wallets.api.support.hold.not.found"),
   }),
   "own-sale": () => ({
-    status: 403,
+    status: 403 as const,
     code: "authorization_forbidden",
     message: t("settlement.features.wallets.api.support.hold.own.sale"),
   }),
   stale: () => ({
-    status: 409,
+    status: 409 as const,
     code: "hold_changed",
     message: t("settlement.features.wallets.api.support.hold.changed"),
   }),
   "not-held": () => ({
-    status: 409,
+    status: 409 as const,
     code: "hold_ended",
     message: t("settlement.features.wallets.api.support.hold.ended"),
   }),
   "in-progress": () => ({
-    status: 409,
+    status: 409 as const,
     code: "hold_in_progress",
     message: t("settlement.features.wallets.api.support.hold.in.progress"),
   }),
 } as const satisfies Record<
   Extract<ReleaseSupportHoldResult, { outcome: "refused" }>["reason"],
-  () => Readonly<{ status: number; code: string; message: string }>
+  () => Readonly<{ status: 403 | 404 | 409; code: string; message: string }>
 >;
 
 /** What holds an account's sales, and the operator's audited release of one of those holds. */
