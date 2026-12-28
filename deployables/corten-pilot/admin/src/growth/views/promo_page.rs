@@ -126,11 +126,14 @@ fn PromoFields<'a>(t: Gro, form: &'a MessageForm, zone: &'a DrawZone) -> impl Re
     }
 }
 
-/// A sheet or confirmation over the page, closed by a link back to it.
+/// A sheet or confirmation over the page, closed by a link back to it. It says itself why its write
+/// was refused, and takes focus there: it covers what the page says.
 #[component(css = PromoPage)]
 fn PromoSheet<'a, C: Render>(
+    t: Gro,
     title: &'a str,
     description: Option<&'a str>,
+    error: Option<&'a str>,
     close: &'a str,
     confirm: bool,
     children: C,
@@ -154,6 +157,12 @@ fn PromoSheet<'a, C: Render>(
                 </div>
                 <a ref={back} class={Close} href={&page} aria-label={close}>"\u{d7}"</a>
             </header>
+            if let Some(error) = error {
+                <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
+                    <p class={Strong}>{t.promo_action_failed()}</p>
+                    <p>{error}</p>
+                </div>
+            }
             {children}
         </dialog>
     }
@@ -217,6 +226,8 @@ fn Preview<'a>(messages: Vec<&'a Message>, marketplace: Option<&'a str>) -> impl
 pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a str>) -> impl Render {
     let f = MessageForm::FIELDS;
     let now: Timestamp = screen.now;
+    let error = screen.error.as_deref();
+    let sheet = screen.edit.is_some() || screen.delete.is_some();
     let live: Vec<&Message> = screen.messages.iter().filter(|m| m.status(now) == Status::Active).collect();
     html! {
         <div class={Page}>
@@ -225,7 +236,7 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 <h1 class={PageTitle {}}>{t.promo_admin_title()}</h1>
                 <p class={Muted}>{t.promo_admin_description()}</p>
             </header>
-            if let Some(error) = &screen.error {
+            if let Some(error) = error.filter(|_| !sheet) {
                 <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.promo_action_failed()}</p>
                     <p>{error}</p>
@@ -303,8 +314,10 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
             </section>
             if let Some(form) = &screen.edit {
                 <PromoSheet
+                    t={t}
                     title={t.promo_edit_title()}
                     description={Some(form.title.as_str())}
+                    error={error}
                     close={t.promo_cancel_action()}
                     confirm={false}
                 >
@@ -317,8 +330,10 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 </PromoSheet>
             } else if let Some(message) = &screen.delete {
                 <PromoSheet
+                    t={t}
                     title={t.promo_delete_confirm_title()}
                     description={Some(t.promo_delete_confirm_description(&message.title).to_string().as_str())}
+                    error={error}
                     close={t.promo_cancel_action()}
                     confirm={true}
                 >

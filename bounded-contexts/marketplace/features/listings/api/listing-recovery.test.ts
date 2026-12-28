@@ -7,6 +7,7 @@ import type {
   ListingRecoveryReference,
   MarketplaceListingBatchItem,
 } from "../ui/contracts";
+import { listingAttempt, readListingAttemptReceipt, stampListingAttemptEvents } from "./listing-attempt";
 import { createListingRecovery, listingRecoveryForCommand, recoverListingBatch } from "./listing-recovery";
 
 const accountId = "acc_seller";
@@ -200,6 +201,49 @@ describe("Listing recovery preparation", () => {
         endsAt: null,
       }),
     );
+  });
+});
+
+describe("Seller time away recovery", () => {
+  it.each([
+    ["disable-listing-availability", "both", ["disabled", "offers-disabled"]],
+    ["disable-listing-availability", "listings", ["disabled"]],
+    ["disable-listing-availability", "offers", ["offers-disabled"]],
+    ["enable-listing-availability", "both", ["enabled", "offers-enabled"]],
+    ["enable-listing-availability", "listings", ["enabled"]],
+    ["enable-listing-availability", "offers", ["offers-enabled"]],
+  ] as const)("confirms a committed %s of %s", async (intent, scope, facts) => {
+    const { eventStore } = createInMemoryEventStore();
+    const api = createListingRecovery(eventStore);
+    const command = input(intent, { scope, reasonCategory: "travel", availableAgainOn: "", availableAgainAt: "" });
+    const prepared = await api.prepareListingRecovery(accountId, command, context);
+    if (!("reference" in prepared) || !prepared.reference) throw new Error("not prepared");
+    expect(await api.recoverListingBatch(accountId, prepared.reference)).toMatchObject({ phase: "confirming" });
+    const attempt = listingAttempt({
+      idempotencyKey: prepared.reference.batchId,
+      mutationKind: "seller.availability",
+      accountId,
+      targetId: accountId,
+      requestHash: listingRecoveryForCommand(command, accountId)!.targets[0]!.requestHash,
+    });
+    await eventStore.appendToStream({
+      streamId: attempt.streamId,
+      expectedVersion: "no_stream",
+      context,
+      events: stampListingAttemptEvents(
+        attempt,
+        facts.map((fact) => ({
+          eventType: `marketplace.seller-listing-availability.${fact}`,
+          payload: { accountId },
+        })),
+      ),
+    });
+    expect(await api.recoverListingBatch(accountId, prepared.reference)).toMatchObject({
+      phase: "succeeded",
+      items: [{ targetId: accountId, outcome: "succeeded" }],
+    });
+    // The same change sent again returns its first receipt and does not append.
+    await expect(readListingAttemptReceipt(eventStore, attempt)).resolves.toMatchObject({ version: facts.length });
   });
 });
 

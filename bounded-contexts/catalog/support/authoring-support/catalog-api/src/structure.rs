@@ -153,6 +153,11 @@ impl DimensionRule {
             && was.allowed_option_ids.iter().all(|id| now.contains(id))
     }
 
+    /// Whether it names an Option.
+    pub fn allows_any(&self) -> bool {
+        !self.allowed_option_ids.is_empty()
+    }
+
     /// Whether it names more Options than `was`. Both are normal ones.
     pub fn allows_more_than(&self, was: &Self) -> bool {
         self.allowed_option_ids.len() > was.allowed_option_ids.len()

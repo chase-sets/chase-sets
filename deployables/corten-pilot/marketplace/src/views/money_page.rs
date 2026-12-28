@@ -27,7 +27,7 @@ use platform::{
     },
 };
 
-use super::on_marketplace;
+use super::on_public;
 use crate::{
     api::{BlockedPayout, Payout, WalletAdjustment, WalletEntry},
     app::url,
@@ -332,7 +332,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 }
             </dl>
             <p class={(Muted, Under)}>
-                <a class={More} href={&on_marketplace("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
+                <a class={More} href={&on_public("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
             </p>
         </section>
         if let Some(adjustment) = &screen.adjustment {
@@ -602,8 +602,8 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
 fn FeeTerms(p: Pilot) -> impl Render {
     html! {
         <p class={Terms}>
-            <a href={&on_marketplace("/payments-terms#payout-fee")}>{p.money_request_fee_terms()}</a>
-            <a href={&on_marketplace("/seller-agreement#fees-and-deductions")}>{p.money_request_seller_fees()}</a>
+            <a href={&on_public("/payments-terms#payout-fee")}>{p.money_request_fee_terms()}</a>
+            <a href={&on_public("/seller-agreement#fees-and-deductions")}>{p.money_request_seller_fees()}</a>
         </p>
     }
 }

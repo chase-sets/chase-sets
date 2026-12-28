@@ -2,12 +2,13 @@
 // JavaScript, it checks four things:
 // - the Sell rail shows the best offer's total and what accepting it pays under the public standard
 //   terms, as the Marketplace API quotes them;
-// - Add offer to Sell List shows the API's refusal;
+// - the offer asks a visitor to sign in, since it is accepted from the seller's own listing;
 // - Add product to Sell List saves the product to a guest sell list and lands on marketplace's sell
 //   list, which shows it;
 // - the line has the catalog's words.
-// As marketplace's seed seller, with JavaScript, Accept offer is the seller's (`sell-now`) and shows the
-// same refusal, and a product add goes to the account's sell list (only when the product is not on it
+// As marketplace's seed seller, with JavaScript, Accept offer is the seller's (`sell-now`) and either adds
+// the offer to the account's sell list or, without a listing of theirs for it, says to list the item
+// first, and a product add goes to the account's sell list (only when the product is not on it
 // already, since an add would merge into that line). As the auth seed's collector, who may not manage
 // offers, Accept offer is forbidden. At 390 px the forms do not scroll sideways and every control is at
 // least 40 px tall.
@@ -95,7 +96,8 @@ const expected = {
   payout: `${usd(cents(terms.seller_net_unit_amount) * quantity)} after ${usd(cents(terms.marketplace_sales_fee_unit_amount) * quantity)} fee`,
   allowance: `${usd(Math.round((total * terms.shipping_allowance_percentage_bps) / 10000))} (${terms.shipping_allowance_percentage_bps / 100}%)`,
 };
-const refusal = "Selected offer sell-list lines must reference an Offer and exact Listing.";
+const refusal =
+  "To accept an offer you need this item on sale in a listing of your own. List it below, or check your listings if you already have one. Then accept the offer.";
 
 const browser = await chromium.launch();
 async function context({ javaScriptEnabled, state, viewport }) {
@@ -157,20 +159,11 @@ try {
       text.includes(`Shipping allowance ${expected.allowance}`),
       `and the shipping allowance (${expected.allowance})`,
     );
+    check((await rail(page).getByRole("button", { name: "Accept offer" }).count()) === 0, "a visitor cannot accept it");
+    const signIn = await rail(page).getByRole("link", { name: "Sign in to accept", exact: true }).getAttribute("href");
     check(
-      (await rail(page).getByRole("button", { name: "Accept offer" }).getAttribute("value")) === "add-to-sell-list",
-      "a guest's Accept offer saves the offer",
-    );
-
-    const status = await press(page, "Add offer to Sell List");
-    check(status === 422, `Add offer to Sell List is refused (${status})`);
-    check(
-      (await rail(page).getByRole("alert").textContent()) === refusal,
-      "with the API's reason, on the rail (chase-sets#8830)",
-    );
-    check(
-      (await ctx.cookies()).every((c) => c.name !== "chase_sets_anonymous_sell_list"),
-      "and no guest sell list is kept",
+      new URL(signIn ?? "/", base).searchParams.get("returnTo") === sellPage.slice(base.length),
+      `but signs in and comes back to it (${signIn})`,
     );
 
     await page.goto(sellPage);
@@ -220,13 +213,30 @@ try {
       (await rail(page).getByRole("button", { name: "Accept offer" }).getAttribute("value")) === "sell-now",
       "a seller's Accept offer is sell-now",
     );
-    const status = await press(page, "Accept offer");
-    check(
-      status === 422 && (await rail(page).getByRole("alert").textContent()) === refusal,
-      `Accept offer is refused with the API's reason (${status})`,
-    );
-
     const headers = checkout({ cookie: seller });
+    const matched = await fetch(`${api}/api/marketplace/account/sell-list/offer-matches/${offer.offer_id}`, {
+      headers,
+    });
+    const offered = await sellList(headers, "account");
+    if (matched.status === 404) {
+      const status = await press(page, "Accept offer");
+      check(
+        status === 422 && (await rail(page).getByRole("alert").textContent()) === refusal,
+        `Accept offer says to list the item first (${status})`,
+      );
+    } else if (offered.some((l) => l.offer_id === offer.offer_id)) {
+      console.log("skip the seller's Accept offer: the offer is on their sell list already");
+    } else {
+      const status = await press(page, "Accept offer");
+      check(status === 303, `Accept offer adds the offer (${status})`);
+      const lines = await eventually(
+        () => sellList(headers, "account"),
+        (l) => l.length > offered.length,
+      );
+      const line = lines.find((l) => l.offer_id === offer.offer_id);
+      check(Boolean(line?.listing_id), `to the account's sell list, against their listing (${line?.line_id})`);
+      if (line) added.push({ headers, owner: "account", line: line.line_id });
+    }
     const before = await sellList(headers, "account");
     if (
       before.some((l) => l.line_type === "product" && l.product_id === offer.product_id && l.fallback_mode === "none")

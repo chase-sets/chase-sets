@@ -115,25 +115,12 @@ export function validSealedSelection(selection: SealedSelection): boolean {
     selection.setName.length <= 512
   );
 }
-export async function collectSealedProducts(input: {
-  selection: SealedSelection;
-  request: SealedFetch;
-  onReceipt?: (receipt: SealedReceipt) => void;
-}) {
-  const receipt = newSealedReceipt();
-  const publish = () => input.onReceipt?.(structuredClone(receipt));
-  const details: unknown[] = [];
-  let detailBytes = 0;
-  const line = sealedProductLines().find((line) => line.id === input.selection.productLineId);
-  if (!validSealedSelection(input.selection) || !line) {
-    receipt.verdict = "unqualified";
-    publish();
-    return { receipt, details };
-  }
-  async function request(request: SealedRequest) {
+/** Sends one provider request and notes on the receipt how it went. Null is a request that did not succeed. */
+export function createSealedReceiptRequest(fetchSealed: SealedFetch, receipt: SealedReceipt, publish = () => {}) {
+  return async (request: SealedRequest) => {
     let result: SealedRequestResult;
     try {
-      const response = await input.request(request);
+      const response = await fetchSealed(request);
       result = isSealedRequestResult(response) ? response : sealedRequestFailure("invalid-response");
     } catch {
       result = sealedRequestFailure("unavailable");
@@ -159,7 +146,24 @@ export async function collectSealedProducts(input: {
     });
     publish();
     return success ? result : null;
+  };
+}
+export async function collectSealedProducts(input: {
+  selection: SealedSelection;
+  request: SealedFetch;
+  onReceipt?: (receipt: SealedReceipt) => void;
+}) {
+  const receipt = newSealedReceipt();
+  const publish = () => input.onReceipt?.(structuredClone(receipt));
+  const details: unknown[] = [];
+  let detailBytes = 0;
+  const line = sealedProductLines().find((line) => line.id === input.selection.productLineId);
+  if (!validSealedSelection(input.selection) || !line) {
+    receipt.verdict = "unqualified";
+    publish();
+    return { receipt, details };
   }
+  const request = createSealedReceiptRequest(input.request, receipt, publish);
   let sawSearchHits = false;
   let sawExactSet = false;
   // Which identity fields some hit matched, and one hit's JSON kinds, for a value-free refusal.

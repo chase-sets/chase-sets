@@ -40,6 +40,7 @@ use crate::{
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
     category_names::CategoryName,
     clock::Clock,
+    email_verification::{self, Purpose},
     items::{
         Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
         normalize, option_label, ordered_options,
@@ -1658,9 +1659,41 @@ fn payout(t: ItemMsg, offer: &Offer, terms: &crate::api::StandardTerms) -> Optio
     ])
 }
 
+/// The offer's total and what accepting it pays, or that its terms are worked out later.
+#[component(css = ItemDetail)]
+fn OfferPays<'a>(
+    t: ItemMsg,
+    total: Option<&'a MoneyDisplay>,
+    rows: Option<&'a [(String, String)]>,
+    labels: (&'static str, &'static str),
+) -> impl Render {
+    let (workflow, selection) = labels;
+    html! {
+        if let Some(total) = total {
+            <p class={Strong}>{t.route_offer_total(total.text())}</p>
+        }
+        if let Some(rows) = rows {
+            <dl class={Pairs} on:connect={analytics::payout(true, workflow, selection)}>
+                for (label, value) in rows {
+                    <div>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                    </div>
+                }
+            </dl>
+        } else {
+            <p class={Muted} on:connect={analytics::payout(false, workflow, selection)}>
+                {t.route_offer_terms_calculated_before_acceptance()}
+            </p>
+        }
+    }
+}
+
 /// The Sell tab's forms (marketplace's sell action card): for the offer shown, its total and what
 /// accepting it pays, Accept offer and Add offer to Sell List; for the product chosen (folded
-/// under the offer when there is one), Add product to Sell List. Plain forms (`selling`).
+/// under the offer when there is one), Add product to Sell List. Plain forms (`selling`). An offer
+/// is accepted from the seller's own listing, so a visitor is asked to sign in instead, and the
+/// viewer's own offer has no form.
 #[component(css = ItemDetail)]
 fn SellForms<'a>(
     t: ItemMsg,
@@ -1670,6 +1703,7 @@ fn SellForms<'a>(
     here: &'a str,
     notice: Option<&'a BuyNotice>,
 ) -> impl Render {
+    let p = Pilot::default();
     let offer = screen.selected_offer();
     let product = screen.product_id.as_deref();
     let refused = match notice {
@@ -1714,7 +1748,19 @@ fn SellForms<'a>(
                 </form>
             </div>
         }
-        if let Some(o) = offer {
+        if offer.is_some() && screen.viewer_account_id.is_none() {
+            <div class={Buy}>
+                <OfferPays t={t} total={total.as_ref()} rows={rows.as_deref()} labels={(offer_workflow, offer_selection)} />
+                <p class={Muted}>{p.item_offer_sign_in_about()}</p>
+                <a class={primary()} href={url::SignIn { ask: crate::sign_in::Ask::back_to(here) }}>
+                    {p.item_offer_sign_in()}
+                </a>
+            </div>
+        } else if offer.is_some_and(|o| screen.viewer_account_id.as_deref() == Some(o.buyer_account_id.as_str())) {
+            <div class={Buy}>
+                <p class={Muted}>{p.item_offer_own()}</p>
+            </div>
+        } else if let Some(o) = offer {
             <form
                 class={Buy}
                 method="post"
@@ -1724,27 +1770,19 @@ fn SellForms<'a>(
                 {SubmitKey::field(selling::SellFields::FIELDS.attempt)}
                 <Hidden pairs={page} />
                 <input type="hidden" name={selling::field::OFFER} value={&o.offer_id}>
-                if let Some(total) = &total {
-                    <p class={Strong}>{t.route_offer_total(total.text())}</p>
-                }
-                if let Some(rows) = &rows {
-                    <dl class={Pairs} on:connect={analytics::payout(true, offer_workflow, offer_selection)}>
-                        for (label, value) in rows {
-                            <div>
-                                <dt>{label}</dt>
-                                <dd>{value}</dd>
-                            </div>
-                        }
-                    </dl>
-                } else {
-                    <p class={Muted} on:connect={analytics::payout(false, offer_workflow, offer_selection)}>
-                        {t.route_offer_terms_calculated_before_acceptance()}
-                    </p>
-                }
+                <OfferPays t={t} total={total.as_ref()} rows={rows.as_deref()} labels={(offer_workflow, offer_selection)} />
                 if let Some(message) = error(SellForm::Offer) {
-                    <p class={Error} role="alert" on:connect={analytics::refused("sell", offer_workflow, offer_selection, "")}>
+                    <p
+                        class={Error}
+                        role="alert"
+                        tabindex="-1"
+                        autofocus
+                        on:connect={analytics::refused("sell", offer_workflow, offer_selection, "")}
+                    >
                         {message}
                     </p>
+                } else if screen.seller_features && matched.is_none() {
+                    <p class={Muted}>{p.item_offer_needs_listing()}</p>
                 }
                 <fieldset class={BuyActions} disabled={held}>
                     <button
@@ -1822,8 +1860,8 @@ fn SellForms<'a>(
 /// the price (the best listing's to start) in dollars and the quantity. Without a Listing
 /// stock location the form says the ship-from setup comes first, its button is disabled, and the
 /// setup's form follows. A guest drafts the listing without a ship-from and registers to publish
-/// it. Any other account is sent to marketplace's registration, as marketplace sends it. Plain
-/// forms (`listing`).
+/// it. An account that lists as soon as its email is verified gets the link that verifies it, and any
+/// other is sent to marketplace's registration, as marketplace sends it. Plain forms (`listing`).
 #[component(css = ItemDetail)]
 fn ListForms<'a>(
     t: ItemMsg,
@@ -1875,7 +1913,10 @@ fn ListForms<'a>(
                 <span class={Muted}>{t.route_list_for_sale_action_description()}</span>
                 <Icon glyph={glyphs::CHEVRON_DOWN} />
             </summary>
-            if !may_list {
+            if screen.listing_unverified {
+                <p class={Muted}>{p.item_list_verify_about()}</p>
+                <a class={primary()} href={email_verification::sign_in_href(here, Purpose::Sell)}>{p.item_list_verify()}</a>
+            } else if !may_list {
                 <dl class={Pairs}>
                     <div>
                         <dt>{t.route_asking_price()}</dt>
@@ -2170,7 +2211,7 @@ fn Quantity<'a>(t: ItemMsg, id: &'a str, value: &'a str) -> impl Render {
 /// Add to List (marketplace's `AddToSavedListControl`), above the market's side, for the product
 /// chosen. An account's button opens the dialog the page drew (`command="show-modal"`, no
 /// script); a guest's posts the product, which goes to registration. After Add Product the page
-/// says where the product went, with the list in the account's collection.
+/// says which list the product went to.
 #[component(css = ItemDetail)]
 fn SaveToList<'a>(
     t: ItemMsg,
@@ -2236,7 +2277,6 @@ fn SaveToList<'a>(
                 } else {
                     <p>{t.saved_success_added(&saved.quantity)}</p>
                 }
-                <p><a class={outline()} href={&saved.collection}>{t.saved_view_collection()}</a></p>
             </div>
         }
     }

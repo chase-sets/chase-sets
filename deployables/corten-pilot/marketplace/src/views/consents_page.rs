@@ -13,7 +13,7 @@ use platform::{
 use super::{
     account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, outcome, to_account},
     account_home_page::humanized,
-    on_marketplace,
+    on_public,
     record_card::{RecordCard, RecordList},
 };
 use crate::{
@@ -27,15 +27,15 @@ use crate::{
 };
 
 /// A policy's name and where its current text is.
-fn policy(t: ConsentsMsg, p: Pilot, key: &str) -> (String, Option<&'static str>) {
-    let (name, path) = match key {
-        "terms-of-service" => (t.policy_terms_of_service(), "/terms"),
-        "privacy-policy" => (t.policy_privacy_policy(), "/privacy"),
-        "seller-agreement" => (t.policy_seller_agreement(), "/seller-agreement"),
-        "payments-terms" => (t.policy_payments_terms(), "/payments-terms"),
+fn policy(t: ConsentsMsg, p: Pilot, key: &str) -> (String, Option<String>) {
+    let (name, href) = match key {
+        "terms-of-service" => (t.policy_terms_of_service(), on_public("/terms")),
+        "privacy-policy" => (t.policy_privacy_policy(), on_public("/privacy")),
+        "seller-agreement" => (t.policy_seller_agreement(), on_public("/seller-agreement")),
+        "payments-terms" => (t.policy_payments_terms(), on_public("/payments-terms")),
         _ => return (humanized(key).unwrap_or_else(|| p.account_pages_agreements_unknown().to_owned()), None),
     };
-    (name.to_owned(), Some(path))
+    (name.to_owned(), Some(href))
 }
 
 /// The page.
@@ -78,7 +78,7 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, viewer: &'a View
 fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consent, said: &'a Said) -> impl Render {
     let f = ConsentInput::FIELDS;
     let id = consent.consent_id.as_str();
-    let (name, path) = policy(t, p, &consent.policy_key);
+    let (name, href) = policy(t, p, &consent.policy_key);
     let withdrawn = consent.status == "withdrawn";
     let in_force = consent.status == "recorded" && consent.is_current;
     let (tone, status) = match consent.status.as_str() {
@@ -109,8 +109,8 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consen
                 }
             </FactList>
             <RecordActions>
-                if let Some(path) = path {
-                    <a class={outline()} href={&on_marketplace(path)}>{p.account_pages_agreements_read()}</a>
+                if let Some(href) = &href {
+                    <a class={outline()} href={href}>{p.account_pages_agreements_read()}</a>
                 }
                 if in_force {
                     <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} />

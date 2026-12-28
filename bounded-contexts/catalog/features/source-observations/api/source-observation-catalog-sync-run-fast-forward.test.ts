@@ -105,6 +105,22 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
     ).resolves.toBe("job_prior");
   });
 
+  it("asks for a set's TCGplayer cards again, because more Items may exist to link", async () => {
+    const cardScope = { ...childExecutionScope, provider: "tcgplayer", profileContentDigest: "corrected" };
+    const { scopeSyncState } = runtime(cardScope);
+
+    await expect(
+      scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
+        "scope",
+        unit({
+          providerKey: "tcgplayer",
+          unitKey: "tcgplayer:one-piece:single-card:source-observation-import",
+          childExecutionScope: cardScope,
+        }),
+      ),
+    ).resolves.toBeNull();
+  });
+
   it("records the planned profile content digest when a child job settles", async () => {
     const { scopeSyncState, upserts } = runtime(childExecutionScope);
     const job = {

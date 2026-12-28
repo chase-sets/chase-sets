@@ -23,6 +23,7 @@ import {
   hasSealedRequestParts,
   replaySealedRequestPart,
 } from "./source-observation-sealed-request-answer";
+import { cardRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
 import { deriveCatalogScopeSyncUnitState } from "../../scope-sync-state/domain/state";
 import { extensionRequestFailures, type ExtensionRequestFailure } from "../domain/extension-request-failures";
 import {
@@ -35,6 +36,7 @@ import {
 import {
   OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE,
   SourceObservationIntegrationJobLifecycleCommandError,
+  type SourceObservationIntegrationJobOutcome,
   type SourceObservationIntegrationJobStore,
   type SourceObservationIntegrationDurableJobRecord,
   type SourceObservationIntegrationJobScope,
@@ -56,6 +58,9 @@ type FailureDetail = Readonly<{
 const jobs = "catalog_source_observation_integration_durable_jobs";
 const events = "catalog_source_observation_integration_job_events";
 const signals = "catalog_source_observation_durable_job_events";
+
+const isCardRequest = (job: SourceObservationIntegrationDurableJobRecord) =>
+  cardRequestProductLine(job.payload.scope.ingestionUnitKey ?? "") !== null;
 
 type RequestRow = {
   request_id: string;
@@ -144,6 +149,7 @@ export function createSetNameRequestRuntime(deps: {
     reason: Failure | typeof OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE | null,
     observed = 0,
     failure: FailureDetail | null = null,
+    unlinkedProducts?: SourceObservationIntegrationJobOutcome["unlinkedProducts"],
   ) {
     const outcome = status === "completed" ? "imported" : status === "failed" ? "failed" : null;
     const result = outcome
@@ -156,6 +162,7 @@ export function createSetNameRequestRuntime(deps: {
             observed,
             reapplied: 0,
             reason,
+            ...(unlinkedProducts ? { unlinkedProducts } : {}),
             // Kept on the job so operators can read why it failed without the
             // API log; the detail is value-free by construction.
             ...(outcome === "failed" && failure
@@ -286,7 +293,7 @@ export function createSetNameRequestRuntime(deps: {
       const identity = { requestId, productLineId: row.product_line_id, expiresAt: expires.toISOString() };
       return sealed
         ? {
-            kind: "sealed-products",
+            kind: isCardRequest(job) ? "card-products" : "sealed-products",
             ...identity,
             setNameId: Number(job.payload.scope.setId),
             searchName: job.payload.scope.setName!,
@@ -401,6 +408,10 @@ export function createSetNameRequestRuntime(deps: {
             ...(receipt.responseShape ? { responseShape: receipt.responseShape } : {}),
           }
         : null,
+      // The cards no Item took, by name, so an operator can see what a seller could still not list.
+      receipt.kind === "complete" && isCardRequest(job)
+        ? receipt.exclusions.map(({ productId, code, label }) => ({ productId, code, label: label ?? "" }))
+        : undefined,
     );
     return receipt;
   }

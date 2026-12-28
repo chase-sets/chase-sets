@@ -18,12 +18,15 @@ use crate::{
 /// finish (`EMAIL_VERIFICATION_RETURN_PARAMETER`).
 pub const RETURN_PARAMETER: &str = "verifyEmail";
 
-/// What the member verifies their email to do (`EmailVerificationPurpose`).
+/// What the member verifies their email to do (`EmailVerificationPurpose`, and the pilot's own
+/// [`Purpose::Sell`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     CancelPurchase,
     PayCheckout,
     PayPurchase,
+    /// List, price or accept an offer.
+    Sell,
 }
 
 impl Purpose {
@@ -32,6 +35,7 @@ impl Purpose {
             Purpose::CancelPurchase => "cancel-purchase",
             Purpose::PayCheckout => "pay-checkout",
             Purpose::PayPurchase => "pay-purchase",
+            Purpose::Sell => "sell",
         }
     }
 }
@@ -52,8 +56,14 @@ pub fn sign_in_href(return_path: &str, purpose: Purpose) -> String {
 
 /// The sign-in of [`sign_in_href`], to redirect to.
 pub fn sign_in(return_path: &str, purpose: Purpose) -> url::SignIn {
-    let mark = if return_path.contains('?') { '&' } else { '?' };
-    let return_to = format!("{return_path}{mark}{RETURN_PARAMETER}={}", purpose.key());
+    let marker = format!("{RETURN_PARAMETER}={}", purpose.key());
+    let query = return_path.split_once('?').map(|(_, query)| query);
+    // A page opened from this sign-in is marked already.
+    let return_to = match query {
+        Some(query) if query.split('&').any(|pair| pair == marker) => return_path.to_owned(),
+        Some(_) => format!("{return_path}&{marker}"),
+        None => format!("{return_path}?{marker}"),
+    };
     let ask = Ask { return_to: Some(return_to), sign_in_method: Some(Method::MagicLink.key().into()), ..Ask::default() };
     url::SignIn { ask }
 }
@@ -117,5 +127,9 @@ mod tests {
             sign_in_href("/account/purchases/ord_1", Purpose::PayPurchase),
             "/sign-in?returnTo=%2Faccount%2Fpurchases%2Ford_1%3FverifyEmail%3Dpay-purchase&signInMethod=magic-link"
         );
+        // A page with a query keeps it, and one marked already is marked once.
+        let marked = "/sign-in?returnTo=%2Fitems%2Fpikachu%3Fmarket%3Dsell%26verifyEmail%3Dsell&signInMethod=magic-link";
+        assert_eq!(sign_in_href("/items/pikachu?market=sell", Purpose::Sell), marked);
+        assert_eq!(sign_in_href("/items/pikachu?market=sell&verifyEmail=sell", Purpose::Sell), marked);
     }
 }

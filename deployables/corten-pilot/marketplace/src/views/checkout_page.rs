@@ -20,9 +20,7 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{
-    on_marketplace, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper,
-};
+use super::{on_public, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
@@ -129,7 +127,7 @@ fn line_price(t: CheckoutMsg, screen: &Screen, line: &SessionLine) -> MoneyDispl
 
 /// Each step's status (`buildCheckoutStepperItems`): complete once collected and collapsed,
 /// current for the first still open, upcoming after it; Review is blocked while a line cannot be
-/// bought.
+/// bought. A guest's delivery and shipping are complete once given, though their form stays open.
 fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'static str)> {
     let s = &screen.steps;
     let status = |ready: bool, open: bool, reached: bool| {
@@ -142,10 +140,15 @@ fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'
         }
     };
     let contact = status(s.contact, s.show_contact, true);
-    let delivery = status(s.delivery, s.show_delivery, contact == "complete");
+    let delivery = if s.guest_delivery { "complete" } else { status(s.delivery, s.show_delivery, contact == "complete") };
     // A purchase intent has no shipping step, since an accepted offer ships standard, and no payment step.
-    let shipping = if screen.offer { "complete" } else { status(s.shipping, s.show_shipping, delivery == "complete") };
-    let payment = if screen.offer { "complete" } else { status(s.payment, s.show_payment, shipping == "complete") };
+    let shipping =
+        if screen.offer || s.guest_shipping { "complete" } else { status(s.shipping, s.show_shipping, delivery == "complete") };
+    let payment = if screen.offer {
+        "complete"
+    } else {
+        status(s.payment, s.show_payment, contact == "complete" && shipping == "complete")
+    };
     let all = [contact, delivery, shipping, payment].iter().all(|s| *s == "complete");
     let review = if !screen.can_confirm {
         "blocked"
@@ -586,13 +589,15 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             if steps.show_delivery {
                 <fieldset class={Part} data-step="delivery">
                     <legend class={PartTitle {}}>{t.page_delivery()}</legend>
-                    <p class={Muted}>
-                        {if screen.offer {
-                            t.page_destination_required_for_purchase_intent()
-                        } else {
-                            t.page_destination_required_for_sales_tax()
-                        }}
-                    </p>
+                    if !steps.guest_delivery {
+                        <p class={Muted}>
+                            {if screen.offer {
+                                t.page_destination_required_for_purchase_intent()
+                            } else {
+                                t.page_destination_required_for_sales_tax()
+                            }}
+                        </p>
+                    }
                     if !screen.addresses.is_empty() {
                         <label class={Field}>
                             <span class={Label}>{t.page_saved_shipping_address()}</span>
@@ -767,9 +772,9 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             }
             <section class={Policies} aria-label={t.policy_label()}>
                 <p class={Row}>
-                    <a href={on_marketplace("/terms")}>{t.policy_terms()}</a>
-                    <a href={on_marketplace("/privacy")}>{t.policy_privacy()}</a>
-                    <a href={on_marketplace("/refunds-and-returns")}>{t.policy_refunds()}</a>
+                    <a href={on_public("/terms")}>{t.policy_terms()}</a>
+                    <a href={on_public("/privacy")}>{t.policy_privacy()}</a>
+                    <a href={on_public("/refunds-and-returns")}>{t.policy_refunds()}</a>
                 </p>
                 <p class={Muted}>{t.policy_description()}</p>
                 if screen.guest {
@@ -1309,7 +1314,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
                         <p class={Strong}>{t.page_buyer_protection()}</p>
                         <p class={Muted}>
                             {t.page_order_protection_terms_summary()} " "
-                            <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
+                            <a href={on_public("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                         </p>
                     </li>
                 </ul>
@@ -1437,7 +1442,7 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                     <p class={Strong}>{t.page_buyer_protection()}</p>
                     <p class={Muted}>
                         {t.page_order_protection_terms_summary()} " "
-                        <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
+                        <a href={on_public("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                     </p>
                 </li>
                 <li>

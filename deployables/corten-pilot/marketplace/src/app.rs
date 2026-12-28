@@ -207,6 +207,15 @@ pub fn marketplace_origin() -> &'static str {
     &ORIGIN
 }
 
+/// The public site's origin (`PUBLIC_WEB_ORIGIN`): the policies, help articles and contact page this
+/// app links to and does not serve.
+pub fn public_origin() -> &'static str {
+    static ORIGIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        std::env::var("PUBLIC_WEB_ORIGIN").unwrap_or_else(|_| "http://localhost:7754".into()).trim_end_matches('/').into()
+    });
+    &ORIGIN
+}
+
 pub type Shared = Arc<Config>;
 
 /// Every URL the pilot serves, by area. Each area's routes module names each route's handler and
@@ -2028,8 +2037,8 @@ pub mod url {
         pub struct CheckoutStart;
     }
 
-    /// Signing in (see `sign_in`): the page and its writes, and a magic link's landing. Public: no
-    /// handler reads who is asking.
+    /// Signing in (see `sign_in`): the page and its writes, and a magic link's landing. Open to
+    /// anyone; the page and its writes read who is asking, if anyone, to verify a member's email.
     #[corten::routes(state = crate::app::Shared, area = SignIn)]
     pub mod sign_in {
         /// The page, at the step its address is on; every sign-in form posts to it.
@@ -2152,9 +2161,13 @@ pub mod url {
 /// The pilot's sign-in, coming back to the screen the request was for: the path's first three
 /// segments (`/account/inventory/restock-decisions` for a write to one decision).
 pub fn sign_in_at(path: &str) -> Option<Uri> {
+    sign_in_back_to(&screen_of(path))
+}
+
+/// The screen a write's address belongs to: its first three segments.
+pub fn screen_of(path: &str) -> String {
     let page: String = path.split('/').filter(|s| !s.is_empty()).take(3).map(|s| format!("/{s}")).collect();
-    let page = if page.is_empty() { "/".to_owned() } else { page };
-    sign_in_back_to(&page)
+    if page.is_empty() { "/".to_owned() } else { page }
 }
 
 /// The pilot's sign-in, coming back to `page` (a path and its query).

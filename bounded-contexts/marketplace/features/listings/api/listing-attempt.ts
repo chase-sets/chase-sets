@@ -81,7 +81,13 @@ function terminalEventTypes(kind: MarketplaceListingMutationKind): readonly stri
     case "listing.withdraw":
       return ["marketplace.listing.withdrawn"];
     case "seller.availability":
-      return ["marketplace.seller-listing-availability.disabled", "marketplace.seller-listing-availability.enabled"];
+      // Time away can cover listings, offers or both, and each side records its own fact.
+      return [
+        "marketplace.seller-listing-availability.disabled",
+        "marketplace.seller-listing-availability.enabled",
+        "marketplace.seller-listing-availability.offers-disabled",
+        "marketplace.seller-listing-availability.offers-enabled",
+      ];
     case "seller.away":
       return [
         "marketplace.seller-listing-availability.away-window-scheduled",

@@ -27,10 +27,12 @@ use super::form_fields::{FormField, Kind as InputKind};
 use crate::{
     api::segment,
     app::url,
+    email_verification::Purpose,
     invite::{self, AcceptForm, Invitation, InviteScreen, Phase},
     register::{self, Join, RegisterForm, RegisterScreen},
     sign_in::{
-        Ask, Back, DEFAULT_SUCCESS, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen, safe_return_to,
+        Ask, Back, DEFAULT_SUCCESS, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen, Verifying,
+        safe_return_to,
     },
     text::Pilot,
 };
@@ -188,6 +190,72 @@ pub fn SignInPage<'a>(p: Pilot, screen: &'a SignInScreen) -> impl Render {
     }
 }
 
+/// Verifying the email of someone already signed in: the one thing to do is send the link to it.
+#[component(css = SignInPage)]
+pub fn VerifyEmailPage<'a>(p: Pilot, screen: &'a SignInScreen, verifying: &'a Verifying) -> impl Render {
+    let email = &verifying.email;
+    let sent = screen.notice == Some(Notice::MagicLinkSent);
+    let from = || verifying.return_to.clone();
+    let (title, back, home) = match verifying.purpose {
+        Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_verify_back_purchase(), from()),
+        Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_verify_back_purchase(), from()),
+        Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_verify_back_checkout(), from()),
+        Purpose::Sell if from().starts_with("/items/") => (p.sign_in_context_sell(), p.sign_in_verify_back_item(), from()),
+        // A selling page would only send them here again.
+        Purpose::Sell => (p.sign_in_context_sell(), p.sign_in_verify_back_desk(), url::Desk.href()),
+    };
+    html! {
+        <div class={Page}>
+            <header class={Header}>
+                <h1 class={PageTitle {}}>{title}</h1>
+                if !sent {
+                    <p>{p.sign_in_verify_about(email)}</p>
+                }
+            </header>
+            if let Some(error) = screen.error.as_deref() {
+                <Refused title={p.sign_in_verify_failed()} text={error} />
+            }
+            if sent {
+                <Said
+                    variant={AlertVariant::Success}
+                    title={p.sign_in_link_sent()}
+                    text={&p.sign_in_verify_sent(email).to_string()}
+                />
+            }
+            <section class={(panel(), Body)}>
+                <LinkForm
+                    p={p}
+                    ask={&screen.ask}
+                    identifier={email}
+                    sent={sent}
+                    about={p.sign_in_verify_link()}
+                    send={p.sign_in_verify_send()}
+                />
+            </section>
+            <p class={Foot}><a class={More} href={&home}>{back}</a></p>
+        </div>
+    }
+}
+
+/// Sending the emailed link, or sending it again.
+#[component(css = SignInPage)]
+fn LinkForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str, sent: bool, about: &'a str, send: &'a str) -> impl Render {
+    let f = SignInForm::FIELDS;
+    html! {
+        <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
+            <input type="hidden" name={f.intent} value="magic-link-request">
+            <input type="hidden" name={f.email} value={identifier}>
+            if sent {
+                <p class={About}>{p.sign_in_link_wait()}</p>
+                <button type="submit" class={outline()}>{p.sign_in_link_again()}</button>
+            } else {
+                <p class={About}>{about}</p>
+                <button type="submit" class={primary()}>{send}</button>
+            }
+        </form>
+    }
+}
+
 /// The first step: an email or phone (a GET to the page, which offers its methods), or a social
 /// account.
 #[component(css = SignInPage)]
@@ -261,17 +329,14 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
                 </form>
             }
             Method::MagicLink => {
-                <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
-                    <input type="hidden" name={f.intent} value="magic-link-request">
-                    <input type="hidden" name={f.email} value={identifier}>
-                    if sent {
-                        <p class={About}>{p.sign_in_link_wait()}</p>
-                        <button type="submit" class={outline()}>{p.sign_in_link_again()}</button>
-                    } else {
-                        <p class={About}>{p.sign_in_link_about()}</p>
-                        <button type="submit" class={primary()}>{p.sign_in_link_send()}</button>
-                    }
-                </form>
+                <LinkForm
+                    p={p}
+                    ask={ask}
+                    identifier={identifier}
+                    sent={sent}
+                    about={p.sign_in_link_about()}
+                    send={p.sign_in_link_send()}
+                />
             }
             Method::PhoneCode => {
                 // The code's form once a code is sent: it sends the request's id back.
