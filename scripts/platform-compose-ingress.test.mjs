@@ -277,9 +277,9 @@ describe("platform-compose-ingress", () => {
 
       const left = new Promise((resolve) => setTimeout(() => resolve(false), 2_000));
       expect(await Promise.race([closed, left])).toBe(true);
-      expect((await fetch(`http://127.0.0.1:${port}/live`).then((next) => next.body.cancel(), String)) ?? "ok").toBe(
-        "ok",
-      );
+      const next = await fetch(`http://127.0.0.1:${port}/live`);
+      expect(next.status).toBe(200);
+      await next.body.cancel();
     } finally {
       for (const each of [server, upstream]) {
         each.closeAllConnections();
