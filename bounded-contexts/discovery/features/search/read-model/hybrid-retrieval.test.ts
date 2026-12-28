@@ -1141,7 +1141,7 @@ function scriptedRelevanceDb() {
     query: async <Row>(sql: string, values: readonly unknown[] = []) => {
       let page: unknown[] = [];
       if (sql.startsWith("SELECT COUNT(*) AS count")) page = [{ count: String(rows.length) }];
-      if (sql.startsWith("SELECT * FROM (")) {
+      if (sql.startsWith("SELECT *, (")) {
         listValues.push(values);
         const offset = sql.includes("OFFSET $") ? Number(values.at(-1)) : 0;
         page = rows.slice(offset, offset + Number(values.at(sql.includes("OFFSET $") ? -2 : -1)));
@@ -1174,6 +1174,7 @@ function row(catalogItemId: string, title = catalogItemId): DiscoverySearchItemR
     subtitle_i18n: null,
     subtitle: null,
     display_badges: [],
+    card_variant: null,
     description_i18n: {},
     description: "",
     blueprint_id: null,

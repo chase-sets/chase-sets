@@ -117,7 +117,7 @@ describe("durable job work units", () => {
           if (sql.includes("WITH workflow_budget")) {
             return { rows: [], rowCount: 0 };
           }
-          return { rows: [{ pending: 4, active_claims: 3 }], rowCount: 1 };
+          return { rows: [{ pending_jobs: 4, active_claims: 3 }], rowCount: 1 };
         },
       },
       {

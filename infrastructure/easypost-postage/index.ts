@@ -226,13 +226,17 @@ function labelCents(rate: unknown, insuredAmount: string | null | undefined) {
   return postage === null ? null : postage + insuranceCents(insuredAmount);
 }
 
-function providerInsuranceMatches(requestedAmount: string, providerAmount: unknown) {
-  if (typeof providerAmount !== "string") return false;
-  const requested = /^\d+(?:\.\d+)?$/.test(requestedAmount) ? Number(requestedAmount) : Number.NaN;
-  const match = /^(\d+)\.(\d+)$/.exec(providerAmount);
-  if (!Number.isFinite(requested) || !match || match[2].length < 2) return false;
-  const fraction = match[2];
-  return Number(`${match[1]}.${fraction.slice(0, 2)}`) === requested && /^0*$/.test(fraction.slice(2));
+/** An insured amount in whole cents, however many decimals it is written with. Null when it is not one. */
+function insuredCents(value: unknown) {
+  if (typeof value !== "string") return null;
+  const match = /^(\d+)(?:\.(\d{1,2})0*)?$/.exec(value.trim());
+  return match ? BigInt(match[1] + (match[2] ?? "").padEnd(2, "0")) : null;
+}
+
+/** Whether a bought shipment has the insurance asked for. One that asked for none, or for zero, always does. */
+function isInsuredAsAsked(requestedAmount: string | null | undefined, shipment: EasyPostShipment) {
+  const asked = insuredCents(requestedAmount || "0");
+  return asked === 0n || (asked !== null && asked === insuredCents(shipment.insurance));
 }
 
 function validateProviderInsurance(
@@ -240,7 +244,7 @@ function validateProviderInsurance(
   shipment: EasyPostShipment,
   providerMode: PostageProviderMode,
 ) {
-  if (requestedAmount && !providerInsuranceMatches(requestedAmount, shipment.insurance)) {
+  if (!isInsuredAsAsked(requestedAmount, shipment)) {
     throw new PostageLabelProviderError({
       kind: "capability",
       capability: "insurance",
@@ -719,10 +723,14 @@ export function createEasyPostPostageLabelProvider(
     },
     async buyUspsShipment(request) {
       const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
+      const boughtAsAsked = (bought: EasyPostShipment) => {
+        validateProviderInsurance(request.insuranceAmount, bought, providerMode);
+        return mapBoughtShipment(bought, providerMode);
+      };
       const shipment = await easyPostRequest<EasyPostShipment>(path, { method: "GET" });
       // Everything below is checked before /buy, so a refusal here has bought nothing.
       requireOwnMode(shipment);
-      if (shipment.postage_label) return mapBoughtShipment(shipment, providerMode);
+      if (shipment.postage_label) return boughtAsAsked(shipment);
       requireSellable();
       const service = uspsService(request.serviceLevel);
       const rate = (shipment.rates ?? []).find(
@@ -754,13 +762,13 @@ export function createEasyPostPostageLabelProvider(
         }),
       });
       const body = (await response.json().catch(() => null)) as EasyPostShipment | null;
-      if (response.ok && body?.postage_label) return mapBoughtShipment(body, providerMode);
+      if (response.ok && body?.postage_label) return boughtAsAsked(body);
       // EasyPost never buys one shipment twice: its Errors Guide documents SHIPMENT.POSTAGE.EXISTS
       // for a shipment already bought and SHIPMENT.PURCHASE.IN_PROGRESS for one being bought. For
       // one already bought, its label is the answer; anything else stays unknown to the caller.
       if (easyPostErrorCode(body) === "SHIPMENT.POSTAGE.EXISTS") {
         const bought = await easyPostRequest<EasyPostShipment>(path, { method: "GET" });
-        if (bought.postage_label) return mapBoughtShipment(bought, providerMode);
+        if (bought.postage_label) return boughtAsAsked(bought);
       }
       throw new PostageLabelProviderError({
         kind: "provider",
@@ -776,7 +784,11 @@ export function createEasyPostPostageLabelProvider(
       );
       if (!shipment.postage_label) return null;
       const refund = shipmentRefund(shipment)?.status;
-      return { ...mapBoughtShipment(shipment, providerMode), ...(refund ? { refund } : {}) };
+      return {
+        ...mapBoughtShipment(shipment, providerMode),
+        ...(refund ? { refund } : {}),
+        ...(isInsuredAsAsked(request.insuranceAmount, shipment) ? {} : { lacksInsurance: true as const }),
+      };
     },
     async refundUspsShipment(request) {
       const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
