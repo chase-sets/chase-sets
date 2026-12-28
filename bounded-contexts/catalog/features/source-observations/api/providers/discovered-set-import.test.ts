@@ -30,7 +30,7 @@ import {
   previewCatalogSyncProviderParticipation,
 } from "./catalog-sync-scope-planner";
 import { createLorcanajsonValidationProviderAdapter } from "./lorcanajson/adapter";
-import { createLorcastValidationProviderAdapter } from "./lorcast/adapter";
+import { createLorcastProviderAdapter, createLorcastValidationProviderAdapter } from "./lorcast/adapter";
 import { createMtgjsonValidationProviderAdapter } from "./mtgjson/adapter";
 import { createScryfallValidationProviderAdapter } from "./scryfall/adapter";
 import { createScrydexOnePieceProviderAdapter } from "./scrydex/adapter";
@@ -114,6 +114,57 @@ describe("importing a set whose provider source was found by discovery", () => {
     expect(preview).toMatchObject({ status: "ready", blockers: [] });
     expect(plan).toMatchObject({ scope: { values: { expansionId: "OP01" } } });
     expect(deniedFetch).not.toHaveBeenCalled();
+  });
+
+  describe.each(unitsOf(["lorcast"]))("Lorcast set codes for $unitKey", (unit) => {
+    const deniedAdapter = () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+        throw new Error("Live fetch denied.");
+      });
+      return { adapter: createLorcastProviderAdapter({ fetch }), fetch };
+    };
+
+    it.each(["1", "P1", "C1", "D23", "D100"])("accepts the discovered code %s", async (code) => {
+      const { adapter, fetch } = deniedAdapter();
+      const { preview, plan } = await previewAndPlan(unit, adapter, discoveredMapping(unit, code, "Synthetic Set"));
+
+      expect(preview).toMatchObject({ status: "ready", blockers: [] });
+      expect(plan!.scope.values.setCode).toBe(code);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it.each(["The First Chapter", "Fabled"])("refuses the readable name %s", async (setName) => {
+      const { adapter, fetch } = deniedAdapter();
+      const message = `'${setName}' is a set name, not a Lorcast set code.`;
+      const { preview } = await previewAndPlan(unit, adapter, discoveredMapping(unit, setName, setName), {
+        planImport: false,
+      });
+      expect(preview.units[0]!.eligibility).toBe("ineligible");
+      expect(preview.units[0]!.blockers).toEqual([
+        expect.objectContaining({ code: "provider-plan-unavailable", message: expect.stringContaining(message) }),
+      ]);
+
+      // The import copies the name into the set code and the set id, so it is refused there too.
+      const [target] = await importTargets(unit, adapter, { provider: "lorcast", setName });
+      expect(target!.values).toMatchObject({ setCode: setName, setId: setName, setName });
+      for (const values of [target!.values, { setId: setName, setName }]) {
+        await expect(adapter.planImport({ unitKey: unit.unitKey, scopeKey: "set", values })).rejects.toThrow(message);
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps an explicit code ahead of a readable name and encodes it in the address", async () => {
+      const { adapter, fetch } = deniedAdapter();
+      const planFor = (values: Readonly<Record<string, string>>) =>
+        adapter.planImport({ unitKey: unit.unitKey, scopeKey: "set", values });
+      for (const coordinate of ["setCode", "code", "setId"]) {
+        expect((await planFor({ [coordinate]: "9", setName: "Fabled" })).scope.values.setCode).toBe("9");
+      }
+
+      const plan = await planFor({ setCode: "a/b c", setName: "Fabled" });
+      await expect(collect(adapter.fetchPayloads(plan))).rejects.toThrow("Live fetch denied.");
+      expect(String(fetch.mock.calls[0]![0])).toContain("/sets/A%2FB%20C");
+    });
   });
 
   describe("YGOJSON set ids", () => {
