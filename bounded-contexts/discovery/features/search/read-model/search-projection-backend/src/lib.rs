@@ -93,6 +93,8 @@ pub enum Write {
         display_order: i32,
         numeric_value: Option<f64>,
         status: String,
+        /// None keeps what is stored.
+        applies_when: Option<serde_json::Value>,
     },
     ReorderOptions(Vec<OptionOrder>),
     /// Both upserts insert draft and preserve existing status on conflict.
