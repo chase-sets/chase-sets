@@ -246,6 +246,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  /^contracts\/catalog-seed\/ids\.ts$/,
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 
@@ -5222,6 +5223,14 @@ describe("change-scope", () => {
 
     expect(select(dimensions + "seed.ts")).toBe(true);
     expect(select(dimensions + "route.ts")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when Catalog's seed ids change, whose printing field it tests", () => {
+    const seed = "contracts/catalog-seed/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(seed + "ids.ts")).toBe(true);
+    expect(select(seed + "ids.test.ts")).toBe(false);
   });
 
   it("requires the Corten pilot check when the agent activity reasons change, whose sentences it tests", () => {

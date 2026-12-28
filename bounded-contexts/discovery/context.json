@@ -771,7 +771,7 @@
         "routeId": "item-detail",
         "actions": ["Create listing", "Update listing"],
         "command": "Marketplace listing create, publish, and update commands",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"],
+        "helperUses": ["appendFreshWriteTokenFromSources"],
         "postWriteHandoffs": [
           {
             "kind": "marketplace.listing.publish",

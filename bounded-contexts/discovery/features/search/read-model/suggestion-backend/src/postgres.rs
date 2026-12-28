@@ -44,6 +44,7 @@ impl NativeSuggestionReader {
             .query(
                 "SELECT i.catalog_item_id, i.title, i.subtitle, i.slug, i.category_names,
                         i.status, i.search_text, i.search_text_simple, i.set_code,
+                        i.card_variant,
                         v.value, v.effective_from, v.effective_until, v.updated_at, v.document_id
                  FROM public.discovery_suggestion_items AS i
                  CROSS JOIN public.discovery_suggestion_vocabulary_candidates AS v
@@ -119,6 +120,9 @@ impl SuggestionRead for Reader<'_> {
                     subtitle: row.try_get("subtitle").map_err(|_| NativeReadError::Row)?,
                     slug: row.try_get("slug").map_err(|_| NativeReadError::Row)?,
                     category: row.try_get("category").map_err(|_| NativeReadError::Row)?,
+                    card_variant: row
+                        .try_get("card_variant")
+                        .map_err(|_| NativeReadError::Row)?,
                 })
             })
             .collect()
