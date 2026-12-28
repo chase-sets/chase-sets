@@ -1938,11 +1938,11 @@ it.skipIf(!config)(
         note("l-at-once", ...both, sought(ebay.asked()));
         for (const seller of rivals) note("l-at-once-" + seller, ...(await stands(native, seller)));
         await passed(native, 10, "l-one");
-        const follows = async (tag: string, seller: string) => {
+        const goesOn = async (tag: string, seller: string) => {
           const came = await timed(native, () => incumbent(native));
           note(tag, came, sought(ebay.asked()), ...(await stands(native, seller)));
         };
-        await follows("l-incumbent", "l-one");
+        await goesOn("l-incumbent", "l-one");
         await passed(native, 120, "l-one");
         await alone("l-native", "l-one");
         await passed(native, 10, "l-two");
@@ -1957,7 +1957,7 @@ it.skipIf(!config)(
           ebay.refuses("search " + seller, down, (asked) => cursor(asked) === "after-4");
           await reads(inc, seller);
           await later(0, seller);
-          const turns = [() => alone(seller + "-native", seller), () => follows(seller + "-incumbent", seller)];
+          const turns = [() => alone(seller + "-native", seller), () => goesOn(seller + "-incumbent", seller)];
           for (const turn of seller === "l-handed-over" ? turns : turns.reverse()) {
             await turn();
             ebay.refuses("search " + seller);
