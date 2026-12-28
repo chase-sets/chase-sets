@@ -6,7 +6,7 @@
 //! closed, which rolls the transaction back. The server first works on a statement it was sent to its
 //! end, so such a connection counts among the pool's until it has ended.
 
-use chase_sets_managed_postgres::{ManagedClient, connect};
+use chase_sets_managed_postgres::{ManagedClient, PeerLoss, connect_noticing};
 use std::{
     fmt,
     sync::{Arc, Mutex, OnceLock, PoisonError},
@@ -16,6 +16,14 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{
     Row, SimpleQueryMessage, SimpleQueryRow,
     types::{FromSql, ToSql, Type},
+};
+
+/// A slot is a large part of a small pool, so a server that vanished, as one does in a failover, is
+/// to give its slots back in about a minute.
+const PEER_LOSS: PeerLoss = PeerLoss {
+    quiet: Duration::from_secs(30),
+    probe_every: Duration::from_secs(10),
+    probes: 3,
 };
 
 /// `DATABASE_POOL_MAX` and its `_TIMEOUT_MS` companions.
@@ -81,7 +89,9 @@ struct Connection {
 
 impl Connection {
     async fn open(target: &str) -> Result<Self, DbError> {
-        let (client, driver) = connect(target).await.map_err(|_| DbError::Unavailable)?;
+        let (client, driver) = connect_noticing(target, PEER_LOSS)
+            .await
+            .map_err(|_| DbError::Unavailable)?;
         let until_ended = Arc::new(OnceLock::new());
         let held = until_ended.clone();
         // It ends with the client once the last statement is answered, or with the connection.
