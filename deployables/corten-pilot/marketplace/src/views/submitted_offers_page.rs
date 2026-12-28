@@ -14,7 +14,7 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, ghost, outline, primary},
-    heading::PartTitle,
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -705,12 +705,16 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
     let can: &[&str] = if screen.change { actions(&offer.status) } else { &[] };
     let options = super::product_options::options_text(offer.product_summary.as_deref());
     let (total, rating) = (item_total(p, offer), rating(p, offer));
-    let back = (url::SubmittedOffers::default().href(), p.submitted_offers_back());
-    let subtitle = offer.item_subtitle.as_deref().unwrap_or_default();
     let panel = || CardPanel { size: CardSize::Md, surface: CardSurface::Outline };
     html! {
-        <AccountHeader p={p} title={&offer.item_title} description={subtitle} back={Some(back)} />
-        <PrintingLine printing={offer.card_variant.as_deref()} said={Some(subtitle)} lead={true} />
+        <header class={(HeadStack {}, OfferHead)}>
+            <BackLink href={&url::SubmittedOffers::default().href()} label={p.submitted_offers_back()} />
+            <h1 class={PageTitle {}}>{&offer.item_title}</h1>
+            if let Some(subtitle) = &offer.item_subtitle {
+                <p class={Muted}>{subtitle}</p>
+            }
+            <PrintingLine printing={offer.card_variant.as_deref()} said={offer.item_subtitle.as_deref()} lead={true} />
+        </header>
         <LastWrite
             p={p}
             outcome={screen.refusal.map(|said| (AlertVariant::Destructive, said))}
