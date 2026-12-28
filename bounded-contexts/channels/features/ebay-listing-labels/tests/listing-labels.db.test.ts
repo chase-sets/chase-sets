@@ -610,16 +610,23 @@ describe("custom labels for listings a seller already has", () => {
     expect(await s.service.processListingLabels()).toBe(1);
     expect([await looks(), s.calls("listings")]).toEqual([0, 2]);
     await s.db.query("DELETE FROM channels_ebay_listing_census_reservations");
-    for (let refused = 0; refused < 5; refused++) {
+    // Each look that does not work makes the wait for the next one longer.
+    for (const hours of [1, 2, 4, 24, 24]) {
+      await s.pass(hours * 3600 - 5);
       expect(await down.processListingLabels()).toBe(0);
-      await s.pass(3600);
+      await s.pass(5);
       expect(await down.processListingLabels()).toBe(1);
     }
     expect([await looks(), await s.statuses()]).toEqual([0, { [number(1)]: "accepted" }]);
     await s.db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    await s.pass(24 * 3600);
+    expect(await s.service.processListingLabels()).toBe(1);
+    expect(await looks()).toBe(1);
+    // One that works starts the waits over.
+    await s.pass(600);
+    expect(await down.processListingLabels()).toBe(1);
     for (const [seconds, count] of [
-      [3600, 1],
-      [600, 2],
+      [3600, 2],
       [3600, 3],
       [6 * 3600, 4],
     ] as const) {
@@ -628,6 +635,32 @@ describe("custom labels for listings a seller already has", () => {
       expect(await looks()).toBe(count);
     }
     expect(await s.statuses()).toEqual({ [number(1)]: "not-set" });
+  });
+
+  it("keeps most of a day's reads through a day without eBay, also for labels sent apart", async () => {
+    const s = await shop(3);
+    s.ebay.next.applies = false;
+    for (const card of [1, 2]) {
+      await s.confirm((await s.list()).list, card);
+      await s.service.processListingLabels();
+      await s.pass(10);
+      await s.service.processListingLabels();
+    }
+    expect(await s.reads()).toEqual({ labels: 4, checks: 0 });
+    await s.db.query(
+      "UPDATE channels_ebay_listing_labels SET look_at=now()+CASE listing_id WHEN $1 THEN interval '10 minutes' " +
+        "ELSE interval '30 minutes' END",
+      [number(1)],
+    );
+    const down = s.create({ post: async () => Promise.reject(new TypeError("synthetic network failure")) });
+    let tries = 0;
+    for (let minutes = 0; minutes < 24 * 60; minutes += 10) {
+      await s.pass(600);
+      while (await down.processListingLabels()) tries++;
+    }
+    // After 10 minutes, and then 1, 2 and 4 hours apart, for both labels together.
+    expect([tries, await s.reads()]).toEqual([4, { labels: 8, checks: 0 }]);
+    expect((await s.list()).list.choices.map(({ listingId }) => listingId)).toEqual([number(3)]);
   });
 
   it.each(["create", "upload"] as const)("calls labels not sent when eBay refuses the %s step", async (step) => {

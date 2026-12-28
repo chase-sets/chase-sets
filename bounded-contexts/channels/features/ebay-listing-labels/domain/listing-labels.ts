@@ -15,7 +15,8 @@ export const maximumLabels = 200;
 
 /**
  * How often a seller's listings are read for labels in a rolling day, apart from the checks they ask for. A batch
- * needs one read for the list, one before the file is sent and up to four to see the labels, so this is two batches.
+ * usually needs at most six: one for the list, one before the file is sent and up to four to see the labels. A late
+ * retry of the file, or a look that did not work, needs one more.
  */
 export const labelReadsPerDay = 12;
 
@@ -218,6 +219,9 @@ export type LabelStatus = (typeof labelStatuses)[number];
 
 /** Waits before each look at a listing whose label has no final answer: a little over seven hours in all. */
 export const readBackDelays = [120, 600, 3600, 6 * 3600] as const;
+
+/** Waits after looks in a row that did not work, so that a day without eBay costs only a few of the day's reads. */
+export const failedLookDelays = [3600, 2 * 3600, 4 * 3600, 24 * 3600] as const;
 
 /** What a listing read from eBay says about a label sent to it earlier. Null while it says nothing certain. */
 export function settledStatus(

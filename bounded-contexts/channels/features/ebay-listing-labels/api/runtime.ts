@@ -46,6 +46,7 @@ import {
   confirmLabels,
   countLabelLook,
   countLabelRows,
+  delayLabelLooks,
   endLabelCheck,
   failLabelRun,
   finishLabelList,
@@ -112,8 +113,6 @@ const listSeconds = 900;
 const confirmationSeconds = 3600;
 /** A next try to send may still go by the last full read of the seller's listings for this long. */
 const freshSeconds = 300;
-/** The wait after a look at the listings that did not work. */
-const lookAgainSeconds = 3600;
 /** eBay takes a file within an hour of making its task, so a task without one after this never gets it. */
 const uploadWindowSeconds = 65 * 60;
 /** eBay works through a small file in minutes. After this its answer no longer counts as on its way. */
@@ -200,7 +199,7 @@ export function createEbayListingLabels(deps: {
     );
     if (claim) await work(claim);
     else {
-      const due = await claimLabelLook(deps.db, environment, lookAgainSeconds);
+      const due = await claimLabelLook(deps.db, environment);
       if (!due) return 0;
       await look(due);
     }
@@ -528,8 +527,8 @@ export function createEbayListingLabels(deps: {
         await settleListingCensus(deps.db, reservation);
       }
     } catch (error) {
-      // The next look is already planned.
       if (!failure(error)) throw error;
+      await delayLabelLooks(deps.db, target.connectionId, listingIds);
     }
   }
 

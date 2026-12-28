@@ -501,11 +501,16 @@ most once. If eBay's answer is lost, the job asks eBay about the task, and then 
 
 Limits:
 
-- A seller's listings are read for labels at most 12 times in 24 hours. A batch uses up to 6: the
-  list, the check before sending and up to 4 looks for the labels. These reads do not use up the
-  seller's own 24 listing checks, but count toward the daily limit for all sellers together.
-- If making the task fails, the next try goes by the last full read when that is at most 5 minutes
-  old. Stock and the seller's setup are always looked at again.
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch uses usually 6 at
+  most: the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
+  look adds one. These reads do not use up the seller's own 24 listing checks, but count toward the
+  daily limit for all sellers together.
+- A look that fails is tried again after 1, 2 and 4 hours and then once a day.
+- If a try stops after the check and before the upload, the next one goes by that check's full read
+  of eBay when it is at most 5 minutes old. That happens when making the task fails, when the
+  seller's eBay access can't be used at that moment, or when a hold on changes to eBay appears. Stock
+  and the seller's setup are always looked at again. A label the seller types on eBay in those
+  minutes is not noticed, and ours replaces it.
 - A confirmation older than an hour is not sent.
 - The connection is looked at in the transaction right before the upload. A seller who disconnects
   in the moment between that and the upload may still get the labels they confirmed.

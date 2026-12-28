@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
-import { readBackDelays, type LabelChoice, type LabelList, type LabelStatus } from "../domain/listing-labels";
+import {
+  failedLookDelays,
+  readBackDelays,
+  type LabelChoice,
+  type LabelList,
+  type LabelStatus,
+} from "../domain/listing-labels";
 
 /**
  * One run per connection: the list the seller is shown, what they confirmed and the file eBay got. One row per
@@ -31,7 +37,7 @@ export const ebayListingLabelMigrations: readonly BcSchemaMigration[] = [
   title text, item_id text NOT NULL, label text NOT NULL,
   status text NOT NULL CHECK (status IN
     ('sending','accepted','unknown','set','refused','changed','not-sent','not-set','replaced','ended')),
-  message text, looks integer NOT NULL DEFAULT 0, look_at timestamptz,
+  message text, looks integer NOT NULL DEFAULT 0, failed_looks integer NOT NULL DEFAULT 0, look_at timestamptz,
   asked_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (connection_id, listing_id),
   CHECK (look_at IS NULL OR status IN ('accepted','unknown'))
@@ -268,7 +274,8 @@ export async function writeLabels(
      SELECT $1,choice."listingId",$2,choice.title,choice."itemId",choice.label,$4
        FROM jsonb_to_recordset($3::jsonb) AS choice("listingId" text,title text,"itemId" text,label text)
      ON CONFLICT(connection_id,listing_id) DO UPDATE SET account_id=$2,title=EXCLUDED.title,item_id=EXCLUDED.item_id,
-       label=EXCLUDED.label,status=EXCLUDED.status,message=NULL,looks=0,look_at=NULL,asked_at=now(),updated_at=now()
+       label=EXCLUDED.label,status=EXCLUDED.status,message=NULL,looks=0,failed_looks=0,look_at=NULL,asked_at=now(),
+       updated_at=now()
      WHERE known.status NOT IN ('sending','accepted','unknown')`,
     [target.connectionId, target.accountId, JSON.stringify(choices), status],
   );
@@ -310,33 +317,46 @@ export async function readOpenLabels(db: PgQueryable, connectionId: string) {
 }
 
 /**
- * Takes one connection's labels that are due for a look at the listing. A look that does not work is not counted, and
- * comes round again after these seconds.
+ * Takes one connection's labels that are due for a look at the listing. Until the look is counted it stands as one
+ * that did not work, and comes round again after a wait that grows each time.
  */
 export async function claimLabelLook(
   db: PgQueryable,
   environment: ChannelEnvironment,
-  againSeconds: number,
 ): Promise<(Target & Readonly<{ listingIds: readonly string[] }>) | null> {
   const { rows } = await db.query<Target & { listingIds: string[] }>(
     `WITH next AS (SELECT label.connection_id FROM channels_ebay_listing_labels label
        JOIN channels_connection_facts connection ON connection.connection_id=label.connection_id
          AND connection.environment=$1 AND connection.status='active'
        WHERE label.look_at<=now() ORDER BY label.look_at,label.connection_id LIMIT 1),
-     taken AS (UPDATE channels_ebay_listing_labels label SET look_at=now()+make_interval(secs=>$2)
+     taken AS (UPDATE channels_ebay_listing_labels label SET failed_looks=label.failed_looks+1,
+         look_at=now()+make_interval(
+           secs=>($2::integer[])[least(label.failed_looks+1,cardinality($2::integer[]))])
        FROM next WHERE label.connection_id=next.connection_id AND label.look_at<=now()
        RETURNING label.connection_id,label.account_id,label.listing_id)
      SELECT connection_id AS "connectionId",account_id AS "accountId",array_agg(listing_id) AS "listingIds"
      FROM taken GROUP BY connection_id,account_id`,
-    [environment, againSeconds],
+    [environment, failedLookDelays],
   );
   return rows[0] ?? null;
+}
+
+/** After a look that did not work, the connection's other labels wait at least as long, so they share the next one. */
+export async function delayLabelLooks(db: PgQueryable, connectionId: string, listingIds: readonly string[]) {
+  await db.query(
+    `UPDATE channels_ebay_listing_labels label SET look_at=greatest(label.look_at,failed.look_at),
+       failed_looks=greatest(label.failed_looks,failed.looks)
+     FROM (SELECT max(look_at) AS look_at,max(failed_looks) AS looks FROM channels_ebay_listing_labels
+       WHERE connection_id=$1 AND listing_id=ANY($2::text[]) AND look_at IS NOT NULL) AS failed
+     WHERE label.connection_id=$1 AND label.look_at IS NOT NULL AND failed.look_at IS NOT NULL`,
+    [connectionId, listingIds],
+  );
 }
 
 /** Counts a look that read the seller's listings, and plans the one after it. */
 export async function countLabelLook(db: PgQueryable, connectionId: string, listingIds: readonly string[]) {
   await db.query(
-    `UPDATE channels_ebay_listing_labels SET looks=looks+1,
+    `UPDATE channels_ebay_listing_labels SET looks=looks+1,failed_looks=0,
        look_at=now()+make_interval(secs=>($3::integer[])[least(looks+2,cardinality($3::integer[]))])
      WHERE connection_id=$1 AND listing_id=ANY($2::text[]) AND status IN ('accepted','unknown')`,
     [connectionId, listingIds, readBackDelays],

@@ -495,7 +495,7 @@
     "nothing_picked": "Tick at least one listing first. Nothing was sent.",
     "refused_changed": "That did nothing, because something changed after you opened this page. This is how it stands now.",
     "unconfirmed": "We couldn’t confirm that. This is how it stands now, and it’s safe to try again.",
-    "confirmed_notice": "We’re checking the listings you ticked first. Nothing has been sent yet.",
+    "confirmed_notice": "We’re checking the listings you ticked first.",
     "checking": "Checking the listings you ticked",
     "checking_hint": "We read them on eBay again before we send anything. Nothing has been sent yet. You can leave this page.",
     "sending_one": "Adding {count} label on eBay",
