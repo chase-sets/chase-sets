@@ -104,9 +104,11 @@ describe("bounded context read consistency audit", () => {
     let events: readonly Readonly<Record<string, string>>[] = [];
     const pool = {
       query: async (text: string) =>
-        text.includes("FROM event_store_events")
-          ? [{ rows: [] }, { rows: events }]
-          : [{ rows: [] }, { rows: [{ checkpoint_key: "sessions:checkout:v1", checkpoint: "4" }] }],
+        text.includes("pg_sequence_last_value")
+          ? [{ rows: [] }, { rows: [{ head: "5" }] }]
+          : text.includes("FROM event_store_events")
+            ? [{ rows: [] }, { rows: events }]
+            : [{ rows: [] }, { rows: [{ checkpoint_key: "sessions:checkout:v1", checkpoint: "4" }] }],
     } as never;
     attachReadConsistencyMiddleware(
       { use: (_path, middleware) => middlewares.push(middleware) },
@@ -125,7 +127,6 @@ describe("bounded context read consistency audit", () => {
               getSourcePool: () => pool,
               refreshStatus: async () => ({
                 lastGlobalPosition: "4",
-                sourceHeadGlobalPosition: "5",
                 state: "behind",
                 lastError: null,
               }),

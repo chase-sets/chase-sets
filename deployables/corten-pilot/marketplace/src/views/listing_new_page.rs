@@ -16,7 +16,10 @@ use platform::{
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
-use super::{Fold, on_public, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{
+    Fold, on_public, photo_checks::PhotoChecks, printing_line::PrintingLine, product_options::options_text,
+    take_home_line::TakeHomeLine,
+};
 use crate::{
     api::{SupplyItem, TermsPreview},
     app::url,
@@ -430,6 +433,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                         if let Some(subtitle) = &item.subtitle {
                             <p class={Muted}>{subtitle}</p>
                         }
+                        <PrintingLine printing={item.printing()} said={item.subtitle.as_deref()} lead={false} />
                     </div>
                     <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
                         {p.listing_new_change_item()}
@@ -519,6 +523,11 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                                     if let Some(about) = item.subtitle.as_ref().filter(|s| !s.trim().is_empty()).or(item.category.as_ref()) {
                                         <p class={Muted}>{about}</p>
                                     }
+                                    <PrintingLine
+                                        printing={item.card_variant.as_deref()}
+                                        said={item.subtitle.as_deref()}
+                                        lead={false}
+                                    />
                                 </div>
                                 <button
                                     class={outline()}
@@ -527,6 +536,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                                     value={&item.catalog_item_id}
                                     formmethod="get"
                                     formnovalidate
+                                    aria-label={&format!("{}: {}", p.listing_new_choose(), item.identity())}
                                 >
                                     {p.listing_new_choose()}
                                 </button>

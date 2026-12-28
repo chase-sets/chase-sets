@@ -1,15 +1,23 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { resolveRolePermissions } from "@chase-sets/auth-context";
 import type { MarketplaceApiEnv } from "../../../api";
 import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
 import { createMarketplaceMutationRecoveryRoutes } from "../../mutation-recovery/api/route";
 import { buyerOfferPolicyRequestSchema } from "../domain/contracts";
 import { activate, context, fixture, preview, privateLimitTerms, seedOffer, terms } from "../tests/fixtures";
+import { offerAccessCases } from "../../offers/tests/offer-access-cases";
 import { createBuyerOfferPolicyRoutes } from "./route";
 import type { BuyerOfferPolicyServices } from "./runtime";
 
-function app(runtime: BuyerOfferPolicyServices, accountId: string | null = "acc_buyer") {
+type Actor = NonNullable<MarketplaceApiEnv["Variables"]["actor"]>;
+
+function app(
+  runtime: BuyerOfferPolicyServices,
+  accountId: string | null = "acc_buyer",
+  access: Partial<Actor> = { permissions: resolveRolePermissions("owner") },
+) {
   const result = new Hono<MarketplaceApiEnv>();
   result.use("*", async (c, next) => {
     c.set(
@@ -23,6 +31,7 @@ function app(runtime: BuyerOfferPolicyServices, accountId: string | null = "acc_
             sessionId: "ses_test",
             tenantId: "tnt_test",
             membershipId: "mbr_test",
+            ...access,
           }
         : null,
     );
@@ -39,6 +48,32 @@ const post = (body: unknown): RequestInit => ({
 });
 
 describe("Buyer Offer Policy real account routes", () => {
+  it.each(offerAccessCases)("$who: reads $reads, writes $writes", async ({ access, reads, writes }) => {
+    const { runtime, store } = await fixture();
+    const list = vi.spyOn(runtime, "list");
+    const get = vi.spyOn(runtime, "get");
+    const execute = vi.spyOn(runtime, "execute");
+    const server = app(runtime, "acc_buyer", access);
+    const before = await store.readAll();
+    const command = {
+      attemptId: String("access_stop").padEnd(22, "_"),
+      type: "StopBuyerOfferPolicy",
+      expectedVersion: 1,
+      operationId: "access_stop",
+    };
+    for (const path of ["/policies", "/policies/bop_one"]) {
+      const response = await server.request(path);
+      expect(response.status, path).toBe(reads ? 200 : 403);
+      if (!reads) expect(await response.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+    }
+    expect(list).toHaveBeenCalledTimes(reads ? 1 : 0);
+    expect(get).toHaveBeenCalledTimes(reads ? 1 : 0);
+    const written = await server.request("/policies/bop_one/commands", post(command));
+    expect(written.status).toBe(writes ? 200 : 403);
+    expect(execute).toHaveBeenCalledTimes(writes ? 1 : 0);
+    if (!writes) expect(await store.readAll()).toEqual(before);
+  });
+
   it.each([
     { offers: Array.from({ length: 101 }, () => ({ offerId: null })) },
     { offers: [{ ...terms.offers[0]!, selectedOptions: Array.from({ length: 101 }, () => null) }] },

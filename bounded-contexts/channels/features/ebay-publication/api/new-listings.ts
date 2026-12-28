@@ -19,6 +19,7 @@ import type { OutboundSyncRuntimeDependencies } from "../../outbound-sync/domain
 import {
   judgeNewEbayListing,
   newListingProblems,
+  type ListedSlab,
   type NewListingFacts,
   type NewListingJudgement,
   type NewListingProblem,
@@ -31,6 +32,7 @@ import {
   dropNewListing,
   postponeConnection,
   postponeNewListing,
+  readListedSlabs,
   readListingCheckState,
   readNewListingFacts,
   readNewListingRows,
@@ -58,6 +60,8 @@ export type NewListingItem = Readonly<{
   subtitle: string | null;
   priceMinor: number | null;
   quantity: number | null;
+  /** The eBay listing this same slab was in at the seller's last check. */
+  onEbay: ListedSlab | null;
 }>;
 type Group<Item = NewListingItem> = Readonly<{ count: number; items: readonly Item[] }>;
 export type NewListingsView = Readonly<{
@@ -130,11 +134,12 @@ export function createEbayNewListings(deps: {
         ? last
         : null;
     const settings = await readSettings(db, target.connectionId);
+    const listed = await readListedSlabs(db, state.scope.bindingId);
     const missing: NewListingNeed | null = !state.scope.writable
       ? "access"
       : check === "checking"
         ? "checking"
-        : !scan
+        : !scan || !listed
           ? "matches"
           : scan.unidentified
             ? "review"
@@ -161,6 +166,7 @@ export function createEbayNewListings(deps: {
             setup: state.setup,
             setupProblems,
             scan: scan!,
+            listed: listed!,
           }
         : null;
     return { ...state, scan, needs, listing };
@@ -514,6 +520,7 @@ function present({ listing, inventoryItemId }: NewListingFacts, judgement: NewLi
     subtitle: itemSubtitle.kind === "present" ? itemSubtitle.value : null,
     priceMinor: ready?.price.amountMinor ?? null,
     quantity: ready?.quantity ?? null,
+    onEbay: (judgement.kind === "problem" && judgement.listed) || null,
   };
 }
 

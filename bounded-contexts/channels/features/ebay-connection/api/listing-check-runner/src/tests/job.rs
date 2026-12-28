@@ -8,8 +8,8 @@ use crate::{
         check::{self, EXTEND, INTERRUPT, MOVED, MOVING, READ, READ_TO_MOVE, SAVE},
         context,
         listings::{
-            self, AWAIT, CHECK, DROP, FACTS, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE, REMEMBER,
-            STARTED, backoff,
+            self, AWAIT, CHECK, DROP, FACTS, LISTED, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE,
+            REMEMBER, STARTED, backoff,
         },
         sales::{self, END, READS, SETTLED},
         state::{HEAD, LINK_VERSION, fence, places},
@@ -124,6 +124,7 @@ fn new_listings_are_kept_with_the_incumbents_statements() {
             &POSTPONE_ALL.replace("$2::text::uuid", "$2"),
             &lease(DROP),
             CHECK,
+            LISTED,
             &REMEMBER.replace("$2::text::jsonb", "$2::jsonb"),
             FACTS,
         ],

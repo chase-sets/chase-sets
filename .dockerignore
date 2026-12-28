@@ -1158,6 +1158,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/collections/features/saved-lists/api/collections-api/**/*.rs
 !bounded-contexts/collections/features/saved-lists/api/collections-api/**/Cargo.toml
 !bounded-contexts/collections/features/saved-lists/api/collections-api/**/Cargo.lock
+!bounded-contexts/commercial-terms/features/home/api/commercial-terms-api/**/*.rs
+!bounded-contexts/commercial-terms/features/home/api/commercial-terms-api/**/Cargo.toml
+!bounded-contexts/commercial-terms/features/home/api/commercial-terms-api/**/Cargo.lock
 !bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/*.rs
 !bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/Cargo.toml
 !bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/Cargo.lock
@@ -1218,6 +1221,7 @@ bounded-contexts/catalog/support/authoring-support/catalog-api/**/target
 bounded-contexts/catalog/support/request-support/product-selection/**/target
 bounded-contexts/checkout/features/sessions/api/checkout-api/**/target
 bounded-contexts/collections/features/saved-lists/api/collections-api/**/target
+bounded-contexts/commercial-terms/features/home/api/commercial-terms-api/**/target
 bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/target
 bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/target
 bounded-contexts/discovery/features/item-detail/api/discovery-api/**/target

@@ -55,6 +55,7 @@ const COMPOSE: &str = include_str!("../../../../turnaround/domain/compose.ts");
 const PUBLICATION: &str = include_str!("../../../../turnaround/domain/publication.ts");
 const ATTRIBUTION: &str = include_str!("../../../../turnaround/domain/attribution.ts");
 const SELECTION: &str = include_str!("../../../../../../../contracts/product-selection/index.ts");
+const SEEDS: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/inventory.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -110,7 +111,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "async function loadCatalogItemSummaries(",
             "\nexport async function listNativeInventoryExportItems(",
-            0xef85_4abc_6a54_9261,
+            0x3fae_8b1f_c1aa_de1c,
         ),
         (
             QUERIES,
@@ -455,6 +456,16 @@ fn listed(source: &str, from: &str, to: &str) -> Vec<String> {
 
 #[test]
 fn a_kind_is_named_in_the_same_words() {
+    let list = part(
+        QUERIES,
+        "const CARD_BLUEPRINT_IDS: readonly string[] = [",
+        "]",
+    );
+    let blueprints = list.split("blueprints.").skip(1);
+    let blueprints = blueprints.map(|rest| rest.split(',').next().unwrap());
+    let blueprints = blueprints.map(|name| listed(SEEDS, &format!(" {name}: "), ","));
+    let blueprints: Vec<String> = blueprints.flatten().collect();
+    assert_eq!(blueprints, items::CARD_BLUEPRINTS);
     let families = listed(INTENTS, "export const inventoryMutationFamilies = [", "]");
     assert_eq!(families, attempts::FAMILIES);
     let mut reasons = BTreeSet::new();
