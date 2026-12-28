@@ -422,6 +422,12 @@ export function createPostgresWorkSignalWaiter(
         return result;
       }
 
+      // Stopped while the listener was connecting: the stop could not abort a wait that had not begun.
+      if (stopped) {
+        input.observer?.waitEnded?.({ channel, result: "aborted" });
+        return "aborted";
+      }
+
       const result = await new Promise<WorkSignalWaitResult>((resolve) => {
         let settled = false;
         let entry: Readonly<{

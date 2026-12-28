@@ -376,6 +376,29 @@ describe("work signal composite", () => {
     expect(client.releaseErrors()).toEqual([true]);
   });
 
+  it("ends a wait whose listener was still connecting when the waiter stopped", async () => {
+    const client = createNotificationClient();
+    let connect: () => void = () => undefined;
+    const connecting = new Promise<void>((resolve) => {
+      connect = resolve;
+    });
+    const pool: PgTransactionalPool = {
+      ...createPoolForClient(client),
+      connect: async () => {
+        await connecting;
+        return client;
+      },
+    };
+    const waiter = createPostgresWorkSignalWaiter(pool, { channel: "durable_job_events" });
+    const wait = waiter.wait({ timeoutMs: 60_000, matches: () => true });
+    const stop = waiter.stop();
+    connect();
+
+    await expect(wait).resolves.toBe("aborted");
+    await stop;
+    expect(client.releaseErrors()).toEqual([true]);
+  });
+
   it("stops the push dispatcher without releasing its listener client twice", async () => {
     const client = createNotificationClient();
     const dispatcher = startPostgresProjectionWakePushDispatcher({
