@@ -20,16 +20,28 @@ function filesUnder(root) {
 // Each finder returns one { typed, code } per place that creates an issue. A place it cannot read counts as untyped.
 const creator = (typed, code) => ({ typed, code: code.replace(/\s+/g, " ").slice(0, 160) });
 
-function cliCreators(words) {
-  if (words.some((word, index) => word === "issue" && words[index + 1] === "create"))
-    return [creator(false, words.join(" "))];
-  if (!words.includes("api") || !words.some(isIssuesUrl)) return [];
+// A GraphQL mutation counts as typed only when the type stands in the mutation text itself.
+const graphqlCreators = (text) =>
+  [...text.matchAll(/\bcreateIssue\s*\(\s*input\b[^)]*/g)].map(([mutation]) =>
+    creator(/\bissueTypeId\b/.test(mutation), mutation),
+  );
+
+function cliCreators(rawWords) {
+  if (rawWords.some((word, index) => word === "issue" && rawWords[index + 1] === "create"))
+    return [creator(false, rawWords.join(" "))];
+  if (!rawWords.includes("api")) return [];
+  const words = rawWords.flatMap((word) => {
+    const [, option, value] = /^(--(?:method|input|field|raw-field)(?==)|-[XfF](?=.))=?([\s\S]*)$/.exec(word) ?? [];
+    return option ? [option, value] : [word];
+  });
+  if (!words.some(isIssuesUrl)) return [];
   const method = words[words.findIndex((word) => /^(?:-X|--method)$/.test(word)) + 1];
   const writes = /^POST$/i.test(method) || words.some((word) => /^(?:-[fF]|--(?:raw-)?field|--input)$/.test(word));
   if (!writes || words.some((word) => /^GET$/i.test(word))) return [];
+  // A type that is empty, or comes from a variable without a default, may be missing at run time.
   return [
     creator(
-      words.some((word) => /^type=./.test(word)),
+      words.some((word) => /^type=(?:[^\s$*]|\$\{\w+:-[^}$])/.test(word)),
       words.join(" "),
     ),
   ];
@@ -40,18 +52,22 @@ function shellCreators(source) {
   const values = new Map(
     [...text.matchAll(/^\s*\$?(\w+)\s*=\s*["']?([^"'\n]*)/gm)].map(([, name, value]) => [name, value]),
   );
-  const creators = [];
-  for (const line of text.split("\n")) {
-    if (/^\s*#/.test(line)) continue;
+  const lines = text.split("\n").filter((line) => !/^\s*#/.test(line));
+  const creators = graphqlCreators(lines.join("\n"));
+  for (const line of lines) {
     const expanded = line.replace(/\$\{?(\w+)\}?/g, (whole, name) => values.get(name) ?? whole);
     for (const command of expanded.split(/(?=\bgh\s)/)) {
-      const words = (command.match(/"[^"]*"|'[^']*'|[^\s"'();|&]+/g) ?? []).map((word) => word.replace(/["']/g, ""));
+      const words = (command.match(/(?:"[^"]*"|'[^']*'|[^\s"'();|&])+/g) ?? []).map((word) =>
+        word.replace(/["']/g, ""),
+      );
       if (words[0] === "gh") creators.push(...cliCreators(words));
     }
     if (/\b(?:curl|wget|Invoke-RestMethod|Invoke-WebRequest|requests\.post)\b/.test(expanded)) {
-      const posts = /\bPOST\b|requests\.post|\s(?:-d|--data\S*|--json|--post-data)\b/i.test(expanded);
+      const posts = /(?:\b|-X)POST\b|requests\.post|\s(?:-d|--data\S*|--json|--post-data)\b/i.test(expanded);
       if (posts && /\/issues["'\s,)]|\/issues$/.test(expanded)) {
-        creators.push(creator(/["'\\]type["'\\]+\s*[:=]/.test(expanded), expanded));
+        creators.push(
+          creator(/["'\\]type["'\\]+\s*[:=]\s*["'\\]*(?!null\b|None\b)[^\s"'\\,}$]/.test(expanded), expanded),
+        );
       }
     }
   }
@@ -128,17 +144,19 @@ function javascriptCreators(source) {
       .filter(ts.isObjectLiteralExpression)
       .flatMap((object) => object.properties)
       .find((entry) => entry.name && entry.name.getText(tree).replace(/["']/g, "") === name);
+  const value = (entry) => entry?.initializer ?? entry?.name;
+  const isEmpty = (node) => /^(?:undefined|null|""|''|``)$/.test(node.getText(tree));
   const setsType = (node) =>
     branches(node).some((part) => {
       if (ts.isCallExpression(part) && part.expression.getText(tree) === "JSON.stringify")
         return setsType(part.arguments[0]);
       if (!ts.isObjectLiteralExpression(part)) return false;
+      const type = property(part, "type");
       return (
-        Boolean(property(part, "type")) ||
+        (type && !branches(value(type)).some(isEmpty)) ||
         part.properties.some((entry) => ts.isSpreadAssignment(entry) && setsType(entry.expression))
       );
     });
-  const value = (entry) => entry?.initializer ?? entry?.name;
 
   const creators = [];
   visitAll(tree, (node) => {
@@ -151,7 +169,7 @@ function javascriptCreators(source) {
       if (/\bgh\s+(?:issue|api)\s/.test(text)) creators.push(...shellCreators(text));
     }
     if (ts.isArrayLiteralExpression(node)) creators.push(...cliCreators(node.elements.flatMap(texts)));
-    if (!ts.isCallExpression(node)) return;
+    if (!ts.isCallExpression(node) && !(ts.isNewExpression(node) && node.arguments)) return;
     const callee = node.expression.getText(tree);
     if (/\bissues\s*\??\.\s*create$/.test(callee)) {
       creators.push(creator(setsType(node.arguments[0]), node.getText(tree)));
@@ -159,7 +177,8 @@ function javascriptCreators(source) {
     }
     const words = node.arguments.map((argument) => texts(argument));
     creators.push(...cliCreators(words.flat()));
-    if (!words.some((options) => options.some(isIssuesUrl))) return;
+    const request = node.arguments.find((argument) => texts(value(property(argument, "url"))).some(isIssuesUrl));
+    if (!request && !words.some((options) => options.some(isIssuesUrl))) return;
     if (words.flat().some((text) => /^POST .*issues$/.test(text))) {
       creators.push(creator(node.arguments.some(setsType), node.getText(tree)));
       return;
@@ -168,7 +187,8 @@ function javascriptCreators(source) {
     if (options) {
       const methods = texts(value(property(options, "method")));
       if (!methods.some((method) => /^(?:POST|\*)$/i.test(method))) return;
-      creators.push(creator(setsType(value(property(options, "body"))), node.getText(tree)));
+      const bodies = ["body", "data"].map((name) => value(property(options, name)));
+      creators.push(creator([request, ...bodies].some(setsType), node.getText(tree)));
     } else if (/(?:post|create)\w*$/i.test(callee)) {
       creators.push(creator(node.arguments.some(setsType), node.getText(tree)));
     }
@@ -186,6 +206,7 @@ function creatorsIn(path, source) {
       if (typeof child !== "string") visit(child);
       else if (key === "run") creators.push(...shellCreators(child));
       else if (key === "script") creators.push(...javascriptCreators(child));
+      else creators.push(...graphqlCreators(child));
     }
   };
   visit(parse(source));
@@ -237,7 +258,7 @@ function stepsOf(path, source) {
 const hidesFailure = ({ job, step }) =>
   job["continue-on-error"] !== undefined ||
   step["continue-on-error"] !== undefined ||
-  /\|\|\s*(?:true|:|exit\s+0)|set\s+\+e|\n\s*exit\s+0\s*$/.test(step.run ?? "");
+  /\|\|\s*(?:\{(?:[^}]*[;\n])?\s*)?(?:true|:|exit\s+0)|set\s+\+e|\n\s*exit\s+0\s*$/.test(step.run ?? "");
 
 describe("issue creation type contract", () => {
   it("sets a type wherever a workflow, action or script creates an issue", () => {
@@ -257,6 +278,9 @@ describe("issue creation type contract", () => {
     ["shell", "gh api --method POST repos/o/r/issues -f title=x@@"],
     ["shell", 'gh api "repos/${GITHUB_REPOSITORY}/issues" \\\n  -f title=x@@'],
     ["shell", 'url="repos/o/r/issues"\ngh api -X POST "$url" -f title=x@@'],
+    ["shell", "gh api --method=POST repos/o/r/issues --raw-field=title=x@@"],
+    ["shell", "gh api -XPOST repos/o/r/issues@@"],
+    ["shell", "gh api repos/o/r/issues --input=issue.json@@"],
     ["javascript", 'await github.rest.issues.create({@@ title: "x" });'],
     ["javascript", 'await octokit.request("POST /repos/{owner}/{repo}/issues", {@@ title: "x" });'],
     [
@@ -273,6 +297,12 @@ describe("issue creation type contract", () => {
       'const path = issue ? `issues/${issue.number}` : "issues"; await request(path, { method: issue ? "PATCH" : "POST", body: {@@ title } });',
     ],
     ["javascript", 'await githubPost("/issues", {@@ title });'],
+    ["javascript", 'await request({ method: "POST", url: "/repos/o/r/issues",@@ title });'],
+    ["javascript", 'await axios({ method: "post", url: `${api}/issues`, data: {@@ title } });'],
+    [
+      "javascript",
+      'await fetch(new Request("https://api.github.com/repos/o/r/issues", { method: "POST", body: JSON.stringify({@@ title }) }));',
+    ],
   ])("reports a planted %s creator only without its type: %s", (language, template) => {
     const root = mkdtempSync(join(tmpdir(), "issue-creation-type-"));
     const wrap = {
@@ -317,8 +347,34 @@ describe("issue creation type contract", () => {
       'await graphql("mutation($input: CreateIssueInput!) { createIssue(input: $input) { issue { id } } }");',
     ],
     ["planted.mjs", 'await fetch("/issues", { method: "POST", body: payloadFor(record) });'],
+    ["planted.sh", "gh api graphql -f query='mutation {\n  createIssue(input: { title: \"x\" }) { issue { id } }\n}'"],
+    [
+      "planted.sh",
+      'curl https://api.github.com/graphql -d \'{"query":"mutation{createIssue(input:{title:1}){issue{id}}}"}\'',
+    ],
+    [
+      "planted.py",
+      'query = """\nmutation($input: CreateIssueInput!) { createIssue(input: $input) { issue { id } } }\n"""',
+    ],
+    ["planted.ps1", "$query = 'mutation { createIssue(input: { title: \"x\" }) { issue { id } } }'"],
+    ["planted.yml", '{ "with": { "query": "mutation { createIssue(input: { title: 1 }) { issue { id } } }" } }'],
+    ["planted.sh", 'curl -XPOST https://api.github.com/repos/o/r/issues --data \'{"type":""}\''],
+    ["planted.sh", 'gh api repos/o/r/issues -f title=x -f "type=$ISSUE_TYPE"'],
+    ["planted.sh", 'ISSUE_TYPE=""\ngh api repos/o/r/issues -f title=x -f type="$ISSUE_TYPE"'],
+    ["planted.mjs", "await github.rest.issues.create({ title, type: undefined });"],
+    ["planted.mjs", 'await github.rest.issues.create({ title, type: "" });'],
+    ["planted.mjs", 'await github.rest.issues.create({ title, type: urgent ? "Bug" : undefined });'],
   ])("reports %s: %s", (path, source) => {
     expect(creatorsIn(path, source)).toContainEqual(expect.objectContaining({ typed: false }));
+  });
+
+  it.each([
+    ["planted.sh", 'ISSUE_TYPE=Bug\ngh api repos/o/r/issues -f title=x -f "type=$ISSUE_TYPE"'],
+    ["planted.sh", 'gh api repos/o/r/issues -f title=x -f type="${ISSUE_TYPE:-Bug}"'],
+    ["planted.sh", 'curl -XPOST https://api.github.com/repos/o/r/issues --data \'{"type":"Bug"}\''],
+    ["planted.py", 'query = "mutation { createIssue(input: { issueTypeId: 1 }) { issue { id } } }"'],
+  ])("accepts a type that is always set: %s: %s", (path, source) => {
+    expect(creatorsIn(path, source)).toEqual([expect.objectContaining({ typed: true })]);
   });
 
   it.each([
@@ -352,6 +408,7 @@ describe("issue creation type contract", () => {
       { run: `set +e\nnode ./${monitor}` },
       { run: `node ${monitor}\nexit 0\n` },
       { run: `pnpm run ops -- ${aliasesOf(health)[0]} || exit 0` },
+      { run: `node ${monitor} || { echo failed; exit 0; }` },
       { uses: "./.github/actions/planted-reporter", "continue-on-error": true },
       { uses: "./.github/actions/planted-outer", "continue-on-error": true },
       { run: "gh api --method POST repos/o/r/issues -f type=Bug || :" },
