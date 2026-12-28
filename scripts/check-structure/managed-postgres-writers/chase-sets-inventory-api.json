@@ -9,7 +9,7 @@
     "src/channel_skus.rs": "2b844083c3d86309566687badb8fa3d1b20be9ae915cd3e44fff74b5259e6a61",
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
     "src/imports.rs": "95dfe2957b157d9ec53ac8548741d09cb945ebcf7ccb0f595d63a8becf984a0d",
-    "src/incumbent_tests.rs": "6ae3f3a1832344e9ebc468129b03239612d7094da7de754086e88acfb4433008",
+    "src/incumbent_tests.rs": "b6ae000eee6811d3e78ae9681e241a065b2574d2ef79cf45e88bf812ddab29e5",
     "src/items.rs": "e6d1e549d21ad26d210dfcbf4f5b7bb1b7935ce94313e78e245974f154c784cd",
     "src/lib.rs": "06174f67db41f2f740160ed786bdd12f2d0e496155c0f5b13ab0e4ee68c9d651",
     "src/locations.rs": "9bc57e064a5d6a482e7aa7f00c9e3b167274a02701618e2ebe75f286e54a8e2a",

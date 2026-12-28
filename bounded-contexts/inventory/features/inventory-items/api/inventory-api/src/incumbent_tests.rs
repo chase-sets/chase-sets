@@ -456,7 +456,11 @@ fn listed(source: &str, from: &str, to: &str) -> Vec<String> {
 
 #[test]
 fn a_kind_is_named_in_the_same_words() {
-    let list = part(QUERIES, "const CARD_BLUEPRINT_IDS: readonly string[] = [", "]");
+    let list = part(
+        QUERIES,
+        "const CARD_BLUEPRINT_IDS: readonly string[] = [",
+        "]",
+    );
     let blueprints = list.split("blueprints.").skip(1);
     let blueprints = blueprints.map(|rest| rest.split(',').next().unwrap());
     let blueprints = blueprints.map(|name| listed(SEEDS, &format!(" {name}: "), ","));
