@@ -266,6 +266,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
             if let Some(attempt) = &screen.attempt {
                 <AttemptBanner t={t} p={p} screen={screen} attempt={attempt} />
             }
+            <super::AtOrderLimit p={p} limit={screen.order_limit} />
         </div>
         if matches!(screen.recovery, Some(Recovery::Pending | Recovery::ConfirmationPending)) {
             <div class={(Card, Tinted)} role="status">

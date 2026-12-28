@@ -18863,8 +18863,7 @@ async fn a_seller_at_the_open_order_limit_is_told_before_accepting_an_offer() {
     let pilot = Pilot::new().await;
     let says = [
         "You&#39;re at your open order limit",
-        "Your limit is 5 open orders. An offer you accept now may not become an order.",
-        "Ship an order or raise the limit first.",
+        "Your limit is 5. An offer you accept now may not become an order. Ship an order or raise the limit first.",
     ];
     for page in [OFFER_MATCHES, "/account/offers/matches/off_ready", SELL_LIST_PAGE, "/account/desk/offers"] {
         let (status, _, html) = pilot.send(get(page, Some("trader_full"))).await;

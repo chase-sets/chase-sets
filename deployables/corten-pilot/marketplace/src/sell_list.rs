@@ -485,6 +485,8 @@ pub struct SellListScreen {
     pub notice: Option<String>,
     /// The last write, when it is not known to have applied or applied in part.
     pub attempt: Option<AttemptNotice>,
+    /// The account's open order limit, once it is reached (`SellerListingList::reached_order_limit`).
+    pub order_limit: Option<u64>,
 }
 
 /// The list's totals in cents, as Checkout added them up. The amounts are none while they are
@@ -580,6 +582,7 @@ impl SellListScreen {
             recovery: None,
             notice: None,
             attempt: None,
+            order_limit: None,
         }
     }
 
@@ -861,8 +864,13 @@ async fn render(
     }
     // A list with lines is reviewed by Checkout, payout readiness and all; an empty one has only
     // the payout readiness to show.
+    let mut order_limit = None;
     let (review, payout) = if account && !list.items.is_empty() {
-        let review = match caller.sell_list_review(place.registration(), surface.path()).await {
+        let plain = config.platform.caller(headers, config.proto, None);
+        let read = caller.sell_list_review(place.registration(), surface.path());
+        let (read, limit) = tokio::join!(read, plain.reached_order_limit());
+        order_limit = limit;
+        let review = match read {
             Ok(review) => review,
             Err(error) if waiting && error.catching_up() => {
                 outcomes.caught_up_with(&error, handoff.freshness(), "sell-list-composite-review");
@@ -901,6 +909,7 @@ async fn render(
     screen.merged = merged.filter(|_| screen.registration);
     screen.confirmation = confirmation.filter(|_| account);
     screen.recovery = recovery;
+    screen.order_limit = order_limit;
     let status = match &notice {
         None => StatusCode::OK,
         Some(Notice::Refused(_)) => StatusCode::UNPROCESSABLE_ENTITY,
