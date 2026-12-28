@@ -251,7 +251,7 @@ describe("platform-compose-ingress", () => {
     }
   });
 
-  it("ends the upstream stream when the client leaves, as the real ingress does", async () => {
+  it("passes a stream's headers on at once and ends it when the client leaves, as the real ingress does", async () => {
     let upstreamClosed;
     const closed = new Promise((resolve) => {
       upstreamClosed = resolve;
@@ -259,7 +259,7 @@ describe("platform-compose-ingress", () => {
     const upstream = createHttpServer((_request, response) => {
       response.once("close", () => upstreamClosed(true));
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write(": open\n\n");
+      response.flushHeaders();
     });
     const upstreamPort = await listen(upstream);
     const server = createComposeIngressServer({
@@ -271,9 +271,8 @@ describe("platform-compose-ingress", () => {
       const port = await listen(server);
       const client = httpRequest({ host: "127.0.0.1", port, path: "/live", agent: false }).end();
       client.on("error", () => {});
-      const [response] = await once(client, "response");
+      const [response] = await once(client, "response", { signal: AbortSignal.timeout(2_000) });
       response.on("error", () => {});
-      await once(response, "data");
       client.destroy();
 
       const left = new Promise((resolve) => setTimeout(() => resolve(false), 2_000));
