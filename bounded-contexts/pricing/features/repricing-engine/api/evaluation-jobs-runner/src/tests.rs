@@ -524,8 +524,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "round",
             from(RUNTIME_TS, "// The admitted round renews its product lease"),
-            32506,
-            0xac12_a500_805f_f6b2,
+            34061,
+            0x9700_5156_9178_be81,
         ),
         (
             "parts",
@@ -548,8 +548,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "product round",
             include_str!("../../../read-model/product-round-state.ts"),
-            6130,
-            0x58c9_0f31_3203_c97a,
+            6642,
+            0x8ebd_9454_1fc4_7c3e,
         ),
         (
             "active revision",
