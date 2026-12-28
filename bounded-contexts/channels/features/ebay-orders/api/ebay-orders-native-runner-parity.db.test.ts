@@ -1397,6 +1397,97 @@ it.skipIf(!config)(
         await rest();
         console.info("f: orders to ship");
 
+        // A buyer who got all their money back leaves the seller with a question about the stock, once. It is taken back
+        // when the refund did not go through, unless the seller or shipping may have acted on it.
+        await connected("r");
+        await sells("r", { total: 50, counted: days(3), sales: days(2.9) });
+        await copy();
+        const paid = { "r-card": 60, "r-done": 59, "r-whole": 58, "r-left": 57, "r-both": 55, "r-unsaid": 54 };
+        const pair = (...refunds: readonly object[]) =>
+          sold("r-pair", 56, {
+            lineItems: [listed("r-pair-line", "123", 1, "15.00"), { ...listed("r-pair-2", "123", 1, "5.00"), refunds }],
+            ...(refunds.length ? { orderPaymentStatus: "PARTIALLY_REFUNDED" } : {}),
+          });
+        const first = [
+          ...Object.entries(paid).map(([order, minutes]) => sold(order, minutes)),
+          pair(),
+          sold("r-slow", 53),
+          sold("r-midway", 52),
+          sold("r-older", days(2)),
+        ];
+        ebay.sells("r", ...first);
+        await pass("f-paid", "r");
+        // Nobody knows yet that Inventory has this sale.
+        await onBoth(
+          "UPDATE channels_ebay_order_lines SET state='recording',committed_sale=NULL WHERE order_id='r-midway'",
+        );
+        const issued = { refundDate: ago(5).toISOString() };
+        /** An order whose card was refunded, and not its delivery. Only its line says so, or its own list says more. */
+        const cardBack = (order: string, minutes: number, more: object, whole: unknown = []) =>
+          sold(order, minutes, {
+            line: { refunds: [{ refundId: order, amount: usd("15.00"), ...more }] },
+            orderPaymentStatus: "PARTIALLY_REFUNDED",
+            paymentSummary: { refunds: whole },
+          });
+        const inFull = { orderPaymentStatus: "FULLY_REFUNDED" };
+        const refundedNow = changed(
+          first,
+          cardBack("r-card", 60, issued),
+          cardBack("r-done", 59, issued),
+          sold("r-whole", 58, inFull),
+          sold("r-left", 57, { ...inFull, ...shipped }),
+          pair({ refundId: "r-pair", amount: usd("5.00"), ...issued }),
+          cardBack("r-both", 55, issued),
+          cardBack("r-unsaid", 54, issued),
+          cardBack("r-slow", 53, {}),
+          cardBack("r-midway", 52, issued),
+          sold("r-older", days(2), inFull),
+          sold("r-first", 51, inFull),
+        );
+        ebay.sells("r", ...refundedNow);
+        await later("r");
+        await pass("f-refunds", "r");
+        await answered("r", "r-done", "handled");
+        await answered("r", "r-left", "handled");
+        // An answer that does not say what became of a refund changes nothing.
+        const unclear = changed(
+          refundedNow,
+          cardBack("r-done", 59, issued, "?"),
+          sold("r-whole", 58, { orderPaymentStatus: "PARTIALLY_REFUNDED" }),
+          sold("r-both", 55, cancelled),
+          cardBack("r-unsaid", 54, { ...issued, refundStatus: "HELD" }),
+          cardBack("r-slow", 53, issued, [{ amount: usd("15.00"), refundStatus: "PENDING" }]),
+        );
+        ebay.sells("r", ...unclear);
+        await later("r");
+        await pass("f-refunds-unsaid", "r");
+        // Some did not go through. One failed before the sale it was for was read again, as that is read once a day.
+        const undone = changed(
+          unclear,
+          cardBack("r-card", 60, { ...issued, refundStatus: "FAILED" }),
+          cardBack("r-done", 59, issued, [{ refundId: "r-done", amount: usd("15.00"), refundStatus: "FAILED" }]),
+          sold("r-whole", 58),
+          { ...pair({ refundId: "r-pair", amount: usd("5.00"), ...issued }), ...shipped },
+          sold("r-unsaid", 54),
+          cardBack("r-slow", 53, issued, [{ refundId: "r-slow", amount: usd("15.00"), refundStatus: "REFUNDED" }]),
+          sold("r-older", days(2)),
+        );
+        ebay.sells("r", ...undone);
+        const daily = async () => {
+          await later("r");
+          await onBoth("UPDATE channels_ebay_order_reads SET recheck_started_at=$2 WHERE connection_id=$1", [
+            targetOf("r").connectionId,
+            lately(days(1.1)),
+          ]);
+        };
+        await daily();
+        await pass("f-refunds-undone", "r");
+        for (const order of ["r-done", "r-whole", "r-older"]) await answered("r", order, "handled");
+        await daily();
+        await pass("f-refunds-settled", "r");
+        await rest();
+        console.info("f: refunds");
+
         // eBay is told once that an order shipped, after it was asked whether it knows already.
         const queued = (seller: string, order: string, daysAgo: number) =>
           inc.channels.query("UPDATE channels_ebay_shipments SET queued_at=$3 WHERE connection_id=$1 AND order_id=$2", [
