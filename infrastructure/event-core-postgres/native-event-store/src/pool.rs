@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::{
-    Row,
+    Row, SimpleQueryMessage, SimpleQueryRow,
     types::{FromSql, ToSql, Type},
 };
 
@@ -234,6 +234,21 @@ impl Session {
         let then = self.state;
         self.exchange(async |client| client.execute_typed(sql, params).await, then)
             .await
+    }
+
+    /// Sends several statements as one message, which is one transaction unless one is open, and
+    /// returns their rows as text. A `SET LOCAL` in it ends with it. It takes no parameters, so
+    /// `sql` may hold constants and numbers and never a text from a request or a row.
+    pub async fn batch(&mut self, sql: &str) -> Result<Vec<SimpleQueryRow>, DbError> {
+        let then = self.state;
+        let answers = self
+            .exchange(async |client| client.simple_query(sql).await, then)
+            .await?;
+        let rows = answers.into_iter().filter_map(|answer| match answer {
+            SimpleQueryMessage::Row(row) => Some(row),
+            _ => None,
+        });
+        Ok(rows.collect())
     }
 
     /// Opens a transaction. Dropping the session before [`Session::commit`] rolls it back.

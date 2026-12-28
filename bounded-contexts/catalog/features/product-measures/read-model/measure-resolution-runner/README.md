@@ -36,10 +36,10 @@ The rows it reads belong to other writers, so a fact first waits until:
 It does not wait for `catalog-dimension-projection`, which writes when an Option
 applies. When a fact is resolved before that projection has applied a change, the
 sweep below publishes the item again. The same holds for a fact resolved while that
-projection is rebuilt, when its rows are missing or older: once the rebuild has
-ended, the sweep checks every item of the Blueprints it can concern, and once more
-after two minutes for a pass of this runner that was still open. A longer
-`pass_timeout` than those two minutes would need a longer wait there.
+projection or `catalog-blueprint-projection` is rebuilt, when its rows are missing or
+older: once the rebuild has ended, the sweep checks every item of the Blueprints it can
+concern, and once more after two minutes for a pass of this runner that was still open.
+A longer `pass_timeout` than those two minutes would need a longer wait there.
 
 A wait is transient: the page rolls back, and the next pass tries the fact again. It
 quarantines nothing, and it holds every later fact of the group, as the incumbent's

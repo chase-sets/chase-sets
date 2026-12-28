@@ -19,6 +19,10 @@ Product Contents rollout QA is tracked in [Product Contents QA/UAT](./runbooks/p
 
 Completed milestone evidence, signoff checklists, and audits live in the closing GitHub issue/PR and git history, not in this folder.
 
+New durable docs go where their subject lives: a local term in `bounded-contexts/<context>/GLOSSARY.md`, a cross-context term in [the marketplace glossary](./GLOSSARY.md), a context note in `bounded-contexts/<context>/docs/`, and API docs in `docs/api/`. Write an ADR only for a decision that is hard to reverse or surprising and has real trade-offs. Add a doc here when it belongs in this map.
+
+When a doc, the glossary and the code disagree, settle on one term or fact and name the context that owns it before building on it.
+
 ## Core References
 
 ### Product and language
@@ -46,7 +50,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 
 - [Goal-Based Browser Probes](./contributing/browser-usability.md): advisory goal-only Luna probes, independent outcome checks, bounded browser recording, and correctness-conditioned timing comparisons.
 
-- [Direct delivery](../AGENTS.md#direct-delivery): how to ship a change. The [Backlog Model](./contributing/backlog-model.md) explains existing GitHub records and historical controller terminology.
+- [Direct delivery](../AGENTS.md#direct-delivery): how to ship a change. The [Backlog Model](./contributing/backlog-model.md) explains what milestones, epics, issue types and labels mean.
 - [Public Knowledge Base Change Convention](./contributing/public-knowledge-base.md): the `KB:` pull-request/issue marker, warning-only feature-slice ratchet, and documented post-launch block-mode transition.
 - [Workflow Authority Grants](./contributing/workflow-authority-grants.md): owner fragments and generation rules for managed Postgres workflow grants.
 
@@ -139,6 +143,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Production Public App](./runbooks/production-public-app.md): the Corten public app serving chasesets.com and www.chasesets.com, rolling back by deploying an earlier release, and recovering from a refused deploy.
 - [Beta Wave Exposure](./runbooks/beta-wave-exposure.md): policy-gated waitlist admission, proportional Argo exposure, monitoring, halt, and rollback procedure.
 - [Platform Loop Rollback](./runbooks/platform-loop-rollback.md): historical reference only. The platform and controller loops are retired.
+- [Operator Boundary And Target Reachability](./runbooks/operator-boundary.md): which operational steps agents own, which need a human, and how an operator package proves its targets are reachable.
 - [Money Operations](./runbooks/money-operations.md): checkout, wallet, Stripe payments, Connect payouts, launch checks, and smoke tests.
 - [Stripe Connect Accounts v2 Migration](./runbooks/stripe-connect-accounts-v2-migration.md): Accounts v1 compatibility selector, v2 rollout, existing-account disposition, and cleanup handoff for #3203.
 - [Fraud Operations](./runbooks/fraud-operations.md): fraud-control operator policy, including negative-balance collections thresholds and recovery behavior.

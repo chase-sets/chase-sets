@@ -5,7 +5,6 @@ import type {
 } from "@chase-sets/market-estimate-display";
 import type { SavedListId, SavedListLineId, SavedListVisibility } from "../../saved-lists/domain";
 
-export const savedListValuationProjectionName = "collections-saved-list-valuation-projection" as const;
 export const marketPriceEstimatedEventType = "pricing.market-price.estimated" as const;
 
 export type SavedListMarketEstimate = Readonly<{

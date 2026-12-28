@@ -6,9 +6,33 @@ export const experienceEnglishTranslations = {
   "experience.api.authentication.required": "Sign in to share platform feedback.",
   "experience.api.forbidden": "You do not have access to platform feedback.",
   "experience.api.platform.feedback.not.found": "Platform feedback was not found.",
-  "experience.api.reported.content.action.rejected": "The reported content action was rejected.",
+  "experience.api.reported.content.action.rejected.actionNotAllowed":
+    "This action isn't available for this kind of item. Choose one of the actions shown on its page.",
+  "experience.api.reported.content.action.rejected.invalidListingRemovalDirective":
+    "The marketplace couldn't be told to unlist this listing. Nothing was changed. Send the listing's ID to an engineer.",
+  "experience.api.reported.content.action.rejected.invalidRequest":
+    "The request was incomplete. Reload the page and choose the action again.",
+  "experience.api.reported.content.action.rejected.invalidTargetId":
+    "This ID isn't one the queue can act on. Open the item from the moderation queue and try again.",
+  "experience.api.reported.content.action.rejected.noteRequired":
+    "This action needs a note. Write why you are doing it, then choose the action again.",
+  "experience.api.reported.content.action.rejected.targetDisposed":
+    "This was already decided, so there is nothing left to acknowledge. Reload the page to see the decision.",
+  "experience.api.reported.content.action.rejected.targetNotQueued":
+    "The moderation queue has no report about this, so there is nothing to act on. Open the item from the queue again.",
+  "experience.api.reported.content.action.rejected.unknownAction":
+    "The queue doesn't know this action. Reload the page and choose one of the actions shown.",
+  "experience.api.reported.content.action.rejected.unknownTargetType":
+    "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
+  "experience.api.reported.content.forbidden": "You don't have access to reported content.",
   "experience.api.reported.content.not.found": "Reported content was not found.",
-  "experience.api.risk.alert.action.rejected": "The risk alert action was rejected.",
+  "experience.api.risk.alert.action.rejected.actionNotAllowed":
+    "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+  "experience.api.risk.alert.action.rejected.alertNotFound":
+    "This alert isn't in the queue any more. Go back to Risk Alerts and open it from the list.",
+  "experience.api.risk.alert.forbidden": "You don't have access to risk alerts.",
+  "experience.api.risk.alert.payoutReview.forbidden":
+    "You don't have permission to hold this account's payouts. Ask someone who does to request the review.",
   "experience.api.request.failed": "Experience request failed.",
   "experience.platformFeedback.topic.checkoutPayment": "Checkout or payment",
   "experience.platformFeedback.topic.easeOfUse": "Ease of use",

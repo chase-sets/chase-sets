@@ -1,4 +1,0 @@
-interface:
-  display_name: "Legacy Delivery"
-  short_description: "Inspect archived delivery reports without taking action"
-  default_prompt: "Use $delivery to interpret an archived delivery report read-only. Do not dispatch, publish, or change state."

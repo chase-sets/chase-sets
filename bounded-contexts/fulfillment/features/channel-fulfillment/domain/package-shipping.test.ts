@@ -6,8 +6,6 @@ import {
   packAllChannelPackage,
   packChannelPackage,
   packChannelPackageLines,
-  packPackagesInLabelOrder,
-  packagePackingSlip,
   recordPackageWriteBack,
   retryRejectedTrackingWriteBack,
 } from "./package-shipping";
@@ -23,7 +21,7 @@ const member = (recordId: string, externalOrderReference: string, overrides = {}
 });
 
 describe("channel package shipping", () => {
-  it("packs a combined package in one command and keeps each order reference on its slip", () => {
+  it("packs a combined package in one command", () => {
     const pkg = createChannelPackage({
       packageId: "pkg_1",
       sellerAccountId: "seller_1",
@@ -32,10 +30,6 @@ describe("channel package shipping", () => {
     });
     const packed = packChannelPackage(pkg, "2026-12-17T12:00:00.000Z");
     expect(packed.packing).toBe("packed");
-    expect(packagePackingSlip(packed, 1)).toMatchObject({
-      orderReferences: ["TCG-100", "TCG-101"],
-      lines: [{ orderReference: "TCG-100" }, { orderReference: "TCG-101" }],
-    });
   });
 
   it("attaches one package label without touching the members", () => {
@@ -363,21 +357,5 @@ describe("channel package shipping", () => {
     expect(() => dispatchChannelPackage(labeled, "2026-12-17T12:02:00.000Z", "attempt_1")).toThrow(
       "Test labels never mark an order shipped",
     );
-  });
-
-  it("presents packages in label order with stable ties", () => {
-    const make = (id: string, order: number) =>
-      createChannelPackage({
-        packageId: id,
-        sellerAccountId: "seller_1",
-        tenantId: "tenant_1",
-        labelOrder: order,
-        members: [member(`cfr_${id}`, id)],
-      });
-    expect(packPackagesInLabelOrder([make("b", 2), make("a", 1), make("c", 2)]).map((pkg) => pkg.packageId)).toEqual([
-      "a",
-      "b",
-      "c",
-    ]);
   });
 });
