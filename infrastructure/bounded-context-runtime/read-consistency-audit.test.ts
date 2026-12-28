@@ -104,9 +104,9 @@ describe("bounded context read consistency audit", () => {
     let events: readonly Readonly<Record<string, string>>[] = [];
     const pool = {
       query: async (text: string) =>
-        text.startsWith("SET LOCAL")
+        text.includes("FROM event_store_events")
           ? [{ rows: [] }, { rows: events }]
-          : { rows: [{ checkpoint_key: "sessions:checkout:v1", checkpoint: "4" }] },
+          : [{ rows: [] }, { rows: [{ checkpoint_key: "sessions:checkout:v1", checkpoint: "4" }] }],
     } as never;
     attachReadConsistencyMiddleware(
       { use: (_path, middleware) => middlewares.push(middleware) },
@@ -160,10 +160,14 @@ describe("bounded context read consistency audit", () => {
     expect(auditRecords).toEqual([
       expect.objectContaining({
         outcome: "fresh",
+        durationMs: expect.any(Number),
+        handledEventsOnly: true,
         handledEventWaits: { skipped: 1, keptCheckpointRule: 0, queryFailed: false },
       }),
       expect.objectContaining({
         outcome: "timeout",
+        durationMs: expect.any(Number),
+        handledEventsOnly: true,
         handledEventWaits: { skipped: 0, keptCheckpointRule: 0, queryFailed: false },
       }),
     ]);

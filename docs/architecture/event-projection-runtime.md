@@ -82,7 +82,7 @@ The checkpoint rule stays in force for a runner when any of these holds:
 1. Its event types are not known or empty, or its stream prefixes are an empty list.
 2. It is a reaction, or the read depends on one: what a reaction appends comes after the receipt.
 3. Its projection group is not at the revision the API reads, has a rebuild open or failed, or its rows need recovery, or one of its streams is blocked.
-4. The source's gap-safe head has not reached the receipt, the runner is more than 1,000 positions behind it, or a query fails or outlasts 250 ms.
+4. The source's gap-safe head has not reached the receipt, the runner is more than 1,000 positions behind it, or one of the rule's own queries (the health of the checkpoints, the scan of the source and, in the native host, the source's head) fails or outlasts 250 ms.
 5. The native host has no address for the source's database. It has one only for the contexts it answers and those they read.
 
 The TypeScript API and its native host apply the same rule and take the same setting. The native host's lists of event types are in `infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json`, which a test compares with the TypeScript subscriptions.

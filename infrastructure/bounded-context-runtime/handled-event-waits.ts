@@ -7,16 +7,23 @@ import {
 
 /** A subscription further behind than this keeps the checkpoint rule, so one scan reads at most this many events. */
 export const HANDLED_EVENT_SCAN_MAX_POSITIONS = 1_000n;
-export const HANDLED_EVENT_SCAN_TIMEOUT_MS = 250;
+/** Each of the rule's own queries ends here, and leaves the checkpoint rule. */
+export const HANDLED_EVENT_QUERY_TIMEOUT_MS = 250;
+
+/** How the code names contexts, projections and checkpoints: nothing that could end an SQL literal. */
+const CODE_NAME = /^[A-Za-z0-9_.:-]+$/u;
 
 /**
  * The checkpoints whose word can be taken for what their projection has applied: the group is at the
  * revision this process reads, no rebuild of it is open or failed, its rows survived the last crash
  * and none of its streams is blocked. The checkpoint comes from the same snapshot as that evidence.
- * The native API runs the same statement.
+ * The native API runs the same statement. `wanted` is a list of rows; see `queryWithinLimit` for why
+ * they are not parameters.
  */
-export const HEALTHY_CHECKPOINTS_SQL = `SELECT wanted.checkpoint_key, checkpoint.last_global_position::text AS checkpoint
-FROM unnest($1::text[], $2::text[], $3::text[], $4::integer[])
+const healthyCheckpointsSql = (
+  wanted: string,
+) => `SELECT wanted.checkpoint_key, checkpoint.last_global_position::text AS checkpoint
+FROM (VALUES ${wanted})
   AS wanted (checkpoint_key, target_context_name, projection_name, projection_revision)
 JOIN ${SUBSCRIPTION_CHECKPOINTS_TABLE} AS checkpoint
   ON checkpoint.checkpoint_key = wanted.checkpoint_key
@@ -90,6 +97,10 @@ function isKnown(candidate: HandledEventCandidate): candidate is KnownCandidate 
     candidate.projectionRevision !== undefined &&
     candidate.targetPool !== undefined &&
     candidate.sourcePool !== undefined &&
+    [candidate.checkpointKey, candidate.targetContextName, candidate.projectionName].every((name) =>
+      CODE_NAME.test(name),
+    ) &&
+    Number.isSafeInteger(candidate.projectionRevision) &&
     (candidate.eventTypes?.length ?? 0) > 0 &&
     candidate.streamPrefixes?.length !== 0 &&
     candidate.sourceHeadPosition !== null &&
@@ -192,12 +203,14 @@ async function readHealthyCheckpoints<Candidate extends KnownCandidate>(
   pool: PgTransactionalPool,
   candidates: readonly Candidate[],
 ): Promise<readonly Readonly<{ candidate: Candidate; checkpoint: bigint }>[]> {
-  const { rows } = await pool.query<Readonly<{ checkpoint_key: string; checkpoint: string }>>(HEALTHY_CHECKPOINTS_SQL, [
-    candidates.map((candidate) => candidate.checkpointKey),
-    candidates.map((candidate) => candidate.targetContextName),
-    candidates.map((candidate) => candidate.projectionName),
-    candidates.map((candidate) => candidate.projectionRevision),
-  ]);
+  const wanted = candidates.map(
+    ({ checkpointKey, targetContextName, projectionName, projectionRevision }) =>
+      `('${checkpointKey}', '${targetContextName}', '${projectionName}', ${projectionRevision})`,
+  );
+  const rows = await queryWithinLimit<Readonly<{ checkpoint_key: string; checkpoint: string }>>(
+    pool,
+    healthyCheckpointsSql(wanted.join(", ")),
+  );
   const checkpoints = new Map(rows.map((row) => [row.checkpoint_key, BigInt(row.checkpoint)]));
   return candidates.flatMap((candidate) => {
     const checkpoint = checkpoints.get(candidate.checkpointKey);
@@ -209,23 +222,32 @@ type SourceEvent = Readonly<{ position: bigint; eventType: string; streamId: str
 
 /**
  * Every event of a short range, whatever its type: the range alone bounds the work, and only the
- * index on `global_position` can serve it. The two statements travel as one simple-protocol message,
- * which is one implicit transaction: the timeout covers the read and ends with it, in one round trip
- * on one connection. That protocol binds no parameters; both positions are integers.
+ * index on `global_position` can serve it.
  */
 async function readEvents(pool: PgTransactionalPool, after: bigint, through: bigint): Promise<readonly SourceEvent[]> {
-  const results: unknown = await pool.query(handledEventScanSql(after, through));
-  const rows = Array.isArray(results) && results.length === 2 ? (results[1]?.rows as unknown) : undefined;
-  if (!Array.isArray(rows)) throw new Error("The event store did not answer the scan.");
-  return rows.map((row: Readonly<{ position: string; event_type: string; stream_id: string }>) => ({
+  const rows = await queryWithinLimit<Readonly<{ position: string; event_type: string; stream_id: string }>>(
+    pool,
+    `SELECT global_position::text AS position, event_type, stream_id FROM event_store_events WHERE global_position > ${after} AND global_position <= ${through}`,
+  );
+  return rows.map((row) => ({
     position: BigInt(row.position),
     eventType: row.event_type,
     streamId: row.stream_id,
   }));
 }
 
-export function handledEventScanSql(after: bigint, through: bigint): string {
-  return `SET LOCAL statement_timeout = ${HANDLED_EVENT_SCAN_TIMEOUT_MS}; SELECT global_position::text AS position, event_type, stream_id FROM event_store_events WHERE global_position > ${after} AND global_position <= ${through}`;
+/**
+ * The limit and the query travel as one simple-protocol message, which is one implicit transaction:
+ * the limit covers the query and ends with it, in one round trip on one connection. That protocol
+ * binds no parameters, so `sql` may hold integers and a `CODE_NAME` and nothing else that varies.
+ */
+async function queryWithinLimit<Row>(pool: PgTransactionalPool, sql: string): Promise<readonly Row[]> {
+  const results: unknown = await pool.query(
+    `SET LOCAL statement_timeout = ${HANDLED_EVENT_QUERY_TIMEOUT_MS}; ${sql}`,
+  );
+  const rows = Array.isArray(results) && results.length === 2 ? (results[1]?.rows as unknown) : undefined;
+  if (!Array.isArray(rows)) throw new Error("The database did not answer a query about handled events.");
+  return rows;
 }
 
 function selects(candidate: KnownCandidate, event: SourceEvent): boolean {

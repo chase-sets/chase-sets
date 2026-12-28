@@ -106,7 +106,8 @@ impl Native {
         }
         let started = Instant::now();
         let waited = wait(mount, rule, &parts.headers, hosted, shared.patience).await;
-        if let Some(handled) = waited.handled {
+        if waited.has_looked {
+            let handled = waited.handled;
             let outcome = match &waited.outcome {
                 Ok(()) => "fresh",
                 Err(Unfresh::Told(answer)) if answer.status == StatusCode::SERVICE_UNAVAILABLE => {
@@ -120,9 +121,10 @@ impl Native {
                 method = %rule.method,
                 route = rule.path,
                 durationMs = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                handledEventWaits.skipped = handled.skipped,
-                handledEventWaits.keptCheckpointRule = handled.kept_checkpoint_rule,
-                handledEventWaits.queryFailed = handled.query_failed,
+                handledEventsOnly = shared.patience.handled_events_only,
+                handledEventWaits.skipped = handled.map(|one| one.skipped),
+                handledEventWaits.keptCheckpointRule = handled.map(|one| one.kept_checkpoint_rule),
+                handledEventWaits.queryFailed = handled.map(|one| one.query_failed),
                 "Read-after-write freshness evaluated."
             );
         }

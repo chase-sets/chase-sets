@@ -74,6 +74,7 @@ export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = 
   });
   return {
     port: (server.address() as AddressInfo).port,
+    projectionGroups: runtime.projectionGroups,
     sync,
     close: async () => {
       await new Promise<void>((resolve) => {

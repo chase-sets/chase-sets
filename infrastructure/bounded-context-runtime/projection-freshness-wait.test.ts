@@ -9,11 +9,10 @@ import { ProjectionFreshnessTimeoutError, waitForProjectionFreshness } from "./i
 // The rule itself runs against Postgres in handled-event-waits.db.test.ts.
 describe("freshness by handled events", () => {
   function fixture() {
+    const checkpoints = [{ rows: [] }, { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] }];
     const query = vi.fn(
-      async (text: string, _values?: readonly unknown[]): Promise<unknown> =>
-        text.startsWith("SET LOCAL")
-          ? [{ rows: [] }, { rows: [] }]
-          : { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] },
+      async (text: string): Promise<unknown> =>
+        text.includes("FROM event_store_events") ? [{ rows: [] }, { rows: [] }] : checkpoints,
     );
     const pool = { query } as never;
     const runner = {
@@ -49,7 +48,7 @@ describe("freshness by handled events", () => {
       pollIntervalMs: 1,
       handledEventsOnly: true,
     };
-    return { query, runner, group, input };
+    return { checkpoints, query, runner, group, input };
   }
   const kept = { skipped: 0, keptCheckpointRule: 1, queryFailed: false };
 
@@ -75,6 +74,7 @@ describe("freshness by handled events", () => {
     ["it selects no event type", { eventTypes: [] }],
     ["it selects no stream", { streamPrefixes: [] }],
     ["its source is unknown", { sourcePool: undefined }],
+    ["its checkpoint has a name that code would not give it", { checkpointKey: "orders:ordering:v1') --" }],
   ])("keeps the checkpoint rule, unasked, when %s", async (_why, change) => {
     const { input, runner, query } = fixture();
     Object.assign(runner, change);
@@ -91,12 +91,12 @@ describe("freshness by handled events", () => {
   });
 
   it("reads every stream when the subscription names no prefix", async () => {
-    const { input, runner, query } = fixture();
+    const { checkpoints, input, runner, query } = fixture();
     runner.streamPrefixes = undefined;
     query.mockImplementation(async (text) =>
-      text.startsWith("SET LOCAL")
+      text.includes("FROM event_store_events")
         ? [{ rows: [] }, { rows: [{ position: "9", event_type: "ordering.order-placed", stream_id: "other-1" }] }]
-        : { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] },
+        : checkpoints,
     );
     await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({
       details: { handledEventWaits: { skipped: 0, keptCheckpointRule: 0, queryFailed: false } },

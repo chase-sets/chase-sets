@@ -28,8 +28,11 @@ The generated route inventory at `artifacts/read-after-write-route-inventory.md`
 | `receiptSourceCount` | Number of source contexts in the receipt. | Numeric count. |
 | `receiptEventCount` | Total event count in the receipt. | Numeric count only; no event ids. |
 | `dependencies` | Target context and projection group selected for the wait. | Projection names only. |
-| `handledEventWaits` | Present when `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` is on and something was behind at the first check: `skipped` subscriptions that had nothing of the write to apply, `keptCheckpointRule` subscriptions held to their checkpoint, and whether one of its queries failed. | Counts and a boolean only. |
+| `handledEventsOnly` | Whether `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` was on for this read. | Boolean only. |
+| `handledEventWaits` | Present when it was on and something was behind at the first check: `skipped` subscriptions that had nothing of the write to apply, `keptCheckpointRule` subscriptions held to their checkpoint, and `queryFailed`, whether one of its queries failed or ran out of time. | Counts and a boolean only. |
 | `pending` | Timeout-only pending projection source pairs. | Context/projection names, global positions, lag, state, and last-error presence only. |
+
+The native API host logs the same message for each read that had something to check, with the setting on or off. Its fields are `type`, `outcome`, `method`, `route`, `durationMs`, `handledEventsOnly` and, as above, `handledEventWaits.skipped`, `handledEventWaits.keptCheckpointRule` and `handledEventWaits.queryFailed`. Its `durationMs` is the wait alone.
 
 ## Guest Buy Now Classification
 

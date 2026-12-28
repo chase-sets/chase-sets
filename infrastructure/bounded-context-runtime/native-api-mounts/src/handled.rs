@@ -10,43 +10,15 @@
 //! No session is held while another is taken.
 
 use crate::Hosted;
-use chase_sets_event_store::{DbError, Pool, SimpleQueryRow, Type, column};
+use chase_sets_event_store::{DbError, Pool, SimpleQueryRow};
 use chase_sets_projection_runner::event_store::APPEND_LOCK;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::LazyLock};
 
 /// `HANDLED_EVENT_SCAN_MAX_POSITIONS`
 const FURTHEST: i64 = 1_000;
-/// `HANDLED_EVENT_SCAN_TIMEOUT_MS`
+/// `HANDLED_EVENT_QUERY_TIMEOUT_MS`
 const LIMIT_MS: u32 = 250;
-
-/// `HEALTHY_CHECKPOINTS_SQL`
-const HEALTHY: &str = "SELECT wanted.checkpoint_key, checkpoint.last_global_position::text AS checkpoint \
-    FROM unnest($1::text[], $2::text[], $3::text[], $4::integer[]) \
-    AS wanted (checkpoint_key, target_context_name, projection_name, projection_revision) \
-    JOIN event_subscription_checkpoints AS checkpoint \
-    ON checkpoint.checkpoint_key = wanted.checkpoint_key \
-    JOIN event_projection_recovery_markers AS recovery \
-    ON recovery.projection_kind = 'subscription' \
-    AND recovery.projection_key = wanted.checkpoint_key \
-    AND recovery.last_global_position >= checkpoint.last_global_position \
-    JOIN event_projection_group_revisions AS revision \
-    ON revision.target_context_name = wanted.target_context_name \
-    AND revision.projection_name = wanted.projection_name \
-    AND revision.projection_revision = wanted.projection_revision \
-    JOIN event_projection_group_generations AS generation \
-    ON generation.target_context_name = wanted.target_context_name \
-    AND generation.projection_name = wanted.projection_name \
-    AND generation.state = 'active' \
-    AND generation.rebuilding_generation IS NULL \
-    WHERE NOT EXISTS ( \
-    SELECT 1 FROM event_projection_blocked_streams AS blocked \
-    WHERE blocked.projection_key = wanted.checkpoint_key AND blocked.state IN ('blocked', 'retrying') \
-    ) \
-    AND NOT EXISTS ( \
-    SELECT 1 FROM event_projection_poison_events AS poison \
-    WHERE poison.projection_key = wanted.checkpoint_key AND poison.state IN ('blocked', 'retrying') \
-    )";
 
 /// What each subscription of the TypeScript API selects, by context and checkpoint. `null` is a
 /// reaction, which keeps to its checkpoint. A context or checkpoint that is not here does too.
@@ -105,10 +77,11 @@ pub fn lists_handled_events(context: &str, checkpoint: &str) -> Option<bool> {
 pub(crate) struct Behind<'a> {
     /// Where the caller keeps it.
     pub at: usize,
-    pub context: &'a str,
-    pub projection: &'a str,
-    pub checkpoint: &'a str,
-    pub source: &'a str,
+    // Names the code gives, never a caller: they are written into SQL.
+    pub context: &'static str,
+    pub projection: &'static str,
+    pub checkpoint: &'static str,
+    pub source: &'static str,
     /// The receipt's position, in decimal.
     pub receipt: &'a str,
 }
@@ -159,6 +132,10 @@ pub(crate) async fn requirements(
         .filter_map(|one| {
             // A source whose database this host does not have leaves nothing to ask.
             hosted.known_database(one.source)?;
+            let names = [one.checkpoint, one.context, one.projection];
+            if !names.into_iter().all(is_code_name) {
+                return None;
+            }
             let selection = Selection::of(one.context, one.checkpoint)?;
             Some((*one, selection, one.receipt.parse().ok()?))
         })
@@ -219,32 +196,26 @@ async fn healthy(
     db: &Pool,
     known: &[(Behind<'_>, Selection, i64)],
 ) -> Result<BTreeMap<String, i64>, DbError> {
-    let checkpoints: Vec<&str> = known.iter().map(|(one, ..)| one.checkpoint).collect();
-    let contexts: Vec<&str> = known.iter().map(|(one, ..)| one.context).collect();
-    let projections: Vec<&str> = known.iter().map(|(one, ..)| one.projection).collect();
-    let revisions: Vec<i32> = known.iter().map(|(_, one, _)| one.revision).collect();
-    let mut db = db.session().await?;
-    let rows = db
-        .query(
-            HEALTHY,
-            &[
-                (&checkpoints, Type::TEXT_ARRAY),
-                (&contexts, Type::TEXT_ARRAY),
-                (&projections, Type::TEXT_ARRAY),
-                (&revisions, Type::INT4_ARRAY),
-            ],
-        )
-        .await?;
-    rows.iter()
-        .map(|row| {
-            let position: &str = column(row, 1)?;
-            let position = position.parse().map_err(|_| DbError::Column)?;
-            Ok((column(row, 0)?, position))
+    let wanted: Vec<String> = known
+        .iter()
+        .map(|(one, selection, _)| {
+            wanted(
+                one.checkpoint,
+                one.context,
+                one.projection,
+                selection.revision,
+            )
         })
-        .collect()
+        .collect();
+    let mut db = db.session().await?;
+    let rows = db.batch(&healthy_checkpoints(&wanted.join(", "))).await?;
+    let checkpoint = |row: &SimpleQueryRow| Some((row.get(0)?.to_owned(), row.get(1)?.parse().ok()?));
+    let checkpoints: Option<_> = rows.iter().map(checkpoint).collect();
+    checkpoints.ok_or(DbError::Column)
 }
 
-/// Every event above `after` up to `through`, or None when the source has not got that far.
+/// Every event above `after` up to `through`, or None when the source has not got that far. Without
+/// a head it fails.
 async fn events(source: &Pool, after: i64, through: i64) -> Result<Option<Vec<Event>>, DbError> {
     let mut source = source.session().await?;
     let rows = source.batch(&head()).await?;
@@ -267,18 +238,69 @@ async fn events(source: &Pool, after: i64, through: i64) -> Result<Option<Vec<Ev
     events.map(Some).ok_or(DbError::Column)
 }
 
+/// `CODE_NAME`: nothing that could end an SQL literal.
+fn is_code_name(name: &str) -> bool {
+    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte);
+    !name.is_empty() && name.bytes().all(is_plain)
+}
+
+/// One row for [`healthy_checkpoints`].
+fn wanted(checkpoint: &str, context: &str, projection: &str, revision: i32) -> String {
+    format!("('{checkpoint}', '{context}', '{projection}', {revision})")
+}
+
+/// `healthyCheckpointsSql`. A message that sets a limit binds no parameters.
+fn healthy_checkpoints(wanted: &str) -> String {
+    format!(
+        "SET LOCAL statement_timeout = {LIMIT_MS}; \
+         SELECT wanted.checkpoint_key, checkpoint.last_global_position::text AS checkpoint \
+         FROM (VALUES {wanted}) \
+         AS wanted (checkpoint_key, target_context_name, projection_name, projection_revision) \
+         JOIN event_subscription_checkpoints AS checkpoint \
+         ON checkpoint.checkpoint_key = wanted.checkpoint_key \
+         JOIN event_projection_recovery_markers AS recovery \
+         ON recovery.projection_kind = 'subscription' \
+         AND recovery.projection_key = wanted.checkpoint_key \
+         AND recovery.last_global_position >= checkpoint.last_global_position \
+         JOIN event_projection_group_revisions AS revision \
+         ON revision.target_context_name = wanted.target_context_name \
+         AND revision.projection_name = wanted.projection_name \
+         AND revision.projection_revision = wanted.projection_revision \
+         JOIN event_projection_group_generations AS generation \
+         ON generation.target_context_name = wanted.target_context_name \
+         AND generation.projection_name = wanted.projection_name \
+         AND generation.state = 'active' \
+         AND generation.rebuilding_generation IS NULL \
+         WHERE NOT EXISTS ( \
+         SELECT 1 FROM event_projection_blocked_streams AS blocked \
+         WHERE blocked.projection_key = wanted.checkpoint_key AND blocked.state IN ('blocked', 'retrying') \
+         ) \
+         AND NOT EXISTS ( \
+         SELECT 1 FROM event_projection_poison_events AS poison \
+         WHERE poison.projection_key = wanted.checkpoint_key AND poison.state IN ('blocked', 'retrying') \
+         )"
+    )
+}
+
 /// `readGapSafeEventStoreHead`. The fence is let go with the message that takes it.
+///
+/// A login that may not read the sequence gets no row, and the fence is not taken. PostgreSQL 16
+/// would refuse the read, and 18 answers it as it does for a store without events: with null.
 fn head() -> String {
     format!(
         "SET LOCAL statement_timeout = {LIMIT_MS}; \
-         WITH append_fence AS MATERIALIZED (SELECT pg_advisory_xact_lock('{APPEND_LOCK}'::bigint)) \
-         SELECT COALESCE(pg_sequence_last_value(pg_get_serial_sequence('event_store_events', 'global_position')::regclass), 0)::text AS head \
+         WITH append_fence AS MATERIALIZED (SELECT pg_advisory_xact_lock('{APPEND_LOCK}'::bigint) \
+         WHERE has_sequence_privilege({SEQUENCE}, 'USAGE, SELECT')) \
+         SELECT COALESCE(pg_sequence_last_value({SEQUENCE}), 0)::text AS head \
          FROM append_fence"
     )
 }
 
-/// `handledEventScanSql`: whatever their type, so that only the index on `global_position` serves it
-/// and the range alone bounds the work.
+const SEQUENCE: &str =
+    "pg_get_serial_sequence('event_store_events', 'global_position')::regclass";
+
+/// `readEvents`: whatever their type, so that only the index on `global_position` serves it and the
+/// range alone bounds the work.
 fn scan(after: i64, through: i64) -> String {
     format!(
         "SET LOCAL statement_timeout = {LIMIT_MS}; \
@@ -313,8 +335,13 @@ mod tests {
     #[test]
     fn the_statements_and_limits_are_the_typescript_s() {
         let source = TYPESCRIPT.replace('\r', "");
-        let (_, from) = source.split_once("HEALTHY_CHECKPOINTS_SQL = `").unwrap();
-        let (sql, _) = from.split_once('`').unwrap();
+        // From where a template begins to its end, after the limit both hosts put before it.
+        let limited = |from: &str| {
+            let (_, rest) = source.split_once(from).unwrap();
+            let (sql, _) = rest.split_once('`').unwrap();
+            let (_, start) = from.split_once('`').unwrap();
+            format!("SET LOCAL statement_timeout = 250; {start}{sql}")
+        };
         let sql = [
             ("SUBSCRIPTION_CHECKPOINTS", "event_subscription_checkpoints"),
             (
@@ -327,20 +354,51 @@ mod tests {
             ),
         ]
         .iter()
-        .fold(sql.to_owned(), |sql, (name, table)| {
-            sql.replace(&format!("${{{name}_TABLE}}"), table)
-        });
-        assert_eq!(words(HEALTHY), words(&sql));
+        .fold(
+            limited("`SELECT wanted.checkpoint_key").replace("${wanted}", "(one), (two)"),
+            |sql, (name, table)| sql.replace(&format!("${{{name}_TABLE}}"), table),
+        );
+        assert_eq!(words(&healthy_checkpoints("(one), (two)")), words(&sql));
+        let row = "`('${checkpointKey}', '${targetContextName}', '${projectionName}', ${projectionRevision})`";
+        assert!(source.contains(row));
+        assert_eq!(wanted("a:b:v1", "c", "a", 2), "('a:b:v1', 'c', 'a', 2)");
         assert!(source.contains("HANDLED_EVENT_SCAN_MAX_POSITIONS = 1_000n;"));
-        assert!(source.contains("HANDLED_EVENT_SCAN_TIMEOUT_MS = 250;"));
+        assert!(source.contains("HANDLED_EVENT_QUERY_TIMEOUT_MS = 250;"));
+        let limit = "`SET LOCAL statement_timeout = ${HANDLED_EVENT_QUERY_TIMEOUT_MS}; ${sql}`";
+        assert!(source.contains(limit));
         assert_eq!((FURTHEST, LIMIT_MS), (1_000, 250));
-        let (_, from) = source.split_once("  return `SET LOCAL").unwrap();
-        let (sql, _) = from.split_once('`').unwrap();
-        let sql = format!("SET LOCAL{sql}")
-            .replace("${HANDLED_EVENT_SCAN_TIMEOUT_MS}", "250")
+        let sql = limited("`SELECT global_position::text")
             .replace("${after}", "7")
             .replace("${through}", "9");
         assert_eq!(scan(7, 9), sql);
+    }
+
+    #[test]
+    fn only_a_name_that_cannot_end_a_literal_is_written_into_sql() {
+        assert!(TYPESCRIPT.contains("CODE_NAME = /^[A-Za-z0-9_.:-]+$/u;"));
+        assert!(is_code_name("checkout.session-projection:checkout:v1"));
+        for name in ["", "a'b", "a b", "a\\", "a;b", "a\n", "\u{e9}"] {
+            assert!(!is_code_name(name), "{name:?}");
+        }
+        for (context, checkpoints) in HANDLED.as_object().unwrap() {
+            assert!(is_code_name(context));
+            assert!(checkpoints.as_object().unwrap().keys().all(|key| is_code_name(key)));
+        }
+    }
+
+    #[test]
+    fn the_head_is_the_typescript_s_for_a_login_that_may_read_it() {
+        let right = format!(" WHERE has_sequence_privilege({SEQUENCE}, 'USAGE, SELECT')");
+        assert_eq!(head().matches(&right).count(), 1);
+        let incumbent = include_str!("../../../event-core-postgres/event-store.ts").replace('\r', "");
+        let (_, from) = incumbent.split_once("return `WITH append_fence").unwrap();
+        let (sql, _) = from.split_once('`').unwrap();
+        let sql = format!("SET LOCAL statement_timeout = 250; WITH append_fence{sql}")
+            .replace("${key}", &format!("'{APPEND_LOCK}'"))
+            .replace("${table}", "'event_store_events'")
+            .replace("${isolation}", "");
+        let plain = |sql: &str| words(sql).replace("( ", "(").replace(" )", ")");
+        assert_eq!(plain(&head().replace(&right, "")), plain(&sql));
     }
 
     #[test]

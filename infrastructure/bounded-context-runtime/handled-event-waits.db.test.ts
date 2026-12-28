@@ -204,8 +204,11 @@ describeDb("waits for handled events only", () => {
         },
       });
       const texts = asked.mock.calls.map(([text]) => String(text));
-      expect(texts.filter((text) => text.includes("unnest($1::text[], $2::text[]"))).toHaveLength(1);
-      expect(texts.filter((text) => text.startsWith("SET LOCAL statement_timeout"))).toHaveLength(1);
+      const limited = texts.filter((text) => text.startsWith("SET LOCAL statement_timeout = 250; "));
+      expect(limited).toEqual([
+        expect.stringContaining("FROM (VALUES ("),
+        expect.stringContaining("FROM event_store_events WHERE"),
+      ]);
     } finally {
       asked.mockRestore();
     }
@@ -291,7 +294,7 @@ describeDb("waits for handled events only", () => {
     const slowed = vi
       .spyOn(single.shop, "query")
       .mockImplementation(((text: string, values?: readonly unknown[]) =>
-        query(text.startsWith("SET LOCAL") ? text.replace(/;.*$/su, slow) : text, values)) as never);
+        query(text.includes("FROM event_store_events WHERE") ? text.replace(/;.*$/su, slow) : text, values)) as never);
     try {
       await expect(read("shop.items", note!)).rejects.toMatchObject({
         details: { ...behind(note!).details, handledEventWaits: { keptCheckpointRule: 1, queryFailed: true } },
@@ -302,6 +305,38 @@ describeDb("waits for handled events only", () => {
     const { rows } = await single.shop.query<{ statement_timeout: string }>("SHOW statement_timeout");
     const { rows: usual } = await pools.shop.query<{ statement_timeout: string }>("SHOW statement_timeout");
     expect(rows).toEqual(usual);
+  });
+
+  it("keeps the checkpoint rule when the checkpoints stay locked, and leaves the connection as it was", async () => {
+    const [note] = await append("shop.note-second", [NOTE]);
+    const session = "SELECT pg_backend_pid() AS pid, current_setting('statement_timeout') AS statement_timeout";
+    const { rows: before } = await single.shop.query(session);
+    const query = single.shop.query.bind(single.shop);
+    const holder = await pools.shop.connect();
+    // The wait has read the checkpoint by then, and asks for its health next. The lock is let go only
+    // after the answer, so nothing but the limit can end that query.
+    const locked = vi.spyOn(single.shop, "query").mockImplementation((async (text: string, values?: unknown[]) => {
+      if (text.includes("FROM (VALUES (")) {
+        await holder.query("BEGIN");
+        await holder.query("LOCK TABLE event_subscription_checkpoints IN ACCESS EXCLUSIVE MODE");
+      }
+      return query(text, values);
+    }) as never);
+    try {
+      await expect(read("shop.items", note!)).rejects.toMatchObject({
+        details: {
+          ...behind(note!).details,
+          handledEventWaits: { skipped: 0, keptCheckpointRule: 1, queryFailed: true },
+        },
+      });
+      const { rows: after } = await query(session);
+      expect(after).toEqual(before);
+    } finally {
+      locked.mockRestore();
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    await expect(read("shop.items", note!)).resolves.toMatchObject({ handledEventWaits: { skipped: 1 } });
   });
 
   it("never takes a write still being committed below the receipt for one that is not there", async () => {

@@ -82,6 +82,8 @@ pub struct Patience {
 /// How a wait went.
 #[derive(Debug, PartialEq)]
 pub struct Waited {
+    /// Whether there was anything to wait for: a receipt that names what the read depends on.
+    pub has_looked: bool,
     /// None unless the read waited by handled events and something was behind.
     pub handled: Option<HandledEventWaits>,
     pub outcome: Result<(), Unfresh>,
@@ -176,9 +178,22 @@ pub async fn wait(
     hosted: &Hosted,
     patience: Patience,
 ) -> Waited {
-    let mut handled = None;
-    let outcome = until_fresh(mount, rule, headers, hosted, patience, &mut handled).await;
-    Waited { handled, outcome }
+    let mut waited = Waited {
+        has_looked: false,
+        handled: None,
+        outcome: Ok(()),
+    };
+    waited.outcome = until_fresh(
+        mount,
+        rule,
+        headers,
+        hosted,
+        patience,
+        &mut waited.has_looked,
+        &mut waited.handled,
+    )
+    .await;
+    waited
 }
 
 async fn until_fresh(
@@ -187,6 +202,7 @@ async fn until_fresh(
     headers: &HeaderMap,
     hosted: &Hosted,
     patience: Patience,
+    has_looked: &mut bool,
     handled: &mut Option<HandledEventWaits>,
 ) -> Result<(), Unfresh> {
     if rule.method != Method::GET || rule.waits == Waits::None {
@@ -204,6 +220,7 @@ async fn until_fresh(
     if wanted.is_empty() && following.is_none() {
         return Ok(());
     }
+    *has_looked = true;
     let db = hosted.database(mount.name);
     let mut keys: Vec<&str> = wanted.iter().map(|one| one.checkpoint).collect();
     keys.extend(following.iter().flat_map(Following::checkpoints));
@@ -719,9 +736,8 @@ mod tests {
         let read = rule(Method::GET, Waits::All);
         assert_eq!(
             wait(&MOUNT, &read, &headers, &hosted, patience)
-                .await
-                .outcome,
-            Ok(())
+                .await,
+            NOTHING
         );
         headers.insert(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         for passes in [
@@ -730,21 +746,25 @@ mod tests {
         ] {
             assert_eq!(
                 wait(&MOUNT, &passes, &headers, &hosted, patience)
-                    .await
-                    .outcome,
-                Ok(())
+                    .await,
+                NOTHING
             );
         }
         let waited = wait(&MOUNT, &read, &headers, &hosted, patience).await;
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
-        assert_eq!(waited.handled, None);
+        assert_eq!((waited.has_looked, waited.handled), (true, None));
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         assert_eq!(
             wait(&MOUNT, &read, &headers, &hosted, patience)
-                .await
-                .outcome,
-            Ok(())
+                .await,
+            NOTHING
         );
     }
+
+    const NOTHING: Waited = Waited {
+        has_looked: false,
+        handled: None,
+        outcome: Ok(()),
+    };
 }

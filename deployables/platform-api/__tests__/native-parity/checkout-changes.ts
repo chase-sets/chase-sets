@@ -1,3 +1,4 @@
+import { expect, vi } from "vitest";
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
@@ -253,17 +254,37 @@ export async function handledEvents(bench: Bench) {
   await fresh.applied(bench, "checkout", "checkout", many - 1_000, own);
   await compare.same("a checkpoint just near enough", 200, after(readiness, { checkout: many }));
 
-  // A login that may not read how far the source has got keeps to the checkpoint.
-  const sequence = "ON SEQUENCE event_store_events_global_position_seq";
+  // PostgreSQL 18 says null both for a sequence nobody used and for one the login may not read. Only
+  // the second is a failure, and both keep to the checkpoint.
+  const sequence = "event_store_events_global_position_seq";
   const native = databases.on("native", "checkout");
-  await native.query(`REVOKE USAGE ${sequence} FROM platform_api_native`);
-  await compare.alone("a login without the sequence", "native", after(readiness, { checkout: many }), "front", 503);
-  await native.query(`GRANT USAGE ${sequence} TO platform_api_native`);
+  const kept = async (name: string, hasFailed: boolean) => {
+    const ask = after(readiness, { checkout: many });
+    const said = await waitLogged(bench, () => compare.alone(name, "native", ask, "front", 503));
+    compare.note(`${name}, in the log`, said.endsWith(`queryFailed=${hasFailed}`) ? null : said);
+  };
+  await native.query("SELECT setval($1, $2, false)", [sequence, many]);
+  await kept("a source nobody has written to", false);
+  await native.query("SELECT setval($1, $2, true)", [sequence, many]);
+  await native.query(`REVOKE USAGE ON SEQUENCE ${sequence} FROM platform_api_native`);
+  await kept("a login without the sequence", true);
+  await native.query(`GRANT USAGE ON SEQUENCE ${sequence} TO platform_api_native`);
+  await compare.same("a login with the sequence again", 200, after(readiness, { checkout: many }));
 
   await bench.waitForHandledEvents(false);
   await compare.same("the setting off again", 503, after(readiness, { checkout: many }));
   await fresh.applied(bench, "checkout", "checkout", many, own);
   await fresh.applied(bench, "checkout", "marketplace", abroad, follows.marketplace);
+}
+
+/** What the native host logs about the wait of the one read `ask` sends. */
+async function waitLogged({ native }: Bench, ask: () => Promise<unknown>): Promise<string> {
+  const said = () => native().log().match(/Read-after-write freshness evaluated\..*queryFailed=(?:true|false)/gu) ?? [];
+  const before = said().length;
+  await ask();
+  // The log comes through a pipe of its own, perhaps after the answer.
+  await vi.waitFor(() => expect(said()).toHaveLength(before + 1), 5_000);
+  return said().at(-1)!;
 }
 
 export async function relayed(bench: Bench) {

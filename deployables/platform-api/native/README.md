@@ -121,8 +121,11 @@ What the host's login needs whichever context it answers. A context's own README
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`. There and in the contexts it
    also reads, `SELECT` on `event_store_events` and `USAGE` on
-   `event_store_events_global_position_seq`. Where one is missing, and for a source it has no address of,
-   a read waits for the checkpoint as without the setting.
+   `event_store_events_global_position_seq`. Where one is missing, a read waits for the checkpoint as
+   without the setting, and its log line says `handledEventWaits.queryFailed=true`. That holds for the
+   sequence on PostgreSQL 16, which refuses to read it, and on 18, which answers null as for a store
+   without events: the host asks for the right first, and without it leaves the append fence alone.
+   For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
 
 ## What a caller sees
 

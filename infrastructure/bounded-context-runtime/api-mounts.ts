@@ -225,7 +225,9 @@ export type ReadConsistencyAuditRecord = Readonly<{
   dependencies: readonly ResolvedReadConsistencyDependency[];
   wakeRequestCount: number;
   workSignalError: "present" | null;
-  /** Present when the read waited by handled events and something was behind. */
+  /** Whether the read was to wait by handled events: the setting, not what came of it. */
+  handledEventsOnly: boolean;
+  /** Present when it was, and something was behind at the first look. */
   handledEventWaits?: HandledEventWaits;
   pending: readonly Readonly<{
     targetContextName: string;
@@ -1059,6 +1061,7 @@ export function attachReadConsistencyMiddleware(
             dependencies: exactDependencies ?? [],
             wakeRequestCount: 0,
             workSignalError: null,
+            handledEventsOnly: options.handledEventsOnly ?? false,
             pending: [],
           });
         }
@@ -1105,6 +1108,7 @@ export function attachReadConsistencyMiddleware(
             dependencies: error.details.dependencies,
             wakeRequestCount: error.details.wakeRequestCount,
             workSignalError: error.details.workSignalErrorPresent ? "present" : null,
+            handledEventsOnly: options.handledEventsOnly ?? false,
             ...(error.details.handledEventWaits ? { handledEventWaits: error.details.handledEventWaits } : {}),
             pending: error.details.pending.map((pending) => ({
               ...pending,
@@ -1161,6 +1165,7 @@ export function attachReadConsistencyMiddleware(
         dependencies: exactDependencies ?? [],
         wakeRequestCount: waitOutcome.wakeRequestCount,
         workSignalError: waitOutcome.workSignalErrorPresent ? "present" : null,
+        handledEventsOnly: options.handledEventsOnly ?? false,
         ...(waitOutcome.handledEventWaits ? { handledEventWaits: waitOutcome.handledEventWaits } : {}),
         pending: [],
       });
