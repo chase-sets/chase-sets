@@ -6,6 +6,6 @@
     "examples/auth_user_runner_parity.rs": "5d250fa471df29d731dd76ba737ee4bd5da29424cf06b92681915d71b04fc19d",
     "src/lib.rs": "63749313303ca4e2af0c6619660ae29e35224f489c5d00e017fe89a8714a4e47",
     "src/postgres.rs": "6372dd52c4fc300767c685d4fa85c393b1fdbd7ea970da7fd440d8c7157c3eea",
-    "src/tests.rs": "d8e0472fd9704c8f5bdc326db2722ffe2b77db0650b5435538dda38612d0add7"
+    "src/tests.rs": "ab2e40a5773e64efd835aeab5f84736cebf4e3b7661ab5e63b2d67b0eb73645a"
   }
 }

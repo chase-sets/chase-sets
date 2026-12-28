@@ -326,7 +326,7 @@ fn lookups_throw_before_any_refused_bind() {
     );
     let numbered = vec![json!({"type": "email", "value": "a@x.io", "contactMethodId": 12})];
     assert_eq!(
-        lookup_writes("u", &numbered, AT).unwrap()[1].values[2],
+        lookup_writes("u", &numbered, AT).unwrap()[0].values[2],
         s("12")
     );
 }
