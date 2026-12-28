@@ -366,6 +366,16 @@ describe("Catalog Item publication precondition seam", () => {
   const seamCases: readonly PublishSeamCase[] = [
     { name: "publishes the aligned control", publication: {}, status: 200, appends: 1 },
     {
+      name: "publishes with every required value set when a rule names a field that is gone",
+      publication: {
+        blueprintFieldRules: [{ fieldId: "fld_gone", required: true }],
+        projectedFieldValues: [{ fieldId: "fld_gone", value: "Holo" }],
+        aggregateFieldValues: [{ fieldId: "fld_gone" as never, value: "Holo" }],
+      },
+      status: 200,
+      appends: 1,
+    },
+    {
       name: "refuses a deprecated aggregate blueprint despite forged legacy request fields",
       body: legacyFields,
       publication: { blueprintStatus: "deprecated" },
