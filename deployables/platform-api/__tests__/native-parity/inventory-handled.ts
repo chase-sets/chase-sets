@@ -60,9 +60,11 @@ export async function handledEvents(bench: Bench) {
     behind: Readonly<Record<Side, readonly Runner[]>>,
   ) => {
     // The other reads are made of what follows Inventory alone.
-    for (const path of source === "inventory" ? [all, ...Object.keys(some)] : [all]) {
+    const paths = source === "inventory" ? [all, ...Object.keys(some)] : [all];
+    const told = await Promise.all(paths.map((path) => compare.ask(after(bench, path, { [source]: position }))));
+    for (const [index, path] of paths.entries()) {
       const name = `${path} ${when}`;
-      const answers = await compare.ask(after(bench, path, { [source]: position }));
+      const answers = told[index]!;
       for (const side of sides) {
         const { status, text } = answers[side];
         const names = (these: readonly Runner[]) => these.map(({ projectionName }) => projectionName).toSorted();
@@ -91,12 +93,12 @@ export async function handledEvents(bench: Bench) {
   // The same reads of an event nobody handles wait without the setting and are answered with it.
   await bench.waitForHandledEvents(false);
   await bench.firstRun();
-  const idle: (readonly [source: PlatformApiContextName, position: number])[] = [];
+  const idle = new Map<PlatformApiContextName, number>();
   for (const source of sources) {
     const start = await append(bench, source, `${source}.handled-start`, [noted(source)]);
     await applied(bench, "inventory", source, start, own(source).map(of));
     const position = await append(bench, source, `${source}.handled-idle`, [noted(source)]);
-    idle.push([source, position]);
+    idle.set(source, position);
     await read(`by the checkpoint of ${source}`, source, position, {
       typescript: own(source),
       native: own(source),
@@ -106,7 +108,7 @@ export async function handledEvents(bench: Bench) {
   for (const [source, position] of idle)
     await read(`after an event of ${source} nobody handles`, source, position, expected(source, []));
   const logged = await waitLogged(bench, () =>
-    compare.ask(after(bench, all, { inventory: idle[sources.indexOf("inventory")]![1] })),
+    compare.ask(after(bench, all, { inventory: idle.get("inventory")! })),
   );
   const skipped = Number(/skipped=(\d+)/u.exec(logged)?.[1]);
   compare.note("the waits the native host skipped", skipped === own("inventory").length ? null : logged);
@@ -138,13 +140,13 @@ export async function handledEvents(bench: Bench) {
   // A real change, which the projections themselves apply.
   const path = single(items.alike);
   const total = async (name: string, status: number, position: number) => {
-    const { typescript, native } = await compare.ask(after(bench, path, { inventory: position }));
-    for (const [side, answer] of [
-      ["typescript", typescript],
-      ["native", native],
-    ] as const)
-      compare.note(name, answer.status === status ? null : `${side} answered ${answer.status}, not ${status}`);
-    return [typescript, native].map(({ text }) => /"total_quantity":(\d+)/u.exec(text)?.[1]).join(" and ");
+    const answers = await compare.ask(after(bench, path, { inventory: position }));
+    for (const side of sides)
+      compare.note(
+        name,
+        answers[side].status === status ? null : `${side} answered ${answers[side].status}, not ${status}`,
+      );
+    return sides.map((side) => /"total_quantity":(\d+)/u.exec(answers[side].text)?.[1]).join(" and ");
   };
   const before = await total("an item before a change", 200, elsewhere);
   const [there, here] = await Promise.all(
