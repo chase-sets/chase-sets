@@ -1349,8 +1349,17 @@ it.skipIf(!config)(
           await asked(kind, "r-lapsed", ago(1), ago(20));
           await asked(kind, "r-holding", ago(-60), ago(20));
         }
-        /** An order to mark shipped at TCGplayer, which the extension took until then, or nobody did. */
-        const shipped = async (seller: string, order: string, tracked: boolean, until: Date | null) => {
+        /**
+         * An order to mark shipped at TCGplayer, which the extension took until then, or nobody did. A letter
+         * with a message for its buyer keeps it only where the extension says it can send one.
+         */
+        const shipped = async (
+          seller: string,
+          order: string,
+          kind: "tracked" | "letter" | "message",
+          until: Date | null,
+          letterMessages?: true,
+        ) => {
           const { accountId, connectionId } = targetOf(seller);
           const same = {
             version: 1,
@@ -1363,12 +1372,22 @@ it.skipIf(!config)(
             attemptKey: "attempt " + order,
             shippedMessage: null,
           } as const;
+          const publicUrl = "https://track.easypost.com/" + order;
           await enqueueTrackingWriteBack(inc.channels, {
             tenantId: "tnt_" + seller,
             sellerAccountId: accountId,
-            payload: tracked
-              ? { ...same, kind: "tracking-writeback", carrier: "USPS", trackingIdentifier: "9400", publicUrl: null }
-              : { ...same, kind: "ship-without-tracking" },
+            payload:
+              kind === "tracked"
+                ? { ...same, kind: "tracking-writeback", carrier: "USPS", trackingIdentifier: "9400", publicUrl: null }
+                : kind === "letter"
+                  ? { ...same, kind: "ship-without-tracking" }
+                  : {
+                      ...same,
+                      kind: "ship-without-tracking",
+                      version: 2,
+                      publicUrl,
+                      shippedMessage: "Shipped \u{1f0cf} " + publicUrl,
+                    },
             at: ago(20).toISOString(),
           });
           if (!until) return;
@@ -1381,16 +1400,20 @@ it.skipIf(!config)(
               reservedAt: ago(15).toISOString(),
               leaseExpiresAt: until.toISOString(),
               attemptId: "attempt of " + order,
+              letterMessages,
             }),
           );
           expect(taken?.externalOrderReference).toBe(order);
         };
-        await shipped("r-lapsed", "r-tracked", true, ago(1));
-        await shipped("r-lapsed", "r-letter", false, ago(2));
-        await shipped("r-holding", "r-held", true, ago(-60));
-        await shipped("r-holding", "r-waits", false, null);
-        await shipped("r-gone", "r-ended", true, null);
-        await shipped("r-gone", "r-ended-letter", false, null);
+        await shipped("r-lapsed", "r-tracked", "tracked", ago(1));
+        await shipped("r-lapsed", "r-letter", "letter", ago(2));
+        await shipped("r-lapsed", "r-message", "message", ago(2), true);
+        await shipped("r-lapsed", "r-message-left-out", "message", ago(2));
+        await shipped("r-holding", "r-held", "tracked", ago(-60));
+        await shipped("r-holding", "r-waits", "message", null);
+        await shipped("r-gone", "r-ended", "tracked", null);
+        await shipped("r-gone", "r-ended-letter", "letter", null);
+        await shipped("r-gone", "r-ended-message", "message", null);
         for (const [page, state, until] of [
           ["armed", "armed", 1],
           ["claimed", "claimed", 1],
@@ -1411,7 +1434,7 @@ it.skipIf(!config)(
           const names = "replace(connection_id,'connection-','')";
           const each = (table: string, what: string) =>
             `SELECT concat_ws(' ','${what}',${names},status,'try '||attempt_count,CASE WHEN claimed_until IS NOT NULL THEN 'held' END) AS is FROM ${table}`;
-          const marks = `SELECT concat_ws(' ',external_order_reference,status,outcome->>'kind',outcome->>'reason') AS is FROM channel_tracking_writeback_operations`;
+          const marks = `SELECT concat_ws(' ',external_order_reference,CASE WHEN payload->>'version'='2' THEN 'with words' END,status,outcome->>'kind',outcome->>'reason') AS is FROM channel_tracking_writeback_operations`;
           const pages = "SELECT concat_ws(' ',page_claim,state) AS is FROM channel_ready_to_ship_canaries";
           const found = [
             each("channel_order_pull_operations", "orders of"),
