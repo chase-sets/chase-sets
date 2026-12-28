@@ -30,6 +30,7 @@ const batch = imports + "/imb_1";
 const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const printedSlip = sales + "/packing-slips?shipmentIds=shp_prints&format=";
 const create = "/account/listings/new?inventoryItemId=";
 
 // The fields that share one drawn box with their unit.
@@ -1821,7 +1822,8 @@ async function savedNotShown(width, theme, js) {
   await context.close();
 }
 
-// Cards that differ only in their printing are told apart in stock, and where one is chosen to stock or sell.
+// Cards that differ only in their printing are told apart in stock, where one is chosen to stock or sell, and once
+// sold: on the order, the shipment, the packing list and the slip in the package.
 async function printings(width, theme, js) {
   const longest = "Premium Parallel Set - Master Ball";
   const context = await browser.newContext({
@@ -1860,6 +1862,13 @@ async function printings(width, theme, js) {
     ["match", "trader", "/account/offers/matches/off_ready", longest],
     ["listings", "lister", "/account/listings", longest, "Open: Charizard, " + longest, 2],
     ["listing", "lister", "/account/listings/lst_active", longest],
+    ["purchase", "shopper", "/account/purchases/ord_prints", longest, "Acidic Slime, Foil evidence"],
+    ["sale", "merchant", "/account/sales/ord_prints", longest],
+    ["shipment-bought", "shipper", "/account/shipments/shp_prints", longest],
+    ["shipment-sold", "shipper", sales + "/shp_prints", longest],
+    ["packing", "shipper", sales + "/shp_prints/packing", longest, "Packed 1 x Pikachu, " + longest],
+    ["slip-letter", "shipper", printedSlip + "letter", longest],
+    ["slip-thermal", "shipper", printedSlip + "thermal-4x6", longest],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -1870,7 +1879,10 @@ async function printings(width, theme, js) {
     await expect(shown).toHaveCount(count);
     const said = shown.first();
     await expect(said).toBeVisible();
-    if (control) await expect(main.getByLabel(control, { exact: true }).first()).toBeVisible();
+    if (control) {
+      const named = main.getByLabel(control, { exact: true }).or(main.getByAltText(control, { exact: true }));
+      await expect(named.first()).toBeVisible();
+    }
     const fits = await said.evaluate((el) => {
       const words = document.createRange();
       words.selectNodeContents(el);
@@ -1909,6 +1921,24 @@ async function printedSlips() {
       ([, width, height]) => `${Math.round(width)}x${Math.round(height)}`,
     );
     assert.deepEqual(pages, Array(sheets).fill(paper), `${path} prints only its slips as ${format}`);
+  }
+  // On paper too, each card says which printing goes in the package, inside its sheet.
+  await page.emulateMedia({ media: "print" });
+  for (const [format, width, height] of [
+    ["letter", 816, 1056],
+    ["thermal-4x6", 384, 576],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, printedSlip + format);
+    const slip = page.locator("[data-packing-slip-page]");
+    await expect(slip).toHaveCount(1);
+    for (const printing of ["Nonfoil", "Foil", "Premium Parallel Set - Master Ball"]) {
+      await expect(slip.getByText(printing, { exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    const cut = await slip.evaluate((sheet) => sheet.scrollHeight - sheet.clientHeight);
+    assert.ok(cut <= 1, `Nothing on the ${format} slip is cut off, but ${cut} px are`);
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "light");
+    await capture(page, "printing-slip-paper-" + format, theme);
   }
   await context.close();
 }
