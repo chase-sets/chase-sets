@@ -10,6 +10,10 @@ import ts from "@chase-sets/typescript-compiler-api";
 // import a context's internal files. An entry is refused as soon as that is no longer true.
 export const checkedServerExports = new Map([
   [
+    "bounded-contexts/auth",
+    new Set(["createConnectorOAuthService", "parseReceiptLookupCredential", "resolveActorFromSessionId"]),
+  ],
+  [
     "bounded-contexts/channels",
     new Set([
       "CHANNELS_EBAY_ACCOUNT_DELETION_PATH",
