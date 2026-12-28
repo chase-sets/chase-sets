@@ -963,6 +963,59 @@ describe("realtime outbox", () => {
     }
   });
 
+  it.each(["renewal finds no lease", "no renewal succeeds before the lease expires"])(
+    "says that a Postgres-backed stream lease is lost when %s",
+    async (reason) => {
+      vi.useFakeTimers();
+      try {
+        let renewable = true;
+        const query = async (sql: string) => {
+          if (sql.includes("SELECT counter.counter_key")) {
+            return {
+              rows: [
+                { counter_key: "global", active_count: "0" },
+                { counter_key: "connection:account:account_1", active_count: "0" },
+              ],
+              rowCount: 2,
+            };
+          }
+          if (sql.includes("SET expires_at") && !renewable) {
+            if (reason === "renewal finds no lease") {
+              return { rows: [], rowCount: 0 };
+            }
+            throw new Error("control plane unavailable");
+          }
+          return { rows: [], rowCount: 1, command: sql };
+        };
+        const limiter = createPostgresRealtimeStreamLimiter({
+          pool: { connect: async () => ({ query, release: () => undefined }), query } as never,
+          leaseTtlMs: 30_000,
+          renewIntervalMs: 10_000,
+        });
+        const request = {
+          connectionKey: "account:account_1",
+          maxActiveStreams: 10,
+          maxActiveStreamsPerConnectionKey: 2,
+        };
+        const lease = await limiter.acquire(request);
+        const closed = await limiter.acquire(request);
+        await closed?.release();
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(lease?.lost?.aborted).toBe(false);
+        renewable = false;
+        await vi.advanceTimersByTimeAsync(reason === "renewal finds no lease" ? 10_000 : 29_999);
+        expect(lease?.lost?.aborted).toBe(reason === "renewal finds no lease");
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(lease?.lost?.aborted).toBe(true);
+        expect(closed?.lost?.aborted).toBe(false);
+        await lease?.release();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("exercises a synthetic multi-instance stream-limit load harness", async () => {
     let active = 0;
     const activeByConnectionKey = new Map<string, number>();

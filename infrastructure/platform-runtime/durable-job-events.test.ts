@@ -120,6 +120,24 @@ describe("durable job event streams", () => {
     expect(loadEvents).toHaveBeenCalledWith(3);
   });
 
+  it("ends the stream when its lease is lost, so the page connects again", async () => {
+    const lost = new AbortController();
+    const release = vi.fn();
+    const response = await createDurableJobEventStream({
+      request: new Request("https://admin.test/jobs/job_1/events"),
+      streamLimiter: { acquire: () => ({ lost: lost.signal, release }) },
+      loadEvents: async () => [],
+      waitForEvents: (_after, signal) =>
+        new Promise((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true })),
+      isTerminal: () => false,
+    });
+
+    expect(release).not.toHaveBeenCalled();
+    lost.abort();
+    await expect(response.text()).resolves.toBe("");
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it("rejects durable job streams when the limiter is exhausted", async () => {
     const limiter = createInMemoryDurableJobStreamLimiter({ maxActiveStreams: 1, maxActiveStreamsPerConnectionKey: 1 });
     const held = await limiter.acquire({ connectionKey: "account_1" });

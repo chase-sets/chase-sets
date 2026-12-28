@@ -200,6 +200,36 @@ describe("realtime SSE routes", () => {
     expect(opened).toEqual([expect.objectContaining({ connectionKey: "account:account_1" })]);
   });
 
+  it("ends the stream when its lease is lost, so the page connects again", async () => {
+    const limiter = createInMemoryRealtimeStreamLimiter();
+    const lost = new AbortController();
+    const app = createRealtimeRoutes({
+      stores: [{ contextName: "discovery", db: { query: async () => ({ rows: [] }) } }],
+      resolveActor: async () => actor,
+      streamLimiter: {
+        ...limiter,
+        acquire: async (request) => {
+          const lease = await limiter.acquire(request);
+          return lease && { ...lease, lost: lost.signal };
+        },
+      },
+    });
+    const abort = new AbortController();
+    const response = await app.request("/public/events?topic=public%3Amarket", { signal: abort.signal });
+    const reader = response.body!.getReader();
+    try {
+      await reader.read();
+      lost.abort();
+      await expect
+        .poll(() => Promise.race([reader.read().then((next) => next.done), Promise.resolve(false)]))
+        .toBe(true);
+      expect(limiter.activeConnectionCount?.()).toBe(0);
+    } finally {
+      abort.abort();
+      await reader.cancel();
+    }
+  });
+
   it("rejects new streams while the process is draining", async () => {
     const app = createRealtimeRoutes({
       stores: [{ contextName: "discovery", db: { query: async () => ({ rows: [] }) } }],
