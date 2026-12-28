@@ -40,6 +40,7 @@ const scope: NewListingScope = {
     locationPairs: [{ storageLocationId: "storage-1", merchantLocationKey: "warehouse-1", materialFingerprint: "" }],
   },
   scan: { heldItems: [], heldProducts: [], assigned: [] },
+  listed: [],
 };
 
 type Listing = NewListingFacts["listing"];
@@ -70,6 +71,14 @@ function facts(
     products,
   };
 }
+const graded = (certificationNumber: string | null) =>
+  facts({
+    selectedOptions: slab,
+    gradedCard: {
+      kind: "present",
+      snapshot: { gradingCompany: "PSA", grade: "9", certificationNumber, population: null, conditionDescriptors: [] },
+    },
+  });
 const problem = (value: string) => ({ kind: "problem", problem: value });
 const ready = (input: NewListingFacts, within = scope) => {
   const judgement = judgeNewEbayListing(within, input);
@@ -95,20 +104,6 @@ describe("a card eBay does not have yet", () => {
   });
 
   it("names the grade and certificate of a slab, and claims no certificate that identifies nothing", () => {
-    const graded = (certificationNumber: string | null) =>
-      facts({
-        selectedOptions: slab,
-        gradedCard: {
-          kind: "present",
-          snapshot: {
-            gradingCompany: "PSA",
-            grade: "9",
-            certificationNumber,
-            population: null,
-            conditionDescriptors: [],
-          },
-        },
-      });
     expect(ready(graded(" 1234 5678 "))).toMatchObject({
       title: "PSA 9 Dragonite 4/62 Fossil Holofoil Rare",
       condition: {
@@ -175,6 +170,14 @@ describe("a card the seller has to look at first", () => {
     ["settings", facts({}, { publishableQuantity: { kind: "low-stock-withheld" } })],
   ])("says what is wrong: %s", (expected, input, changes = {}) => {
     expect(judgeNewEbayListing({ ...scope, ...changes }, input)).toEqual(problem(expected));
+  });
+
+  it("names the eBay listing that already has this slab, and leaves every other card alone", () => {
+    const listed = { certificate: "12345678", title: "Dragonite PSA 9" };
+    const within = { ...scope, listed: [listed] };
+    expect(judgeNewEbayListing(within, graded("# 1234 5678"))).toEqual({ ...problem("matches"), listed });
+    for (const other of [graded("87654321"), graded("N/A"), graded(null), facts()])
+      expect(judgeNewEbayListing(within, other).kind).toBe("ready");
   });
 
   it("says nothing about a card that is not for sale or already kept up to date on eBay", () => {

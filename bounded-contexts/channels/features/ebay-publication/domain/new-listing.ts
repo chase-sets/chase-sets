@@ -40,11 +40,15 @@ export type NewListingFacts = Readonly<{
   products: readonly string[];
 }>;
 
+/** A graded card the seller's last check saw for sale on eBay. */
+export type ListedSlab = Readonly<{ certificate: string; title: string | null }>;
+
 export type NewListingScope = Readonly<{
   connection: ChannelListingCompositionInput["connection"];
   settings: ChannelPublicationSettings;
   setup: SetupSelection;
   scan: Pick<Scan, "heldItems" | "heldProducts" | "assigned">;
+  listed: readonly ListedSlab[];
 }>;
 
 /** What stops a listing and the seller can change. */
@@ -53,7 +57,7 @@ export type NewListingProblem = (typeof newListingProblems)[number];
 
 export type NewListingJudgement =
   | Readonly<{ kind: "ready"; listing: NewEbayListing }>
-  | Readonly<{ kind: "problem"; problem: NewListingProblem }>
+  | Readonly<{ kind: "problem"; problem: NewListingProblem; listed?: ListedSlab }>
   /** Sold out, not for sale, or already on eBay: nothing to say about it here. */
   | Readonly<{ kind: "unavailable" }>;
 
@@ -111,14 +115,18 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   if (composed.intent === "delist" || identity.itemTitle.kind === "absent") return { kind: "unavailable" };
   const { price, quantity } = composed.draft;
 
+  const graded = identity.gradedCard.kind === "present" ? identity.gradedCard.snapshot : null;
+  const certificate = identifyingCertificate(ebayCertificate(graded?.certificationNumber));
+  // A certificate names one physical card, so stock added since the check is found by it too.
+  const listed = scope.listed.find((slab) => slab.certificate === certificate);
   if (
     link ||
+    listed ||
     scope.scan.heldItems.includes(facts.inventoryItemId) ||
     facts.products.some((product) => scope.scan.heldProducts.includes(product))
   )
-    return problem("matches");
+    return { ...problem("matches"), ...(listed ? { listed } : {}) };
 
-  const graded = identity.gradedCard.kind === "present" ? identity.gradedCard.snapshot : null;
   if (!graded && !identity.selectedOptions.length) return problem("sealed");
   const game = games.find(([categoryIds]) => identity.categoryIds.some((id) => categoryIds.includes(id)))?.[1];
   if (!game) return problem("game");
@@ -133,7 +141,6 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   const summary = identity.productSummary.kind === "present" ? identity.productSummary.value : "";
   // Catalog names a card by its name and then its number, as in "Dragonite 4/62".
   const [, cardName, cardNumber] = /^(.+)\s(\S*\d\S*)$/u.exec(name) ?? [null, name, null];
-  const certificate = identifyingCertificate(ebayCertificate(graded?.certificationNumber));
   const policy = (type: SetupSelection["policies"][number]["policyType"]) =>
     scope.setup.policies.find(({ policyType }) => policyType === type)!.policyId;
   return {

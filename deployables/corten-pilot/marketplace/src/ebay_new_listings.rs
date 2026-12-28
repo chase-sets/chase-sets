@@ -61,10 +61,18 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub price_minor: Option<i64>,
     pub quantity: Option<i64>,
+    /// The eBay listing that had this same slab at the last check.
+    pub on_ebay: Option<OnEbay>,
     /// Why eBay has no listing for it: `already-listed`, `refused` or `unanswered`.
     pub reason: Option<String>,
     /// What eBay said, in its own words.
     pub message: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OnEbay {
+    pub certificate: String,
+    pub title: Option<String>,
 }
 
 /// What to list: `READY`, `REFUSED` or one listing's id.

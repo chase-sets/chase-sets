@@ -578,6 +578,8 @@
     "problem_matches": "May already be on eBay",
     "problem_matches_hint": "Match these to your existing eBay listings, or leave them unmatched.",
     "problem_matches_action": "Review matches",
+    "on_ebay": "Certificate {certificate} was on eBay as “{title}” at your last check. If you ended that listing, check your eBay listings again.",
+    "on_ebay_untitled": "Certificate {certificate} was on eBay at your last check. If you ended that listing, check your eBay listings again.",
     "problem_location": "Stored somewhere eBay doesn’t know about",
     "problem_location_hint": "Add the storage location to your eBay setup.",
     "problem_location_action": "Go to eBay setup",
