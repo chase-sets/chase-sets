@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { OPERATOR_ACTION_ID_HEADER, readOperatorActionId } from "../../../support/runtime-support/operator-action";
 import {
   isReportedContentModerationAction,
   ReportedContentActionRejectedError,
@@ -93,6 +94,8 @@ function rejectionMessage(code: ReportedContentActionRejectionCode): string {
       return t("experience.api.reported.content.action.rejected.targetDisposed");
     case "invalid-listing-removal-directive":
       return t("experience.api.reported.content.action.rejected.invalidListingRemovalDirective");
+    case "action-id-reused":
+      return t("experience.api.reported.content.action.rejected.actionIdReused");
   }
 }
 
@@ -165,8 +168,11 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
 
     try {
       const body = parseActionBody(await c.req.json().catch(() => null));
+      const actionId = readOperatorActionId(c.req.header(OPERATOR_ACTION_ID_HEADER), "rca");
+      if (actionId === null) throw new ReportedContentActionRejectedError("invalid-request");
       const result = await services.recordModerationAction(
         {
+          actionId,
           targetType: c.req.param("targetType"),
           targetId: c.req.param("targetId"),
           action: body.action,

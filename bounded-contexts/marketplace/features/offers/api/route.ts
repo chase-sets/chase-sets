@@ -3,7 +3,6 @@ import {
   publicClientRequestKey,
   rateLimitExceededJsonResponse,
 } from "@chase-sets/http/rate-limit";
-import { permissionAwaitsEmailVerification } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
@@ -20,11 +19,14 @@ import {
 } from "./runtime";
 import type { AccountId, OfferId } from "@chase-sets/primitives/typed-ids";
 import { omitPrivateOfferResponseFields, publicOfferListResponse, submittedOfferResponse } from "./response-shape";
+import { requireOfferAccess, requireOfferLifecycleAccess, requireOfferSubmitAccess } from "./access";
 import { ManagedOfferConflictError } from "./managed-authority";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
 import { parseSubmittedOfferStatus } from "../read-model/queries";
 import type { OfferLifecycleAction } from "../domain/domain";
+import { listingErrorResponse } from "../../listings/api/listing-errors";
+import { parsePage } from "../../listings/api/page-query";
 import { MarketplaceOfferLifecycleClosedError } from "./lifecycle-admission";
 
 const offerLifecycleActions = ["pause", "resume", "withdraw"] as const satisfies readonly OfferLifecycleAction[];
@@ -77,62 +79,6 @@ function parseBulkLifecycleRequest(body: unknown) {
   return { action, offerIds: offerIds.map((id, index) => parseTypedIdBoundary(id, "off", `offerIds[${index}]`)) };
 }
 
-function requireOfferAccess(
-  c: {
-    get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"];
-  },
-  permission: "offers.view" | "offers.manage",
-) {
-  const actor = c.get("actor");
-  if (!actor) {
-    return {
-      actor: null,
-      response: new Response(
-        JSON.stringify({
-          error: {
-            code: "authentication_required",
-            message: t("marketplace.features.offers.api.route.authentication.required"),
-          },
-        }),
-        {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
-    };
-  }
-
-  if (!actor.permissions.includes(permission)) {
-    return {
-      actor: null,
-      response: new Response(
-        JSON.stringify({
-          error: { code: "authorization_forbidden", message: t("marketplace.features.offers.api.route.forbidden") },
-        }),
-        {
-          status: 403,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
-    };
-  }
-
-  return { actor, response: null };
-}
-
-/**
- * A buyer changing the lifecycle of their own Offers. Submitting and re-pricing need only a signed-in
- * account, so an owner whose `offers.manage` Auth withholds until their email is verified may still
- * pause, resume and withdraw what they submitted; a role without `offers.manage` may not.
- */
-function requireOfferLifecycleAccess(c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] }) {
-  const actor = c.get("actor");
-  if (actor && permissionAwaitsEmailVerification(actor, "offers.manage")) {
-    return { actor, response: null };
-  }
-  return requireOfferAccess(c, "offers.manage");
-}
-
 /** Offer Matches show the seller's own Listings and inventory, so reading them needs listings.view as well. */
 function requireOfferMatchReadAccess(c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] }) {
   const access = requireOfferAccess(c, "offers.view");
@@ -152,29 +98,6 @@ function requireOfferMatchReadAccess(c: { get(key: "actor"): MarketplaceApiEnv["
       },
     ),
   };
-}
-
-function requireSignedInAccount(c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] }) {
-  const actor = c.get("actor");
-  if (!actor) {
-    return {
-      actor: null,
-      response: new Response(
-        JSON.stringify({
-          error: {
-            code: "authentication_required",
-            message: t("marketplace.features.offers.api.route.authentication.required"),
-          },
-        }),
-        {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
-    };
-  }
-
-  return { actor, response: null };
 }
 
 function errorMessage(error: unknown) {
@@ -333,12 +256,15 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
       return access.response;
     }
 
-    const limit = Number(c.req.query("limit") ?? 50);
-    const offset = Number(c.req.query("offset") ?? 0);
+    let page: ReturnType<typeof parsePage>;
+    try {
+      page = parsePage(c, 50);
+    } catch (error) {
+      return listingErrorResponse(error, ["query-invalid"]);
+    }
     const result = await services.listSubmittedOffers({
       buyerAccountId: access.actor.accountId,
-      limit,
-      offset,
+      ...page,
       status: parseSubmittedOfferStatus(c.req.query("status")),
     });
 
@@ -456,7 +382,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
   });
 
   app.post("/offers/submitted", async (c) => {
-    const access = requireSignedInAccount(c);
+    const access = requireOfferSubmitAccess(c);
     if (access.response) {
       return access.response;
     }
@@ -518,7 +444,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
   });
 
   app.patch("/offers/submitted/:id/price", async (c) => {
-    const access = requireSignedInAccount(c);
+    const access = requireOfferLifecycleAccess(c);
     if (access.response) {
       return access.response;
     }
@@ -586,16 +512,19 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
       return access.response;
     }
 
-    const limit = Number(c.req.query("limit") ?? 50);
-    const offset = Number(c.req.query("offset") ?? 0);
+    let page: ReturnType<typeof parsePage>;
+    try {
+      page = parsePage(c, 50);
+    } catch (error) {
+      return listingErrorResponse(error, ["query-invalid"]);
+    }
     const productIds = String(c.req.query("productIds") ?? "")
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean);
     const result = await services.listOfferMatches({
       sellerAccountId: access.actor.accountId,
-      limit,
-      offset,
+      ...page,
       productIds,
       status: c.req.query("status") === "submitted" ? "submitted" : undefined,
       canFulfill: c.req.query("canFulfill") === "true" ? true : undefined,

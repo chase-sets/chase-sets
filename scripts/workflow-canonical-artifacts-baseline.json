@@ -1,12 +1,12 @@
 {
   "version": 2,
   "discovery": {
-    "scannedFiles": 94,
-    "scannedSurfaces": 48
+    "scannedFiles": 91,
+    "scannedSurfaces": 47
   },
   "playwrightUploadFence": {
-    "trackedFiles": 94,
-    "workflowFiles": 87,
+    "trackedFiles": 91,
+    "workflowFiles": 84,
     "compositeActionFiles": 7
   },
   "surfaces": [
@@ -19,11 +19,6 @@
       "workflowFile": ".github/workflows/catalog-provider-refresh-watch.yml",
       "outPath": "artifacts/release-health/catalog-provider-refresh-status.json",
       "uploadPath": "artifacts/release-health/catalog-provider-refresh-status.json"
-    },
-    {
-      "workflowFile": ".github/workflows/checkout-order-readiness-trace.yml",
-      "outPath": "artifacts/checkout-order-readiness-trace/staging-checkout-order-readiness-trace.json",
-      "uploadPath": "artifacts/checkout-order-readiness-trace/staging-checkout-order-readiness-trace.json"
     },
     {
       "workflowFile": ".github/workflows/collections-cutover-authority-capture.yml",

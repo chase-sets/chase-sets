@@ -68,6 +68,9 @@ export async function components(bench: Bench) {
   await fieldRule("in small letters", 201, { fieldId: "fld_b", required: true });
   for (const [name, fieldId] of ids(field.active, dimension.size))
     await fieldRule(`an id that is ${name}`, 400, { fieldId, required: true });
+  for (const required of [undefined, null, "true", 1])
+    await fieldRule(`required: ${JSON.stringify(required)}`, 400, { fieldId: field.draft, required });
+  await fieldRule("all of it wrong", 400, { fieldId: 1, required: 1 });
   await fieldRule("on a path of another kind", 400, { fieldId: field.active, required: true }, field.active);
   await fieldRule("before a component is there", 400, { fieldId: field.active, required: true }, component.missing);
   await fieldRule("when all is over", 400, { fieldId: field.active, required: true }, component.archived);
@@ -106,6 +109,13 @@ export async function components(bench: Bench) {
   await dimensionRule("that always applies", 201, other(902, { appliesWhen: null }));
   for (const allowedOptionIds of [null, "chc_1", {}, [option(1), size], [1], [""]])
     await dimensionRule(`with the options ${JSON.stringify(allowedOptionIds)}`, 400, other(903, { allowedOptionIds }));
+  for (const required of [undefined, null, "true", 1])
+    await dimensionRule(`required: ${JSON.stringify(required)}`, 400, other(903, { required }));
+  for (const appliesWhen of [{}, "a", 7, [null], [clause(option(1))], [{ dimensionId: size }], [clause(size, size)]])
+    await dimensionRule(`that applies when ${JSON.stringify(appliesWhen)}`, 400, other(903, { appliesWhen }));
+  await dimensionRule("all of it wrong", 400, { dimensionId: 1, allowedOptionIds: 1, required: 1, appliesWhen: 1 });
+  await dimensionRule("all but its dimension wrong", 400, other(903, { allowedOptionIds: 1, required: 1 }));
+  await dimensionRule("two of it wrong", 400, other(903, { required: 1, appliesWhen: 1 }));
   await dimensionRule("of itself", 400, other(903, { appliesWhen: [clause(id("dim", 903), option(1))] }));
   await dimensionRule(
     "of one dimension twice",
@@ -207,6 +217,17 @@ export async function blueprints(bench: Bench) {
   );
   await setFields("one twice", 400, [has(field.active, true), has(field.draft, true), has(field.active, false)]);
   await setFields("none", 200, []);
+  for (const wrong of [
+    undefined,
+    null,
+    {},
+    "a",
+    [null],
+    [has(field.active, true), { fieldId: field.draft }],
+    [{ fieldId: field.draft, required: "true" }],
+    [{ fieldId: dimension.size, required: 1 }],
+  ])
+    await setFields(`the rules ${JSON.stringify(wrong)}`, 400, wrong as never);
   await setFields(
     "of one in use, as they are",
     400,
@@ -261,8 +282,12 @@ export async function blueprints(bench: Bench) {
     ["another one", 400, [size, dimension.draft]],
     ["all", 200, [size, condition]],
     ["all, the other way round", 200, [condition, size]],
+    ["all, with blanks around one", 200, [` ${size} `, condition]],
+    ["all, back again", 200, [condition, size]],
   ] as const)
     await setOrder(name, status, order);
+  for (const wrong of [undefined, null, {}, size, [size, 7], [size, option(1)]])
+    await setOrder(`that is ${JSON.stringify(wrong)}`, 400, wrong as never);
   await setDimensions("one goes and one comes", 200, [chosen("dim_b"), chosen(size)]);
   await publish("with an order that lacks one", 400);
   await setDimensions("one twice", 400, [chosen(size), chosen(condition), chosen(size)]);
@@ -417,9 +442,41 @@ export async function categories(bench: Bench) {
   await change("revised with a place that is nothing", 200, revise, { ...about, displayOrder: null });
   await change("revised with another place", 200, revise, { ...about, displayOrder: -1 });
   await change("revised without a parent", 200, revise, { key: "cards", name: "Cards" });
-  await change("revised with a parent", 200, revise, { ...about, parentCategoryId: made });
+  await change("revised with a parent", 200, revise, { ...about, parentCategoryId: category.draft });
   await change("revised with no place", 400, revise, { ...about, displayOrder: 0.5 });
   await change("revised at the other host", 200, revise, about, { door: "back" });
+
+  // Nothing is under itself, however far down.
+  const [child, last, absent] = [id("ctg", 970), id("ctg", 971), id("ctg", 972)];
+  const under = (name: string, status: number, categoryId: string, parentCategoryId: string, own: Body = {}) =>
+    change(name, status, create, { ...about, categoryId, key: categoryId, parentCategoryId, ...own });
+  const move = (name: string, status: number, categoryId: string, parentCategoryId: unknown, own: Body = {}) =>
+    change(name, status, ["PUT", `/categories/${categoryId}`], {
+      ...about,
+      key: categoryId,
+      parentCategoryId,
+      ...own,
+    });
+  await under("created under itself", 400, child, ` ${child}`, { displayOrder: "1" });
+  await under("created under one", 201, child, made);
+  await under("created under that one", 201, last, child);
+  await move("put under itself", 400, made, made, { displayOrder: "1" });
+  await move("put under itself without a name", 400, made, made, { name: " " });
+  await move("put under the one below it", 400, made, child);
+  await move("put under the last one below it", 400, made, last, { displayOrder: "1" });
+  await under("created again under the last one below it", 400, made, last);
+  await under("under one that is not there", 201, id("ctg", 973), absent);
+  await move("one that is not there, put under the one below it", 400, absent, id("ctg", 973));
+  await under("one that is not there, created under the one below it", 400, absent, id("ctg", 973));
+  await move("one that is not there, put under itself", 400, absent, absent);
+  await move("the last one, put elsewhere", 200, last, category.active);
+  await move("put under what was the last one below it", 200, made, last);
+  await under("created under one that is under itself", 201, id("ctg", 974), category.nameless);
+  await move("one under itself, left there", 400, category.nameless, category.nameless);
+  await move("one under itself, put under the one below it", 400, category.nameless, id("ctg", 974));
+  await move("one under itself, put elsewhere", 200, category.nameless, null);
+  await move("one that is over, put under itself", 400, category.archived, category.archived);
+
   for (const [which, status] of [
     ["active", 200],
     ["old", 200],
@@ -445,4 +502,23 @@ export async function categories(bench: Bench) {
   }
   await bench.sync();
   await archived("with more under it than are named", 400);
+
+  // A draft that is over is still a place to be under, and its own place still counts.
+  const [below, kept, moved] = [id("ctg", 987), id("ctg", 988), id("ctg", 989)];
+  const end = (name: string, status: number, categoryId: string) =>
+    change(name, status, ["POST", `/categories/${categoryId}/archive`]);
+  await under("created under a draft that was archived", 201, below, unused);
+  await move("a draft that was archived, put under the one below it", 400, unused, below);
+  await move("a draft that was archived, put under itself", 400, unused, unused);
+  await move("a draft that was archived, put elsewhere", 400, unused, null);
+  await end("a draft archived under one that is", 200, below);
+  await under("a draft to keep", 201, kept, made);
+  await under("created under the draft to keep", 201, moved, kept);
+  await change("published under the draft to keep", 200, ["POST", `/categories/${moved}/publish`]);
+  await bench.sync();
+  await end("a draft archived with one published under it", 400, kept);
+  await move("the draft to keep, put under the one below it", 400, kept, moved);
+  await move("the published one, put under an archived one", 200, moved, below);
+  await bench.sync();
+  await end("a draft archived after what was under it moved", 200, kept);
 }

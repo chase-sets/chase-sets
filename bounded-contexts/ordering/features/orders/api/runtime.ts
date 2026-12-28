@@ -96,7 +96,10 @@ import {
   ORDERING_TRANSACTIONAL_EMAIL_PROJECTION,
 } from "../integrations/transactional-email/transactional-email-projector";
 import { listOrderingSupplyCandidates } from "../integrations/supply/supply-queries";
-import { getOrderingSupplyCandidateByListingId } from "../integrations/supply/supply-queries";
+import {
+  explainUnavailableCommittedListing,
+  getOrderingSupplyCandidateByListingId,
+} from "../integrations/supply/supply-queries";
 import {
   applyPurchaseLimitAvailability,
   assertPlanPurchaseLimits,
@@ -145,7 +148,7 @@ import {
   type OrderSourceClaim,
 } from "./order-source-claims";
 
-export const sellerOrderCapacityReachedReason = "Seller has reached their Order Capacity limit.";
+const sellerOrderCapacityReachedReason = "Seller has reached their Order Capacity limit.";
 
 export type TaxDestinationAddress = AddressSnapshot;
 
@@ -1986,6 +1989,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         ([sellerAccountId, orderIdsForSeller]): SellerOrderCapacityGroup => ({
           sellerAccountId,
           orderIds: orderIdsForSeller,
+          mayExceedCap: plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance"),
         }),
       ),
       (sellerAccountId) => reconcileAndSignalSellerCapacity(sellerAccountId, context, governedSource),
@@ -2186,7 +2190,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       allowCommitted: true,
     });
     if (!candidate) {
-      throw new OrderingDomainError(`Committed Listing ${params.listingId} is not available in Ordering.`);
+      throw new OrderingDomainError(
+        `Committed Listing ${params.listingId} ${await explainUnavailableCommittedListing(deps.db, params.listingId)}.`,
+      );
     }
     if (
       candidate.sellerAccountId !== params.sellerAccountId ||
@@ -2318,13 +2324,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       context,
       params.orderIdsOverride,
     );
-    if (result.rejectedSellerAccountIds.length > 0) {
-      // Offer acceptance flows through this same seam, so an at-capacity
-      // seller's accept fails with the capacity error (m127) rather
-      // than a generic one -- unlike cart checkout, there is no "other
-      // sellers' groups proceed" fallback for a single-seller accept.
-      throw new OrderingDomainError(sellerOrderCapacityReachedReason);
-    }
+    // An accepted Offer may exceed the limit, so this never happens; without it the sale would be lost silently.
+    if (result.rejectedSellerAccountIds.length > 0) throw new OrderingDomainError(sellerOrderCapacityReachedReason);
     return result;
   };
 

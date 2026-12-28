@@ -11,7 +11,9 @@ import {
   groupHostFingerprint,
   hostCascadeBudget,
   idleHostFingerprint,
+  ProjectionDispatchRecoveryRequiredError,
   ProjectionRequestNotRunError,
+  startProjectionDispatchPump,
   type ProjectionBinding,
 } from "@chase-sets/platform-runtime/worker";
 import {
@@ -2208,7 +2210,7 @@ describe("Discovery host pass timing", () => {
     };
     let admitted = true;
     const admission = {
-      pass: async <T>(_signal: AbortSignal, work: () => Promise<T>) => {
+      pass: async <T>(_signal: AbortSignal, _asker: string, work: () => Promise<T>) => {
         // A 75 s wait for another projection's turn is not host work.
         now += 75_000;
         return admitted ? { admitted: true as const, value: await work() } : { admitted: false as const };
@@ -2217,6 +2219,7 @@ describe("Discovery host pass timing", () => {
     const port = admittedHostPort(
       timedHostPort(host as never, observe, () => now),
       admission as never,
+      "group",
     );
     await expect(port.run("fingerprint", new AbortController().signal)).resolves.toBe(reply);
     expect(observe).toHaveBeenCalledExactlyOnceWith({ outcome: "applied", runMs: 1_500, processed: 5 });
@@ -2303,6 +2306,7 @@ describe("Discovery category host admission", () => {
     const admitted = admittedHostPort(
       socket(async () => ran++),
       createHostAdmission(port, "worker-a"),
+      "group",
     );
     await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
     expect(ran).toBe(0);
@@ -2313,6 +2317,7 @@ describe("Discovery category host admission", () => {
     const plain = admittedHostPort(
       socket(async () => {}),
       createHostAdmission(leases().port, "worker-a"),
+      "group",
     );
     expect(plain.recover).toBe(undefined);
     expect(plain.retry).toBe(undefined);
@@ -2328,6 +2333,7 @@ describe("Discovery category host admission", () => {
           },
         } as never,
         createHostAdmission(leases({ acquire }).port, "worker-a"),
+        "group",
       );
     await expect(recovering(() => false).recover!("fp", live())).resolves.toEqual({ kind: "contended" });
     expect(recovered).toBe(0);
@@ -2352,6 +2358,7 @@ describe("Discovery category host admission", () => {
           },
         } as never,
         createHostAdmission(leases({ acquire }).port, "worker-a"),
+        "group",
       );
     await expect(retrying(() => false).retry!("fp", live(), "catalog.item-7")).resolves.toEqual({
       kind: "contended",
@@ -2376,6 +2383,7 @@ describe("Discovery category host admission", () => {
         return "search ran";
       }),
       admission,
+      "search",
     );
     const category = admittedHostPort(
       socket(async () => {
@@ -2383,6 +2391,7 @@ describe("Discovery category host admission", () => {
         return "category ran";
       }),
       admission,
+      "category",
     );
     const first = search.run("fp", live());
     await vi.waitFor(() => expect(order).toEqual(["search"]));
@@ -2413,6 +2422,7 @@ describe("Discovery category host admission", () => {
           return `${name} ran`;
         }),
         admission,
+        name,
       ).run("fp", live());
     const names = ["search", "category", "item", "hold", "field"];
     const passes = [];
@@ -2444,11 +2454,98 @@ describe("Discovery category host admission", () => {
             return name;
           }),
           admission,
+          name,
         ).run("fp", live());
       const passes = Promise.all([run("search"), run("category"), run("item")]);
       await vi.advanceTimersByTimeAsync(1_000);
       await expect(passes).resolves.toEqual(["search", "category", { kind: "contended" }]);
       expect(order).toEqual(["search", "category"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the place of a projection whose wait ended, so it goes before later arrivals and the last one served", async () => {
+    vi.useFakeTimers();
+    try {
+      const admission = createHostAdmission(leases().port, "worker-a", { turnWaitMs: 100 });
+      const order: string[] = [];
+      const run = (name: string, ms: number) =>
+        admission.pass(live(), name, async () => {
+          order.push(name);
+          await new Promise<void>((resolve) => setTimeout(resolve, ms));
+        });
+      void run("long", 150);
+      const early = run("early", 1);
+      await vi.advanceTimersByTimeAsync(110);
+      await expect(early).resolves.toEqual({ admitted: false });
+      void run("late", 1);
+      void run("later", 1);
+      await vi.advanceTimersByTimeAsync(10);
+      void run("early", 1);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(order).toEqual(["long", "early", "late", "later"]);
+      // Having had its turn, it arrives last again.
+      void run("long", 50);
+      void run("late", 1);
+      void run("early", 1);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(order.slice(4)).toEqual(["long", "late", "early"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets every projection recover in turn when all of them need it, however long some take", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      // Four rebuilds of twelve 20 s steps start ahead of 35 that need one second each.
+      const admission = createHostAdmission(leases().port, "worker-a");
+      const steps = new Map<string, number>();
+      const done = new Map<string, number>();
+      const pump = (name: string, count: number, ms: number, seed: number) => {
+        let left = count;
+        let state = seed;
+        return startProjectionDispatchPump({
+          dispatch: {
+            group: { subscriptionRunners: [] },
+            pass: async () => {
+              if (left) throw new ProjectionDispatchRecoveryRequiredError();
+              return new Promise(() => {});
+            },
+            stop: async () => true,
+          } as never,
+          workSignalStore: {} as never,
+          pollIntervalMs: 1_000,
+          onFailure: () => {},
+          random: () => (state = (state * 16_807) % 2_147_483_647) / 2_147_483_647,
+          now: () => Date.now(),
+          recover: async (signal) => {
+            while (left) {
+              const step = await admission.pass(signal, name, async () => {
+                await new Promise<void>((resolve) => setTimeout(resolve, ms));
+              });
+              if (!step.admitted) return false;
+              left--;
+              steps.set(name, (steps.get(name) ?? 0) + 1);
+            }
+            done.set(name, Date.now() / 1_000);
+            return true;
+          },
+        });
+      };
+      const long = ["search", "item-detail", "price", "facts"];
+      const short = Array.from({ length: 35 }, (_, i) => `short-${i}`);
+      for (const [i, name] of long.entries()) pump(name, 12, 20_000, i + 1);
+      for (const [i, name] of short.entries()) pump(name, 1, 1_000, i + 101);
+      // The 80 s of the first long steps and the short ones, with at most one more long step
+      // for each while the others are between two tries.
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(short.filter((name) => !done.has(name))).toEqual([]);
+      expect(long.map((name) => (steps.get(name) ?? 0) <= 4)).toEqual([true, true, true, true]);
+      // The long ones take turns too, so they finish close together and none waits idle.
+      await vi.advanceTimersByTimeAsync(900_000);
+      expect(long.filter((name) => !done.has(name))).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -2466,11 +2563,13 @@ describe("Discovery category host admission", () => {
           }),
       ),
       admission,
+      "search",
     );
     let ran = 0;
     const category = admittedHostPort(
       socket(async () => ran++),
       admission,
+      "category",
     );
     const first = search.run("fp", live());
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
@@ -2497,11 +2596,13 @@ describe("Discovery category host admission", () => {
           }),
       ),
       admission,
+      "search",
     );
     let ran = 0;
     const category = admittedHostPort(
       socket(async () => ran++),
       admission,
+      "category",
     );
     const first = search.run("fp", live());
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
@@ -2523,11 +2624,13 @@ describe("Discovery category host admission", () => {
           }),
       ),
       admission,
+      "search",
     );
     let ran = 0;
     const category = admittedHostPort(
       socket(async () => ran++),
       admission,
+      "category",
     );
     const first = search.run("fp", live());
     await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
@@ -2555,6 +2658,7 @@ describe("Discovery category host admission", () => {
       const admitted = admittedHostPort(
         socket(() => new Promise((resolve) => (reply = resolve))),
         createHostAdmission(port, "worker-a", { renewIntervalMs: 1_000 }),
+        "group",
       );
       const running = admitted.run("fp", live());
       await vi.advanceTimersByTimeAsync(3_500);
@@ -2576,6 +2680,7 @@ describe("Discovery category host admission", () => {
       const admitted = admittedHostPort(
         socket(() => new Promise((resolve) => (reply = resolve))),
         createHostAdmission(port, "worker-a", { renewIntervalMs: 1_000 }),
+        "group",
       );
       const running = admitted.run("fp", live());
       await vi.advanceTimersByTimeAsync(5_000);
@@ -2599,6 +2704,7 @@ describe("Discovery category host admission", () => {
           throw new Error("Projection host unavailable or invalid reply.");
         }),
         admission,
+        "group",
       );
       await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
       // The same owner could reacquire at once; the host would queue this behind the first.
@@ -2623,10 +2729,12 @@ describe("Discovery category host admission", () => {
     const search = admittedHostPort(
       socket(() => new Promise((_, reject) => (fail = reject))),
       admission,
+      "search",
     );
     const category = admittedHostPort(
       socket(async () => ({ kind: "contended" })),
       admission,
+      "category",
     );
     const first = search.run("fp", live());
     await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
@@ -2648,6 +2756,7 @@ describe("Discovery category host admission", () => {
         throw new Error("Projection host unavailable or invalid reply.");
       }),
       admission,
+      "group",
     );
     await expect(failing.run("fp", live())).rejects.toThrow("unavailable");
     await admission.exited();
@@ -2661,6 +2770,7 @@ describe("Discovery category host admission", () => {
     const running = admittedHostPort(
       socket(() => new Promise((_, reject) => (fail = reject))),
       admission,
+      "group",
     ).run("fp", live());
     await waitFor(() => fail !== undefined, 1_000);
     await admission.exited();
@@ -2682,6 +2792,7 @@ describe("Discovery category host admission", () => {
     const admitted = admittedHostPort(
       socket(async () => sent++),
       createHostAdmission(port, "worker-a"),
+      "group",
     );
     await expect(admitted.run("fp", controller.signal)).rejects.toThrow("cancelled");
     expect(sent).toBe(0);
@@ -2699,6 +2810,7 @@ describe("Discovery category host admission", () => {
     const admitted = admittedHostPort(
       socket(async () => ++sent),
       createHostAdmission(port, "worker-a", { startWaiting: async () => waiting }),
+      "group",
     );
     await expect(admitted.run("fp", live())).resolves.toEqual({ kind: "contended" });
     expect(sent).toBe(0);
@@ -2715,6 +2827,7 @@ describe("Discovery category host admission", () => {
           throw new Error("probe failed");
         },
       }),
+      "group",
     );
     await expect(failing.run("fp", live())).resolves.toBe(3);
   });
@@ -2806,6 +2919,7 @@ describe("Discovery category host admission", () => {
       admittedHostPort(
         socket(async () => sent++),
         admission,
+        "group",
       ).run("fp", live()),
     ).resolves.toEqual({
       kind: "contended",
@@ -2907,6 +3021,7 @@ describe("Discovery category host admission", () => {
       admittedHostPort(
         socket(async () => sent++),
         startup.admission,
+        "group",
       ).run("fp", live()),
     ).resolves.toEqual({ kind: "contended" });
     expect(sent).toBe(0);
@@ -2916,6 +3031,7 @@ describe("Discovery category host admission", () => {
       admittedHostPort(
         socket(async () => sent++),
         startup.admission,
+        "group",
       ).run("fp", live()),
     ).resolves.toBe(0);
     expect(sent).toBe(1);
@@ -4485,16 +4601,16 @@ describe("platform-worker category host wiring", () => {
     );
     // Each port names the host's current endpoint at every connection.
     expect(host).toContain(
-      "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
+      'port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, "category", ),',
     );
     expect(host).toContain(
-      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
+      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, "search", ),',
     );
     expect(host).toContain(
-      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+      'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, "picker", ),',
     );
     expect(host).toContain(
-      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
+      "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
     );
     expect(host).toContain(
       "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",

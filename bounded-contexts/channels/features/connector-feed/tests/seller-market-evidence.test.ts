@@ -15,7 +15,22 @@ import {
   parseSellerMarketEvidenceBatch,
   sellerMarketEvidenceLimits,
   sellerMarketEvidencePayload,
+  settleMarketRead,
+  splitSellerMarketEvidencePayload,
 } from "../domain/seller-market-evidence";
+import {
+  fullMarketRead,
+  marketFullReadAfterMs,
+  marketPaceShare,
+  marketRequestIntervalMs,
+  marketSalesPagesPerRequest,
+  marketSalesPageSpacingMs,
+  newestMarketRead,
+  newestSalesMarketEvidencePosture,
+  nextMarketRequestAt,
+  sellerMarketEvidencePosture,
+} from "../domain/seller-market-evidence-pace";
+import { tcgplayerLaneDefaults } from "../../connector-client/domain/tcgplayer-scheduler";
 import { sellerMarketEvidenceDataClasses } from "../domain/retention";
 import { connectorFeedSchemaSql } from "../read-model/schema";
 import { sellerMarketEvidenceRetentionSweeps } from "../read-model/retention-policy";
@@ -24,7 +39,9 @@ import {
   evidenceBatch,
   evidencePosture,
   evidenceProducts,
+  evidenceSales,
   evidenceSubmission,
+  unavailableAsks,
 } from "./seller-market-evidence-test-support";
 
 const issuedAt = "2026-10-07T12:00:00.000Z";
@@ -57,6 +74,112 @@ describe("seller market evidence data classes", () => {
     for (const entry of sellerMarketEvidenceDataClasses)
       if (entry.retention === "permanent-pseudonymous")
         expect(entry.fields.join(",")).not.toMatch(/account|connection|user|seller/i);
+  });
+});
+
+describe("seller market evidence pace", () => {
+  it("stays at half the extension's starting pace and never holds it longer than one visit", () => {
+    expect(marketSalesPageSpacingMs).toBe(tcgplayerLaneDefaults.mpapi.delay);
+    expect(marketPaceShare).toBeGreaterThanOrEqual(2);
+    for (const read of [fullMarketRead, newestMarketRead])
+      expect(read.products * read.salesPages).toBeLessThanOrEqual(marketSalesPagesPerRequest);
+    expect(marketSalesPagesPerRequest * marketSalesPageSpacingMs).toBeLessThan(
+      connectorPolicyDefaults.pollWindowSeconds * 1000,
+    );
+    expect(sellerMarketEvidencePosture.salesPageBudget).toBe(fullMarketRead.salesPages);
+    // The later read is the same request with fewer pages of sales: nothing new is asked of TCGplayer.
+    expect({ ...newestSalesMarketEvidencePosture, salesPageBudget: fullMarketRead.salesPages }).toEqual(
+      sellerMarketEvidencePosture,
+    );
+  });
+
+  it("waits after an answer twice as long as its pages take, or the whole interval when it has gaps", () => {
+    const after = (salesPages: number, allRead: boolean) =>
+      nextMarketRequestAt(new Date(issuedAt), { salesPages, allRead }).getTime() - Date.parse(issuedAt);
+    expect([0, 1, 3, 4].map((pages) => after(pages, true))).toEqual([20_000, 20_000, 60_000, 80_000]);
+    expect(after(4, false)).toBe(marketRequestIntervalMs);
+  });
+});
+
+describe("what a card's read adds", () => {
+  const capturedAt = new Date("2026-10-07T12:00:30.000Z");
+  const ago = (hours: number) => capturedAt.getTime() - hours * 3_600_000;
+  const dates = (hours: readonly number[]) => hours.map((value) => new Date(ago(value)).toISOString());
+  const known = { latestSaleAt: new Date(ago(20)), fullReadAfter: new Date(ago(-1_000)) };
+  function settle(
+    hours: readonly number[],
+    read: Partial<Parameters<typeof settleMarketRead>[1]> & { coverage?: string; listings?: object } = {},
+  ) {
+    const { coverage, listings, ...rest } = read;
+    const batch = JSON.parse(
+      evidenceBatch(request, {
+        posture: sellerMarketEvidencePosture,
+        override: () => ({ sales: evidenceSales(hours.map(ago), coverage), listings }),
+      }),
+    );
+    const { product, state } = settleMarketRead(batch.products[0], { full: false, known, capturedAt, now, ...rest });
+    return { sales: product.sales.rows.map((row) => row.orderDate), state };
+  }
+
+  it("keeps every sale of a full read and plans the next full one", () => {
+    expect(settle([30, 60, 900], { full: true, known: null })).toEqual({
+      sales: dates([30, 60, 900]),
+      state: { latestSaleAt: new Date(ago(30)), fullReadAfter: new Date(now.getTime() + marketFullReadAfterMs) },
+    });
+    // A card without any sale is known too.
+    expect(settle([], { full: true, known: null }).state!.latestSaleAt).toBeNull();
+  });
+
+  it("drops from a later read the sales already recorded, except a day of overlap", () => {
+    expect(settle([1, 20, 44, 45, 90])).toEqual({
+      sales: dates([1, 20, 44]),
+      state: { latestSaleAt: new Date(ago(1)), fullReadAfter: known.fullReadAfter },
+    });
+    // Nothing sold since: the newest known sale stays the newest.
+    expect(settle([44, 90]).state!.latestSaleAt).toEqual(known.latestSaleAt);
+  });
+
+  it("asks for a full read when a page does not reach what is known, or a day fills one", () => {
+    const truncated = "page-budget-truncated";
+    expect(settle([1, 2, 3], { coverage: truncated }).state!.fullReadAfter).toEqual(now);
+    expect(settle([1, 2, 20], { coverage: truncated }).state!.fullReadAfter).toEqual(known.fullReadAfter);
+    expect(settle([1, 2, 3]).state!.fullReadAfter).toEqual(known.fullReadAfter);
+    const none = { ...known, latestSaleAt: null };
+    expect(settle([1, 2, 3], { coverage: truncated, known: none }).state!.fullReadAfter).toEqual(now);
+    const hours = (count: number, step: number) => Array.from({ length: count }, (_, index) => (index + 1) * step);
+    expect(settle(hours(40, 0.5), { full: true }).state!.fullReadAfter).toEqual(now);
+    expect(settle(hours(40, 2), { full: true }).state!.fullReadAfter).not.toEqual(now);
+  });
+
+  it("does not let a sale dated after the read hide later sales", () => {
+    expect(settle([-48, 1, 30]).state!.latestSaleAt).toEqual(new Date(ago(1)));
+  });
+
+  it("remembers nothing of a read TCGplayer did not answer in full", () => {
+    expect(settle([1, 30], { listings: unavailableAsks }).state).toBeNull();
+    expect(settle([1, 30], { coverage: "unknown" }).state).toBeNull();
+    // Its reported total contradicts its rows, or changed between two pages.
+    expect(settle([1, 30], { coverage: "inconsistent" }).state).toBeNull();
+    expect(settle([1, 30], { listings: { coverage: "inconsistent", reportedTotal: 9 } }).state).toBeNull();
+  });
+});
+
+describe("an answer larger than one event", () => {
+  const payload = sellerMarketEvidencePayload(
+    "5d1c3a2b-0e4f-4a6b-8c7d-9e0f1a2b3c4d",
+    request,
+    { "101": "cat_evidence_a", "202": "cat_evidence_b" },
+    parseSellerMarketEvidenceBatch(evidenceSubmission(request), request, now),
+  );
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+  it("stays one event up to the limit and is split between cards past it", () => {
+    expect(splitSellerMarketEvidencePayload(payload, bytes(payload) + 1)).toEqual([payload]);
+    const parts = splitSellerMarketEvidencePayload(payload, bytes(payload) - 1);
+    expect(parts).toEqual(payload.products.map((product) => ({ ...payload, products: [product] })));
+    for (const part of parts) expect(bytes(part)).toBeLessThan(bytes(payload));
+    // One card alone is never cut: the event store refuses it, and another card takes its turn.
+    expect(splitSellerMarketEvidencePayload(payload, 10)).toHaveLength(2);
   });
 });
 

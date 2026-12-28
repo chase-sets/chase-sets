@@ -72,6 +72,7 @@ function buildItems(overrides: Partial<DiscoveryItemsServices> = {}): DiscoveryI
         lines: [],
         skippedItems: [],
       })),
+      listCardVariants: vi.fn(),
       rebuildSearchIndex: vi.fn(),
       projectors: [],
     },

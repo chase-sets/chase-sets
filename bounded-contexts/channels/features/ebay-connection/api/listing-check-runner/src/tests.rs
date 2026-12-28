@@ -33,7 +33,7 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "dff8fbd084d5538f15995ac7ee4a9ebbc2b63476b036f0fe159c11bd2004c580",
+        "f388c24ce4b6780afbeee2c2922b8e857aaf74cad03d43089200f7916ddc5310",
     ),
     (
         "legacy-listings.ts",
@@ -48,17 +48,17 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "listing-discovery.ts",
         include_str!("../../listing-discovery.ts"),
-        "6a32ef1e2bb6ec7fca6360ee2276f91fce6ce4ec74dae42f7f0e8b190d5823a0",
+        "79fb6441b492ced79bdb01a5a79dce4c289b7e161e5960622740505bd66e0dd0",
     ),
     (
         "new-listing.ts",
         include_str!("../../../../ebay-publication/domain/new-listing.ts"),
-        "0b6a9352ad565f812ab81f929d42a7d9cd9b7f884aa5f9323341dcffd7379acd",
+        "ad7cffcc9cfde232d4590b5cae93d38f637676d5fb1562c4498ad28de163a5f6",
     ),
     (
         "new-listings.ts",
         SENDING_TS,
-        "471d2ffbe00feb28bc3028fe72a7087be0e1db4cdbac6f2710afc6fc2207f22b",
+        "d4eb6c93dd7ef4ea4b552787796baf0d372625dae9f5ca6aec74a1bbf40453fd",
     ),
     (
         "api/listing-matches.ts",

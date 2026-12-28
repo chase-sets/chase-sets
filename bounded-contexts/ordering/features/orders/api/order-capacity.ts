@@ -19,6 +19,8 @@ import { lockOpenEvidenceWindowSource, type EvidenceWindowSourceIdentity } from 
 export type SellerOrderCapacityGroup = Readonly<{
   sellerAccountId: string;
   orderIds: readonly string[];
+  /** Accepted Offers are binding sales: their Orders are claimed even over the seller's cap. */
+  mayExceedCap?: boolean;
 }>;
 
 export type SellerOrderCapacityClaimResult = Readonly<{
@@ -95,7 +97,8 @@ export async function loadSellerOpenOrderCount(db: PgQueryable, sellerAccountId:
  * them). A seller whose group would push their open count over
  * `max_open_orders` is rejected as a group -- the other sellers' groups in
  * the same plan still claim and proceed, mirroring how per-seller plan
- * splitting already isolates failures elsewhere in ordering.
+ * splitting already isolates failures elsewhere in ordering. A group that
+ * may exceed the cap is always claimed, so the open count can pass it.
  *
  * `onClaimed` is called once per seller that successfully claims (outside
  * the claiming transaction, since it appends the At Capacity signal event
@@ -163,8 +166,10 @@ export async function claimSellerOrderCapacity(
         return true;
       }
 
-      const openCount = await countOpenClaims(client, group.sellerAccountId);
-      if (openCount + group.orderIds.length > lockedCap) {
+      if (
+        !group.mayExceedCap &&
+        (await countOpenClaims(client, group.sellerAccountId)) + group.orderIds.length > lockedCap
+      ) {
         return false;
       }
 

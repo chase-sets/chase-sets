@@ -185,7 +185,10 @@ impl Config {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
             wait: duration("DATABASE_POOL_CONNECTION_TIMEOUT_MS")?.unwrap_or(ms(5_000)),
-            idle_transaction: duration("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS")?,
+            idle_transaction: Some(
+                duration("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS")?
+                    .unwrap_or(ms(15_000)),
+            ),
         };
         let patience = Patience {
             timeout: duration("READ_CONSISTENCY_TIMEOUT_MS")?.unwrap_or(ms(2_500)),
@@ -346,6 +349,25 @@ mod tests {
             assert_eq!(told(value), Ok(true), "{value}");
         }
         assert_eq!(told("maybe"), Err(ConfigRefused::NotBoolean(NAME)));
+    }
+
+    #[test]
+    fn a_transaction_that_stalls_always_has_a_limit() {
+        const NAME: &str = "DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS";
+        let limit = |more: &[_]| with(more).map(|told| told.databases.limits.idle_transaction);
+        for unset in [&[][..], &[(NAME, " ")]] {
+            assert_eq!(limit(unset), Ok(Some(Duration::from_secs(15))));
+        }
+        assert_eq!(
+            limit(&[(NAME, "900")]),
+            Ok(Some(Duration::from_millis(900)))
+        );
+        for wrong in ["0", "-1", "soon"] {
+            assert_eq!(
+                limit(&[(NAME, wrong)]),
+                Err(ConfigRefused::NotPositive(NAME))
+            );
+        }
     }
 
     #[test]

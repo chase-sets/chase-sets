@@ -123,6 +123,19 @@ export async function texts(bench: Bench) {
     [400, { title: { defaultLocale: "ja", values: { ja: "\u540d" } } }],
     [400, { title: english("a", { "no such": "b" }) }],
     [400, { title: { ...english("a"), defaultLocale: "ja" } }],
+    ...["title", "subtitle", "description"].flatMap((name) =>
+      [
+        7,
+        true,
+        ["a"],
+        { en: "a" },
+        { values: { en: "a" } },
+        { defaultLocale: "en", values: null },
+        { defaultLocale: "en", values: "a" },
+        { defaultLocale: "en", values: ["a"] },
+        { defaultLocale: "ja", values: { en: "a", ja: 7 } },
+      ].map((text) => [400, { [name]: text }] as const),
+    ),
     [200, { title: { ...english(" Two "), more: 1 } }],
     [200, { title: english("Three", { ja: " \u4e09 ", de: " ", "ZH-hk": "c" }) }],
     [200, { subtitle: undefined }],
@@ -222,6 +235,10 @@ export async function parts(bench: Bench) {
     await change(`tags: ${JSON.stringify(tags)}`, 200, ["PUT", on("/tags")], { tags, more: 1 });
   for (const imageUrls of [["https://pictures.example/2.png", " x ", "", " x "], ["one"], []])
     await change(`pictures: ${JSON.stringify(imageUrls)}`, 200, ["PUT", on("/image-urls")], { imageUrls });
+  for (const wrong of [undefined, null, "a", {}, ["a", 7]]) {
+    await change(`tags that are ${JSON.stringify(wrong)}`, 400, ["PUT", on("/tags")], { tags: wrong });
+    await change(`pictures that are ${JSON.stringify(wrong)}`, 400, ["PUT", on("/image-urls")], { imageUrls: wrong });
+  }
 
   const fallback = (name: string, status: number, body: unknown) =>
     change(`fallback: ${name}`, status, ["PUT", on("/image-fallback")], body);
@@ -316,6 +333,16 @@ export async function references(bench: Bench) {
     await unlink("without a provider", 400, "%20/a");
     await unlink("without a key", 400, "a/%20");
     await unlink("of another item", 400, "parity/kept-1");
+
+    // Two that read the same when they are joined are not both there.
+    const add = (name: string, status: number, key: string) =>
+      change(`${kind}: ${name}`, status, ["PUT", to(kind, key)]);
+    await add("one with a colon", 200, "Pair/B%3Ac");
+    await add("one that reads like it", 400, "pair%3Ab/C");
+    await add("one that begins like it", 200, "pair%3Ab/d");
+    await unlink("the one with a colon", 200, "pair/b%3Ac");
+    await add("the other one in its place", 200, "pair%3Ab/c");
+    await add("the first one again", 400, "pair/b%3Ac");
   }
 
   const barcode = (name: string, status: number, written: string, body: unknown = {}, of: string = made) =>
