@@ -730,7 +730,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     const standing = new Set(held.refunds.map((refund) => refund.processorRefundReference));
     for (const { refundId, processorRefundReference } of paid) {
       if (!processorRefundReference || standing.has(processorRefundReference)) continue;
-      const lookup = await processorGateway.retrieveWalletFundingRefund?.({
+      const lookup: ProcessorRefundLookup | undefined = await processorGateway.retrieveWalletFundingRefund?.({
         fundingId,
         refundId,
         processorPaymentReference,
