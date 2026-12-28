@@ -151,6 +151,9 @@ pub struct Row {
     pub quantity: Option<i64>,
     pub price_usd: Option<String>,
     pub certificate: Option<String>,
+    /// eBay says it is over, so it keeps no slab from being listed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
     pub status: &'static str,
     pub choices: Vec<Choice>,
     pub leave_key: Option<String>,
@@ -440,6 +443,7 @@ impl<'a> Work<'a> {
             quantity: offer.quantity,
             price_usd: offer.price_usd.clone(),
             certificate: offer.certificate.clone(),
+            ended: row.observed.ended,
             status,
             choices: Vec::new(),
             leave_key: None,

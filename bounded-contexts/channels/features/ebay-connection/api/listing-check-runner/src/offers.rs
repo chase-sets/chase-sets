@@ -48,6 +48,9 @@ pub struct Observed {
     /// Nothing is wrong with the listing except that it has no stock left.
     #[serde(default)]
     pub sold_out: bool,
+    /// eBay says the listing is over. Left out while it is up, or when eBay does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
 }
 
 /// How far a check got (`ListingCheckpoint`).
@@ -315,6 +318,9 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
         sold_out: sellable
             && quantity == Some(0)
             && (status == "ACTIVE" || status == "OUT_OF_STOCK"),
+        ended: member(row, "status") == "UNPUBLISHED"
+            || status == "ENDED"
+            || status == "EBAY_ENDED",
         offer: Offer {
             listing_id: listing_id.to_owned(),
             offer_id: offer_id.to_owned(),

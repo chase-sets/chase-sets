@@ -177,7 +177,7 @@ fn the_rules_are_the_incumbent_text() {
             history,
             "export const MAX_MARKETPLACE_RECOVERY_HISTORY_EVENTS",
             "",
-            0x4cc7_0ef2_146c_4196,
+            0xbb0d_bd54_4a89_508a,
         ),
         (
             request,

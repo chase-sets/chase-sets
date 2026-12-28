@@ -28,6 +28,8 @@ export type EbayOffer = Readonly<{
   sold?: number | null;
   /** Nothing is wrong with the listing except that it has no stock left. */
   soldOut?: boolean;
+  /** eBay says the listing is over. Absent while it is up, or when eBay does not say. */
+  ended?: boolean;
 }>;
 
 export type ListingCheckpoint = {
@@ -167,8 +169,9 @@ export function matchEbayListings(
   census: LegacyCensus,
 ) {
   // Selling changes these on its own, so they never undo what the seller reviewed or dismissed.
-  const offers = observed.map(({ sold: _sold, soldOut: _soldOut, ...offer }): EbayOffer => offer);
+  const offers = observed.map(({ sold: _sold, soldOut: _soldOut, ended: _ended, ...offer }): EbayOffer => offer);
   const soldOut = new Set(observed.filter((offer) => offer.soldOut).map((offer) => offer.offerId));
+  const over = new Set(observed.filter((offer) => offer.ended).map((offer) => offer.offerId));
   const prior = previous?.bindingId === scope.bindingId ? previous : null;
   const sameConnection = prior?.connectionId === scope.connectionId && prior.setupGeneration === scope.setupGeneration;
   const active = (prior?.assigned ?? []).filter((link) =>
@@ -218,6 +221,7 @@ export function matchEbayListings(
       quantity: offer.quantity,
       priceUsd: offer.priceUsd,
       certificate: offer.certificate,
+      ...(over.has(offer.offerId) ? { ended: true } : {}),
     };
     const duplicate =
       (offer.certificate !== null && certificates.get(offer.certificate)! > 1) ||

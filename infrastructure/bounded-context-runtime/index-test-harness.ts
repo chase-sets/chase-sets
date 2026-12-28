@@ -765,6 +765,7 @@ export function createEventCorePostgresMock() {
       const result = await pool.query("SELECT pg_sequence_last_value('event_store_events') AS head");
       return String(result.rows[0]?.head ?? "0");
     },
+    gapSafeHeadSql: () => "SELECT pg_sequence_last_value('event_store_events') AS head",
     runInProjectionCascadeContext: <T>(_controller: unknown, work: () => T): T => work(),
     getProjectionCascadeController: () => undefined,
     runBoundedProjectionCascade: async (
