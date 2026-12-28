@@ -385,6 +385,53 @@ describeDb("seller-private market evidence", () => {
     expect(await rows("acc_seller_b")).toEqual(some);
   });
 
+  it("keeps the asks of a card's newest read and of the day before it, and every read's sales", async () => {
+    const asksOf = async () =>
+      (
+        await pool.query<{ request_id: string; asks: number }>(
+          `SELECT capture.request_id, count(ask.ask_index)::integer AS asks FROM pricing_seller_market_captures capture
+           LEFT JOIN pricing_seller_market_asks ask USING (request_id, provider_product_id)
+           GROUP BY 1 ORDER BY 1`,
+        )
+      ).rows.map((row) => [row.request_id, row.asks]);
+    const read = (requestId: string, capturedAt: string, accountId = "acc_seller_a") =>
+      project(admitted(accountId, requestId, capturedAt, [{ unit: "4.00", soldAt: capturedAt }], ["5.00", "6.00"]));
+    await read("req_1", "2026-10-03T10:00:00.000Z");
+    await read("req_1_other_seller", "2026-10-03T10:00:00.000Z", "acc_seller_b");
+    const otherCard = admitted("acc_seller_a", "req_1_other_card", "2026-10-03T10:00:00.000Z", [sale], ["5.00"]);
+    await project({ ...otherCard, products: [{ ...otherCard.products[0]!, catalogItemId: "cat_other" }] });
+    await read("req_2", "2026-10-04T10:00:00.000Z");
+    // Exactly a day apart: both stay, for a pricing round that began before the newer read.
+    expect(await asksOf()).toEqual([
+      ["req_1", 2],
+      ["req_1_other_card", 1],
+      ["req_1_other_seller", 2],
+      ["req_2", 2],
+    ]);
+    // A read whose listings TCGplayer did not give leaves the last known asks in place.
+    const refused = admitted("acc_seller_a", "req_3", "2026-10-06T10:00:00.000Z", [], []);
+    const [product] = refused.products;
+    await project({
+      ...refused,
+      products: [{ ...product!, listings: { status: "unavailable", coverage: "unknown", rows: [] } }],
+    });
+    expect(await asksOf()).toContainEqual(["req_2", 2]);
+    await read("req_4", "2026-10-06T11:00:00.000Z");
+    expect(await asksOf()).toEqual([
+      ["req_1", 0],
+      ["req_1_other_card", 1],
+      ["req_1_other_seller", 2],
+      ["req_2", 0],
+      ["req_3", 0],
+      ["req_4", 2],
+    ]);
+    const evidence = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });
+    expect(evidence.sales).toHaveLength(3);
+    expect(evidence.supply).toMatchObject({ capturedAt: "2026-10-06T11:00:00.000Z", asks: [{}, {}] });
+    // A replay of the older reads brings nothing back.
+    await read("req_1", "2026-10-03T10:00:00.000Z");
+    expect(await asksOf()).toContainEqual(["req_1", 0]);
+  });
   it("never projects evidence older than the retention window and sweeps rows that age out", async () => {
     // 181 days before the projection clock.
     await project(admitted("acc_seller_a", "req_old", "2026-04-10T00:00:00.000Z", [sale], ["5.00"]));
