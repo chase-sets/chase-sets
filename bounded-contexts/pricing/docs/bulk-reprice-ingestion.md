@@ -44,9 +44,12 @@ mechanical:
 3. **Chunked apply**: deltas are pushed through Marketplace's `applyBulkListingPriceUpdates` port (the same
    one `pricing/features/recommendations` uses), one Marketplace call per wave, respecting the chunk-size
    and yield-interval dials this feature declares independently in `domain/policy.ts`.
-4. **Per-row outcomes**: every row's final state (`applied` / `unchanged` / `failed` + reason) is persisted
-   to `pricing_bulk_reprice_rows` and downloadable as a results CSV
-   (`GET /api/marketplace/account/bulk-reprice/jobs/:jobId/results.csv`).
+4. **Per-row outcomes**: when a job ends, every row has one result in `pricing_bulk_reprice_rows`, downloadable
+   as a results CSV (`GET /api/marketplace/account/bulk-reprice/jobs/:jobId/results.csv`): `applied`,
+   `unchanged`, `failed` with its reason, or `unconfirmed` when nobody could tell whether the price changed.
+   A row is `failed` without being sent only when that is certain: the job was cancelled before it started, or
+   the one worker that ran it had not reached the row. A later result replaces `unconfirmed`; nothing replaces
+   a known result with it. An ended job's counts are read from these rows and add up to the rows in the file.
 5. **Guardrails**: one active job per account and a create-job rate limit, both declared in
    `domain/policy.ts` / `api/route.ts`; mid-run cancellation is checked at wave boundaries so a cancelled
    job stops promptly instead of finishing every remaining wave.

@@ -119,6 +119,25 @@ describe("bulk reprice ingestion API route", () => {
     });
   });
 
+  it("answers an ended job's events with the counts a read of the job gives", async () => {
+    const result = { applied: 1, unchanged: 0, failed: 0, unconfirmed: 1, total: 2 };
+    const ended: BulkRepriceJob = { ...queuedJob(), status: "failed", result };
+    const { payload: _payload, ...recorded } = { ...ended, result: null };
+    const featureServices = {
+      ...services({ enabled: true }),
+      getJob: vi.fn(async () => ended),
+      listJobEvents: vi.fn(async () => [
+        { sequence: 1, eventName: "status" as const, job: recorded, snapshot: recorded, createdAt: ended.createdAt },
+      ]),
+    };
+    const app = buildApp(featureServices);
+    const read = await app.request("/account/bulk-reprice/jobs/job_1");
+    await expect(read.json()).resolves.toMatchObject({ status: "failed", result });
+    const events = await (await app.request("/account/bulk-reprice/jobs/job_1/events")).text();
+    expect(events).toContain(JSON.stringify(result));
+    expect(events).not.toContain('"result":null');
+  });
+
   it("enforces the effective m110 create-job rate-limit policy", async () => {
     const featureServices = services({ enabled: true, createJobRateLimitMax: 1, createJobRateLimitWindowMs: 60_000 });
     const app = buildApp(featureServices);

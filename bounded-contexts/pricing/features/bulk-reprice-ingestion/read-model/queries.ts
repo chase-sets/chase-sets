@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
-export type BulkRepriceRowOutcome = "applied" | "unchanged" | "failed";
+/** `unconfirmed`: the job ended without learning whether the price changed. */
+export type BulkRepriceRowOutcome = "applied" | "unchanged" | "failed" | "unconfirmed";
 
 export type BulkRepriceRow = Readonly<{
   job_id: string;
@@ -26,7 +27,10 @@ export type BulkRepriceRowUpsert = Readonly<{
   errorMessage: string | null;
 }>;
 
-/** Bulk-upserts one processing wave's row outcomes in a single round trip. */
+/**
+ * Upserts row outcomes in one statement, however many rows there are. A settled row keeps its result: only a failed
+ * row can still turn out applied or unchanged. An unconfirmed row takes whatever is learned later.
+ */
 export async function upsertBulkRepriceRows(
   db: PgQueryable,
   params: Readonly<{ jobId: string; rows: readonly BulkRepriceRowUpsert[] }>,
@@ -35,39 +39,34 @@ export async function upsertBulkRepriceRows(
     return;
   }
 
-  const values: unknown[] = [];
-  const placeholders = params.rows.map((row, index) => {
-    const base = index * 9;
-    values.push(
-      params.jobId,
-      row.rowNumber,
-      row.sellerSku,
-      row.listingId,
-      row.requestedPriceAmount,
-      row.resolvedListingId,
-      row.previousPriceAmount,
-      row.outcome,
-      row.errorMessage,
-    );
-    return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, now())`;
-  });
-
+  const column = <K extends keyof BulkRepriceRowUpsert>(key: K) => params.rows.map((row) => row[key]);
   await db.query(
     `INSERT INTO pricing_bulk_reprice_rows
        (job_id, row_number, seller_sku, listing_id, requested_price_amount, resolved_listing_id, previous_price_amount, outcome, error_message, updated_at)
-     VALUES ${placeholders.join(", ")}
+     SELECT $1::text, input.*, now()
+     FROM unnest($2::integer[], $3::text[], $4::text[], $5::numeric[], $6::text[], $7::numeric[], $8::text[], $9::text[]) AS input
      ON CONFLICT (job_id, row_number) DO UPDATE SET
        seller_sku = EXCLUDED.seller_sku,
        listing_id = EXCLUDED.listing_id,
        requested_price_amount = EXCLUDED.requested_price_amount,
-       resolved_listing_id = EXCLUDED.resolved_listing_id,
-       previous_price_amount = EXCLUDED.previous_price_amount,
+       resolved_listing_id = COALESCE(EXCLUDED.resolved_listing_id, pricing_bulk_reprice_rows.resolved_listing_id),
+       previous_price_amount = COALESCE(EXCLUDED.previous_price_amount, pricing_bulk_reprice_rows.previous_price_amount),
        outcome = EXCLUDED.outcome,
        error_message = EXCLUDED.error_message,
        updated_at = now()
-     WHERE pricing_bulk_reprice_rows.outcome = 'failed'
-       AND EXCLUDED.outcome IN ('applied', 'unchanged')`,
-    values,
+     WHERE pricing_bulk_reprice_rows.outcome = 'unconfirmed'
+        OR (pricing_bulk_reprice_rows.outcome = 'failed' AND EXCLUDED.outcome IN ('applied', 'unchanged'))`,
+    [
+      params.jobId,
+      column("rowNumber"),
+      column("sellerSku"),
+      column("listingId"),
+      column("requestedPriceAmount"),
+      column("resolvedListingId"),
+      column("previousPriceAmount"),
+      column("outcome"),
+      column("errorMessage"),
+    ],
   );
 }
 
@@ -90,11 +89,24 @@ export async function listBulkRepriceRows(
   return result.rows;
 }
 
+/** The rows whose result is known, which nothing uncertain may replace. */
+export async function listSettledBulkRepriceRowNumbers(
+  db: PgQueryable,
+  params: Readonly<{ jobId: string }>,
+): Promise<ReadonlySet<number>> {
+  const result = await db.query<{ row_number: number }>(
+    `SELECT row_number FROM pricing_bulk_reprice_rows WHERE job_id = $1 AND outcome <> 'unconfirmed'`,
+    [params.jobId],
+  );
+  return new Set(result.rows.map((row) => Number(row.row_number)));
+}
+
 export type BulkRepriceRowOutcomeSummary = Readonly<{
   applied: number;
   unchanged: number;
   failed: number;
-  total: number;
+  /** Rows whose result is known: applied, unchanged and failed. */
+  settled: number;
 }>;
 
 export async function summarizeBulkRepriceRowOutcomes(
@@ -112,7 +124,7 @@ export async function summarizeBulkRepriceRowOutcomes(
   const applied = byOutcome.get("applied") ?? 0;
   const unchanged = byOutcome.get("unchanged") ?? 0;
   const failed = byOutcome.get("failed") ?? 0;
-  return { applied, unchanged, failed, total: applied + unchanged + failed };
+  return { applied, unchanged, failed, settled: applied + unchanged + failed };
 }
 
 export type BulkRepriceCreateRateLimitDecision = Readonly<{

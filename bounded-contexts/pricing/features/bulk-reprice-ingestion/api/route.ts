@@ -211,12 +211,17 @@ export function createBulkRepriceIngestionRoutes(services: BulkRepriceIngestionS
       request: c.req.raw,
       signal: c.req.raw.signal,
       streamLimitKey: `account:${access.actor.accountId}`,
-      loadEvents: async (afterSequence) =>
-        (await services.listJobEvents(jobId, afterSequence)).map((event) => ({
+      loadEvents: async (afterSequence) => {
+        const events = await services.listJobEvents(jobId, afterSequence);
+        const isEnded = (status: string) => status === "completed" || status === "failed";
+        // An ended job's event was recorded before its rows were counted, so it answers what a read of the job does.
+        const ended = events.some((event) => isEnded(event.job.status)) ? await services.getJob(jobId) : null;
+        return events.map((event) => ({
           sequence: event.sequence,
           eventName: event.eventName,
-          data: event.job,
-        })),
+          data: ended && isEnded(event.job.status) ? toBulkRepriceJobStatus(ended) : event.job,
+        }));
+      },
       loadCurrentSnapshot: async () => {
         const current = await services.getJob(jobId);
         return current && current.payload.accountId === access.actor.accountId ? toBulkRepriceJobStatus(current) : null;
