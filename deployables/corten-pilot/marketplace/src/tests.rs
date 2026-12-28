@@ -3569,7 +3569,7 @@ fn public_accounts(method: &Method, uri: &Uri, session: &str, body: &str) -> Opt
             Json(a).into_response()
         }
         "quiet" | "acc_quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
-        "printings" => {
+        "printings" | "acc_printings" => {
             let mut a = account("printings", "acc_printings", "active");
             let listings = (1..=6).map(|n| {
                 let (title, _, printing) = printed(n);
