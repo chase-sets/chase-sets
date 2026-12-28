@@ -201,6 +201,47 @@ describe("return intake API authorization", () => {
     );
   });
 
+  const record = (service: ReturnType<typeof services>, body: Record<string, unknown>) =>
+    appWithActor(service, ["return-intake.manage"]).request("/operations/return-intake/unidentified", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ facilityId: "fac_east", ...body }),
+    });
+
+  it.each([
+    ["empty", ""],
+    ["another kind of id", "rsh_01JZ6DKP7S7Z4AZ5N5E6K7M8N9"],
+    ["not a ULID", "urp_1"],
+    ["a path", "urp_/../x"],
+    ["in lower case", "urp_01jz6dkp7s7z4az5n5e6k7m8n9"],
+    ["not text", { id: "urp_01JZ6DKP7S7Z4AZ5N5E6K7M8N9" }],
+  ])("refuses an unidentified package whose id is %s", async (_name, unidentifiedPackageId) => {
+    const unidentifiedPackageCommandHandler = vi.fn();
+    const service = services({ unidentifiedPackageCommandHandler });
+    const response = await record(service, { unidentifiedPackageId });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "validation_failed", message: "The unidentified package id is not valid." },
+    });
+    expect(service.verifyEvidence).not.toHaveBeenCalled();
+    expect(unidentifiedPackageCommandHandler).not.toHaveBeenCalled();
+  });
+
+  it("keeps the id a form gives its package and makes one when there is none", async () => {
+    const service = services({ unidentifiedPackageCommandHandler: vi.fn(async () => ({ version: 1 })) });
+    const unidentifiedPackageId = "urp_01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
+    const named = await record(service, { unidentifiedPackageId });
+    expect(named.status).toBe(201);
+    await expect(named.json()).resolves.toEqual({ unidentifiedPackageId, version: 1 });
+    for (const none of [undefined, null]) {
+      const made = await record(service, { unidentifiedPackageId: none });
+      expect(made.status).toBe(201);
+      await expect(made.json()).resolves.toMatchObject({
+        unidentifiedPackageId: expect.stringMatching(/^urp_[0-9A-Z]{26}$/),
+      });
+    }
+  });
+
   const reconcile = (service: ReturnType<typeof services>) =>
     appWithActor(service, ["return-intake.manage"]).request("/operations/return-intake/unidentified/urp_1/reconcile", {
       method: "POST",

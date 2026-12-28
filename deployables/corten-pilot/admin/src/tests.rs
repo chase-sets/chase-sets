@@ -9036,12 +9036,15 @@ async fn a_cases_link_opens_the_attention_queue_for_that_case_alone() {
 }
 
 const RETURN_INTAKE: &str = "/api/marketplace/operations/return-intake";
+/// The key of the form that recorded the package facility `fac_2` lists.
+const RECORDED_PACKAGE: &str = "01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
 
 /// Fulfillment's return intake for facility `fac_1`: a delivered package waiting, an unidentified
 /// package awaiting reconciliation and one reconciled, and the figures. `RS-1` resolves to
 /// `rsh_1` (version 3, not received), `RS-DONE` to `rsh_done` (quarantined), anything else to
 /// nothing. A completion citing version 2 is stale; each photo answers an attachment named after
-/// its file.
+/// its file. Facility `fac_2` has only the unidentified package `RECORDED_PACKAGE`, and `rsh_sent`
+/// was received by the form whose key is `rii_sent`.
 fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Response {
     let shipment = |id: &str, intake: Value| {
         json!({
@@ -9068,6 +9071,18 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
             },
         }))
         .into_response(),
+        (Method::GET, "") if query == "facilityId=fac_2" => Json(json!({
+            "items": [],
+            "unidentified": [{
+                "unidentified_package_id": format!("urp_{RECORDED_PACKAGE}"), "custody_identifier": "CUST-UNK-9",
+                "received_at": "2026-10-30T14:05:00.000Z", "package_condition": "intact", "return_shipment_id": null,
+            }],
+            "metrics": {
+                "delivered_not_intaken_count": 0, "oldest_delivered_not_intaken_age_seconds": 0.0, "discrepancy_rate": 0.0,
+                "unidentified_package_count": 1, "duplicate_scan_count": 0, "average_intake_latency_seconds": 0.0,
+            },
+        }))
+        .into_response(),
         (Method::GET, "/resolve") if query == "identifier=RS-1&facilityId=fac_1" => {
             Json(json!({ "shipment": shipment("rsh_1", Value::Null), "version": 3 })).into_response()
         }
@@ -9076,6 +9091,10 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
             "version": 5,
         }))
         .into_response(),
+        (Method::GET, "/resolve") if query == "identifier=rsh_sent&facilityId=fac_1" => {
+            let intake = json!({ "custodyIdentifier": "CUST-1", "disposition": "completed", "idempotencyKey": "rii_sent" });
+            Json(json!({ "shipment": shipment("rsh_sent", intake), "version": 4 })).into_response()
+        }
         (Method::GET, "/resolve") => refusal(StatusCode::NOT_FOUND, "return_shipment_not_found", "No return shipment matched."),
         (Method::POST, "/evidence") => {
             let file = body.split("filename=\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("none");
@@ -9820,6 +9839,53 @@ async fn an_unidentified_package_sent_again_after_a_lost_answer_is_the_same_pack
     let (_, _, html) = pilot.send(package("rii_/../x")).await;
     assert_eq!(sent()[2], Value::Null);
     assert_ne!(form_key(intake_form(&html, "unidentified")), "rii_/../x");
+}
+
+#[tokio::test]
+async fn a_package_already_recorded_is_sent_again_without_storing_its_photos_again() {
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "box.jpg", "image/jpeg", b"box")];
+    let recorded = format!("rii_{RECORDED_PACKAGE}");
+    // The package the facility lists, a new one, and one at a facility whose list cannot be read.
+    for (facility, key, photos) in
+        [("fac_2", recorded.as_str(), 0), ("fac_2", "rii_01JZ6DKP7S7Z4AZ5N5E6K7M8NA", 1), ("fac_3", recorded.as_str(), 1)]
+    {
+        let pilot = Pilot::new().await;
+        let at = format!("/commerce/return-intake?facilityId={facility}");
+        let mut fields = intake_fields("", "2026-10-30T14:05", "CUST-UNK-9");
+        fields.retain(|(name, _)| !matches!(*name, "intent" | "idempotencyKey" | "facilityId"));
+        fields.extend([("intent", "unidentified"), ("idempotencyKey", key), ("facilityId", facility)]);
+        let (status, headers, html) = pilot.send(post_multipart(&at, "intake-manager", None, &fields, &photo)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{facility} {key}: {html}");
+        assert!(headers[header::LOCATION].to_str().unwrap().contains("result=unidentified"));
+        let calls = pilot.calls_to(RETURN_INTAKE);
+        let stored = calls.iter().filter(|c| c.path.ends_with("/evidence")).count();
+        assert_eq!(stored, photos, "{facility} {key}");
+        // Fulfillment still hears of it, and says whether it is the same package.
+        let sent = calls.iter().find(|c| c.path.ends_with("/unidentified")).unwrap();
+        let sent: Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(sent["unidentifiedPackageId"], json!(key.replace("rii_", "urp_")));
+        assert_eq!(sent["evidence"].as_array().unwrap().len(), photos, "{facility} {key}");
+    }
+}
+
+#[tokio::test]
+async fn an_intake_this_form_already_completed_does_not_store_its_photos_again() {
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "box.jpg", "image/jpeg", b"box")];
+    // The form that was saved, and another form for the same package.
+    for (key, photos) in [("rii_sent", 0), ("rii_other", 1)] {
+        let pilot = Pilot::new().await;
+        let mut fields = intake_fields("3", "2026-10-30T14:05", "CUST-1");
+        fields.retain(|(name, _)| !matches!(*name, "returnShipmentId" | "idempotencyKey"));
+        fields.extend([("returnShipmentId", "rsh_sent"), ("idempotencyKey", key)]);
+        let at = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+        let (status, headers, html) = pilot.send(post_multipart(at, "intake-manager", None, &fields, &photo)).await;
+        let sent = |end: &str| pilot.calls_to(RETURN_INTAKE).iter().filter(|c| c.path.ends_with(end)).count();
+        assert_eq!((sent("/evidence"), sent("/rsh_sent/complete")), (photos, photos), "{key}: {html}");
+        if photos == 0 {
+            assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+            assert!(headers[header::LOCATION].to_str().unwrap().contains("result=duplicate"));
+        }
+    }
 }
 
 /// The tag that starts the page's focus, and there is only one.

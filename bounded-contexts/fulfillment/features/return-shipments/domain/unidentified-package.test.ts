@@ -82,7 +82,10 @@ describe("UnidentifiedReturnPackage", () => {
       record({ ...change }, recorded);
     expect(again()).toEqual([]);
     expect(again({ custodyIdentifier: " CUST-U-1 " })).toEqual([]);
-    const refusal = "This form already recorded package CUST-U-1. Open the station again to record another package.";
+    // The refusal never repeats what the first form stored.
+    const refusal = new Error(
+      "This form already recorded a different package. Open the station again to record another one.",
+    );
     expect(() => again({ custodyIdentifier: "CUST-U-2" })).toThrow(refusal);
     expect(() => again({ facilityId: "fac_west" })).toThrow(refusal);
   });
