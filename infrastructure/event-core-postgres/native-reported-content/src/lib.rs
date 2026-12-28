@@ -347,20 +347,48 @@ mod tests {
                 })
             );
         }
+        // Ids that no ULID mint made, up to the longest each reader takes.
+        for listing in [
+            "lst_f46cffe263134fbdaa36159b52f24c09",
+            "lst_slc_chk_01_sll-2",
+            "lst_a:b.c,d=e|f%20",
+            &format!("lst_{}", "a".repeat(1020)),
+        ] {
+            let read = directive(json!({"listingId": listing}));
+            assert_eq!(read.map(|read| read.listing_id).as_deref(), Ok(listing));
+        }
+        for operator in ["usr_platform_admin", &format!("usr_{}", "a".repeat(128))] {
+            assert!(directive(json!({"operatorUserId": operator})).is_ok());
+        }
         for refused in [
             json!({"extra": null}),
             json!({"actionId": LST}),
             json!({"actionId": null}),
-            json!({"listingId": "lst_1"}),
+            json!({"actionId": "rca_f46cffe263134fbdaa36159b52f24c09"}),
+            json!({"listingId": ""}),
+            json!({"listingId": "lst_"}),
+            json!({"listingId": "lst"}),
+            json!({"listingId": RCA}),
+            json!({"listingId": "LST_1"}),
+            json!({"listingId": " lst_1"}),
+            json!({"listingId": "lst_1\n"}),
+            json!({"listingId": "lst_1 2"}),
+            json!({"listingId": "lst_1/2"}),
+            json!({"listingId": "lst_\u{e9}"}),
+            json!({"listingId": format!("lst_{}", "a".repeat(1021))}),
             json!({"listingId": 1}),
-            json!({"operatorUserId": "usr_1"}),
             json!({"operatorUserId": ""}),
+            json!({"operatorUserId": "usr_"}),
+            json!({"operatorUserId": ACC}),
+            json!({"operatorUserId": "usr_1:2"}),
+            json!({"operatorUserId": "usr_1 "}),
+            json!({"operatorUserId": format!("usr_{}", "a".repeat(129))}),
             json!({"operatorUserId": 1}),
             json!({"directedAt": null}),
             json!({"directedAt": "2026-12-01"}),
             json!({"directedAt": "2026-02-30T00:00:00Z"}),
             // A refusal comes before a time that is not evaluated.
-            json!({"directedAt": "0999-12-31T00:00:00Z", "listingId": "lst_1"}),
+            json!({"directedAt": "0999-12-31T00:00:00Z", "listingId": "lst_"}),
         ] {
             assert_eq!(
                 directive(refused.clone()),

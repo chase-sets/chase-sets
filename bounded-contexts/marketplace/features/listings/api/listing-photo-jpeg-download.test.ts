@@ -58,7 +58,12 @@ async function alphaSource(width = 1200, height = 800) {
     .toBuffer();
 }
 
-async function fixture(resolveRateLimitRule?: RateLimitRuleResolver, source?: Buffer, noStorage = false) {
+async function fixture(
+  resolveRateLimitRule?: RateLimitRuleResolver,
+  source?: Buffer,
+  noStorage = false,
+  storedListingId: string = listingId,
+) {
   const artifactRoot = fileURLToPath(new URL("../../../../../artifacts/", import.meta.url));
   await mkdir(artifactRoot, { recursive: true });
   const root = await mkdtemp(join(artifactRoot, "jpeg-test-"));
@@ -111,7 +116,7 @@ async function fixture(resolveRateLimitRule?: RateLimitRuleResolver, source?: Bu
   } = initialMarketplaceListingState;
   const context = { tenantId: actor.tenantId, audit: { performedByUserId: actor.userId, forAccountId: owner } };
   await eventStore.appendToStream({
-    streamId: `marketplace.listing-${listingId}`,
+    streamId: `marketplace.listing-${storedListingId}`,
     expectedVersion: "no_stream",
     context,
     events: [
@@ -119,7 +124,7 @@ async function fixture(resolveRateLimitRule?: RateLimitRuleResolver, source?: Bu
         eventType: "marketplace.listing.created",
         payload: {
           ...historicalListingState,
-          listingId,
+          listingId: storedListingId,
           accountId: owner,
           evidence: [photo],
         },
@@ -189,6 +194,16 @@ async function fixture(resolveRateLimitRule?: RateLimitRuleResolver, source?: Bu
 }
 
 describe("listing-photo-jpeg-download", () => {
+  it("serves a photo of a listing the Create Listing page named", async () => {
+    const pageListingId = "lst_f46cffe263134fbdaa36159b52f24c09";
+    const f = await fixture(undefined, undefined, false, pageListingId);
+    const response = await f.app.request(
+      `/api/marketplace/account/listings/${pageListingId}/photos/${photoId}/jpeg`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+  });
+
   it("serves source width, white alpha, fixed quality and exact private byte/hash headers repeatedly", async () => {
     const f = await fixture();
     const response = await f.app.request(route);
@@ -263,11 +278,11 @@ describe("listing-photo-jpeg-download-isolation", () => {
   });
 
   it.each([
-    ["lst_bad", photoId],
+    ["lst_", photoId],
+    ["lst_not%20valid", photoId],
     ["lpho_01ARZ3NDEKTSV4RRFFQ69G5FAV", photoId],
     [listingId, "lpho_bad"],
     [listingId, "lst_01ARZ3NDEKTSV4RRFFQ69G5FAV"],
-    ["lst_ZZZZZZZZZZZZZZZZZZZZZZZZZZ", photoId],
     [listingId, "lpho_"],
   ])("rejects malformed or wrong-prefix ids %s / %s before admission and I/O", async (id, photo) => {
     const resolver = vi.fn<RateLimitRuleResolver>(async (_surface, defaults) => defaults);

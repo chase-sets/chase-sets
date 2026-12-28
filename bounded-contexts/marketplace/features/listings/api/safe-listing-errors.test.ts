@@ -465,6 +465,25 @@ describe("safe Listing errors", () => {
     },
   );
 
+  it.each(["lst_", "lst_not valid", "lst_1/2", `lst_${"a".repeat(1021)}`])(
+    "refuses to name a new listing %s, an id staff could not take off sale",
+    async (listingIdOverride) => {
+      const call = vi.fn();
+      const response = await buildApp({ createListing: call }).request(
+        "/account/listings",
+        jsonRequest({ ...createBody, idempotencyKey: "listing_http_attempt_0001", listingIdOverride }),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "listing_request_id_invalid",
+          message: t("marketplace.features.listings.api.route.error.idInvalid"),
+        },
+      });
+      expect(call).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects malformed JPEG IDs before resolver or I/O and preserves the not_found body", async () => {
     const io = vi.fn(async () => null);
     const resolver = vi.fn<RateLimitRuleResolver>(async (_surface, defaults) => defaults);
