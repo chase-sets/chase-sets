@@ -18,33 +18,26 @@ function make(name, attributes, ...children) {
 function draw(img, outline) {
   const { color } = getComputedStyle(img);
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const roomy = img.clientWidth >= 8.5 * rem && img.clientHeight >= 6 * rem;
-  const lines = {
-    fill: "none",
-    stroke: color,
-    "stroke-width": 2,
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-  };
   const glyph = outline.content.querySelector("svg")?.cloneNode(true).childNodes ?? [];
+  // The file's own rules, so a picture that failed while hidden has its words once it is shown.
+  const style = `
+    g { fill: none; stroke: ${color}; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+      transform: translate(-12px, -12px); }
+    text { display: none; fill: ${color}; font: 600 ${rem * 0.75}px system-ui, sans-serif; text-anchor: middle; }
+    @media (min-width: ${rem * 8.5}px) and (min-height: ${rem * 6}px) {
+      g { transform: translate(-12px, -24px); }
+      text { display: inline; }
+    }`;
   // No size and no viewBox: the file has no shape of its own to give the page.
   const svg = make(
     "svg",
     {},
-    make(
-      "svg",
-      { x: "50%", y: "50%", overflow: "visible" },
-      make("g", { ...lines, transform: `translate(-12 ${roomy ? -24 : -12})` }, ...glyph),
-    ),
+    make("style", {}, style),
+    make("svg", { x: "50%", y: "50%", overflow: "visible" }, make("g", {}, ...glyph)),
+    make("text", { x: "50%", y: "50%", dy: rem }, outline.content.textContent?.trim() ?? ""),
   );
-  if (roomy) {
-    const font = { "font-family": "system-ui, sans-serif", "font-size": rem * 0.75, "font-weight": 600 };
-    const words = outline.content.textContent?.trim() ?? "";
-    svg.append(make("text", { x: "50%", y: "50%", dy: rem, fill: color, "text-anchor": "middle", ...font }, words));
-  }
   img.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
 }
-
 /**
  * Mount once in a layout. `error` does not bubble, so one listener hears it on its way down, also for
  * a picture a redraw or a script adds later.

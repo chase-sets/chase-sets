@@ -121,20 +121,17 @@ async function allLost(page, name) {
   const drawn = await all.evaluateAll((imgs) =>
     Promise.all(
       imgs.map(async (img) => ({
+        file: decodeURIComponent(img.src),
         drawn: await img.decode().then(
           () => true,
           () => false,
         ),
-        words: decodeURIComponent(img.src).includes("</text>"),
-        said: decodeURIComponent(img.src).replace(/<[^>]*>/g, " "),
-        width: img.clientWidth,
       })),
     ),
   );
   for (const one of drawn) {
     assert(one.drawn, `${name}: the outline draws`);
-    assert.equal(one.said.includes(WORDS), one.words, `${name}: the words stand whole`);
-    if (one.width >= 200) assert(one.words, `${name}: a ${one.width} px picture says what happened`);
+    assert(one.file.includes(`>${WORDS}</text>`), `${name}: the outline has the words`);
   }
   assert(drawn.length > 0, `${name}: has a picture`);
 }
