@@ -5,7 +5,9 @@
 // Operations hosts that aggregate), and the `experience.platform-feedback.*` map.
 import type { JsonValue } from "../../primitives/json";
 import {
+  parseListingId,
   parseStrictTypedUlid,
+  parseUserId,
   type AccountId,
   type ListingId,
   type ReportedContentActionId,
@@ -220,8 +222,8 @@ export function parsePlatformOperationsListingRemovalDirectedPayload(
   }
   return {
     actionId: parseStrictTypedUlid(input.actionId, "rca"),
-    listingId: parseStrictTypedUlid(input.listingId, "lst"),
-    operatorUserId: input.operatorUserId === null ? null : parseStrictTypedUlid(input.operatorUserId, "usr"),
+    listingId: parseListingId(input.listingId),
+    operatorUserId: input.operatorUserId === null ? null : parseUserId(input.operatorUserId),
     directedAt: input.directedAt,
   };
 }
