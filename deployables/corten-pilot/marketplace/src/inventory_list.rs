@@ -658,6 +658,7 @@ pub(crate) async fn create(
         };
         match caller.create_item(&attempt, &command).await {
             Ok((id, receipt)) => {
+                let drafted = price.is_some();
                 if let Some(price) = price {
                     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
                     if let Err(error) = listing_new::save_draft(&caller, &id, &price, quantity, &attempt).await {
@@ -667,6 +668,10 @@ pub(crate) async fn create(
                         let to = format!("{}?inventoryItemId={item}&priceAmount={price}", url::NewListing.href());
                         return req.redirect(&to.parse::<corten::http::Uri>().map_err(corten::Error::new)?);
                     }
+                }
+                // The eBay check can match only a slab with a listing; one without goes to its own page.
+                if !drafted && !create.listing_title.is_empty() {
+                    create.return_to = None;
                 }
                 return created(&req, &create, &id, &attempt, receipt);
             }

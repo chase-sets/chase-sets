@@ -34833,12 +34833,19 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     let (status, _, html) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "abc"), false)).await;
     assert_eq!((status, pilot.writes().len()), (StatusCode::UNPROCESSABLE_ENTITY, writes), "{html}");
     assert!(text(&html).contains("Enter a price like 12.50.") && html.contains(r#"value="abc""#), "{html}");
-    let (status, _, _) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), ""), false)).await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
+    // Stock without a listing is nothing the check can match, so it goes to the item instead: with no price,
+    // and for a seller who may not list.
+    for (session, price) in [("slab_lister", ""), ("slab_seller", "45.00")] {
+        let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, session, &form(&new_attempt(), price), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.contains("/account/inventory/items/inv_new") && !to.contains("added="), "{session}: {to}");
+        assert_eq!(pilot.stand.listings.lock().unwrap().len(), 1, "{session}");
+    }
     let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "1"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], "/account/listings/new?inventoryItemId=inv_new&priceAmount=1.00");
-    assert_eq!((pilot.writes().len(), pilot.stand.listings.lock().unwrap().len()), (writes + 2, 1));
+    assert_eq!((pilot.writes().len(), pilot.stand.listings.lock().unwrap().len()), (writes + 3, 1));
 }
 
 #[tokio::test]
