@@ -130,7 +130,48 @@ describe("channels-context-foundation", () => {
   });
 
   it("keeps the Channels dependency, slice and permission rules", () => {
-    expect(findChannelsRuleViolations(readJson(manifestPath), listFiles(channelsRoot))).toEqual([]);
+    const files = listFiles(channelsRoot);
+    expect(findChannelsRuleViolations(readJson(manifestPath), files)).toEqual([]);
+    // A renamed slice must take its narrower rule along.
+    const unmatched = narrowerSlices.filter(
+      ({ slice }) => !files.some((file) => file.startsWith(`features/${slice}/`)),
+    );
+    expect(unmatched.map(({ slice }) => `bounded-contexts/channels/features/${slice} has no files`)).toEqual([]);
+  });
+
+  const syntheticManifest = () => ({
+    allowedContextDependencies: [...allowedContextDependencies],
+    seedRequirements: [...allowedSeedRequirements],
+    deployableContributions: [
+      {
+        deployable: "marketplace-web",
+        routes: [
+          ["page", "account/channels", "server-only", "channels.view"],
+          ["download", "account/channels/:connectionId/file", "web-resource-only", "channels.manage"],
+          ["ebay", "account/channels/ebay", "server-only", "channels.manage"],
+        ].map(([routeId, routePath, delivery, permission]) => ({
+          routeId,
+          routePath,
+          delivery,
+          authorization: { kind: "authenticated", requiredPermissions: [permission] },
+        })),
+      },
+    ],
+  });
+  const authorizeRoute = (index, authorization) => (manifest) => {
+    manifest.deployableContributions[0].routes[index].authorization = authorization;
+  };
+  const viewers = { kind: "authenticated", requiredPermissions: ["channels.view"] };
+
+  it("accepts a manifest and files that keep the rules", () => {
+    expect(
+      findChannelsRuleViolations(syntheticManifest(), [
+        "features/connector-client/integrations/connector-indexeddb.ts",
+        "features/connector-client/integrations/raw-export-indexeddb.ts",
+        "features/publication-port/domain/contracts.ts",
+        "features/manual-sync/tests/fixture.ts",
+      ]),
+    ).toEqual([]);
   });
 
   it.each([
@@ -151,7 +192,7 @@ describe("channels-context-foundation", () => {
     "manual-sync/tests-sibling/fixture.ts",
     "manual-sync/tests.ts",
   ])("rejects features/%s and names it", (file) => {
-    expect(findChannelsRuleViolations(readJson(manifestPath), [`features/${file}`])).toEqual([
+    expect(findChannelsRuleViolations(syntheticManifest(), [`features/${file}`])).toEqual([
       expect.stringContaining(`bounded-contexts/channels/features/${file}: `),
     ]);
   });
@@ -169,44 +210,30 @@ describe("channels-context-foundation", () => {
     ],
     [
       "a page anyone can open",
-      (manifest) => {
-        routeOf(manifest, "channels-connections").authorization = { kind: "public" };
-      },
-      "route channels-connections must require sign-in and channels.view or channels.manage",
+      authorizeRoute(0, { kind: "public" }),
+      "route page must require sign-in and channels.view or channels.manage",
     ],
     [
       "a page without a Channels permission",
-      (manifest) => {
-        routeOf(manifest, "channels-publication").authorization.requiredPermissions = [];
-      },
-      "route channels-publication must require sign-in and channels.view or channels.manage",
+      authorizeRoute(0, { kind: "authenticated", requiredPermissions: [] }),
+      "route page must require sign-in and channels.view or channels.manage",
     ],
     [
       "a download open to viewers",
-      (manifest) => {
-        routeOf(manifest, "account-channel-connection-manual-sync-download").authorization.requiredPermissions = [
-          "channels.view",
-        ];
-      },
-      "route account-channel-connection-manual-sync-download must require sign-in and channels.manage",
+      authorizeRoute(1, viewers),
+      "route download must require sign-in and channels.manage",
     ],
     [
       "an eBay connection open to viewers",
-      (manifest) => {
-        routeOf(manifest, "channels-ebay-connection").authorization.requiredPermissions = ["channels.view"];
-      },
-      "route channels-ebay-connection must require sign-in and channels.manage",
+      authorizeRoute(2, viewers),
+      "route ebay must require sign-in and channels.manage",
     ],
   ])("rejects %s", (_label, change, message) => {
-    const manifest = readJson(manifestPath);
+    const manifest = syntheticManifest();
     change(manifest);
     expect(findChannelsRuleViolations(manifest, [])).toEqual([`bounded-contexts/channels/context.json: ${message}`]);
   });
 });
-
-function routeOf(manifest, routeId) {
-  return manifest.deployableContributions.flatMap(({ routes }) => routes).find((route) => route.routeId === routeId);
-}
 
 describe("channels-client-deployable-import-fence", () => {
   it("admits the exact client surface throughout the extension deployable", () => {
@@ -808,41 +835,39 @@ describe("channels-glossary-ownership", () => {
     });
   }
 
-  const readDocuments = () =>
-    listContextManifests().map(({ dir, manifest }) => ({
+  it("gives each sales channel term to Channels and each channel stock term to Inventory", () => {
+    const documents = listContextManifests().map(({ dir, manifest }) => ({
       name: manifest.contextName,
       source: readFileSync(path.join(dir, "GLOSSARY.md"), "utf8"),
     }));
-  const readMaster = () => readFileSync(path.join(repoRoot, "docs/GLOSSARY.md"), "utf8");
-
-  it("gives each sales channel term to Channels and each channel stock term to Inventory", () => {
-    expect(findOwnershipViolations(readDocuments(), readMaster())).toEqual([]);
+    expect(findOwnershipViolations(documents, readFileSync(path.join(repoRoot, "docs/GLOSSARY.md"), "utf8"))).toEqual(
+      [],
+    );
   });
 
   it("names a term that a second context defines, that its owner lost, or that Channels took from Inventory", () => {
-    const documents = readDocuments();
+    const master =
+      "| m116-m121 sales channels | [Channels](../bounded-contexts/channels/GLOSSARY.md) | Channel Connection; Channel Health. |";
+    const channels = { name: "channels", source: "## Channel Connection\n## Channel Health\n" };
+    const inventory = { name: "inventory", source: stockTerms.map((term) => `## ${term}\n`).join("") };
+    const connection = "Channel Connection must be defined in bounded-contexts/channels/GLOSSARY.md only, found in:";
+    expect(findOwnershipViolations([channels, inventory], master)).toEqual([]);
     expect(
-      findOwnershipViolations([...documents, { name: "sibling", source: "## Channel Connection\n" }], readMaster()),
-    ).toEqual([
-      "Channel Connection must be defined in bounded-contexts/channels/GLOSSARY.md only, found in: channels, sibling",
+      findOwnershipViolations([channels, inventory, { name: "sibling", source: "## Channel Connection\n" }], master),
+    ).toEqual([`${connection} channels, sibling`]);
+    expect(findOwnershipViolations([{ ...channels, source: "## Channel Health\n" }, inventory], master)).toEqual([
+      `${connection} none`,
     ]);
     expect(
       findOwnershipViolations(
-        documents.filter(({ name }) => name !== "channels"),
-        readMaster(),
-      ),
-    ).toContain("Channel Connection must be defined in bounded-contexts/channels/GLOSSARY.md only, found in: none");
-    expect(
-      findOwnershipViolations(
-        documents.map((document) =>
-          document.name === "channels"
-            ? { ...document, source: `${document.source}\n### Channel Reservation\n` }
-            : document,
-        ),
-        readMaster(),
+        [{ ...channels, source: `${channels.source}### Channel Reservation\n` }, inventory],
+        master,
       ),
     ).toEqual([
       "Channel Reservation must be defined in bounded-contexts/inventory/GLOSSARY.md only, found in: channels, inventory",
+    ]);
+    expect(findOwnershipViolations([channels, inventory], "")).toEqual([
+      "docs/GLOSSARY.md: the sales channels row must point at the Channels glossary",
     ]);
   });
 });
