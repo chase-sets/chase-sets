@@ -754,7 +754,7 @@ function readClaimableCatalogMergeCandidateBulkJob(
       throw error;
     }
     const { scopeRecordId, reason } = job.payload;
-    const payload =
+    const payload: CatalogMergeCandidateBulkJobPayload =
       job.jobKind === catalogMergeCandidatePromotionApplicationJobKind
         ? { scopeRecordId, reason, promotionApplicationVersion: catalogMergeCandidatePromotionApplicationVersion }
         : { scopeRecordId, reason };
