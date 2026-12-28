@@ -987,7 +987,7 @@ mod tests {
             ..Values::default()
         };
         assert_eq!(
-            serde_json::to_value(choices(&values)).unwrap(),
+            serde_json::to_value(choices(&values, None)).unwrap(),
             json!({ "shipFrom": { "name": "Demo", "line1": "1 Main", "line2": null, "city": "Evanston", "state": "IL",
                 "postalCode": "60201", "country": "US" }, "label": { "preference": "seller-label-later" } })
         );
@@ -995,7 +995,7 @@ mod tests {
         values.line2 = "Unit 2".into();
         values.label_preference = "anything".into();
         assert_eq!(
-            serde_json::to_value(choices(&values)).unwrap(),
+            serde_json::to_value(choices(&values, None)).unwrap(),
             json!({ "shipFrom": { "addressId": "adr_home" }, "label": { "preference": "prepaid-label" } })
         );
     }
