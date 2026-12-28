@@ -13,6 +13,7 @@
 //!
 //! Every form posts `multipart/form-data` (two carry photos), read with Corten's `Upload`; each
 //! photo goes to the evidence endpoint before the intake that cites it, as admin-web sends them.
+//! A form sent again after its answer was lost is looked up first, so its photos are not stored twice.
 //!
 //! The receipt time is drawn in the operator's time zone (`DrawZone::from(req.zone())`, UTC until
 //! the browser has said, and named by the field), read in the zone the form sends back
@@ -265,7 +266,8 @@ async fn draw(
         metrics: Metrics::default(),
         resolved: None,
         expected_version: None,
-        form_token: new_id("rii"),
+        // A form drawn again keeps its key: its first send may have been saved.
+        form_token: typed.key().map_or_else(|| new_id("rii"), |key| format!("rii_{key}")),
         error,
         result,
         catching_up: false,
@@ -349,6 +351,14 @@ pub struct IntakeForm {
     pub evidence: Files,
 }
 
+impl IntakeForm {
+    /// The ULID in the key the station gave this form (`rii_…`), or none when it is not one of its keys.
+    fn key(&self) -> Option<&str> {
+        let key = self.idempotency_key.trim().strip_prefix("rii_")?;
+        ulid::Ulid::from_string(key).ok().map(|_| key)
+    }
+}
+
 /// A photo the form sent.
 pub struct Photo {
     pub filename: String,
@@ -387,10 +397,14 @@ pub fn instant(form: &IntakeForm) -> Option<String> {
     Some(jiff::Timestamp::try_from(at).ok()?.to_string())
 }
 
-/// What the station says when an action is refused, and its status.
+/// What the station says when an action is refused, and its status. A conflict is a stale form unless
+/// the API says the package and the return do not match, in its own words.
 fn refusal(t: Com, error: &ApiError) -> (String, StatusCode) {
     match error.status() {
-        Some(StatusCode::CONFLICT) => (t.ri_route_stale().to_owned(), StatusCode::CONFLICT),
+        Some(StatusCode::CONFLICT) => {
+            let reason = error.refusal().filter(|_| error.code() == Some("reconciliation_conflict"));
+            (reason.unwrap_or(t.ri_route_stale()).to_owned(), StatusCode::CONFLICT)
+        }
         Some(status) if status.is_client_error() => {
             (error.refusal().unwrap_or(t.ri_route_failed()).to_owned(), StatusCode::UNPROCESSABLE_ENTITY)
         }
@@ -444,6 +458,25 @@ fn number_or_null(value: &str) -> Value {
     value.trim().parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or(Value::Null, Value::Number)
 }
 
+/// Whether the facility already lists `package`, the one this form names. A list that is behind or cannot
+/// be read says no: the form is then sent whole, and Fulfillment still records the package once.
+async fn recorded(caller: &ApiCaller<'_>, facility_id: &str, package: &str) -> bool {
+    let path = format!("{BASE}?facilityId={}", segment(facility_id));
+    let queue = caller.read::<Queue>(&path, CONTEXT).await;
+    queue.is_ok_and(|queue| queue.unidentified.iter().any(|item| item.unidentified_package_id == package))
+}
+
+/// Whether this very form already completed its intake, by the key the intake was saved with; no as in
+/// [`recorded`].
+async fn completed(caller: &ApiCaller<'_>, facility_id: &str, form: &IntakeForm) -> bool {
+    let key = form.idempotency_key.trim();
+    let shipment = segment(form.return_shipment_id.trim());
+    let path = format!("{BASE}/resolve?identifier={shipment}&facilityId={}", segment(facility_id));
+    let found = caller.read::<Resolution>(&path, CONTEXT).await;
+    let intake = found.ok().and_then(|found| found.shipment.facility_intake);
+    !key.is_empty() && intake.is_some_and(|intake| intake["idempotencyKey"] == key)
+}
+
 /// Runs an intent: its API calls and the result the station then reports.
 async fn run(
     caller: &ApiCaller<'_>,
@@ -466,6 +499,9 @@ async fn run(
     match form.intent.as_str() {
         "complete" => {
             let received_at = received_at()?;
+            if completed(caller, facility_id, form).await {
+                return Ok(("duplicate", None));
+            }
             let evidence = upload_photos(caller, t, facility_id, photos).await?;
             let ids: Vec<Value> = evidence.iter().map(|a| a["attachmentId"].clone()).collect();
             let quantity = form.quantity.trim().parse::<u64>().unwrap_or(1);
@@ -498,8 +534,16 @@ async fn run(
         }
         "unidentified" => {
             let received_at = received_at()?;
+            // The form's own key names the package, so a form sent again is the same package.
+            let package = form.key().map(|key| format!("urp_{key}"));
+            let again = match &package {
+                Some(package) => recorded(caller, facility_id, package).await,
+                None => false,
+            };
+            let photos = if again { Vec::new() } else { photos };
             let evidence = upload_photos(caller, t, facility_id, photos).await?;
             let body = json!({
+                "unidentifiedPackageId": package,
                 "facilityId": facility_id,
                 "stationId": form.station_id.trim(),
                 "receivedAt": received_at,

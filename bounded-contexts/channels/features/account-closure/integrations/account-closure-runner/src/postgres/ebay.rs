@@ -6,6 +6,7 @@ use chase_sets_projection_runner::postgres::{Error, Handler, steps::Steps};
 pub(crate) const CLEARED: &str = "SELECT EXISTS (SELECT 1 FROM channels_ebay_closed_accounts WHERE account_id=$1)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_oauth_attempts WHERE account_id=$1)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_seller_setup WHERE account_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM channels_ebay_setup_cycles WHERE account_id=$1 AND eligibility IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_checks WHERE account_id=$1)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings
         WHERE account_id=$1 AND (current_connection_id IS NOT NULL OR subject_fingerprint IS NOT NULL)) AS cleared";
@@ -25,6 +26,8 @@ pub(crate) const LOCKED_BINDINGS: &str =
     "SELECT binding_id,current_connection_id FROM channels_ebay_seller_bindings
       WHERE account_id=$1 ORDER BY binding_id FOR UPDATE";
 pub(crate) const DROP_SETUP: &str = "DELETE FROM channels_ebay_seller_setup WHERE account_id=$1";
+/// What the setup checks found names the seller's eBay policies and locations.
+pub(crate) const FORGET_CHECKS: &str = "UPDATE channels_ebay_setup_cycles SET eligibility=NULL WHERE account_id=$1 AND eligibility IS NOT NULL";
 
 /// `ebayAccountCleared`.
 pub(super) async fn cleared(handler: &Handler<'_>, account: &str) -> Result<bool, Error> {
@@ -83,6 +86,7 @@ pub(super) async fn clear(steps: &mut Steps<'_>, account: &str) -> Result<(), Er
             forget_seller(handler, &binding).await?;
         }
         handler.run(DROP_SETUP, &[&account]).await?;
+        handler.run(FORGET_CHECKS, &[&account]).await?;
         Ok(())
     };
     end(steps, &connections, work).await

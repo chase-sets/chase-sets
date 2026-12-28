@@ -1,6 +1,7 @@
 use crate::{
     check::{ATTEMPTS, Check, Found, POLICY, REASON, RULES},
-    material::{KINDS, Listed, Locations, location_path, says_absent},
+    material::{KINDS, Locations, location_path, says_absent},
+    problems::{LOCATION, Problem, Reason, find, recorded},
 };
 use chase_sets_channels_connection_health_runner::postgres::{Health, Seen, policy_readable};
 use chase_sets_channels_ebay::{
@@ -8,9 +9,7 @@ use chase_sets_channels_ebay::{
     postgres::{CHANNELS, Grant, grant},
     read_connection,
 };
-use chase_sets_channels_ebay_setup_runner::{
-    Chosen, Pair, Selection, connection_stream, selection_stream,
-};
+use chase_sets_channels_ebay_setup_runner::{Selection, connection_stream, selection_stream};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
     js,
@@ -18,13 +17,16 @@ use chase_sets_projection_runner::{
         Audit, Handler,
         append::{Context, Decided},
         job::Schedule,
-        steps::{Steps, run_steps_fenced},
+        steps::{Completion, Fault, Steps, run_steps_fenced},
+        sweeps::Failed,
     },
     time,
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     num::NonZeroU32,
+    sync::{Mutex, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{Instant, timeout_at};
@@ -37,6 +39,16 @@ pub(crate) const REQUESTS: u32 = 50;
 pub(crate) const LIST: usize = 1_048_576;
 /// How long an attempt is its worker's alone, in milliseconds.
 pub(crate) const HELD: i64 = 60_000;
+/// How long after a check the next follows when someone asked for it meanwhile, in
+/// milliseconds.
+pub(crate) const SOON: i64 = 60_000;
+/// How many Connections whose check is due are read at a time, and how many a pass tries to
+/// claim.
+pub(crate) const AT_ONCE: usize = 10;
+pub(crate) const TRIED: usize = 50;
+/// None but the first is tried once the pass is this old, so that a check has the time it
+/// may take. The next pass goes on behind the last that was.
+pub(crate) const TRYING: Duration = Duration::from_secs(10);
 
 /// Public so the host's registry reads its schedule.
 pub struct SetupCheck;
@@ -51,15 +63,36 @@ impl SetupCheck {
     };
 }
 
-/// The one Connection a deployment has checked
-/// (`EbaySellerSetupReconciliationAdmission`).
+/// A Connection whose check is due, and since when, as the database writes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Admission {
-    pub environment: Environment,
-    pub connection: String,
-    pub account: String,
+struct Due {
+    connection: String,
+    account: String,
+    since: String,
 }
 
+/// Behind which Connection the next pass begins, where the last could claim none of those it
+/// tried. A worker that starts begins with the one that has waited longest.
+static PLACE: Mutex<Option<Due>> = Mutex::new(None);
+
+/// Sets it, and tells what it was.
+fn go_on_after(next: Option<Due>) -> Option<Due> {
+    std::mem::replace(
+        &mut *PLACE.lock().unwrap_or_else(PoisonError::into_inner),
+        next,
+    )
+}
+
+/// Connections of this environment whose check is due, longest waiting first.
+pub(crate) const DUE: &str = "SELECT cycle.connection_id,cycle.account_id,COALESCE(cycle.lease_until,cycle.due_at)::text AS since
+          FROM channels_ebay_setup_cycles cycle
+          JOIN channels_ebay_seller_bindings binding
+            ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id
+          WHERE binding.environment=$1 AND NOT cycle.retired AND cycle.due_at IS NOT NULL
+            AND COALESCE(cycle.lease_until,cycle.due_at)<=$2::text::timestamptz
+            AND ($4::text::timestamptz IS NULL
+              OR (COALESCE(cycle.lease_until,cycle.due_at),cycle.connection_id)>($4::text::timestamptz,$5::text))
+          ORDER BY COALESCE(cycle.lease_until,cycle.due_at),cycle.connection_id LIMIT $3";
 /// Locks a stream and reads its version.
 pub(crate) const LOCK_STREAM: &str =
     "SELECT current_version FROM event_store_streams WHERE stream_id=$1 FOR UPDATE";
@@ -73,10 +106,13 @@ pub(crate) const REVISION: &str =
 pub(crate) const CYCLE: &str = "SELECT schedule_generation,policy_revision,attempt,lease_id IS NOT NULL
            FROM channels_ebay_setup_cycles WHERE connection_id=$1 AND account_id=$2 AND setup_generation=$3
              AND NOT retired AND due_at IS NOT NULL FOR UPDATE";
-pub(crate) const REVISE: &str = "UPDATE channels_ebay_setup_cycles SET policy_revision=$3,schedule_generation=schedule_generation+1,eligibility=NULL
+/// What eBay last said stays: only a new answer decides that a problem is over.
+pub(crate) const REVISE: &str = "UPDATE channels_ebay_setup_cycles SET policy_revision=$3,schedule_generation=schedule_generation+1
               WHERE connection_id=$1 AND setup_generation=$2";
-/// Its row is locked, so the incumbent's comparison with what it read is moot.
-pub(crate) const CLAIM: &str = "UPDATE channels_ebay_setup_cycles SET attempt=$3,lease_id=gen_random_uuid(),lease_until=$4::text::timestamptz
+/// Its row is locked, so the incumbent's comparison with what it read is moot. A check due as
+/// a claim ends was asked for while that one ran, and stays so.
+pub(crate) const CLAIM: &str = "UPDATE channels_ebay_setup_cycles SET attempt=$3,lease_id=gen_random_uuid(),lease_until=$4::text::timestamptz,
+              due_at=CASE WHEN due_at=lease_until THEN $4::text::timestamptz ELSE due_at END
             WHERE connection_id=$1 AND setup_generation=$2
               AND NOT retired AND COALESCE(lease_until,due_at)<=$5::text::timestamptz RETURNING lease_id::text";
 /// A claim's own row, for as long as it lasts by the clocks of both this process and the
@@ -86,40 +122,54 @@ pub(crate) const STANDS: &str = "SELECT 1 FROM channels_ebay_setup_cycles
             AND lease_until>GREATEST($5::text::timestamptz,clock_timestamp())";
 pub(crate) const SELECTION: &str =
     "SELECT selection FROM channels_ebay_seller_setup WHERE connection_id=$1 AND account_id=$2";
-pub(crate) const SETTLE: &str = "UPDATE channels_ebay_setup_cycles SET attempt=$6,schedule_generation=$7,due_at=$8::text::timestamptz,
+/// What the last check that got a full answer found wrong with a choice.
+pub(crate) const PROBLEMS: &str = "SELECT eligibility FROM channels_ebay_setup_cycles
+      WHERE connection_id=$1 AND account_id=$2 AND setup_generation=$3 AND NOT retired AND eligibility IS NOT NULL";
+pub(crate) const SETTLE: &str = "UPDATE channels_ebay_setup_cycles SET attempt=$6,schedule_generation=$7,
+          due_at=CASE WHEN due_at=lease_until THEN LEAST($8::text::timestamptz,$10::text::timestamptz) ELSE $8::text::timestamptz END,
           lease_id=NULL,lease_until=NULL,eligibility=$9::text::jsonb
           WHERE connection_id=$1 AND setup_generation=$2 AND schedule_generation=$3 AND lease_id=$4::text::uuid AND NOT retired
             AND lease_until>GREATEST($5::text::timestamptz,clock_timestamp())";
 
-/// One leased pass of `channels.ebay-seller-setup-reconciliation`. The host names the
-/// eBay application and keyring (`chase_sets_channels_ebay::keep`) before the first, and
-/// the Connection to check. Without either there is nothing to do, as in the incumbent.
+/// One leased pass of `channels.ebay-seller-setup-reconciliation`, which checks the seller
+/// who has waited longest. The host names the eBay application and keyring
+/// (`chase_sets_channels_ebay::keep`) before the first. Without an application there is
+/// nothing to do, as in the incumbent.
 ///
-/// Of the pass it returns, `due` counts the check that was due, `ran` the one that was
-/// recorded and `acted` the one eBay had an answer to.
+/// Of the pass it returns, `due` counts the Connections it tried, `ran` the check that was
+/// recorded and `acted` the one eBay had an answer to. `failed` names each Connection whose
+/// check could not be claimed.
 pub async fn run_setup_check(
-    admission: Option<&Admission>,
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Done, Error> {
     let custody = chase_sets_channels_ebay::kept().ok_or(Error::Session)?;
-    let (Some(admission), Some(ebay)) = (admission, &custody.ebay) else {
+    let Some(ebay) = &custody.ebay else {
         return Ok(JobPass::NotDue.into());
     };
-    if ebay.environment() != admission.environment {
-        return Ok(JobPass::NotDue.into());
-    }
     let check = async |steps: &mut Steps<'_>| {
-        let ran = |due, ran, acted| Ok(JobPass::Ran { due, ran, acted }.into());
-        let taken = steps
-            .on(CHANNELS, async |handler: &mut Handler<'_>| {
-                take(handler, admission).await
-            })
-            .await?;
-        let Some(claim) = taken else {
-            return ran(0, 0, 0);
+        let Swept {
+            tried,
+            failed,
+            taken,
+        } = sweep(steps, ebay.environment()).await?;
+        let ran = |ran: bool, acted: bool| Done {
+            pass: JobPass::Ran {
+                due: tried,
+                ran: ran.into(),
+                acted: acted.into(),
+            },
+            failed,
+            amounts: Vec::new(),
+        };
+        let Some((target, claim)) = taken else {
+            let done = ran(false, false);
+            if !done.failed.is_empty() {
+                steps.complete_as(Completion::Skip);
+            }
+            return Ok(done);
         };
         let compared = if claim.lapsed {
             Err(Stop::Unknown)
@@ -128,7 +178,7 @@ pub async fn run_setup_check(
                 steps,
                 custody,
                 ebay,
-                admission,
+                target: &target,
                 claim: &claim,
                 left: REQUESTS,
                 until: Instant::now() + READING,
@@ -137,19 +187,19 @@ pub async fn run_setup_check(
             .await
         };
         let found = match compared {
-            Ok(found) => found,
-            Err(Stop::Unknown) => Found::Unknown,
-            Err(Stop::Overtaken) => return ran(1, 0, 0),
+            Ok(problems) => Some(problems),
+            Err(Stop::Unknown) => None,
+            Err(Stop::Overtaken) => return Ok(ran(false, false)),
             Err(Stop::Failed(error)) => return Err(error),
         };
+        let known = found.is_some();
         // The claim is what keeps this from another worker's, not the job's lease.
         let recorded = steps
             .settle(CHANNELS, async |handler: &mut Handler<'_>| {
-                record(handler, admission, &claim, found).await
+                record(handler, &target, &claim, found).await
             })
             .await?;
-        let known = recorded && found != Found::Unknown;
-        ran(1, recorded.into(), known.into())
+        Ok(ran(recorded, recorded && known))
     };
     run_steps_fenced(
         &SetupCheck::SCHEDULE,
@@ -160,6 +210,90 @@ pub async fn run_setup_check(
         check,
     )
     .await
+}
+
+/// What came of looking for a check to make.
+struct Swept {
+    tried: u64,
+    failed: Vec<Failed>,
+    taken: Option<(Due, Claim)>,
+}
+
+/// Claims the check of the Connection that has waited longest. However many cannot be
+/// claimed, they do not keep a later one from its check.
+async fn sweep(steps: &mut Steps<'_>, environment: Environment) -> Result<Swept, Error> {
+    let at = iso(clock()?)?;
+    let mut swept = Swept {
+        tried: 0,
+        failed: Vec::new(),
+        taken: None,
+    };
+    let mut after = go_on_after(None);
+    for _ in 0..TRIED / AT_ONCE {
+        let waiting = steps
+            .on(CHANNELS, async |handler: &mut Handler<'_>| {
+                due(handler, environment, &at, after.as_ref()).await
+            })
+            .await?;
+        let whole = waiting.len() == AT_ONCE;
+        for one in waiting {
+            if swept.tried > 0 && steps.elapsed() >= TRYING {
+                go_on_after(after);
+                return Ok(swept);
+            }
+            swept.tried += 1;
+            let taken = steps
+                .on(CHANNELS, async |handler: &mut Handler<'_>| {
+                    take(handler, &one).await
+                })
+                .await;
+            match taken.map_err(Fault::from) {
+                Ok(None) => {}
+                Ok(Some(claim)) => {
+                    swept.taken = Some((one, claim));
+                    return Ok(swept);
+                }
+                Err(Fault::Ends(error)) => return Err(error),
+                Err(Fault::Failed(code)) => swept.failed.push(Failed {
+                    item: one.connection.clone(),
+                    code: Some(code),
+                }),
+            }
+            after = Some(one);
+        }
+        if !whole {
+            return Ok(swept);
+        }
+    }
+    go_on_after(after);
+    Ok(swept)
+}
+
+async fn due(
+    handler: &Handler<'_>,
+    environment: Environment,
+    at: &str,
+    after: Option<&Due>,
+) -> Result<Vec<Due>, Error> {
+    let since = after.map(|after| after.since.as_str());
+    let connection = after.map(|after| after.connection.as_str());
+    let most = i64::try_from(AT_ONCE).map_err(|_| Error::State)?;
+    let rows = handler
+        .rows(
+            DUE,
+            &[&environment.as_str(), &at, &most, &since, &connection],
+        )
+        .await?;
+    let mut read = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let text = |at: usize| row.try_get(at).map_err(|_| Error::State);
+        read.push(Due {
+            connection: text(0)?,
+            account: text(1)?,
+            since: text(2)?,
+        });
+    }
+    Ok(read)
 }
 
 /// What a seller chose for a Connection that has not ended.
@@ -225,6 +359,25 @@ pub async fn selection(
     Ok(selection.and_then(|selection| Selection::read(&selection)))
 }
 
+/// What the last check that eBay answered in full found wrong with this choice of the
+/// seller's (`readSetupProblems`). Nothing for one that was not checked yet. None where what
+/// was recorded cannot be read.
+pub async fn problems(
+    handler: &Handler<'_>,
+    account: &str,
+    connection: &str,
+    generation: i64,
+) -> Result<Option<Vec<Problem>>, Error> {
+    let rows = handler
+        .rows(PROBLEMS, &[&connection, &account, &generation])
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(Some(Vec::new()));
+    };
+    let eligibility: Value = row.try_get(0).map_err(|_| Error::State)?;
+    Ok(recorded(&eligibility))
+}
+
 /// How many events a stream holds.
 async fn version(handler: &Handler<'_>, sql: &'static str, stream: &str) -> Result<i64, Error> {
     let rows = handler.rows(sql, &[&stream]).await?;
@@ -261,12 +414,12 @@ struct Claim {
 }
 
 /// Claims the attempt that is due, or the one a lost worker left (`schedule.claim`).
-async fn take(handler: &mut Handler<'_>, admission: &Admission) -> Result<Option<Claim>, Error> {
-    let Admission {
+async fn take(handler: &mut Handler<'_>, target: &Due) -> Result<Option<Claim>, Error> {
+    let Due {
         connection,
         account,
         ..
-    } = admission;
+    } = target;
     let Some(setup) = setup(handler, account, connection).await? else {
         return Ok(None);
     };
@@ -342,7 +495,7 @@ struct Reading<'a, 'b> {
     steps: &'a mut Steps<'b>,
     custody: &'a Custody,
     ebay: &'a Ebay,
-    admission: &'a Admission,
+    target: &'a Due,
     claim: &'a Claim,
     /// How many requests it may still make, and until when.
     left: u32,
@@ -350,17 +503,14 @@ struct Reading<'a, 'b> {
 }
 
 impl Reading<'_, '_> {
-    /// Compares all that the seller chose with what eBay has (`observeSelectedSetup`).
-    /// The first answer that cannot be used ends it.
-    async fn compare(&mut self) -> Result<Found, Stop> {
+    /// What is wrong with the seller's choice (`observeSelectedSetup`). The first answer that
+    /// cannot be used ends it.
+    async fn compare(&mut self) -> Result<Vec<Problem>, Stop> {
         let chosen = self.ready().await?.chosen;
-        let has = |listed: &Listed, item: &Chosen| listed.get(&item.id) == Some(&item.fingerprint);
-        let mut same = true;
+        let mut lists = HashMap::new();
         for kind in &KINDS {
             let answer = self.ask(&kind.path(), Reply::ok, LIST).await?;
-            let listed = kind.listed(&answer).ok_or(Stop::Unknown)?;
-            let policy = chosen.policies.get(kind.name);
-            same &= policy.is_some_and(|policy| has(&listed, policy));
+            lists.insert(kind.name, kind.listed(&answer).ok_or(Stop::Unknown)?);
         }
         let mut locations = Locations::default();
         loop {
@@ -369,23 +519,26 @@ impl Reading<'_, '_> {
                 break;
             }
         }
-        let mut absent: Vec<&str> = Vec::new();
-        for Pair { location, .. } in &chosen.locations {
-            same &= has(&locations.listed, location);
-            let key = location.id.as_str();
-            if !locations.listed.contains_key(key) && !absent.contains(&key) {
-                absent.push(key);
+        lists.insert(LOCATION, locations.listed);
+        let problems = find(&chosen, &lists);
+        // A list can leave something out, even everything. Only eBay's answer about the item
+        // itself says that it is gone.
+        for Problem { item, key, reason } in &problems {
+            if *reason != Reason::Missing {
+                continue;
             }
-        }
-        // Asked for by its key, a location that is gone is told from a list that changed.
-        for key in absent {
-            let path = location_path(key).ok_or(Stop::Unknown)?;
-            let missing = |reply: &Reply| reply.status() == 404;
-            if !says_absent(&self.ask(&path, missing, ANSWER).await?) {
+            let kind = KINDS.iter().find(|kind| kind.name == *item);
+            let path = kind.map_or_else(|| location_path(key), |kind| kind.one(key));
+            let path = path.ok_or(Stop::Unknown)?;
+            // eBay documents its error for a policy under status 400, and names 404 without one.
+            let missing =
+                |reply: &Reply| reply.status() == 404 || kind.is_some() && reply.status() == 400;
+            let answer = self.ask(&path, missing, ANSWER).await?;
+            if !says_absent(&answer, kind.is_some()) {
                 return Err(Stop::Unknown);
             }
         }
-        Ok(if same { Found::Current } else { Found::Changed })
+        Ok(problems)
     }
 
     /// Asks eBay once for what `path` names, if it may be asked still.
@@ -412,10 +565,10 @@ impl Reading<'_, '_> {
     }
 
     async fn ready(&mut self) -> Result<Ready, Stop> {
-        let (custody, admission, claim) = (self.custody, self.admission, self.claim);
+        let (custody, target, claim) = (self.custody, self.target, self.claim);
         self.steps
             .on(CHANNELS, async |handler: &mut Handler<'_>| {
-                match ready(handler, custody, admission, claim).await {
+                match ready(handler, custody, target, claim).await {
                     Err(Stop::Failed(error)) => Err(error),
                     looked => Ok(looked),
                 }
@@ -435,14 +588,14 @@ struct Ready {
 async fn ready(
     handler: &mut Handler<'_>,
     custody: &Custody,
-    admission: &Admission,
+    target: &Due,
     claim: &Claim,
 ) -> Result<Ready, Stop> {
-    let Admission {
+    let Due {
         connection,
         account,
         ..
-    } = admission;
+    } = target;
     let check = &claim.check;
     let Some(Grant { access_token, .. }) = grant(handler, custody, account, connection).await?
     else {
@@ -479,20 +632,21 @@ async fn ready(
     })
 }
 
-/// Records what an attempt came to and when the next is due, and tells health. False
-/// where the attempt was overtaken, and then nothing is recorded.
+/// Records what an attempt came to and when the next is due, and tells health. `observed` is
+/// None where eBay did not say what is wrong. False where the attempt was overtaken, and then
+/// nothing is recorded.
 async fn record(
     handler: &mut Handler<'_>,
-    admission: &Admission,
+    target: &Due,
     claim: &Claim,
-    found: Found,
+    observed: Option<Vec<Problem>>,
 ) -> Result<bool, Error> {
     let check = &claim.check;
-    let Admission {
+    let Due {
         connection,
         account,
         ..
-    } = admission;
+    } = target;
     let Some(setup) = setup(handler, account, connection).await? else {
         return Ok(false);
     };
@@ -500,9 +654,18 @@ async fn record(
     if setup.generation != check.setup || revision != check.revision {
         return Ok(false);
     }
+    let (found, wrong) = match observed {
+        Some(problems) if problems.is_empty() => (Found::Current, problems),
+        Some(problems) => (Found::Broken, problems),
+        // eBay not answering changes nothing about what it last said.
+        None => {
+            let last = problems(handler, account, connection, check.setup).await?;
+            (Found::Unknown, last.ok_or(Error::Handler)?)
+        }
+    };
     let at = iso(now)?;
     let next = check.next(found, now);
-    let payload = check.eligibility(found, &at);
+    let payload = check.eligibility(found, &wrong, &at);
     let settled = handler
         .run(
             SETTLE,
@@ -516,6 +679,7 @@ async fn record(
                 &next.cycle,
                 &iso(next.due)?,
                 &payload.to_string(),
+                &iso(now + SOON)?,
             ],
         )
         .await?;
@@ -535,13 +699,14 @@ async fn record(
     // What was found stands even where health cannot be told, or does not take it.
     if policy_readable(handler, &at).await?
         && let Some(mut health) = Health::open(handler, account, connection, &at).await?
+        && let Some((outcome, fingerprint)) = check.told(found, health.reason(REASON))
     {
         let seen = Seen {
             reason: REASON,
             work: check.work(),
             attempt: check.attempt.into(),
-            fingerprint: check.fingerprint(),
-            outcome: found.outcome(),
+            fingerprint,
+            outcome,
         };
         health.observe(handler, seen).await?;
     }

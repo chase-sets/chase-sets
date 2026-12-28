@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use corten::{http::header, prelude::ToJson};
+use corten::{
+    http::{StatusCode, header},
+    prelude::ToJson,
+};
 
 use crate::api::{ApiError, Caller, Method, segment};
 use platform::receipt::Receipt;
@@ -662,6 +665,9 @@ pub struct DimensionOption {
     pub display_order: i64,
     pub numeric_value: Option<f64>,
     pub status: String,
+    /// The option applies only when each of these holds, and always when there are none.
+    #[serde(default)]
+    pub applies_when: Vec<AppliesIds>,
 }
 
 /// A `LocalizedTextMap`: the default locale and a text per locale.
@@ -879,7 +885,8 @@ pub struct DimensionRuleIds {
     pub applies_when: Vec<AppliesIds>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+/// One clause of when a rule or an option applies, by ids.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliesIds {
     pub dimension_id: String,
@@ -1468,6 +1475,18 @@ impl Kind {
     }
 }
 
+/// Why an item was not published, and the first of the required fields it has no value for.
+pub struct NotPublished {
+    pub error: ApiError,
+    pub missing_field: Option<String>,
+}
+
+impl From<reqwest::Error> for NotPublished {
+    fn from(error: reqwest::Error) -> Self {
+        NotPublished { error: error.into(), missing_field: None }
+    }
+}
+
 /// The catalog calls. A trait because the caller is the shared crate's.
 pub trait Catalog {
     /// A page of `kind`, with the list's query (`search=..&status=..&limit=50&offset=0`).
@@ -1480,6 +1499,8 @@ pub trait Catalog {
     /// refuses it when that revision has been replaced.
     async fn command_at(&self, method: Method, kind: Kind, rest: &str, body: &Value, revision: &str)
     -> Result<Written, ApiError>;
+    /// Publishes a catalog item.
+    async fn publish_item(&self, id: &str, body: &Value) -> Result<Written, NotPublished>;
     /// What a bulk change of `kind` would do: `body` is `{ action, selection }`.
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError>;
     /// Starts a bulk change of `kind`: its job (202), which runs it.
@@ -1527,6 +1548,22 @@ impl Catalog for Caller<'_> {
             .json(body);
         let (_, receipt): (Value, _) = self.write(req).await?;
         Ok(Written { receipt })
+    }
+
+    async fn publish_item(&self, id: &str, body: &Value) -> Result<Written, NotPublished> {
+        let path = format!("{API}/{}{}", Kind::Items.path(), under(id, &["publish"]));
+        let res = self.request(Method::POST, &path, CATALOG).json(body).send().await?;
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if status.is_success() {
+            return Ok(Written { receipt: Receipt::from_response(res.headers()) });
+        }
+        let body: Value = res.json().await.unwrap_or_default();
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let error = &body["error"];
+        Err(NotPublished {
+            error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
+            missing_field: text(&error["missingFieldIds"][0]),
+        })
     }
 
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError> {
@@ -1596,6 +1633,7 @@ mod tests {
                 display_order: 1,
                 numeric_value: Some(9.5),
                 status: "active".into(),
+                applies_when: vec![AppliesIds { dimension_id: "dim_2".into(), option_ids: vec!["chc_9".into()] }],
             }],
         };
         let derived: serde_json::Value = serde_json::from_str(&detail.to_json()).unwrap();

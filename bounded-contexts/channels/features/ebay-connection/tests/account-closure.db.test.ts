@@ -11,6 +11,7 @@ import { createConnectionEpochs } from "../../connections/api/owner-epochs";
 import { loadOwned } from "../../connections/api/runtime";
 import { createAccountClosure } from "../../account-closure/api/account-closure";
 import { createEbayAccountClosure } from "../api/account-closure";
+import { ebayAccountCleared } from "../read-model/closed-account";
 import { claimCheck, finishCheck, saveProgress } from "../read-model/listing-checks";
 import { config, context, owner, signal } from "./db-support";
 import { refreshFixture } from "./refresh-test-support";
@@ -93,6 +94,37 @@ describe("Chase Sets closure of eBay connections", () => {
     await expect(r.service.start(owner, false)).rejects.toThrow("stale-authorization");
     await expect(r.service.callback(owner, pending, "synthetic-code", context())).rejects.toThrow("invalid-state");
     await expect(r.service.consume(other, keptPending)).resolves.toMatchObject({ account_id: other });
+  });
+
+  it("clears the policies and locations the setup checks named, also in cycles that are over", async () => {
+    const r = runtime();
+    await f.connect(r);
+    r.provider.identity.mockResolvedValue("second-synthetic-seller");
+    await f.connect(r, other);
+    await f.db().query(
+      `WITH started AS (INSERT INTO channels_ebay_setup_lifecycle (connection_id)
+         SELECT current_connection_id FROM channels_ebay_seller_bindings RETURNING connection_id)
+       INSERT INTO channels_ebay_setup_cycles
+         (connection_id,setup_generation,account_id,selected_at,policy_revision,retired,eligibility)
+       SELECT current_connection_id,generation,account_id,now(),'fallback',generation=1,'{"problems":["private"]}'
+       FROM channels_ebay_seller_bindings JOIN started ON connection_id=current_connection_id,generate_series(1,2) generation`,
+    );
+    const named = () =>
+      rows(
+        "SELECT account_id,count(*)::int AS cycles FROM channels_ebay_setup_cycles WHERE eligibility IS NOT NULL GROUP BY 1",
+      );
+    await r.close(owner);
+    expect(await named()).toEqual([{ account_id: other, cycles: 2 }]);
+    expect(await ebayAccountCleared(f.db(), owner)).toBe(true);
+    // One closed by the previous release, which left them, is finished by the next delivery.
+    await f
+      .db()
+      .query("UPDATE channels_ebay_setup_cycles SET eligibility='{}' WHERE account_id=$1 AND setup_generation=1", [
+        owner,
+      ]);
+    expect(await ebayAccountCleared(f.db(), owner)).toBe(false);
+    await r.close(owner);
+    expect(await named()).toEqual([{ account_id: other, cycles: 2 }]);
   });
 
   it("clears an account that already disconnected, keeping its first disconnect record", async () => {

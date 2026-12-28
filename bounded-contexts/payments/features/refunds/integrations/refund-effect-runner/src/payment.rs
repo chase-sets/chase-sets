@@ -1,0 +1,474 @@
+//! A payment as its facts leave it, as far as a refund asks (`evolvePayment`), and the two
+//! commands a refund gives it (`RequestPaymentRefund`, `RecordPaymentRefund`).
+//!
+//! Payments alone writes these facts. One in a shape it never writes is `Stop::Data`, so the
+//! group stalls rather than refund from a history it cannot read.
+use crate::{Data, Event, Refusal, Stop, cents, data, money, optional, rule, text, texts};
+use chase_sets_projection_runner::{Fact, js};
+use serde_json::{Value, json};
+
+pub const RECORDED: &str = "payments.payment.creation-recorded.v1";
+pub const CREATED: &str = "payments.payment-created";
+pub const ATTACHED: &str = "payments.payment.provider-session-attached.v1";
+pub const REJECTED: &str = "payments.payment.provider-rejected.v1";
+pub const FAILED: &str = "payments.payment-failed";
+pub const CANCELLED: &str = "payments.payment-cancelled";
+pub const REFUND_REQUESTED: &str = "payments.payment-refund-requested";
+pub const REFUNDED: &str = "payments.payment-refunded";
+pub const DISPUTED: &str = "payments.payment-disputed";
+/// Those that change nothing a refund asks of a payment.
+pub const ASIDE: [&str; 8] = [
+    "payments.payment-authorized",
+    "payments.payment-dispute-evidence-submitted",
+    "payments.payment-dispute-evidence-unavailable",
+    "payments.payment-fraud-warning-received",
+    "payments.payment-fraud-review-opened",
+    "payments.payment-fraud-review-closed",
+    "payments.payment-liability-shift-recorded",
+    "payments.csat-outcome-fact.v1",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    ProviderPending,
+    PendingConfirmation,
+    Captured,
+    Failed,
+    Cancelled,
+    PartiallyRefunded,
+    Refunded,
+    Disputed,
+}
+
+/// An open refund request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub refund: String,
+    orders: Vec<String>,
+    pub cents: i64,
+    /// The part of it that goes back to the buyer's wallet balance.
+    pub credit: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Issued {
+    refund: Option<String>,
+    reference: Option<String>,
+    orders: Vec<String>,
+    cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Payment {
+    /// The fact it began with.
+    root: Data,
+    /// It was recorded before its session was made at Stripe.
+    recorded: bool,
+    attached: bool,
+    pub status: Status,
+    orders: Vec<String>,
+    caps: Vec<(String, i64)>,
+    amount: i64,
+    credit: i64,
+    /// What the processor charged.
+    charged: i64,
+    reference: Option<String>,
+    pub captured: bool,
+    refunded: i64,
+    credit_refunded: i64,
+    refunded_orders: Vec<(String, i64)>,
+    requests: Vec<Request>,
+    issued: Vec<Issued>,
+}
+
+/// What a refund that Stripe has no part in is recorded with.
+#[derive(Debug, Clone, Copy)]
+pub struct Completed<'a> {
+    pub refund: &'a str,
+    pub orders: &'a [String],
+    pub cents: i64,
+    pub credit: i64,
+    pub reference: &'a str,
+    pub status: &'a str,
+    pub at: &'a str,
+}
+
+pub fn stream(payment: &str) -> String {
+    format!("payments.payment-{payment}")
+}
+
+fn amount(data: &Data, field: &str) -> Result<i64, Stop> {
+    cents(text(data, field)?).ok_or(Stop::Data)
+}
+
+/// `amount` of a member that may be missing, which is then nothing.
+fn amount_or_none(data: &Data, field: &str) -> Result<i64, Stop> {
+    optional(data, field)?.map_or(Ok(0), |text| cents(text).ok_or(Stop::Data))
+}
+
+/// `normalizeOrderMoneyAmounts`: one amount for each order, in the order they are first named.
+fn by_order(value: Option<&Value>) -> Result<Vec<(String, i64)>, Stop> {
+    let mut amounts = Vec::new();
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(amounts);
+    };
+    for entry in value.as_array().ok_or(Stop::Data)? {
+        let entry = entry.as_object().ok_or(Stop::Data)?;
+        let order = js::trim(text(entry, "orderId")?);
+        if order.is_empty() {
+            return Err(Stop::Data);
+        }
+        add(&mut amounts, order, amount(entry, "amount")?);
+    }
+    Ok(amounts)
+}
+
+fn add(amounts: &mut Vec<(String, i64)>, order: &str, cents: i64) {
+    match amounts.iter_mut().find(|(id, _)| id == order) {
+        Some((_, sum)) => *sum += cents,
+        None => amounts.push((order.to_owned(), cents)),
+    }
+}
+
+fn of(amounts: &[(String, i64)], order: &str) -> i64 {
+    let found = amounts.iter().find(|(id, _)| id == order);
+    found.map_or(0, |(_, cents)| *cents)
+}
+
+fn told(amounts: &[(String, i64)]) -> Result<Vec<Value>, Stop> {
+    let tell =
+        |(order, cents): &(String, i64)| Ok(json!({ "orderId": order, "amount": money(*cents)? }));
+    amounts.iter().map(tell).collect()
+}
+
+/// None for a payment with no history.
+pub fn fold(history: &[Fact]) -> Result<Option<Payment>, Stop> {
+    let mut payment: Option<Payment> = None;
+    for fact in history {
+        let data = data(fact)?;
+        match (fact.kind.as_str(), &mut payment) {
+            (RECORDED, state @ None) => *state = Some(Payment::begun(data, true)?),
+            (CREATED, state @ None) => *state = Some(Payment::begun(data, false)?),
+            // A creation that was recorded first is told of again once it is attached.
+            (CREATED, Some(payment)) if payment.recorded && payment.attached => {}
+            (RECORDED | CREATED, Some(_)) | (_, None) => return Err(Stop::Data),
+            (kind, Some(payment)) => payment.evolve(kind, data)?,
+        }
+    }
+    Ok(payment)
+}
+
+impl Payment {
+    fn begun(data: &Data, recorded: bool) -> Result<Self, Stop> {
+        text(data, "paymentId")?;
+        let reference = match recorded {
+            true => None,
+            false => optional(data, "processorPaymentReference")?.map(str::to_owned),
+        };
+        let amount = amount(data, "amount")?;
+        Ok(Self {
+            root: data.clone(),
+            recorded,
+            attached: false,
+            status: match recorded {
+                true => Status::ProviderPending,
+                false => Status::PendingConfirmation,
+            },
+            orders: texts(data.get("orderIds"))?,
+            caps: by_order(data.get("orderRefundCaps"))?,
+            amount,
+            credit: amount_or_none(data, "balanceCreditAmount")?,
+            charged: match optional(data, "processorAmount")? {
+                Some(charged) => cents(charged).ok_or(Stop::Data)?,
+                None => amount,
+            },
+            reference,
+            captured: false,
+            refunded: 0,
+            credit_refunded: 0,
+            refunded_orders: Vec::new(),
+            requests: Vec::new(),
+            issued: Vec::new(),
+        })
+    }
+
+    pub fn evolve(&mut self, kind: &str, data: &Data) -> Result<(), Stop> {
+        match kind {
+            ATTACHED | REJECTED => {
+                let own = text(data, "paymentId")? == self.id()?;
+                if self.status != Status::ProviderPending || !own {
+                    return Err(Stop::Data);
+                }
+                self.reference = optional(data, "processorPaymentReference")?.map(str::to_owned);
+                self.attached = kind == ATTACHED;
+                self.status = match self.attached {
+                    true => Status::PendingConfirmation,
+                    false => Status::Failed,
+                };
+            }
+            crate::CAPTURED => {
+                text(data, "capturedAt")?;
+                self.captured = true;
+                self.status = Status::Captured;
+            }
+            FAILED => self.status = Status::Failed,
+            CANCELLED => self.status = Status::Cancelled,
+            DISPUTED => self.status = Status::Disputed,
+            REFUND_REQUESTED => {
+                let refund = text(data, "refundId")?;
+                if self.requested(refund).is_none() {
+                    self.requests.push(Request {
+                        refund: refund.to_owned(),
+                        orders: texts(data.get("orderIds"))?,
+                        cents: amount(data, "amount")?,
+                        credit: amount_or_none(data, "balanceCreditRefundAmount")?,
+                    });
+                }
+            }
+            REFUNDED => self.returned(data)?,
+            kind if ASIDE.contains(&kind) => {}
+            _ => return Err(Stop::Data),
+        }
+        Ok(())
+    }
+
+    fn returned(&mut self, data: &Data) -> Result<(), Stop> {
+        let refund = optional(data, "refundId")?;
+        // The two amounts are compared as they are written.
+        self.status = match text(data, "refundedAmount")? == text(&self.root, "amount")? {
+            true => Status::Refunded,
+            false => Status::PartiallyRefunded,
+        };
+        self.refunded = amount(data, "refundedAmount")?;
+        self.credit_refunded += amount_or_none(data, "balanceCreditRefundAmount")?;
+        let totals = data.get("refundedOrderAmounts");
+        if totals.is_some_and(|totals| !totals.is_null()) {
+            self.refunded_orders = by_order(totals)?;
+        } else {
+            for (order, cents) in by_order(data.get("orderRefundAmounts"))? {
+                add(&mut self.refunded_orders, &order, cents);
+            }
+        }
+        self.requests
+            .retain(|request| Some(request.refund.as_str()) != refund);
+        self.issued.push(Issued {
+            refund: refund.map(str::to_owned),
+            reference: optional(data, "processorRefundReference")?.map(str::to_owned),
+            orders: texts(data.get("orderIds"))?,
+            cents: amount(data, "amount")?,
+        });
+        Ok(())
+    }
+
+    fn id(&self) -> Result<&str, Stop> {
+        text(&self.root, "paymentId")
+    }
+
+    /// The open request of `refund`.
+    pub fn requested(&self, refund: &str) -> Option<&Request> {
+        self.requests
+            .iter()
+            .find(|request| request.refund == refund)
+    }
+
+    /// `refundableCapsForState`: a payment that names no caps holds each order to all of it.
+    fn cap(&self, order: &str) -> i64 {
+        match self.caps.is_empty() {
+            false => of(&self.caps, order),
+            true if self.orders.iter().any(|id| id == order) => self.amount,
+            true => 0,
+        }
+    }
+
+    /// `remainingRefundableAmountForOrders`, in cents: less what open requests other than
+    /// `refund`'s hold.
+    pub fn remaining(&self, orders: &[String], refund: &str) -> i64 {
+        let left = |order: &String| {
+            let others = self.requests.iter().filter(|held| held.refund != refund);
+            let held = others.filter(|held| held.orders.contains(order));
+            let held: i64 = held.map(|held| held.cents).sum();
+            (self.cap(order) - of(&self.refunded_orders, order) - held).max(0)
+        };
+        orders.iter().map(left).sum()
+    }
+
+    /// The other open refunds of these orders.
+    pub fn holding(&self, orders: &[String], refund: &str) -> Vec<&str> {
+        let others = self.requests.iter().filter(|held| held.refund != refund);
+        others
+            .filter(|held| held.orders.iter().any(|order| orders.contains(order)))
+            .map(|held| held.refund.as_str())
+            .collect()
+    }
+
+    /// `balanceCreditPartOfRefund`: Stripe returns what it charged first.
+    fn credit_part(&self, cents: i64, refund: &str) -> i64 {
+        let others = self.requests.iter().filter(|held| held.refund != refund);
+        let planned: i64 = others.map(|held| held.cents - held.credit).sum();
+        let taken = self.refunded - self.credit_refunded + planned;
+        (cents - (self.charged - taken).max(0)).max(0)
+    }
+
+    /// `RequestPaymentRefund`. None when `refund` is requested already.
+    pub fn request(
+        &self,
+        refund: &str,
+        orders: &[String],
+        cents: i64,
+        at: &str,
+    ) -> Result<Option<Event>, Refusal> {
+        rule(
+            matches!(self.status, Status::Captured | Status::PartiallyRefunded),
+            "Only captured payments can be refunded.",
+        )?;
+        self.owns(orders)?;
+        rule(cents > 0, "Refund amount must be greater than zero.")?;
+        if let Some(held) = self.requested(refund) {
+            rule(
+                held.orders == orders && held.cents == cents,
+                "Refund request does not match the existing payment refund request.",
+            )?;
+            return Ok(None);
+        }
+        let open: i64 = self.requests.iter().map(|held| held.cents).sum();
+        rule(
+            cents <= self.amount - self.refunded - open,
+            "Refund amount cannot exceed the remaining refundable payment amount.",
+        )?;
+        rule(
+            cents <= self.remaining(orders, refund),
+            "Refund amount cannot exceed the remaining refundable order amount.",
+        )?;
+        let credit = self.credit_part(cents, refund);
+        let planned: i64 = self.requests.iter().map(|held| held.credit).sum();
+        rule(
+            credit == 0 || credit <= self.credit - self.credit_refunded - planned,
+            "Refund would return more wallet balance than the payment has left to return; operator review required.",
+        )?;
+        let mut fact = json!({
+            "paymentId": self.id()?,
+            "refundId": refund,
+            "orderIds": orders,
+            "amount": money(cents)?,
+            "requestedAt": at,
+        });
+        if credit > 0 {
+            fact["balanceCreditRefundAmount"] = money(credit)?.into();
+        }
+        Ok(Some((REFUND_REQUESTED, fact)))
+    }
+
+    /// `RecordPaymentRefund` of a refund this side completes. None when it is recorded.
+    pub fn refund(&self, done: Completed<'_>) -> Result<Option<Event>, Refusal> {
+        rule(
+            matches!(
+                self.status,
+                Status::Captured | Status::PartiallyRefunded | Status::Refunded | Status::Disputed
+            ),
+            "Only captured payments can be refunded.",
+        )?;
+        rule(done.cents > 0, "Refund amount must be greater than zero.")?;
+        self.owns(done.orders)?;
+        let issued = self.issued.iter().find(|issued| {
+            issued.refund.as_deref() == Some(done.refund)
+                || issued.reference.as_deref() == Some(done.reference)
+        });
+        if let Some(issued) = issued {
+            rule(
+                issued.orders == done.orders && issued.cents == done.cents,
+                "Refund provider update does not match the existing issued refund.",
+            )?;
+            return Ok(None);
+        }
+        let refunded = self.refunded + done.cents;
+        rule(
+            refunded <= self.amount,
+            "Refunded amount cannot exceed the captured payment amount.",
+        )?;
+        rule(
+            done.credit <= done.cents,
+            "Wallet balance refund cannot exceed the refund amount.",
+        )?;
+        rule(
+            done.credit <= self.credit - self.credit_refunded,
+            "Wallet balance refund cannot exceed the wallet balance applied to the payment.",
+        )?;
+        let planned = self.requested(done.refund).map_or(0, |held| held.credit);
+        rule(
+            done.credit == 0 || done.credit == planned,
+            "Wallet balance refund does not match the refund request.",
+        )?;
+        let shares = self.allocate(done.orders, done.cents)?;
+        let mut totals = self.refunded_orders.clone();
+        for (order, cents) in &shares {
+            add(&mut totals, order, *cents);
+        }
+        let mut fact = json!({
+            "paymentId": self.id()?,
+            "refundId": done.refund,
+            "orderIds": done.orders,
+            "buyerAccountId": text(&self.root, "buyerAccountId")?,
+            "amount": money(done.cents)?,
+            "refundedAmount": money(refunded)?,
+            "orderRefundAmounts": told(&shares)?,
+            "refundedOrderAmounts": told(&totals)?,
+            "orderRefundCaps": told(&self.caps)?,
+            "currencyCode": text(&self.root, "currencyCode")?,
+            "processorName": text(&self.root, "processorName")?,
+            "processorPaymentReference": self.reference,
+            "sellerPayouts": self.payouts(done.orders)?,
+            "processorRefundReference": done.reference,
+            "processorStatus": done.status,
+            "refundedAt": done.at,
+        });
+        if done.credit > 0 {
+            fact["balanceCreditRefundAmount"] = money(done.credit)?.into();
+        }
+        Ok(Some((REFUNDED, fact)))
+    }
+
+    fn owns(&self, orders: &[String]) -> Result<(), Refusal> {
+        rule(
+            !orders.is_empty(),
+            "Payments must include at least one order.",
+        )?;
+        rule(
+            orders.iter().all(|order| self.orders.contains(order)),
+            "Refund order must belong to the payment.",
+        )
+    }
+
+    /// `allocateRefundAmountToOrders`.
+    fn allocate(&self, orders: &[String], cents: i64) -> Result<Vec<(String, i64)>, Refusal> {
+        let mut left = cents;
+        let mut shares = Vec::new();
+        for order in orders {
+            let room = (self.cap(order) - of(&self.refunded_orders, order)).max(0);
+            let share = left.min(room);
+            if share > 0 {
+                shares.push((order.clone(), share));
+                left -= share;
+            }
+        }
+        rule(
+            left == 0,
+            "Refund amount cannot exceed the remaining refundable order amount.",
+        )?;
+        Ok(shares)
+    }
+
+    /// `filterSellerPayoutsForOrders`.
+    fn payouts(&self, orders: &[String]) -> Result<Vec<Value>, Stop> {
+        let Some(payouts) = self.root.get("sellerPayouts").filter(|of| !of.is_null()) else {
+            return Ok(Vec::new());
+        };
+        let mut kept = Vec::new();
+        for payout in payouts.as_array().ok_or(Stop::Data)? {
+            let order = text(payout.as_object().ok_or(Stop::Data)?, "orderId")?;
+            if orders.iter().any(|id| id == order) {
+                kept.push(payout.clone());
+            }
+        }
+        Ok(kept)
+    }
+}

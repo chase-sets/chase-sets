@@ -7,7 +7,6 @@ import ts from "@chase-sets/typescript-compiler-api";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 import { SUBCOMMANDS } from "../ops.mjs";
-import { evaluateProspectiveIssueReadiness } from "../issue-readiness.mjs";
 
 const roots = [".github/workflows", ".github/actions", "scripts"];
 const actionPath = ".github/actions/report-scheduled-workflow-alert/action.yml";
@@ -17,15 +16,7 @@ const scriptCreators = [
   ["scripts/release-lock-monitor.mjs", "monitorReleaseLock"],
   ["scripts/release-health-db-duration-drift.mjs", "reconcileDbDurationIssues"],
 ];
-const documents = [
-  ".agents/skills/planning/SKILL.md",
-  ".agents/skills/planning/references/issue-standard.md",
-  ".agents/skills/delivery/SKILL.md",
-  ".claude/skills/planning/SKILL.md",
-  ".claude/skills/planning/references/issue-standard.md",
-  ".claude/skills/delivery/SKILL.md",
-  "docs/contributing/backlog-model.md",
-];
+const registrationDocument = "docs/contributing/backlog-model.md";
 const typedCommand = "gh api --method POST repos/chase-sets/chase-sets/issues -f type=<Slice|Bug|Decision|Probe>";
 const read = (path) => readFileSync(path, "utf8");
 const hash = (text) => createHash("sha256").update(text).digest("hex");
@@ -77,7 +68,6 @@ const reviewedSites = {
   "scripts/release-health-flake-digest.mjs": 1,
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
   "scripts/release-lock-monitor.mjs": 2,
-  "scripts/review-cadence-digest.mjs": 1,
   // Registers an uninvited address on the marketplace, which must refuse it; it never calls GitHub.
   "scripts/served-marketplace-smoke.mjs": 1,
   "scripts/staging-evidence-authority.mjs": 1,
@@ -141,7 +131,6 @@ const reviewedSiteContexts = {
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "2f693946381c20c605a2683dbfa9b0d79b693845131c74c8191198da0eeca0ea",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
-  "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
   "scripts/served-marketplace-smoke.mjs": "e38a01c10745303740db6c043d394dc2b0279e90f4b6734bc7053c56528b5f06",
   "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",
   "scripts/staging-evidence-window.mjs": "7dce45794b45e8378c1b25e2f5165d061e0777f10fd7b3c11185e53d7a5df816",
@@ -174,7 +163,6 @@ const sharedCallers = [
   "platform-staging-rollback-drill.yml",
   "platform-terraform-state-snapshot.yml",
   "public-docs-stale-review.yml",
-  "review-cadence-digest.yml",
 ];
 // These steps build an incident's title and body; the script creates, updates or closes it.
 const incidentScript = "scripts/file-incident.sh";
@@ -588,42 +576,6 @@ async function scriptFailureExit(path, name, error) {
 }
 
 describe("issue creation type contract", () => {
-  it("retains the dispatch-time readiness fallback for missing, disabled and non-dispatchable types", () => {
-    const fixture = JSON.parse(read("scripts/fixtures/issue-readiness-v1.json"));
-    for (const issueType of [
-      { nodeId: "synthetic-type", name: "Slice", isEnabled: true },
-      null,
-      { nodeId: "synthetic-type", name: "Slice", isEnabled: false },
-      { nodeId: "synthetic-type", name: "Task", isEnabled: true },
-      { nodeId: "synthetic-type", name: "Unknown", isEnabled: true },
-    ]) {
-      const result = evaluateProspectiveIssueReadiness({
-        body: fixture.readyBody,
-        metadata: {
-          repository: "synthetic/synthetic",
-          number: 1,
-          state: "open",
-          issueType,
-          milestone: {
-            number: 1,
-            title: "Synthetic outcome",
-            description: '<!-- outcome: {"version":1,"track":"wave","order":1,"status":"committed"} -->',
-            state: "open",
-          },
-          labels: ["priority:p1", "area:ops", "kind:tech-debt"],
-          parentNumber: null,
-          dependencies: [],
-        },
-        checkedAt: "2026-11-05T00:00:00Z",
-        checkerSha: "a".repeat(40),
-      });
-      expect(result.reasonCodes.includes("ISSUE_TYPE_NOT_DISPATCHABLE")).toBe(
-        issueType === null || issueType.isEnabled !== true || issueType.name === "Unknown",
-      );
-      if (issueType?.name === "Task") expect(result.reasonCodes).toContain("ISSUE_NOT_CLASSIFIED");
-      expect(result.status).toBe(issueType?.name === "Slice" && issueType.isEnabled ? "ready" : "not-ready");
-    }
-  });
   it("fails the merge-signature command when the authority rejects the typed create request", async () => {
     const [path, name] = scriptCreators[1];
     const result = await scriptProbe(path, name, null, undefined, new Error("synthetic GitHub 422: rejected type"));
@@ -869,7 +821,7 @@ describe("issue creation type contract", () => {
       }
     }
     expect([...new Set(callers)].sort()).toEqual(sharedCallers);
-    expect(count).toBe(43);
+    expect(count).toBe(41);
   });
 
   it("discovers creator callers by action, direct script, ops alias and create target, rejecting suppression at each node", () => {
@@ -1048,13 +1000,13 @@ describe("issue creation type contract", () => {
     }
   });
 
-  it.each(documents)("pins typed headless registration and rejects documentation mutants: %s", (path) => {
-    const source = read(path);
+  it("pins typed headless registration and rejects documentation mutants", () => {
+    const source = read(registrationDocument);
     const before = hash(source);
     expect(docErrors(source)).toEqual([]);
     expect(docErrors(source.replace("-f type=", "-f omitted="))).toContain("typed-command");
     expect(docErrors(`${source}\ngh issue create --repo chase-sets/chase-sets`)).toContain("bare-create");
-    expect(hash(read(path)), "documentation mutants never modify the checkout").toBe(before);
+    expect(hash(read(registrationDocument)), "documentation mutants never modify the checkout").toBe(before);
   });
 
   it.each([

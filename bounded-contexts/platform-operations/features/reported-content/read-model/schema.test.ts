@@ -33,7 +33,8 @@ describe("reported content response rollout", () => {
       { contextName: "platform-operations", schemaSql: reportedContentSchemaSql, schemaMigrations: [migration] },
       pool,
     );
-    const statements = query.mock.calls.map(([sql]) => sql);
+    // The runner also reads whether the index is valid, before and after building it.
+    const statements = query.mock.calls.map(([sql]) => sql).filter((sql) => !sql.includes("index_row.indisvalid"));
     expect(statements).not.toContain("BEGIN");
     expect(statements).not.toContain("COMMIT");
     const start = statements.indexOf(migration.statements[0]!);

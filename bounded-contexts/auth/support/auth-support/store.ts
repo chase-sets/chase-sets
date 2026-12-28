@@ -418,6 +418,74 @@ export async function updatePasskeySignCount(
   );
 }
 
+/**
+ * A User's passkeys, newest first. The row is written when the passkey is added
+ * and at each sign-in with it, so a later `updated_at` is its last use.
+ */
+export async function listPasskeyCredentials(db: PgQueryable, userId: string) {
+  const result = await db.query<{ credential_id: string; created_at: Date | string; updated_at: Date | string }>(
+    `SELECT credential_id, created_at, updated_at
+     FROM identity_passkey_credentials
+     WHERE user_id = $1
+     ORDER BY created_at DESC, credential_id`,
+    [userId],
+  );
+  return result.rows;
+}
+
+/**
+ * Whether a User can still sign in by email without the passkey `credentialId`:
+ * with an email link to an address they confirmed, their password or another
+ * passkey. The last two are asked for with an email too.
+ */
+export async function hasAnotherWayToSignIn(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; credentialId: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1
+     FROM auth_identity_user_emails AS emails
+     WHERE emails.user_id = $1
+       AND (
+         emails.is_verified
+         OR EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1)
+         OR EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2)
+       )
+     LIMIT 1`,
+    [params.userId, params.credentialId],
+  );
+  return result.rows.length > 0;
+}
+
+/**
+ * Removes a User's passkey in the caller's transaction, unless it is their only
+ * way to sign in. Nothing but a passkey is ever removed, so a User's removals
+ * take turns: of two at once, the second no longer counts the first one's
+ * passkey. One that is not theirs, or no longer there, changes nothing.
+ */
+export async function removePasskeyCredential(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; credentialId: string; hasSocialLogin: boolean }>,
+): Promise<"removed" | "only-way"> {
+  const { userId, credentialId } = params;
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_passkey_removal:' || $1::text, 0))", [userId]);
+  const stored = await db.query(
+    `SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id = $2`,
+    [userId, credentialId],
+  );
+  if (stored.rows.length === 0) return "removed";
+  if (!params.hasSocialLogin && !(await hasAnotherWayToSignIn(db, { userId, credentialId }))) return "only-way";
+  await db.query(`DELETE FROM identity_passkey_lookup WHERE user_id = $1 AND credential_id = $2`, [
+    userId,
+    credentialId,
+  ]);
+  await db.query(`DELETE FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id = $2`, [
+    userId,
+    credentialId,
+  ]);
+  return "removed";
+}
+
 export async function insertMagicLinkToken(
   db: PgQueryable,
   params: Readonly<{

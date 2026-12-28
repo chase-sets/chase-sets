@@ -12,7 +12,14 @@ pub use reference_page::ReferencePage;
 
 /// The area's components: its stylesheet and the sheet's script. Its live status is the app's
 /// (`views::LIVE`).
-pub const COMPONENTS: &[Component] = &[ConsolePage, ReferencePage, detail_sheet::DetailSheet, corten_ui::dialog::COMPONENT];
+pub const COMPONENTS: &[Component] = &[
+    ConsolePage,
+    ReferencePage,
+    detail_sheet::DetailSheet,
+    crate::views::RecordId,
+    corten_ui::CopyButton,
+    corten_ui::dialog::COMPONENT,
+];
 
 pub mod ids {
     use corten::prelude::*;

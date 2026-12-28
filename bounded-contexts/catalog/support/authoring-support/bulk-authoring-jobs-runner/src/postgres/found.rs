@@ -25,7 +25,12 @@ const FIND: &str = "SELECT item.language_code, item.title_i18n, item.title, item
        identity.xmin::text, identity.title, identity.subtitle, identity.display_template_key,
        identity.display_template_target_kind, identity.display_template_target_id,
        identity.display_identity_hash, identity.resolver_version, identity.resolution_status,
-       identity.missing_tokens, item.catalog_item_id
+       identity.missing_tokens, item.catalog_item_id,
+       (
+         SELECT jsonb_object_agg(field.field_id, field.name)
+         FROM jsonb_path_query(blueprint.field_rules, '$[*].fieldId') AS rule(field_id)
+         JOIN catalog_fields AS field ON field.field_id = rule.field_id #>> '{}'
+       )
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint ON blueprint.blueprint_id = item.blueprint_id
      LEFT JOIN catalog_item_display_identities AS identity
@@ -33,7 +38,13 @@ const FIND: &str = "SELECT item.language_code, item.title_i18n, item.title, item
       AND identity.language_code = item.language_code
      WHERE item.catalog_item_id = ANY($1::text[])";
 /// `getCatalogItemPublicationBlueprint`.
-const RULES: &str = "SELECT status, field_rules FROM catalog_blueprints WHERE blueprint_id = $1";
+const RULES: &str = "SELECT blueprint.status, blueprint.field_rules,
+       (
+         SELECT jsonb_object_agg(field.field_id, field.name)
+         FROM jsonb_path_query(blueprint.field_rules, '$[*].fieldId') AS rule(field_id)
+         JOIN catalog_fields AS field ON field.field_id = rule.field_id #>> '{}'
+       )
+     FROM catalog_blueprints AS blueprint WHERE blueprint.blueprint_id = $1";
 /// The guarded write of `resolveAndPersistCatalogItemDisplayIdentity`.
 const REFRESH: &str = "UPDATE catalog_item_display_identities AS identity
      SET title = $5, subtitle = $6, display_template_key = $7, display_template_target_kind = $8,
@@ -92,6 +103,7 @@ impl Found {
             rules: Rules {
                 status: get(found, 11)?,
                 fields: json(12)?,
+                names: json(25)?,
             },
             providers: get(found, 13)?,
             stored,
@@ -174,5 +186,6 @@ pub async fn rules(source: &impl Rows, blueprint: &str) -> Result<Rules, Error> 
     Ok(Rules {
         status: get(row, 0)?,
         fields: get(row, 1)?,
+        names: get::<Option<_>>(row, 2)?.unwrap_or_default(),
     })
 }

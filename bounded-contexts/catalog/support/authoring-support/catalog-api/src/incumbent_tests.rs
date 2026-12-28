@@ -115,13 +115,13 @@ fn the_typescript_is_the_one_this_follows() {
             DIMENSIONS,
             "export const decideDimension:",
             "",
-            0xb788_0766_548f_7ef4,
+            0x78ac_25f5_e40f_d00b,
         ),
         (
             DIMENSION_ROUTES,
             "export function dimensionRoutes(",
             "",
-            0xaf70_f98e_f285_cc92,
+            0x2d75_b8e7_28a9_0ae1,
         ),
         (
             DIMENSION_RUNTIME,
@@ -273,13 +273,13 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0xd46a_aee9_14dd_4278,
+            0x3769_786a_c3e8_947d,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0xaf7b_1f77_a615_21e7,
+            0x8343_0bf8_9865_f600,
         ),
         (
             ITEM_RUNTIME,
@@ -291,7 +291,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0x2938_37c9_e02d_e876,
+            0xaa3d_914d_ce85_377f,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (

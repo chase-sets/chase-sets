@@ -29,7 +29,7 @@ use crate::{
         url,
     },
     text::Ops,
-    views::{LiveStatus, LiveWords, PageHeader, SheetRows, TableSheet, link_to, small, toned},
+    views::{LiveStatus, LiveWords, PageHeader, RecordId, SheetRows, TableSheet, link_to, small, toned},
 };
 
 /// The states the State filter offers, in admin-web's order.
@@ -273,6 +273,15 @@ pub(crate) fn Named<'a>(name: &'a str, detail: &'a str) -> impl Render {
     }
 }
 
+/// A record's name and, under it, its id, to copy. `place` and `row` are `RecordId`'s.
+#[component(css = ConsolePage)]
+pub(crate) fn NamedId<'a>(t: Ops, name: &'a str, place: &'static str, row: &'a str, id: &'a str) -> impl Render {
+    html! {
+        <span class={Strong}>{name}</span>
+        <RecordId t={t} place={place} row={row} id={id} />
+    }
+}
+
 /// Nothing to list: what is missing and why.
 #[component(css = ConsolePage)]
 pub(crate) fn Nothing<'a>(title: &'a str, description: &'a str) -> impl Render {
@@ -399,6 +408,9 @@ fn repair_queue<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) ->
     html! { <RepairQueue t={t} rows={rows} filters={filters} /> }
 }
 
+/// Where the repair queue's ids are, for `RecordId`.
+const REPAIR: &str = "repair";
+
 /// The API's repair queue, in its order, as far as the filters keep it.
 #[component(css = ConsolePage)]
 fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters) -> impl Render {
@@ -424,8 +436,34 @@ fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters)
                             </td>
                             <td>
                                 <CellLabel>{head[1]}</CellLabel>
-                                <span class={Strong}>{&item.label}</span>
-                                <span class={Small}>{&item.kind}</span>
+                                match item.kind.as_str() {
+                                    // The read's label is the stream's or the worker's id.
+                                    "blocked-stream" => {
+                                        <NamedId
+                                            t={t}
+                                            name={t.projections_blocked_stream()}
+                                            place={REPAIR}
+                                            row={&item.target_id}
+                                            id={&item.label}
+                                        />
+                                    }
+                                    "worker" => {
+                                        <NamedId
+                                            t={t}
+                                            name={t.projections_worker()}
+                                            place={REPAIR}
+                                            row={&item.target_id}
+                                            id={&item.label}
+                                        />
+                                    }
+                                    "operation" => {
+                                        <Named name={&item.label} detail={&item.kind} />
+                                        <RecordId t={t} place={REPAIR} row={&item.target_id} id={&item.target_id} />
+                                    }
+                                    _ => {
+                                        <Named name={&item.label} detail={&item.kind} />
+                                    }
+                                }
                             </td>
                             <td class={Words}>
                                 <CellLabel>{head[2]}</CellLabel>
@@ -511,8 +549,13 @@ fn Operations<'a>(t: Ops, rows: Vec<&'a Operation>, filters: &'a url::Filters) -
                         <tr>
                             <td>
                                 <CellLabel>{head[0]}</CellLabel>
-                                <span class={Strong}>{&operation.operation_kind}</span>
-                                <span class={Small}>{&operation.operation_id}</span>
+                                <NamedId
+                                    t={t}
+                                    name={&operation.operation_kind}
+                                    place="operation"
+                                    row={&operation.operation_id}
+                                    id={&operation.operation_id}
+                                />
                             </td>
                             <td>
                                 <CellLabel>{head[1]}</CellLabel>

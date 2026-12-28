@@ -6,6 +6,7 @@ import {
   type EbayCondition,
 } from "../../ebay-connection/domain/condition";
 import type { Scan } from "../../ebay-connection/domain/listing-matches";
+import { stopsLocation, type SetupProblem } from "../../ebay-connection/domain/setup-problems";
 import type { SetupSelection } from "../../ebay-connection/domain/setup-selection";
 import { ebaySku } from "../../ebay-connection/domain/sku";
 import { composeChannelListingPublication } from "../../listing-composition/domain/compose";
@@ -44,11 +45,22 @@ export type NewListingScope = Readonly<{
   connection: ChannelListingCompositionInput["connection"];
   settings: ChannelPublicationSettings;
   setup: SetupSelection;
+  /** What the last check of the setup found wrong with it. */
+  setupProblems: readonly SetupProblem[];
   scan: Pick<Scan, "heldItems" | "heldProducts" | "assigned">;
 }>;
 
 /** What stops a listing and the seller can change. */
-export const newListingProblems = ["matches", "location", "price", "condition", "sealed", "game", "settings"] as const;
+export const newListingProblems = [
+  "matches",
+  "location",
+  "setup",
+  "price",
+  "condition",
+  "sealed",
+  "game",
+  "settings",
+] as const;
 export type NewListingProblem = (typeof newListingProblems)[number];
 
 export type NewListingJudgement =
@@ -127,6 +139,7 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
   if (price.amountMinor < minimumPriceMinor) return problem("price");
   const location = scope.setup.locationPairs.find((pair) => pair.storageLocationId === facts.storageLocationId);
   if (!location) return problem("location");
+  if (stopsLocation(scope.setupProblems, location.merchantLocationKey)) return problem("setup");
 
   const name = identity.itemTitle.value;
   const subtitle = identity.itemSubtitle.kind === "present" ? identity.itemSubtitle.value : "";
