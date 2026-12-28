@@ -116,7 +116,39 @@ export async function readEbayOffer(
   grant: EbayGrant,
   offerId: string,
 ): Promise<LiveEbayOffer> {
+  return liveOffer(await call(transport, grant, `offer/${encodeURIComponent(offerId)}`, "GET"));
+}
+
+export type EbayListingNow = Omit<LiveEbayOffer, "available"> &
+  Readonly<{
+    /** Null when eBay's answer has no readable quantity, which is not the same as none. */
+    available: number | null;
+    /** eBay itself says this offer has no listing any more. False also when eBay's answer says neither. */
+    ended: boolean;
+  }>;
+
+/**
+ * The same read, which also tells an ended listing from one that is only not live. eBay leaves an offer
+ * unpublished once its listing ended:
+ * https://developer.ebay.com/api-docs/sell/inventory/resources/offer/methods/withdrawOffer
+ */
+export async function readEbayListingNow(
+  transport: typeof fetch,
+  grant: EbayGrant,
+  offerId: string,
+): Promise<EbayListingNow> {
   const offer = await call(transport, grant, `offer/${encodeURIComponent(offerId)}`, "GET");
+  const { listingStatus } = record(offer.listing);
+  return {
+    ...liveOffer(offer),
+    available: count(offer.availableQuantity),
+    ended:
+      offer.status === "UNPUBLISHED" ||
+      (offer.status === "PUBLISHED" && (listingStatus === "ENDED" || listingStatus === "EBAY_ENDED")),
+  };
+}
+
+function liveOffer(offer: Body): LiveEbayOffer {
   const listing = record(offer.listing);
   return {
     sku: text(offer.sku),

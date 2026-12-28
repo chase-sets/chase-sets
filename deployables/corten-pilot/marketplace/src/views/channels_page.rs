@@ -1280,6 +1280,7 @@ fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a EbaySale
 fn order_words(t: ChannelsMsg, order: &crate::api::EbayOrderToCheck) -> &'static str {
     match (order.reason.as_str(), order.detail.as_deref()) {
         ("cancelled", _) => t.ebay_sales_cancelled(),
+        ("refunded", _) => t.ebay_sales_refunded(),
         ("quantity-changed", _) => t.ebay_sales_quantity_changed(),
         ("in-check", _) => t.ebay_sales_in_check(),
         ("unmapped", Some("storage-location-not-bound")) => t.ebay_sales_unmapped_location(),

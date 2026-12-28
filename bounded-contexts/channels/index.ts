@@ -6,6 +6,7 @@ import {
   createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsEbayListingCheckRunners,
   createChannelsEbayListingLabelRunners,
+  createChannelsEbayListingComparisonRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -196,6 +197,11 @@ import {
 import { createEbayListingLabels } from "./features/ebay-listing-labels/api/runtime";
 import { ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/retention-policy";
 import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-model/store";
+import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
+import {
+  ebayListingLookMigrations,
+  ebayListingLookRetentionExemptions,
+} from "./features/ebay-publication/read-model/outside-changes";
 import { ebayCompositionProfiles, ebayOutboundBudgets } from "./features/ebay-publication/domain/profile";
 import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
@@ -341,6 +347,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     sellerListingPhotos?: SellerListingPhotos;
     /** Lets sellers give their existing eBay listings custom labels; absent or false, none is offered or sent. */
     ebayListingLabelsEnabled?: boolean;
+    /** Compares managed eBay listings with Chase Sets; absent or false, none is looked at. */
+    ebayListingComparisonEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
@@ -368,6 +376,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayOrderSchemaMigrations,
     ...ebayNewListingMigrations,
     ...ebayListingLabelMigrations,
+    ...ebayListingLookMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -401,6 +410,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingCheckRetention,
     ...ebayListingLabelRetention,
     ...ebayOrderRetentionExemptions,
+    ...ebayListingLookRetentionExemptions,
   ],
   seedProfiles: ["scenario-seed"],
   seed: (pool, services) => seedManualSyncScenario(pool, services),
@@ -624,6 +634,15 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       ebayConnection,
       channelSaleRecorder: ports.channelSaleRecorder,
     });
+    const ebayOutsideChanges = createEbayOutsideChanges({
+      db: pool,
+      eventStore,
+      ebayConnection,
+      listingComposition,
+      outboundSync,
+      enabled: ports.ebayListingComparisonEnabled ?? false,
+      context: accountScopedWorkerContext,
+    });
     return {
       connections,
       connectionAuthority: createVersionedConnectionAuthority(pool, eventStore, connectionEpochs),
@@ -654,6 +673,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readHold: readAdditionalOutboundHold,
         resolveBuffer,
       }),
+      ebayOutsideChanges,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,
@@ -691,7 +711,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       connectionAttention: createConnectionAttentionRuntime({ db: pool, eventStore, connectionHealth }),
       listingComposition,
       outboundSync,
-      reconciliation,
+      reconciliation: ebayOutsideChanges.withEbayDifferences(reconciliation),
       fulfillmentObservations: createFulfillmentObservationRuntime({
         db: pool,
         eventStore,
@@ -830,6 +850,7 @@ export const module = {
     createChannelsEbaySellerSetupReconciliationRunners,
     createChannelsEbayListingCheckRunners,
     createChannelsEbayListingLabelRunners,
+    createChannelsEbayListingComparisonRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

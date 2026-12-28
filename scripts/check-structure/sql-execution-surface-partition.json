@@ -162,6 +162,7 @@
     "bounded-contexts/channels/features/ebay-orders/read-model/shipping.ts",
     "bounded-contexts/channels/features/ebay-orders/read-model/store.ts",
     "bounded-contexts/channels/features/ebay-publication/read-model/new-listings.ts",
+    "bounded-contexts/channels/features/ebay-publication/read-model/outside-changes.ts",
     "bounded-contexts/channels/features/ebay-publication/read-model/store.ts",
     "bounded-contexts/channels/features/listing-composition/api/listing-publication-application.ts",
     "bounded-contexts/channels/features/listing-composition/api/runtime.ts",

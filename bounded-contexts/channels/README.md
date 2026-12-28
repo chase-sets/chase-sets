@@ -228,6 +228,8 @@ composition never invoke this helper; it is not a production entrypoint.
   pause reads through the context-level `connectionHealth` service
 - Channel Reconciliation Runs, Drift Classification and Decisions, Missed-Sale
   Gaps, outbound kill-switch policy, bounded health observations and metrics
+- eBay Listing Looks: what someone changed on eBay itself on a listing Chase Sets
+  manages, and the seller's answer to it
 - Channel Action health-attention generations, independent resolution facts,
   and one shared Seller Desk contribution combining health and manual work
 - The public-key-backed TCGplayer connector extension identity and callback URI
@@ -535,8 +537,8 @@ blocks until someone repairs it. A repeated event does nothing.
 The closure commits the account's row in `channels_ebay_closed_accounts` and
 deletes its authorization attempts, so a start is refused and a late callback finds
 no attempt. The disconnect deletes the grant, refresh schedule, order reads and
-lines, sale links, order attention and new-listing requests, and queued outbound
-work fails as `connection-disconnected`. In the same transaction the closure
+lines, sale links with their listing looks, order attention and new-listing requests,
+and queued outbound work fails as `connection-disconnected`. In the same transaction the closure
 deletes the seller's setup and listing checks and empties the seller identity,
 also for connections that were already disconnected. The custom labels a seller
 asked for go with the next clean-up of `channels.ebay-listing-labels`, about ten
@@ -687,6 +689,14 @@ These TCGplayer records stay:
     difference the seller saw, so it never applies to a newer one. A listing
     leaves the list and the attention count once it is answered or a change to
     it is waiting to be sent.
+    An eBay connection has no such run. `channels.ebay-listing-comparison` reads each
+    managed listing about every six hours instead, up to 50 of one seller a minute, and
+    answers through the same two calls. Two looks in a row must agree before anything is
+    shown, so an edit on eBay that Chase Sets overwrites within those minutes is not
+    reported. A listing that ended on eBay is recorded as a listing check would record
+    it, listed under `ended` while it is still for sale here, and put back only by the
+    seller. One that is up again under another number holds its item back from new
+    listings until the seller's next listing check.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains
