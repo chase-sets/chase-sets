@@ -140,7 +140,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    rebuildSearchIndex",
             0x25c0_2129_9e20_ac93,
         ),
-        (SEARCH_ROUTES, "const MAX_CARD_VARIANT_ITEMS", "\n", 0),
+        (
+            SEARCH_ROUTES,
+            "const MAX_CARD_VARIANT_ITEMS",
+            "\n",
+            0xf0cb_888b_4cbd_3399,
+        ),
         (
             SEARCH_QUERIES,
             "function searchItemColumns(",
