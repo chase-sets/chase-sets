@@ -872,6 +872,21 @@ process.send('ready');`,
 });
 
 describe("spawned tsx upload validator", () => {
+  // Every case starts its own process on the same TypeScript modules. tsx keeps its compiled output in the temporary
+  // directory under a hash of each source, so sharing one directory compiles each version of a module once.
+  let compiledModules;
+  beforeAll(async () => {
+    compiledModules = await mkdtemp(join(tmpdir(), "scrydex-option-refresh-tsx-"));
+  });
+  afterAll(() => rm(compiledModules, { recursive: true, force: true }));
+  const validatorEnv = (workspace) => ({
+    ...runnerEnv(workspace),
+    TEMP: compiledModules,
+    TMP: compiledModules,
+    TMPDIR: compiledModules,
+    TSX_DISABLE_CACHE: undefined,
+  });
+
   async function validateOracle(kind, mutation) {
     const workspace = await temporaryWorkspace();
     const receipt = kind === "diagnostic" ? await stoppedReceipt() : await completeReceipt();
@@ -899,7 +914,7 @@ describe("spawned tsx upload validator", () => {
       await writeFile(diagnostic, JSON.stringify(await stoppedReceipt()));
     }
     const module = mutation ? await mutantModule(workspace, ...mutation) : fileURLToPath(runnerUrl);
-    const result = await tsx([module, "validate"], workspace, runnerEnv(workspace));
+    const result = await tsx([module, "validate"], workspace, validatorEnv(workspace));
     if (["complete", "diagnostic"].includes(kind)) {
       expect(result.code, (result.stdout + result.stderr).slice(0, 2000)).toBe(0);
       expect(await readFile(join(workspace, "output"), "utf8")).toBe(`refresh_outcome=${receipt.outcome}\n`);

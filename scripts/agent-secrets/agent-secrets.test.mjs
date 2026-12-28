@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
@@ -26,13 +26,16 @@ const isWindows = process.platform === "win32";
 const projectId = "6f1c3a52-8f0e-4b8e-9a43-2d61f1f0c0aa";
 const setTokenScript = "scripts/agent-secrets/set-bitwarden-agent-token.ps1";
 const bwNames = ["BW_SESSION", "BW_PASSWORD", "BW_CLIENTID", "BW_CLIENTSECRET"];
-const seats = [];
+const temporaryDirectories = [];
 
 // Every pwsh launch resolves `pwsh` from PATH. A missing pwsh fails these
 // tests rather than skipping them.
 const pwsh = "pwsh";
 // A -Command launch compiles the Add-Type scrubber, about 6 s cold on a hosted runner, past vitest's 5 s default.
 const helperLaunchTimeoutMs = 30_000;
+// Each case waits mostly on its own processes, so cases overlap. The cap keeps
+// them from starving the other test files on a four-core runner.
+const maxRunningLaunches = 3;
 let sharedPwshHome;
 let privatePwshHome;
 
@@ -50,7 +53,9 @@ function withoutRealBws(searchPath) {
 // Symbolic links keep their own target text, so the hosted runtime's dangling
 // libcrypto/libssl links stay dangling. Regular files are hardlinked, or copied
 // where the runner refuses links to root-owned files.
-async function linkPrivatePowerShellHome(source, target) {
+async function linkPrivatePowerShellHome(source) {
+  const target = mkdtempSync(path.join(os.tmpdir(), "agent-secrets-private-pwsh-"));
+  temporaryDirectories.push(target);
   const files = [];
   for (const entry of readdirSync(source, { withFileTypes: true })) {
     const from = path.join(source, entry.name);
@@ -65,18 +70,17 @@ async function linkPrivatePowerShellHome(source, target) {
   }
   const failed = (await Promise.allSettled(files)).find((result) => result.status === "rejected");
   if (failed) throw failed.reason;
+  return target;
 }
 
 // The helper sees the developer's environment minus anything that could reach
 // a real bws or a real token: Bitwarden variables, helper settings and any
 // PATH directory holding bws.
-function helperEnvironment(overrides = {}) {
+function helperEnvironment(overrides = {}, pwshHome = privatePwshHome) {
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
     if (/^(BW_|BWS_)|^CHASE_SETS_AGENT_SECRETS$|^CHASE_SETS_BWS_EXE$/i.test(name)) continue;
-    env[name] = /^path$/i.test(name)
-      ? [privatePwshHome, withoutRealBws(value)].filter(Boolean).join(path.delimiter)
-      : value;
+    env[name] = /^path$/i.test(name) ? [pwshHome, withoutRealBws(value)].filter(Boolean).join(path.delimiter) : value;
   }
   return { ...env, ...overrides };
 }
@@ -105,7 +109,7 @@ function createSeat({
   inventory = syntheticTierInventory,
 } = {}) {
   const repo = mkdtempSync(path.join(os.tmpdir(), "agent-secrets-"));
-  seats.push(repo);
+  temporaryDirectories.push(repo);
   const root = path.join(repo, "scripts", "agent-secrets");
   mkdirSync(root, { recursive: true });
   if (inventory !== null) {
@@ -140,69 +144,59 @@ function createSeat({
   return { root, token, shim };
 }
 
-// encoding "buffer" keeps the helper's raw stream bytes for byte-exact checks.
-function runPwshRaw(args, { cwd, env, input = "", encoding = "utf8" }) {
-  const result = spawnSync(pwsh, ["-NoProfile", "-NonInteractive", ...args], {
-    cwd,
-    env,
-    input,
-    encoding,
-    maxBuffer: 16 * 1024 * 1024,
-    timeout: 120_000,
-    windowsHide: true,
-  });
-  if (result.error) throw result.error;
-  return result;
-}
+let runningLaunches = 0;
+const waitingLaunches = [];
 
-let pwshVersionChecked = false;
-function runPwsh(args, options) {
-  if (!pwshVersionChecked) {
-    const probe = runPwshRaw(["-Command", "$PSVersionTable.PSVersion.Major"], {
-      cwd: os.tmpdir(),
-      env: process.env,
+// Runs one real process to its end. encoding "buffer" keeps the raw stream
+// bytes for byte-exact checks.
+async function launch(args, { cwd, env, input = "", encoding = "utf8" }) {
+  if (runningLaunches === maxRunningLaunches) await new Promise((resolve) => waitingLaunches.push(resolve));
+  else runningLaunches += 1;
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn(pwsh, args, { cwd, env, timeout: 120_000, windowsHide: true });
+      const streams = { stdout: [], stderr: [] };
+      for (const [name, chunks] of Object.entries(streams)) child[name].on("data", (chunk) => chunks.push(chunk));
+      const text = (chunks) =>
+        encoding === "buffer" ? Buffer.concat(chunks) : Buffer.concat(chunks).toString(encoding);
+      child.on("error", reject);
+      child.on("close", (status, signal) => {
+        if (signal) reject(new Error(`pwsh was stopped by ${signal}`));
+        else resolve({ status, stdout: text(streams.stdout), stderr: text(streams.stderr) });
+      });
+      // A child may exit without reading its input.
+      child.stdin.on("error", () => {});
+      child.stdin.end(input);
     });
-    if (probe.error) throw probe.error;
-    if (probe.status !== 0 || Number(probe.stdout.trim()) < 7) {
-      throw new Error("PowerShell 7 or newer is required");
-    }
-    pwshVersionChecked = true;
+  } finally {
+    const next = waitingLaunches.shift();
+    if (next) next();
+    else runningLaunches -= 1;
   }
-  return runPwshRaw(args, options);
 }
 
-function runSeat(seat, script, args, env = {}, { encoding } = {}) {
+const runPwsh = (args, options) => launch(["-NoProfile", "-NonInteractive", ...args], options);
+
+function runSeat(seat, script, args, env = {}, { encoding, pwshHome } = {}) {
   return runPwsh(["-File", path.join(seat.root, script), ...args], {
     cwd: seat.root,
-    env: helperEnvironment({ CHASE_SETS_BWS_EXE: seat.shim, ...env }),
+    env: helperEnvironment({ CHASE_SETS_BWS_EXE: seat.shim, ...env }, pwshHome),
     encoding,
   });
 }
 
-function writeRuntimeProfile(profile, content) {
-  const encoded = Buffer.from(content, "utf8").toString("base64");
-  const result = runPwsh(
-    [
-      "-Command",
-      `$bytes = [Convert]::FromBase64String('${encoded}'); [IO.File]::WriteAllBytes('${profile.replaceAll("'", "''")}', $bytes)`,
-    ],
-    { cwd: os.tmpdir(), env: helperEnvironment() },
-  );
-  expect(result.status).toBe(0);
+// A PowerShell home of one case's own whose profile writes `marker`, so no
+// other case can load that profile.
+async function createProfiledPowerShellHome(marker) {
+  const home = await linkPrivatePowerShellHome(sharedPwshHome);
+  const profile = path.join(home, "profile.ps1");
+  expect(existsSync(profile)).toBe(false);
+  writeFileSync(profile, `Set-Content -LiteralPath '${marker}' profile\n`);
+  return home;
 }
 
-function removeRuntimeProfile(profile) {
-  const result = runPwsh(
-    [
-      "-Command",
-      `if (Test-Path -LiteralPath '${profile.replaceAll("'", "''")}') { Remove-Item -LiteralPath '${profile.replaceAll("'", "''")}' -Force }`,
-    ],
-    {
-      cwd: os.tmpdir(),
-      env: helperEnvironment(),
-    },
-  );
-  expect(result.status).toBe(0);
+function removeTemporaryDirectories() {
+  for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
 }
 
 const initializationPhaseTimings = [];
@@ -211,7 +205,7 @@ const initializationEvidencePath = path.join(os.tmpdir(), `agent-secrets-init-${
 async function initializePowerShellHomes() {
   try {
     let started = performance.now();
-    const probe = runPwsh(["-Command", "$PSHOME"], { cwd: os.tmpdir(), env: process.env });
+    const probe = await runPwsh(["-Command", "$PSHOME"], { cwd: os.tmpdir(), env: process.env });
     initializationPhaseTimings.push({ name: "probe", durationMs: performance.now() - started });
     expect(probe.status).toBe(0);
     sharedPwshHome = probe.stdout.trim();
@@ -219,14 +213,13 @@ async function initializePowerShellHomes() {
     const sharedProfile = path.join(sharedPwshHome, "profile.ps1");
     expect(existsSync(sharedProfile)).toBe(false);
 
-    privatePwshHome = mkdtempSync(path.join(os.tmpdir(), "agent-secrets-private-pwsh-"));
     started = performance.now();
-    await linkPrivatePowerShellHome(sharedPwshHome, privatePwshHome);
+    privatePwshHome = await linkPrivatePowerShellHome(sharedPwshHome);
     initializationPhaseTimings.push({ name: "link", durationMs: performance.now() - started });
     expect(existsSync(path.join(privatePwshHome, "profile.ps1"))).toBe(false);
 
     started = performance.now();
-    const version = runPwsh(["-Command", "$PSVersionTable.PSVersion.Major"], {
+    const version = await runPwsh(["-Command", "$PSVersionTable.PSVersion.Major"], {
       cwd: os.tmpdir(),
       env: helperEnvironment(),
     });
@@ -234,10 +227,7 @@ async function initializePowerShellHomes() {
     expect(version.status).toBe(0);
     expect(Number(version.stdout.trim())).toBeGreaterThanOrEqual(7);
   } catch (error) {
-    if (privatePwshHome) {
-      rmSync(privatePwshHome, { recursive: true, force: true });
-      privatePwshHome = undefined;
-    }
+    removeTemporaryDirectories();
     throw error;
   }
 }
@@ -343,14 +333,11 @@ function expectTokenOnlyInBwsEnvironment(seat, result) {
 
 afterAll(() => {
   if (sharedPwshHome) expect(existsSync(path.join(sharedPwshHome, "profile.ps1"))).toBe(false);
-  if (privatePwshHome) rmSync(privatePwshHome, { recursive: true, force: true });
+  removeTemporaryDirectories();
   rmSync(initializationEvidencePath, { force: true });
 });
-afterEach(() => {
-  for (const root of seats.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
-describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => {
+describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
   it("keeps PowerShell initialization outside Vitest hook timers", () => {
     const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
     expect(source).not.toMatch(/\bbeforeAll\s*\(/);
@@ -364,9 +351,9 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
     ["-NoInheritEnv", ["-NoInheritEnv"], ["--no-inherit-env"]],
   ])(
     "hands the token only to the bws environment and records one secret list, then the exact run argv (%s)",
-    (_name, flags, runFlags) => {
+    async (_name, flags, runFlags) => {
       const seat = createSeat({ bws: { stdout: "child-out\n" } });
-      const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello", ...flags]);
+      const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello", ...flags]);
 
       expect(result.status).toBe(0);
       const [list, run, ...rest] = bwsCalls(seat);
@@ -393,60 +380,50 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
   it.each([
     ["inherited", [], "True"],
     ["-NoInheritEnv", ["-NoInheritEnv"], "False"],
-  ])("suppresses the nested PowerShell profile at the bws shell boundary (%s)", (_name, flags, inherited) => {
+  ])("suppresses the nested PowerShell profile at the bws shell boundary (%s)", async (_name, flags, inherited) => {
     const injectedValue = `synthetic-key-${randomUUID()}`;
     const seat = createSeat({ bws: { executeShell: true, list: secretList([injectedValue]) } });
     const marker = path.join(seat.root, `profile-marker-${randomUUID()}`);
-    const profile = path.join(privatePwshHome, "profile.ps1");
-    expect(path.relative(privatePwshHome, profile).startsWith("..")).toBe(false);
-    expect(existsSync(profile)).toBe(false);
-    writeRuntimeProfile(profile, `Set-Content -LiteralPath '${marker}' profile\n`);
-    try {
-      const positive = spawnSync(pwsh, ["-NonInteractive", "-Command", "Write-Output positive"], {
-        cwd: seat.root,
-        env: helperEnvironment(),
-        encoding: "utf8",
-        timeout: 120_000,
-        windowsHide: true,
-      });
-      expect(positive.status).toBe(0);
-      expect(existsSync(marker)).toBe(true);
-      rmSync(marker, { force: true });
-      expect(existsSync(marker)).toBe(false);
+    const pwshHome = await createProfiledPowerShellHome(marker);
+    const positive = await launch(["-NonInteractive", "-Command", "Write-Output positive"], {
+      cwd: seat.root,
+      env: helperEnvironment({}, pwshHome),
+    });
+    expect(positive.status).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker, { force: true });
+    expect(existsSync(marker)).toBe(false);
 
-      const result = runSeat(
-        seat,
-        "with-secrets.ps1",
-        [
-          "-Command",
-          'Write-Output "BWS_ACCESS_TOKEN=$([bool]$env:BWS_ACCESS_TOKEN) KEY_0=$([bool]$env:KEY_0) INHERITED=$([bool]$env:SYNTHETIC_INHERITED_SENTINEL)"',
-          ...flags,
-        ],
-        { SYNTHETIC_INHERITED_SENTINEL: `synthetic-${randomUUID()}` },
-      );
-      expect(result.status).toBe(0);
-      expect(unixLines(result.stdout)).toBe(`BWS_ACCESS_TOKEN=False KEY_0=True INHERITED=${inherited}\n`);
-      expect(existsSync(marker)).toBe(false);
-      expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret", "run"]);
-      expect(bwsCalls(seat)[1].shellContent).toContain("-NoProfile");
-    } finally {
-      removeRuntimeProfile(profile);
-      rmSync(marker, { force: true });
-    }
+    const result = await runSeat(
+      seat,
+      "with-secrets.ps1",
+      [
+        "-Command",
+        'Write-Output "BWS_ACCESS_TOKEN=$([bool]$env:BWS_ACCESS_TOKEN) KEY_0=$([bool]$env:KEY_0) INHERITED=$([bool]$env:SYNTHETIC_INHERITED_SENTINEL)"',
+        ...flags,
+      ],
+      { SYNTHETIC_INHERITED_SENTINEL: `synthetic-${randomUUID()}` },
+      { pwshHome },
+    );
+    expect(result.status).toBe(0);
+    expect(unixLines(result.stdout)).toBe(`BWS_ACCESS_TOKEN=False KEY_0=True INHERITED=${inherited}\n`);
+    expect(existsSync(marker)).toBe(false);
+    expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret", "run"]);
+    expect(bwsCalls(seat)[1].shellContent).toContain("-NoProfile");
   });
 
-  it("passes through the child's stdout, stderr and exit code", () => {
+  it("passes through the child's stdout, stderr and exit code", async () => {
     const seat = createSeat({ bws: { stdout: "child-out\n", stderr: "child-err\n", exitCode: 7 } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "exit 7"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "exit 7"]);
 
     expect(result.status).toBe(7);
     expect(result.stdout).toBe("child-out\n");
     expect(result.stderr).toBe("child-err\n");
   });
 
-  it("executes the bws shell boundary with unchanged output and exit status", () => {
+  it("executes the bws shell boundary with unchanged output and exit status", async () => {
     const seat = createSeat({ bws: { executeShell: true } });
-    const result = runSeat(seat, "with-secrets.ps1", [
+    const result = await runSeat(seat, "with-secrets.ps1", [
       "-Command",
       "Write-Output 'boundary'; [Console]::Error.Write('err'); exit 7",
     ]);
@@ -460,17 +437,17 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
   it.each([
     ["inherited", []],
     ["-NoInheritEnv", ["-NoInheritEnv"]],
-  ])("forwards the literal Windows shell command without expansion (%s)", (_name, flags) => {
+  ])("forwards the literal Windows shell command without expansion (%s)", async (_name, flags) => {
     const seat = createSeat({ bws: { executeShell: true, list: secretList([`synthetic-key-${randomUUID()}`]) } });
     const literal = 'a "b" & c | d; ^ %PATH% \\';
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", `Write-Output '${literal}'; exit 7`, ...flags]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", `Write-Output '${literal}'; exit 7`, ...flags]);
 
     expect(result.status).toBe(7);
     expect(unixLines(result.stdout)).toBe(`${literal}\n`);
     expect(unixLines(result.stderr)).toBe("");
   });
 
-  it("forwards bytes that only begin a pattern, including a held tail flushed at end of stream", () => {
+  it("forwards bytes that only begin a pattern, including a held tail flushed at end of stream", async () => {
     const value = `sentinel-value-${randomUUID()}`;
     const nearMiss = `${value.slice(0, -1)}!`;
     const seat = createSeat({
@@ -484,24 +461,24 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
         exitCode: 7,
       },
     });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "near miss"], {}, { encoding: "buffer" });
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "near miss"], {}, { encoding: "buffer" });
 
     expect(result.status).toBe(7);
     expectSameBytes(result.stdout, Buffer.from(`${nearMiss} \u0000ÿ ${value.slice(0, 20)}`, "utf8"));
     expectSameBytes(result.stderr, Buffer.from(seat.token.slice(0, 20), "utf8"));
   });
 
-  it("drains both streams concurrently when the child writes a megabyte to each", () => {
+  it("drains both streams concurrently when the child writes a megabyte to each", async () => {
     const bulkBytes = 1024 * 1024;
     const seat = createSeat({ bws: { bulkBytes, stdout: "end-out", stderr: "end-err" } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output bulk"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output bulk"]);
 
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(`${"o".repeat(bulkBytes)}end-out`);
     expect(result.stderr).toBe(`${"e".repeat(bulkBytes)}end-err`);
   });
 
-  it("exports a launch builder that hides the window, redirects both streams and scrubs BW_ variables", () => {
+  it("exports a launch builder that hides the window, redirects both streams and scrubs BW_ variables", async () => {
     const seat = createSeat();
     const sentinels = Object.fromEntries(bwNames.map((name) => [name, `sentinel-${name}-${randomUUID()}`]));
     const describeStart = (capture) =>
@@ -514,7 +491,7 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
       describeStart(false),
       describeStart(true),
     ].join("; ");
-    const result = runPwsh(["-Command", script], { cwd: seat.root, env: helperEnvironment(sentinels) });
+    const result = await runPwsh(["-Command", script], { cwd: seat.root, env: helperEnvironment(sentinels) });
 
     expect(result.status).toBe(0);
     const [command, capture] = result.stdout
@@ -545,10 +522,10 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
     [["-Check"], ["secret"]],
   ])(
     "keeps BW_SESSION, BW_PASSWORD, BW_CLIENTID and BW_CLIENTSECRET out of the bws environment for %j",
-    (args, verbs) => {
+    async (args, verbs) => {
       const seat = createSeat({ bws: { list: "[]" } });
       const sentinels = Object.fromEntries(bwNames.map((name) => [name, `sentinel-${name}-${randomUUID()}`]));
-      const result = runSeat(seat, "with-secrets.ps1", args, sentinels);
+      const result = await runSeat(seat, "with-secrets.ps1", args, sentinels);
 
       expect(result.status).toBe(0);
       const calls = bwsCalls(seat);
@@ -561,7 +538,7 @@ describe("with-secrets.ps1 -Command", { timeout: helperLaunchTimeoutMs }, () => 
   );
 });
 
-describe("with-secrets.ps1 -Command output scrubbing", { timeout: helperLaunchTimeoutMs }, () => {
+describe("with-secrets.ps1 -Command output scrubbing", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
   const R = "[redacted]";
   const MiB = 1024 * 1024;
   const KiB64 = 65536;
@@ -668,14 +645,14 @@ describe("with-secrets.ps1 -Command output scrubbing", { timeout: helperLaunchTi
     ],
   ];
 
-  it.each(mutants)("replaces the token and two values printed %s", (_name, build) => {
+  it.each(mutants)("replaces the token and two values printed %s", async (_name, build) => {
     const v1 = `sentinel-value-${randomUUID()}`;
     const v2 = `${v1}-longer`;
     const mutant = build({ v1, v2 });
     const seat = createSeat({
       bws: { list: secretList([v1, v2]), segments: mutant.segments, runNotFound: mutant.runNotFound, exitCode: 7 },
     });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "mutant"], {}, { encoding: "buffer" });
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "mutant"], {}, { encoding: "buffer" });
 
     expect(result.status).toBe(mutant.status ?? 7);
     for (const stream of [result.stdout, result.stderr]) expectNoPattern(stream, [seat.token, v1, v2]);
@@ -688,7 +665,7 @@ describe("with-secrets.ps1 -Command output scrubbing", { timeout: helperLaunchTi
 
   // The exported scanner, driven directly: a held partial match is never
   // written once the scanner aborts, and a failing source pump aborts too.
-  it("writes no held byte when the scanner is aborted mid-match or its source fails", () => {
+  it("writes no held byte when the scanner is aborted mid-match or its source fails", async () => {
     const seat = createSeat();
     const secret = `sentinel-abort-${randomUUID()}`;
     const script = [
@@ -735,7 +712,7 @@ describe("with-secrets.ps1 -Command output scrubbing", { timeout: helperLaunchTi
       "try { $pump.Wait() } catch { }",
       "[pscustomobject]@{ aborted = Invoke-Scanner $true; completed = Invoke-Scanner $false; pump = [pscustomobject]@{ faulted = $pump.IsFaulted; after = $utf8.GetString($sink.ToArray()) } } | ConvertTo-Json -Compress",
     ].join("\n");
-    const result = runPwsh(["-Command", script], { cwd: seat.root, env: helperEnvironment() });
+    const result = await runPwsh(["-Command", script], { cwd: seat.root, env: helperEnvironment() });
 
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout.trim())).toEqual({
@@ -746,7 +723,7 @@ describe("with-secrets.ps1 -Command output scrubbing", { timeout: helperLaunchTi
   });
 });
 
-describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeoutMs }, () => {
+describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
   const valueSentinel = `sentinel-value-${randomUUID()}`;
   const secret = (key, n) => ({
     id: randomUUID(),
@@ -757,10 +734,10 @@ describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeout
     note: `${valueSentinel}-note-${n}`,
   });
 
-  it("prints only the sorted key names", () => {
+  it("prints only the sorted key names", async () => {
     const list = JSON.stringify([secret("ZETA_KEY", 1), secret("ALPHA_KEY", 2), secret("MIDDLE_KEY", 3)]);
     const seat = createSeat({ bws: { list, listStderr: `bws noise ${valueSentinel}\n` } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-ListKeys"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-ListKeys"]);
 
     expect(result.status).toBe(0);
     expect(result.stdout.split(/\r?\n/).filter(Boolean)).toEqual(["ALPHA_KEY", "MIDDLE_KEY", "ZETA_KEY"]);
@@ -779,9 +756,9 @@ describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeout
     ["an entry without a string value", `[{"key":"ALPHA_KEY","value":7,"note":"${valueSentinel}"}]`],
     ["text that is not JSON", `Error: ${valueSentinel}`],
     ["a key that would forge a second output line", `[{"key":"ALPHA_KEY\\n${valueSentinel}","value":"x"}]`],
-  ])("refuses %s as unparseable-list without echoing it", (_name, list) => {
+  ])("refuses %s as unparseable-list without echoing it", async (_name, list) => {
     const seat = createSeat({ bws: { list, listStderr: `bws noise ${valueSentinel}\n` } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-ListKeys"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-ListKeys"]);
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("unparseable-list");
@@ -789,9 +766,9 @@ describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeout
     expect(result.stderr).not.toContain(valueSentinel);
   });
 
-  it("reports bws-failed without echoing bws output when the list call fails", () => {
+  it("reports bws-failed without echoing bws output when the list call fails", async () => {
     const seat = createSeat({ bws: { list: "", listStderr: `Error: ${valueSentinel}\n`, listExitCode: 1 } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("bws-failed");
@@ -806,30 +783,30 @@ describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeout
       `OK: account 'lanes' can read project ${projectId} (0 keys).\ntoken expiry not recorded for account 'lanes'\n`,
     ],
     [["-ListKeys"], ""],
-  ])("treats a readable project with zero secrets as readable for %j without calling bws run", (args, stdout) => {
+  ])("treats a readable project with zero secrets as readable for %j without calling bws run", async (args, stdout) => {
     const seat = createSeat({ bws: { list: "[]", runNotFound: true } });
-    const result = runSeat(seat, "with-secrets.ps1", args);
+    const result = await runSeat(seat, "with-secrets.ps1", args);
 
     expect(result.status).toBe(0);
     expect(result.stdout.replace(/\r\n/g, "\n")).toBe(stdout);
     expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret"]);
   });
 
-  it("lets -Command reach bws run against the same empty project and surfaces its 404", () => {
+  it("lets -Command reach bws run against the same empty project and surfaces its 404", async () => {
     const seat = createSeat({ bws: { list: "[]", runNotFound: true } });
-    const command = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
+    const command = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
 
     expect(command.status).not.toBe(0);
     expect(command.stderr).toContain("404 Not Found");
     expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret", "run"]);
   });
 
-  it("classifies a profile adapter creation failure without leaking exception text", () => {
+  it("classifies a profile adapter creation failure without leaking exception text", async () => {
     const seat = createSeat({ omitAdapter: true, bws: { list: secretList([`synthetic-key-${randomUUID()}`]) } });
     // The helper's own temp directory, so a concurrent helper run cannot leave an adapter in it.
     const temp = mkdtempSync(path.join(os.tmpdir(), "agent-secrets-temp-"));
-    seats.push(temp);
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output should-not-run"], {
+    temporaryDirectories.push(temp);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output should-not-run"], {
       TMP: temp,
       TEMP: temp,
       TMPDIR: temp,
@@ -844,7 +821,7 @@ describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeout
     expect(readdirSync(temp)).toEqual([]);
   });
 
-  it("scrubs an executed-shell 404 and leaves no profile marker", () => {
+  it("scrubs an executed-shell 404 and leaves no profile marker", async () => {
     const seat = createSeat({
       bws: {
         executeShell: true,
@@ -854,28 +831,21 @@ describe("with-secrets.ps1 -ListKeys and -Check", { timeout: helperLaunchTimeout
       },
     });
     const marker = path.join(seat.root, `profile-marker-${randomUUID()}`);
-    const profile = path.join(privatePwshHome, "profile.ps1");
-    expect(existsSync(profile)).toBe(false);
-    writeRuntimeProfile(profile, `Set-Content -LiteralPath '${marker}' profile\n`);
-    try {
-      const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output boundary"]);
-      expect(result.status).not.toBe(0);
-      expect(unixLines(result.stderr)).toContain("[redacted]");
-      expect(result.stderr).not.toContain(seat.token);
-      expect(result.stderr).toContain("404 Not Found");
-      expect(existsSync(marker)).toBe(false);
-      expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret", "run"]);
-    } finally {
-      removeRuntimeProfile(profile);
-      rmSync(marker, { force: true });
-    }
+    const pwshHome = await createProfiledPowerShellHome(marker);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output boundary"], {}, { pwshHome });
+    expect(result.status).not.toBe(0);
+    expect(unixLines(result.stderr)).toContain("[redacted]");
+    expect(result.stderr).not.toContain(seat.token);
+    expect(result.stderr).toContain("404 Not Found");
+    expect(existsSync(marker)).toBe(false);
+    expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret", "run"]);
   });
 });
 
-describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => {
-  it("names the token setup script when no credential is stored", () => {
+describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
+  it("names the token setup script when no credential is stored", async () => {
     const seat = createSeat({ credential: false });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("missing-token");
@@ -886,9 +856,9 @@ describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => 
 
   it.each([[["-Command", "Write-Output hello"]], [["-Check"]], [["-ListKeys"]]])(
     "refuses %j under CHASE_SETS_AGENT_SECRETS=deny before loading the credential module",
-    (args) => {
+    async (args) => {
       const seat = createSeat();
-      const result = runSeat(seat, "with-secrets.ps1", args, { CHASE_SETS_AGENT_SECRETS: "deny" });
+      const result = await runSeat(seat, "with-secrets.ps1", args, { CHASE_SETS_AGENT_SECRETS: "deny" });
 
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("denied");
@@ -897,11 +867,11 @@ describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => 
     },
   );
 
-  it("refuses a relative CHASE_SETS_BWS_EXE without falling back to another bws", () => {
+  it("refuses a relative CHASE_SETS_BWS_EXE without falling back to another bws", async () => {
     const seat = createSeat();
     const localAppData = path.join(seat.root, "empty-local-app-data");
     mkdirSync(localAppData);
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"], {
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"], {
       CHASE_SETS_BWS_EXE: path.basename(seat.shim),
       LOCALAPPDATA: localAppData,
     });
@@ -917,11 +887,11 @@ describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => 
   it.each([
     ["an absolute bw.cmd", (seat) => seat.bwShim],
     ["an absolute bws.cmd that does not exist", (seat) => path.join(seat.root, "missing", "bws.cmd")],
-  ])("refuses %s as CHASE_SETS_BWS_EXE before reading the credential", (_name, configured) => {
+  ])("refuses %s as CHASE_SETS_BWS_EXE before reading the credential", async (_name, configured) => {
     const seat = createSeat();
     seat.bwShim = path.join(seat.root, "bw.cmd");
     copyFileSync(seat.shim, seat.bwShim);
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"], {
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"], {
       CHASE_SETS_BWS_EXE: configured(seat),
     });
 
@@ -936,10 +906,10 @@ describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => 
     ["a value under 8 characters", "short7!"],
     ["a value outside printable ASCII", "café-sentinel-value"],
     ["a value with a control character", "tab\tsentinel-value"],
-  ])("refuses %s as unscrubbable-value before bws run", (_name, value) => {
+  ])("refuses %s as unscrubbable-value before bws run", async (_name, value) => {
     const other = `sentinel-value-${randomUUID()}`;
     const seat = createSeat({ bws: { list: secretList([other, value]), stdout: "ran\n" } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("unscrubbable-value");
@@ -948,9 +918,9 @@ describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => 
     expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret"]);
   });
 
-  it("refuses a token it cannot scrub as unscrubbable-value before bws run", () => {
+  it("refuses a token it cannot scrub as unscrubbable-value before bws run", async () => {
     const seat = createSeat({ token: "short", bws: { stdout: "ran\n" } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("unscrubbable-value");
@@ -959,7 +929,7 @@ describe("with-secrets.ps1 refusals", { timeout: helperLaunchTimeoutMs }, () => 
   });
 });
 
-describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }, () => {
+describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
   // Values shaped like the agent tier in the repository inventory.
   const compliant = () => ({
     EASYPOST_API_KEY: `EZTK${randomUUID()}`,
@@ -979,30 +949,30 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
       })),
     );
 
-  it("admits the staging persona raw prefix through the real helper using only a synthetic project", () => {
+  it("admits the staging persona raw prefix through the real helper using only a synthetic project", async () => {
     const value = `cs_stg_persona_${randomUUID()}`;
     const seat = createSeat({
       inventory: repositoryInventory,
       bws: { list: project({ CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET: value }) },
     });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("(1 keys)");
     expect(result.stdout + result.stderr).not.toContain(value);
     expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret"]);
   });
 
-  it("refuses a stale checkout reader until its staging persona inventory is refreshed", () => {
+  it("refuses a stale checkout reader until its staging persona inventory is refreshed", async () => {
     const key = "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_SECRET";
     const stale = JSON.parse(repositoryInventory);
     stale.agentTier.keys = stale.agentTier.keys.filter((entry) => entry.name !== key);
     const value = `cs_stg_persona_${randomUUID()}`;
     const seat = createSeat({ inventory: JSON.stringify(stale), bws: { list: project({ [key]: value }) } });
-    const refused = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const refused = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
     expect(refused.status).not.toBe(0);
     expect(refused.stderr).toContain(`${key} (not an agent-tier key)`);
     writeFileSync(path.resolve(seat.root, "../../.github/credential-inventory.json"), repositoryInventory);
-    const refreshed = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const refreshed = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
     expect(refreshed.status).toBe(0);
     expect(refused.stdout + refused.stderr + refreshed.stdout + refreshed.stderr).not.toContain(value);
   });
@@ -1010,9 +980,9 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
   it.each([
     ["inherited", []],
     ["-NoInheritEnv", ["-NoInheritEnv"]],
-  ])("runs the command when every key and value is in the repository's agent tier (%s)", (_name, flags) => {
+  ])("runs the command when every key and value is in the repository's agent tier (%s)", async (_name, flags) => {
     const seat = createSeat({ inventory: repositoryInventory, bws: { list: project(compliant()), stdout: "ran\n" } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello", ...flags]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello", ...flags]);
 
     expect(unixLines(result.stderr)).toBe("");
     expect(result.status).toBe(0);
@@ -1064,30 +1034,33 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
       "not an agent-tier key",
       [],
     ],
-  ])("refuses %s as tier-violation before bws run, naming only the key", (_name, key, sentinel, reason, flags) => {
-    const values = { ...compliant(), [key]: sentinel };
-    const seat = createSeat({ inventory: repositoryInventory, bws: { list: project(values), stdout: "ran\n" } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello", ...flags]);
+  ])(
+    "refuses %s as tier-violation before bws run, naming only the key",
+    async (_name, key, sentinel, reason, flags) => {
+      const values = { ...compliant(), [key]: sentinel };
+      const seat = createSeat({ inventory: repositoryInventory, bws: { list: project(values), stdout: "ran\n" } });
+      const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello", ...flags]);
 
-    expect(result.status).not.toBe(0);
-    expect(result.stdout).toBe("");
-    expect(unixLines(result.stderr)).toBe(`with-secrets: tier-violation: ${key} (${reason}); nothing was run\n`);
-    for (const value of Object.values(values)) {
-      expect(result.stdout).not.toContain(value);
-      expect(result.stderr).not.toContain(value);
-    }
-    expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret"]);
-    expect(filesContaining(seat.root, sentinel, ["fake-bws.json"])).toEqual([]);
-  });
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe("");
+      expect(unixLines(result.stderr)).toBe(`with-secrets: tier-violation: ${key} (${reason}); nothing was run\n`);
+      for (const value of Object.values(values)) {
+        expect(result.stdout).not.toContain(value);
+        expect(result.stderr).not.toContain(value);
+      }
+      expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret"]);
+      expect(filesContaining(seat.root, sentinel, ["fake-bws.json"])).toEqual([]);
+    },
+  );
 
-  it("names every violating key in ordinal order", () => {
+  it("names every violating key in ordinal order", async () => {
     const values = {
       ...compliant(),
       STRIPE_PUBLISHABLE_KEY: `pk_live_${randomUUID()}`,
       VOYAGE_API_KEY: "pa-voyage-x1",
     };
     const seat = createSeat({ inventory: repositoryInventory, bws: { list: project(values) } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Command", "Write-Output hello"]);
 
     expect(result.status).not.toBe(0);
     expect(unixLines(result.stderr)).toBe(
@@ -1096,12 +1069,12 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
     expect(bwsCalls(seat).map((call) => call.argv[0])).toEqual(["secret"]);
   });
 
-  it("refuses -Check with tier-violation and passes a compliant project", () => {
+  it("refuses -Check with tier-violation and passes a compliant project", async () => {
     const violating = createSeat({
       inventory: repositoryInventory,
       bws: { list: project({ ...compliant(), DIGITALOCEAN_ACCESS_TOKEN: `dop_v1_${randomUUID()}` }) },
     });
-    const refused = runSeat(violating, "with-secrets.ps1", ["-Check"]);
+    const refused = await runSeat(violating, "with-secrets.ps1", ["-Check"]);
     expect(refused.status).not.toBe(0);
     expect(refused.stdout).toBe("");
     expect(unixLines(refused.stderr)).toBe(
@@ -1109,7 +1082,7 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
     );
 
     const passing = createSeat({ inventory: repositoryInventory, bws: { list: project(compliant()) } });
-    const checked = runSeat(passing, "with-secrets.ps1", ["-Check"]);
+    const checked = await runSeat(passing, "with-secrets.ps1", ["-Check"]);
     expect(checked.status).toBe(0);
     const [ok, expiry, ...rest] = unixLines(checked.stdout).split("\n");
     expect(ok).toBe(`OK: account 'lanes' can read project ${projectId} (5 keys).`);
@@ -1117,7 +1090,7 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
     expect(rest).toEqual([""]);
   });
 
-  it("admits provider-shaped eBay Sandbox values, including an App ID with infix SBX", () => {
+  it("admits provider-shaped eBay Sandbox values, including an App ID with infix SBX", async () => {
     // Synthetic provider-shaped values; no real eBay credential is used.
     const values = {
       ...compliant(),
@@ -1128,7 +1101,7 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
       EBAY_SANDBOX_SELLER_A: "synthetic_seller_a",
     };
     const seat = createSeat({ inventory: repositoryInventory, bws: { list: project(values) } });
-    const checked = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const checked = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
 
     expect(checked.status).toBe(0);
     expect(unixLines(checked.stdout).split("\n")[0]).toBe(
@@ -1156,24 +1129,30 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
         },
       }),
     ],
-  ])("refuses -Command and -Check on %s as inventory-unavailable before reading the token", (_name, inventory) => {
-    for (const args of [["-Command", "Write-Output hello"], ["-Check"]]) {
-      const seat = createSeat({ inventory, bws: { list: secretList(["sentinel-value-inventory"]), stdout: "ran\n" } });
-      const result = runSeat(seat, "with-secrets.ps1", args);
+  ])(
+    "refuses -Command and -Check on %s as inventory-unavailable before reading the token",
+    async (_name, inventory) => {
+      for (const args of [["-Command", "Write-Output hello"], ["-Check"]]) {
+        const seat = createSeat({
+          inventory,
+          bws: { list: secretList(["sentinel-value-inventory"]), stdout: "ran\n" },
+        });
+        const result = await runSeat(seat, "with-secrets.ps1", args);
 
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toBe("");
-      expect(unixLines(result.stderr)).toBe(
-        "with-secrets: inventory-unavailable: .github/credential-inventory.json beside this checkout is missing, unparseable or has no valid agentTier; nothing was run\n",
-      );
-      expect(credentialCalls(seat)).toEqual([]);
-      expect(bwsCalls(seat)).toEqual([]);
-    }
-  });
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).toBe("");
+        expect(unixLines(result.stderr)).toBe(
+          "with-secrets: inventory-unavailable: .github/credential-inventory.json beside this checkout is missing, unparseable or has no valid agentTier; nothing was run\n",
+        );
+        expect(credentialCalls(seat)).toEqual([]);
+        expect(bwsCalls(seat)).toEqual([]);
+      }
+    },
+  );
 
-  it("lets -ListKeys print names without an inventory, so a tier violation can be inspected", () => {
+  it("lets -ListKeys print names without an inventory, so a tier violation can be inspected", async () => {
     const seat = createSeat({ inventory: null, bws: { list: secretList(["sentinel-value-listkeys"]) } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-ListKeys"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-ListKeys"]);
 
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe("KEY_0");
@@ -1181,7 +1160,7 @@ describe("with-secrets.ps1 agent tier guard", { timeout: helperLaunchTimeoutMs }
   });
 });
 
-describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunchTimeoutMs }, () => {
+describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
   const DAY = 86_400_000;
   const utcToday = () => Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
   const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -1202,14 +1181,14 @@ describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunc
 
   // The helper counts from its own UTC day, so a run straddling UTC midnight
   // may report either side of it.
-  function runCheck(offset, extraArgs = [], name = "lanes") {
+  async function runCheck(offset, extraArgs = [], name = "lanes") {
     const date = isoDay(utcToday() + offset * DAY);
     const seat = createSeat({
       inventory: withAccounts([account("lanes", date), account("spare", isoDay(utcToday() + 60 * DAY))]),
       bws: { list: "[]" },
     });
     const before = Math.round((Date.parse(date) - utcToday()) / DAY);
-    const result = runSeat(seat, "with-secrets.ps1", ["-Check", ...extraArgs]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Check", ...extraArgs]);
     const after = Math.round((Date.parse(date) - utcToday()) / DAY);
     const [ok, expiry, ...rest] = unixLines(result.stdout).split("\n");
     expect(ok).toBe(okLine(name));
@@ -1219,8 +1198,8 @@ describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunc
     return { result, date, days, expiry };
   }
 
-  it("prints the recorded date and days remaining and warns nothing outside 21 days (AC3)", () => {
-    const { result, date, days, expiry } = runCheck(30);
+  it("prints the recorded date and days remaining and warns nothing outside 21 days (AC3)", async () => {
+    const { result, date, days, expiry } = await runCheck(30);
     expect(result.status).toBe(0);
     expect(expiry).toBe(`token expires ${date} (${days} days)`);
     expect(result.stderr).toBe("");
@@ -1229,14 +1208,14 @@ describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunc
   it.each([
     ["within 21 days", 20],
     ["past the date", -3],
-  ])("warns on stderr %s and still exits 0, never refusing on the date alone (AC3)", (_label, offset) => {
-    const { result, date, days } = runCheck(offset);
+  ])("warns on stderr %s and still exits 0, never refusing on the date alone (AC3)", async (_label, offset) => {
+    const { result, date, days } = await runCheck(offset);
     expect(result.status).toBe(0);
     expect(unixLines(result.stderr)).toBe(warning("lanes", date, days));
   });
 
-  it("reads the -Account's own row", () => {
-    const { result, days } = runCheck(60, ["-Account", "spare"], "spare");
+  it("reads the -Account's own row", async () => {
+    const { result, days } = await runCheck(60, ["-Account", "spare"], "spare");
     expect(result.status).toBe(0);
     expect(days).toBeGreaterThanOrEqual(59);
     expect(result.stderr).toBe("");
@@ -1249,28 +1228,28 @@ describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunc
     ["a date that is not on the calendar", withAccounts([account("lanes", "2027-02-30")])],
     ["a date without zero padding", withAccounts([account("lanes", "2027-1-16")])],
     ["a non-list accounts value", withAccounts({ lanes: "2027-01-16" })],
-  ])("says the expiry is not recorded for %s, without warning or refusing", (_label, inventory) => {
+  ])("says the expiry is not recorded for %s, without warning or refusing", async (_label, inventory) => {
     const seat = createSeat({ inventory, bws: { list: "[]" } });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
 
     expect(result.status).toBe(0);
     expect(unixLines(result.stdout)).toBe(`${okLine()}\ntoken expiry not recorded for account 'lanes'\n`);
     expect(result.stderr).toBe("");
   });
 
-  it("prints no expiry when the bws check fails", () => {
+  it("prints no expiry when the bws check fails", async () => {
     const seat = createSeat({
       inventory: withAccounts([account("lanes", isoDay(utcToday() + 3 * DAY))]),
       bws: { list: "", listExitCode: 1 },
     });
-    const result = runSeat(seat, "with-secrets.ps1", ["-Check"]);
+    const result = await runSeat(seat, "with-secrets.ps1", ["-Check"]);
 
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe("");
     expect(unixLines(result.stderr)).toBe("with-secrets: bws-failed: bws secret list exited 1\n");
   });
 
-  it("counts whole UTC days from the given day at the 21-day boundary", () => {
+  it("counts whole UTC days from the given day at the 21-day boundary", async () => {
     const seat = createSeat({
       inventory: withAccounts([account("lanes", "2026-11-09"), account("spare", "2026-11-10")]),
     });
@@ -1283,7 +1262,7 @@ describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunc
           `ConvertTo-Json -Compress -InputObject (Get-AgentTokenExpiry -Path '${inventoryPath}' -Account '${name}' -Today (${today}))`,
       ),
     ].join("; ");
-    const result = runPwsh(["-Command", script], { cwd: seat.root, env: helperEnvironment() });
+    const result = await runPwsh(["-Command", script], { cwd: seat.root, env: helperEnvironment() });
 
     expect(result.status).toBe(0);
     expect(
@@ -1297,14 +1276,17 @@ describe("with-secrets.ps1 -Check token expiry (#10034)", { timeout: helperLaunc
   });
 });
 
-describe("set-bitwarden-agent-token.ps1", { timeout: helperLaunchTimeoutMs }, () => {
-  it("refuses redirected stdin without writing a credential", () => {
+describe("set-bitwarden-agent-token.ps1", { timeout: helperLaunchTimeoutMs, concurrent: true }, () => {
+  it("refuses redirected stdin without writing a credential", async () => {
     const seat = createSeat();
-    const result = runPwsh(["-File", path.join(seat.root, "set-bitwarden-agent-token.ps1"), "-ProjectId", projectId], {
-      cwd: seat.root,
-      env: helperEnvironment({ CHASE_SETS_BWS_EXE: seat.shim }),
-      input: `${seat.token}\n`,
-    });
+    const result = await runPwsh(
+      ["-File", path.join(seat.root, "set-bitwarden-agent-token.ps1"), "-ProjectId", projectId],
+      {
+        cwd: seat.root,
+        env: helperEnvironment({ CHASE_SETS_BWS_EXE: seat.shim }),
+        input: `${seat.token}\n`,
+      },
+    );
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("refused");
@@ -1312,9 +1294,9 @@ describe("set-bitwarden-agent-token.ps1", { timeout: helperLaunchTimeoutMs }, ()
     expect(bwsCalls(seat)).toEqual([]);
   });
 
-  it("deletes the stored credential through the credential module with -Remove", () => {
+  it("deletes the stored credential through the credential module with -Remove", async () => {
     const seat = createSeat();
-    const result = runSeat(seat, "set-bitwarden-agent-token.ps1", ["-Remove"]);
+    const result = await runSeat(seat, "set-bitwarden-agent-token.ps1", ["-Remove"]);
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Removed chase-sets/bws/lanes");
@@ -1322,9 +1304,11 @@ describe("set-bitwarden-agent-token.ps1", { timeout: helperLaunchTimeoutMs }, ()
     expect(credentialCalls(seat)).not.toContain("write");
   });
 
-  it("refuses under CHASE_SETS_AGENT_SECRETS=deny before loading the credential module", () => {
+  it("refuses under CHASE_SETS_AGENT_SECRETS=deny before loading the credential module", async () => {
     const seat = createSeat();
-    const result = runSeat(seat, "set-bitwarden-agent-token.ps1", ["-Remove"], { CHASE_SETS_AGENT_SECRETS: "deny" });
+    const result = await runSeat(seat, "set-bitwarden-agent-token.ps1", ["-Remove"], {
+      CHASE_SETS_AGENT_SECRETS: "deny",
+    });
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("denied");
@@ -1332,36 +1316,40 @@ describe("set-bitwarden-agent-token.ps1", { timeout: helperLaunchTimeoutMs }, ()
   });
 });
 
-describe.skipIf(!isWindows)("bitwarden-agent-credential.psm1 on Windows", { timeout: helperLaunchTimeoutMs }, () => {
-  it("writes, reads and deletes a random test account in Credential Manager", () => {
-    const module = path.join(here, "bitwarden-agent-credential.psm1");
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      `Import-Module '${module}' -Force -DisableNameChecking`,
-      "$account = 'test-' + [guid]::NewGuid().ToString()",
-      "$project = [guid]::NewGuid()",
-      "$plain = 'fake-token-' + [guid]::NewGuid().ToString('N')",
-      "try {",
-      "  Set-AgentBwsCredential -Account $account -ProjectId $project -AccessToken (ConvertTo-SecureString $plain -AsPlainText -Force)",
-      "  $stored = Get-AgentBwsCredential -Account $account",
-      "  $removed = Remove-AgentBwsCredential -Account $account",
-      "  $after = Get-AgentBwsCredential -Account $account",
-      "} finally { $null = Remove-AgentBwsCredential -Account $account }",
-      '[pscustomobject]@{ target = $stored.Target -ceq "chase-sets/bws/$account"; project = $stored.ProjectId -eq $project; token = $stored.AccessToken -ceq $plain; removed = $removed; absent = $null -eq $after; absentAfterCleanup = $null -eq (Get-AgentBwsCredential -Account $account) } | ConvertTo-Json -Compress',
-    ].join("\n");
-    const result = runPwsh(["-Command", script], { cwd: os.tmpdir(), env: helperEnvironment() });
+describe.skipIf(!isWindows)(
+  "bitwarden-agent-credential.psm1 on Windows",
+  { timeout: helperLaunchTimeoutMs, concurrent: true },
+  () => {
+    it("writes, reads and deletes a random test account in Credential Manager", async () => {
+      const module = path.join(here, "bitwarden-agent-credential.psm1");
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        `Import-Module '${module}' -Force -DisableNameChecking`,
+        "$account = 'test-' + [guid]::NewGuid().ToString()",
+        "$project = [guid]::NewGuid()",
+        "$plain = 'fake-token-' + [guid]::NewGuid().ToString('N')",
+        "try {",
+        "  Set-AgentBwsCredential -Account $account -ProjectId $project -AccessToken (ConvertTo-SecureString $plain -AsPlainText -Force)",
+        "  $stored = Get-AgentBwsCredential -Account $account",
+        "  $removed = Remove-AgentBwsCredential -Account $account",
+        "  $after = Get-AgentBwsCredential -Account $account",
+        "} finally { $null = Remove-AgentBwsCredential -Account $account }",
+        '[pscustomobject]@{ target = $stored.Target -ceq "chase-sets/bws/$account"; project = $stored.ProjectId -eq $project; token = $stored.AccessToken -ceq $plain; removed = $removed; absent = $null -eq $after; absentAfterCleanup = $null -eq (Get-AgentBwsCredential -Account $account) } | ConvertTo-Json -Compress',
+      ].join("\n");
+      const result = await runPwsh(["-Command", script], { cwd: os.tmpdir(), env: helperEnvironment() });
 
-    expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout.trim())).toEqual({
-      target: true,
-      project: true,
-      token: true,
-      removed: true,
-      absent: true,
-      absentAfterCleanup: true,
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout.trim())).toEqual({
+        target: true,
+        project: true,
+        token: true,
+        removed: true,
+        absent: true,
+        absentAfterCleanup: true,
+      });
     });
-  });
-});
+  },
+);
 
 describe("repo AGENTS.md", () => {
   it("routes agents to the product helper paths", () => {

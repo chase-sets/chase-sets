@@ -251,7 +251,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 
 Totals: 147 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
 
-## Read-After-Write Route Inventory (96)
+## Read-After-Write Route Inventory (97)
 
 Every route inventory entry keeps its exact durable wait or carries an owner-approved exception recorded in the owning context's `context.json` (validated by #1233). "Wave posture" describes whether commits behind the route's freshness dependencies currently emit push wakes in staging; exact waits and recovery contracts hold in every posture.
 
@@ -286,6 +286,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `collections.saved-list-detail-self-refresh` | collections | important | exact wait | deferred until wave 4 |
 | `collections.saved-list-list-self-refresh` | collections | important | exact wait | deferred until wave 4 |
 | `commercial-terms.account-agreement-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
+| `commercial-terms.agreement-create-to-account-options` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.agreement-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.agreement-update-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.schedule-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
