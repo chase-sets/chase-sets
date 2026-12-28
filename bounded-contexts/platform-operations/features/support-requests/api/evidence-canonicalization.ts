@@ -10,8 +10,10 @@ import {
 import goldensJson from "./evidence-canonicalization.goldens.json" with { type: "json" };
 
 export const SUPPORT_EVIDENCE_RASTER_PROFILE = "support-evidence-raster/v1";
-export const SUPPORT_EVIDENCE_MAX_PIXELS = 24_000_000;
-export const SUPPORT_EVIDENCE_CANONICALIZATION_CONCURRENCY = 2;
+// A default iPhone photo is 5712 x 4284, 24,470,208 pixels.
+export const SUPPORT_EVIDENCE_MAX_PIXELS = 25_000_000;
+// One photo at the pixel limit takes about 400 MiB while it is redrawn, and the API container has 1 GiB for everything.
+export const SUPPORT_EVIDENCE_CANONICALIZATION_CONCURRENCY = 1;
 export const SUPPORT_EVIDENCE_CANONICALIZATION_QUEUE_CAPACITY = 10;
 
 export type SupportEvidenceEncoderFingerprint = Readonly<{

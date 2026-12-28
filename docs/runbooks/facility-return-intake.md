@@ -16,7 +16,7 @@ Use this procedure when a package physically arrives at a platform return facili
 2. Confirm exactly one expected package resolves for this facility.
 3. Compare the package summary and safe-handling instructions before opening or moving the package.
 4. Record the actual receipt time, station, package condition, seal condition, measured weight when available, and the internal custody identifier.
-5. Capture at least one clear custody image. Evidence must be JPEG, PNG, or WebP, no larger than 10 MB and 24 megapixels, and must pass the security scan. An HDR photo is accepted and its standard picture is kept. A file that holds more than one image, as 3D and animated photos can, is refused: take it again as a single photo.
+5. Capture at least one clear custody image. Evidence must be JPEG, PNG, or WebP, no larger than 10 MB and 25 megapixels, and must pass the security scan. An HDR photo is accepted and its standard picture is kept. A file that holds more than one image, as 3D and animated photos can, is refused: take it again as a single photo.
 6. Record the observed state, owner, and next action. Complete intake only when the evidence and physical package agree.
 
 ## Damaged package
