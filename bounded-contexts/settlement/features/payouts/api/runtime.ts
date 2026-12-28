@@ -34,6 +34,7 @@ import type {
 import type { SettlementPayoutSummary } from "../read-model/payout-summary";
 import type { WalletServices } from "../../wallets/api/runtime";
 import type { SettlementBalanceCreditShortfallRow, SettlementWalletRow } from "../../wallets/read-model/queries";
+import type { ClosedAccountBalances, ClosedAccountsPort } from "../../wallets/read-model/closed-account-balances";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import {
   decidePayout,
@@ -64,6 +65,8 @@ export type PayoutRuntimeDeps = Readonly<{
   payoutDestinationFrictionPolicy?: Partial<PayoutDestinationFrictionPolicy>;
   sensitiveActionVerifier?: SensitiveActionVerifier;
   webhookTelemetry?: ProviderWebhookTelemetry;
+  /** Identity's closed accounts. Without it, nobody can say which wallets belong to a closed account. */
+  closedAccounts?: ClosedAccountsPort;
   /** The Settlement-owned resolver dependency for payout policies; standalone usage retains compiled fallbacks. */
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
   /** Synthetic domain-control hook used only to prove recovery from a post-net/pre-fee interruption. */
@@ -221,6 +224,10 @@ export type PayoutServices = Readonly<{
   listBalanceCreditShortfalls: (
     params?: Readonly<{ limit?: number }>,
   ) => Promise<SettlementBalanceCreditShortfallRow[]>;
+  /** Closed accounts whose wallet is not empty. Null on a host that can't ask Identity which are closed. */
+  listClosedAccountBalances: (
+    ...params: Parameters<ClosedAccountBalances>
+  ) => Promise<Awaited<ReturnType<ClosedAccountBalances>> | null>;
   getPlatformBalanceForecast: (params?: Readonly<{ currencyCode?: "usd" }>) => Promise<
     Readonly<{
       currency_code: string;
