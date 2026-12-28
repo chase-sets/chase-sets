@@ -31427,6 +31427,8 @@ async fn an_import_page_goes_without_a_read_that_fails_for_now_and_holds_its_wri
     assert!(text(&html).contains("Recent imports are temporarily unavailable. Check again in a moment."), "{html}");
     assert!(!html.contains(r#"aria-labelledby="import-recent-title""#), "not an empty list: {html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
+    let reads: Vec<_> = pilot.stand.calls.lock().unwrap().iter().map(|c| c.path.clone()).collect();
+    assert!(reads.iter().any(|path| path == LOCATIONS), "every active location, however many: {reads:?}");
     assert!(html.contains(">Check rows</button>") && !html.contains(" disabled>Check rows</button>"), "{html}");
 
     // A job the page follows holds every write until it is done.
@@ -35246,8 +35248,8 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
             .lock()
             .unwrap()
             .iter()
-            .any(|c| c.path == "/api/inventory/storage-locations?includeArchived=false&limit=200"),
-        "the active storage locations, as marketplace reads them"
+            .any(|c| c.path == LOCATIONS),
+        "every active storage location"
     );
 
     // Active: the current selection by name, and Replace with it chosen, folded.

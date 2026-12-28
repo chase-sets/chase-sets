@@ -10960,7 +10960,7 @@ pub trait Imports {
         attempt: &str,
         body: &RowFix,
     ) -> Result<ImportResolution, ApiError>;
-    /// The storage locations a row or a batch may name (`limit=100&offset=0`, not archived).
+    /// Every storage location a row or a batch may name: all that are not archived.
     async fn import_locations(&self) -> Result<LocationList, ApiError>;
     /// The native template or the account's inventory as CSV (`templates/native-csv`,
     /// `exports/native-csv`): the API's answer as it came, to pass on.
@@ -11008,7 +11008,7 @@ impl Imports for Caller<'_> {
     }
 
     async fn import_locations(&self) -> Result<LocationList, ApiError> {
-        self.read(&format!("{LOCATIONS}?limit=100&offset=0"), INVENTORY).await
+        self.read(LOCATIONS, INVENTORY).await
     }
 
     async fn import_csv(&self, which: &str) -> Result<reqwest::Response, ApiError> {
@@ -12358,7 +12358,7 @@ impl EbayCalls for Caller<'_> {
     }
 
     async fn setup_locations(&self) -> Result<Vec<SetupLocation>, ApiError> {
-        let list: SetupLocations = self.read(&format!("{LOCATIONS}?includeArchived=false&limit=200"), INVENTORY).await?;
+        let list: SetupLocations = self.read(LOCATIONS, INVENTORY).await?;
         Ok(list.items)
     }
 }
