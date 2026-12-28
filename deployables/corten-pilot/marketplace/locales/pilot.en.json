@@ -457,6 +457,11 @@
     "title": "Chase Sets needs access to your eBay account again",
     "why": "We can’t renew it ourselves. Until you do, your eBay listings and orders may stop updating."
   },
+  "ebay_slab": {
+    "add": "Add to inventory",
+    "add_named": "Add {title} to inventory",
+    "added": "Added certificate {number} to your inventory. When you’ve added the rest, choose “Check for existing eBay listings” to match them."
+  },
   "ebay_new": {
     "title": "List on eBay",
     "intro": "Put cards you already sell here on eBay too. Chase Sets creates each listing from your photos, price and condition, then keeps its price and quantity up to date.",
@@ -1537,6 +1542,9 @@
     "record_sale_for": "Record sale for {item}",
     "options": "Product options",
     "choose_option": "Choose an option",
+    "slab_listing": "From your eBay listing",
+    "slab_price": "Listing price",
+    "slab_price_hint": "We also save a draft listing at this price, so your eBay listing can match it. Buyers can’t see it until you publish it. Leave the price empty to add only the stock.",
     "delta": "Enter a whole number other than 0, like 5 or -1.",
     "delta_hint": "For example, 5 adds five and -1 removes one.",
     "hold_hint": "Held stock can’t be sold until you release it.",

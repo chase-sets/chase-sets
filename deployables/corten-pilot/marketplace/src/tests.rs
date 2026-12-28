@@ -590,6 +590,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "shop_floor" => actor(&["fulfillment.view", "inventory.view", "listings.view", "orders.view"]),
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
+            // A seller who brings the slabs they list on eBay into their inventory.
+            "slab_lister" => {
+                actor(&["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.view", "listings.manage"])
+            }
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             // `stock_empty` and `batches_empty` have none yet, and `stock_many` has enough to search.
@@ -15770,6 +15774,7 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         }
         ("GET", "/api/marketplace/items/suggest") => Some(match query {
             q if q.contains("q=broken") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            "q=ponyta%2060" => Json(json!({ "items": [{ "catalogItemId": "cat_slab", "title": "Ponyta", "subtitle": "Base Set #60", "slug": "ponyta-base-60", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
             // The header's described choices: the subtitle, else the category, else "Catalog item";
             // an item without a slug has no page to open.
@@ -15785,6 +15790,29 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             Json(json!({ "catalog_item_id": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "status": "active", "product_schema": null }))
                 .into_response(),
         ),
+        // A card with the companies and grades its slabs come in.
+        ("GET", "/api/inventory/catalog-items/cat_slab") => {
+            let option = |id: &str, label: &str| json!({ "optionId": id, "code": id, "label": label, "displayOrder": 0 });
+            let graded = json!([{ "dimensionId": "dim_form", "optionIds": ["slab"] }]);
+            Some(
+                Json(json!({
+                    "catalog_item_id": "cat_slab", "title": "Ponyta", "subtitle": "Base Set #60", "status": "active",
+                    "graded_selections": [{ "dimensionId": "dim_form", "optionId": "slab" }],
+                    "product_schema": {
+                        "dimensions": [
+                            { "dimensionId": "dim_form", "dimensionName": "Form", "required": true, "appliesWhen": [],
+                              "allowedOptions": [option("raw", "Raw"), option("slab", "Graded")] },
+                            { "dimensionId": "dim_company", "dimensionName": "Grading Company", "required": true, "appliesWhen": graded,
+                              "allowedOptions": [option("cgc", "CGC"), option("psa", "PSA")] },
+                            { "dimensionId": "dim_grade", "dimensionName": "Grade", "required": true, "appliesWhen": graded,
+                              "allowedOptions": [option("gem", "Gem Mint 10"), option("mint", "Mint 9")] },
+                        ],
+                        "canonicalDimensionOrder": [{ "dimensionId": "dim_form" }, { "dimensionId": "dim_company" }, { "dimensionId": "dim_grade" }],
+                    },
+                }))
+                .into_response(),
+            )
+        }
         // An item the catalog no longer offers.
         ("GET", "/api/inventory/catalog-items/cat_retired") => Some(
             Json(json!({ "catalog_item_id": "cat_retired", "title": "Withdrawn Promo", "subtitle": null, "status": "archived", "product_schema": null }))
@@ -32655,7 +32683,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(Json(json!({"state":"failed","checked":64,"total":245,"reason":"incomplete"})).into_response());
     }
     let census = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-matches"));
-    if let Some(case @ ("ebay_legacy" | "ebay_census" | "ebay_unreadable" | "ebay_deferred")) = census {
+    if let Some(case @ ("ebay_legacy" | "ebay_slabs" | "ebay_census" | "ebay_unreadable" | "ebay_deferred")) = census {
         if body.contains(r#""intent":"adopt""#) && body.contains(r#""confirm":false"#) {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"move-unconfirmed"}}))).into_response());
         }
@@ -32664,6 +32692,13 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "ebay_census" => json!({"census":"needs-access","adoptable":0,"rows":[]}),
             "ebay_unreadable" => json!({"census":"unreadable","adoptable":0,"rows":[]}),
             "ebay_deferred" => json!({"census":"deferred","adoptable":0,"rows":[]}),
+            "ebay_slabs" => json!({"census":"complete","adoptable":0,"rows":[
+                {"title":PONYTA,"quantity":1,"priceUsd":"45.00","certificate":"14800123","items":1,"match":"unknown","matches":0,"blocker":"unmatched","adoptKey":null},
+                {"title":"Muk 13/62 CGC 9","quantity":1,"priceUsd":null,"certificate":"5550001","items":1,"match":"unmatched","matches":0,"blocker":"missing-sku","adoptKey":null},
+                {"title":"Mew 8/64 PSA 8","quantity":1,"priceUsd":"80.00","certificate":"777","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null},
+                {"title":"Abra 43/102 PSA 7","quantity":0,"priceUsd":"8.00","certificate":"888","items":1,"match":"unmatched","matches":0,"blocker":"quantity","adoptKey":null},
+                {"title":"Pidgey 57/102 raw","quantity":1,"priceUsd":"2.00","certificate":null,"items":1,"match":"unmatched","matches":0,"blocker":"unmatched","adoptKey":null}
+            ]}),
             _ => json!({"census":"complete","adoptable":1,"rows":[
                 {"title":"Charizard · Base Set 4/102","quantity":1,"priceUsd":"320.00","items":1,"match":"matched","matches":1,"blocker":null,"adoptKey":"adopt-charizard"},
                 {"title":"Mewtwo · Base Set 10/102","quantity":1,"priceUsd":"40.00","items":1,"match":"matched","matches":0,"blocker":"format","adoptKey":null},
@@ -32673,7 +32708,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                 {"title":"Gyarados · Base Set 6/102","quantity":3,"priceUsd":"30.00","items":1,"match":"matched","matches":1,"blocker":"stock","adoptKey":null}
             ]}),
         };
-        let complete = case == "ebay_legacy";
+        let complete = matches!(case, "ebay_legacy" | "ebay_slabs");
         return Some(Json(json!({
             "found":0,"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,"priceChanges":0,
             "unknown":if complete {1} else {0},"held":true,
@@ -34887,6 +34922,113 @@ async fn ebay_listing_matches_link_only_the_sellers_choices_and_work_without_scr
     );
     let (status, _, _) = pilot.send(get(path, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// A slab's title as its seller wrote it on eBay.
+const PONYTA: &str = "1999 Pokemon Base Set Ponyta 60/102 PSA 9 Mint";
+
+/// The addresses of the eBay check's Add to inventory links.
+fn slab_links(html: &str) -> Vec<String> {
+    html.split(r#"href=""#)
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|href| href.contains("listingTitle="))
+        .map(|href| href.replace("&amp;", "&"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
+    let pilot = Pilot::new().await;
+    let check = "/account/channels/ebay/ebay_slabs/listings";
+    let (status, _, html) = pilot.send(get(check, Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // One link each: not for a slab in stock, one that sold, or a raw card a later check would not know.
+    let links = slab_links(&html);
+    assert_eq!(links.len(), 2, "{links:?}");
+    let q = query(&links[0]);
+    assert_eq!(
+        ["listingTitle", "certificationNumber", "listingPriceAmount", "totalQuantity"].map(|name| q[name].as_str()),
+        [PONYTA, "14800123", "45.00", "1"]
+    );
+    assert_eq!(q["returnTo"], format!("{check}?added=14800123"));
+    assert_eq!(query(&links[1])["listingPriceAmount"], "", "a listing without a price in dollars");
+    assert!(html.contains(&format!(r#"aria-label="Add {PONYTA} to inventory""#)), "{html}");
+    let (_, _, html) = pilot.send(get(check, Some("channeler"))).await;
+    assert!(slab_links(&html).is_empty(), "adding stock is inventory.manage: {html}");
+
+    // The title finds nothing, so the card's name and number are searched.
+    let (status, _, html) = pilot.send(get(&links[0], Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"name="choose" value="cat_slab""#) && text(&html).contains(PONYTA), "{html}");
+    let hidden = |html: &str, name: &str, value: &str| html.contains(&format!(r#"type="hidden" name="{name}" value="{value}""#));
+    assert!(hidden(&html, "listingTitle", PONYTA) && hidden(&html, "certificationNumber", "14800123"), "{html}");
+
+    // Chosen, with the company and grade its title says.
+    let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;
+    for option in ["slab", "psa", "mint"] {
+        assert!(html.contains(&format!(r#"value="{option}" selected"#)), "{option}: {html}");
+    }
+    assert!(html.contains(r#"type="text" name="certificationNumber" value="14800123""#), "{html}");
+    assert!(html.contains(r#"name="listingPriceAmount" value="45.00""#), "{html}");
+    // A grade the title does not say is the seller's to choose, and the certificate waits for it.
+    let unsaid = links[0].replace("%20PSA%209%20Mint", "%20PSA");
+    assert_ne!(unsaid, links[0]);
+    let (_, _, html) = pilot.send(get(&format!("{unsaid}&choose=cat_slab"), Some("slab_lister"))).await;
+    assert!(html.contains(r#"value="slab" selected"#), "{html}");
+    assert!(!html.contains(r#"value="mint" selected"#) && !html.contains(r#"value="gem" selected"#), "{html}");
+    assert!(hidden(&html, "certificationNumber", "14800123"), "{html}");
+
+    // The slab in stock, its draft listing for the next check to match, and back to the check.
+    let form = |attempt: &str, price: &str| {
+        let kept =
+            links[0].split_once('?').unwrap().1.replace("listingPriceAmount=45.00", &format!("listingPriceAmount={price}"));
+        format!(
+            "inventoryMutationAttemptId={attempt}&{kept}&catalogItemId=cat_slab&option.dim_form=slab&option.dim_company=psa\
+             &option.dim_grade=mint&storageLocationId=loc_main"
+        )
+    };
+    let (status, headers, html) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "%2445"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(to.contains(&format!("{check}?added=14800123&afterWrite=")), "{to}");
+    let command: Value = serde_json::from_str(&pilot.writes().last().unwrap().body).unwrap();
+    assert_eq!((&command["certificationNumber"], &command["totalQuantity"]), (&json!("14800123"), &json!(1)), "{command}");
+    let listings: Vec<Value> = pilot.stand.listings.lock().unwrap().values().cloned().collect();
+    assert_eq!(listings.len(), 1, "{listings:?}");
+    assert_eq!(
+        ["inventoryItemId", "priceAmount", "quantityCap"].map(|name| listings[0][name].as_str().unwrap()),
+        ["inv_new", "45.00", "1"]
+    );
+    assert!(
+        pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == format!("{SUPPLY}?inventoryItemId=inv_new&limit=1&offset=0")
+            && waits_for(&c.headers).as_deref() == Some("42")),
+        "Marketplace is asked to catch up with the new item first"
+    );
+    let back = to.split_once("/account/").map(|(_, rest)| format!("/account/{rest}")).unwrap();
+    let (_, _, html) = pilot.send(get(&back, Some("slab_lister"))).await;
+    assert!(text(&html).contains("Added certificate 14800123 to your inventory."), "{html}");
+    assert_eq!(slab_links(&html).len(), 1, "not offered again: {html}");
+
+    // A price that is not money stops it; none adds the stock alone; one Marketplace refuses leaves the
+    // stock added and goes to Create listing.
+    let writes = pilot.writes().len();
+    let (status, _, html) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "abc"), false)).await;
+    assert_eq!((status, pilot.writes().len()), (StatusCode::UNPROCESSABLE_ENTITY, writes), "{html}");
+    assert!(text(&html).contains("Enter a price like 12.50.") && html.contains(r#"value="abc""#), "{html}");
+    // Stock without a listing is nothing the check can match, so it goes to the item instead: with no price,
+    // and for a seller who may not list.
+    for (session, price) in [("slab_lister", ""), ("slab_seller", "45.00")] {
+        let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, session, &form(&new_attempt(), price), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.contains("/account/inventory/items/inv_new") && !to.contains("added="), "{session}: {to}");
+        assert_eq!(pilot.stand.listings.lock().unwrap().len(), 1, "{session}");
+    }
+    let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, "slab_lister", &form(&new_attempt(), "1"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/listings/new?inventoryItemId=inv_new&priceAmount=1.00");
+    assert_eq!((pilot.writes().len(), pilot.stand.listings.lock().unwrap().len()), (writes + 3, 1));
 }
 
 #[tokio::test]

@@ -97,7 +97,8 @@ describe("inventory create runtime graded boundaries", () => {
   ];
   const rawOptions = [{ dimensionId: "form", optionId: "opt_raw" }];
 
-  function setup() {
+  /** `inStock` is the certification number of a PSA slab `acc_seller` already has. */
+  function setup(inStock?: string) {
     const { eventStore, streams } = createInMemoryEventStore();
     const locations = ["acc_seller", "acc_other"].map((accountId) => ({
       storage_location_id: `loc_${accountId}`,
@@ -110,6 +111,11 @@ describe("inventory create runtime graded boundaries", () => {
     }));
     const db = {
       query: vi.fn(async (sql: string, values: readonly unknown[]) => {
+        if (sql.includes("FROM inventory_items")) {
+          return {
+            rows: inStock && JSON.stringify(values) === JSON.stringify(["acc_seller", "PSA", inStock]) ? [{}] : [],
+          };
+        }
         if (!sql.includes("FROM inventory_storage_locations")) throw new Error(`Unexpected query: ${sql}`);
         return {
           rows: locations.filter(
@@ -202,6 +208,21 @@ describe("inventory create runtime graded boundaries", () => {
       storageLocationId: "loc_acc_seller",
       totalQuantity: 2,
     });
+  });
+
+  it("refuses a slab that is already in stock, and still answers the attempt that added it", async () => {
+    const slab = { catalogItemId: "cat_required", selectedOptions: gradedOptions, certificationNumber: "14800123" };
+    const harness = setup("14800123");
+    await expect(create(slab, harness)).rejects.toThrow(
+      "PSA certification number 14800123 is already in your inventory.",
+    );
+    expect(harness.streams.size).toBe(0);
+    await expect(create({ ...slab, certificationNumber: "14800124" }, harness)).resolves.toMatchObject({ version: 1 });
+
+    const replay = setup();
+    const first = await create({ ...slab, itemIdOverride: "inv_slab" as never }, replay);
+    replay.db.query.mockImplementation(setup("14800123").db.query.getMockImplementation()!);
+    await expect(create({ ...slab, itemIdOverride: "inv_slab" as never }, replay)).resolves.toEqual(first);
   });
 
   it("refuses a Graded create that omits the certification member, which only older clients do", async () => {
