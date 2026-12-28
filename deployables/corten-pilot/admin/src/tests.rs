@@ -10204,6 +10204,23 @@ fn reconciliation_job(status: &str, done: u64, result: Option<Value>) -> Value {
     })
 }
 
+/// Settlement gives the closed accounts only to a caller with `payouts.platform.view`.
+fn with_closed_accounts(cookie: &str, mut health: Value) -> Value {
+    if cookie.contains("payouts-viewer-unread") {
+        health["closed_account_balances_status"] = json!("unavailable");
+        health["closed_account_balances"] = Value::Null;
+        health["closed_account_balances_total"] = Value::Null;
+    } else if cookie.contains("payouts-viewer") {
+        health["closed_account_balances_status"] = json!("ok");
+        health["closed_account_balances"] = json!([{
+            "account_id": "acc_gone", "currency_code": "usd", "available_balance_amount": "7.10",
+            "pending_balance_amount": "3.20", "prepaid_balance_amount": "41.30", "updated_at": "2026-12-01T00:00:00.000Z",
+        }]);
+        health["closed_account_balances_total"] = json!(26);
+    }
+    health
+}
+
 /// Settlement: two payouts needing attention (one failed with a retry queued, one in transit),
 /// one finished run, a run `job_1` still running whose stream finishes it, and a blocked
 /// operator's run refused.
@@ -10213,18 +10230,12 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
         payout_row("pyo_transit", "in-transit", Some("po_1"), None, 0, ("ready-to-reconcile", "normal")),
     ]);
     match (method.clone(), rest) {
-        (Method::GET, "/money-health") => Json(json!({
+        (Method::GET, "/money-health") => Json(with_closed_accounts(cookie, json!({
             "payouts_needing_attention": payouts,
             "negative_balance_accounts": [{ "account_id": "acc_neg", "negative_balance_status": "collections",
                 "available_balance_amount": "-12.50", "currency_code": "usd", "negative_balance_started_at": "2026-10-01T00:00:00.000Z",
                 "collections_escalated_at": null }],
             "negative_balance_total": 1,
-            "closed_account_balances_status": if cookie.contains("payouts-readiness") { "unavailable" } else { "ok" },
-            "closed_account_balances": if cookie.contains("payouts-readiness") { Value::Null } else {
-                json!([{ "account_id": "acc_gone", "currency_code": "usd", "available_balance_amount": "7.10",
-                    "pending_balance_amount": "3.20", "prepaid_balance_amount": "41.30", "updated_at": "2026-12-01T00:00:00.000Z" }])
-            },
-            "closed_account_balances_total": 26,
             "reconciliation_runs": [{ "reconciliation_run_id": "rec_1", "kind": "payouts", "checked_count": 2, "reconciled_count": 0,
                 "ignored_count": 0, "skipped_count": 0, "error_count": 2, "status": "completed-with-errors",
                 "started_at": "2026-10-30T11:00:00.000Z", "completed_at": "2026-10-30T11:00:01.000Z" }],
@@ -10233,7 +10244,7 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
             "provider_health": { "provider_name": "stripe", "adapter_mode": "provider", "webhook_signature_required": true,
                 "webhook_failure_classes": ["signature-invalid", "unknown-event"], "platform_balance_supported": true,
                 "connected_account_payouts_supported": false },
-        }))
+        })))
         .into_response(),
         (Method::GET, "/payouts/reconciliation") => {
             let items = if query == "filter=failed" { json!([payouts[0]]) } else { payouts };
@@ -10337,10 +10348,14 @@ async fn money_health_lists_closed_accounts_with_money_to_settle() {
     }
     assert!(!listed.contains("<a "), "a viewer who cannot open wallets gets no link: {listed}");
 
-    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-readiness"))).await;
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-viewer-unread"))).await;
     let unread = closed(&html);
     assert!(unread.contains("We couldn't read which closed accounts still have money."), "{unread}");
     assert!(!unread.contains("No closed account has money left"), "{unread}");
+
+    let (status, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-operator"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains(r#"id="mh-closed""#), "no section without `payouts.platform.view`: {html}");
 }
 
 #[tokio::test]
