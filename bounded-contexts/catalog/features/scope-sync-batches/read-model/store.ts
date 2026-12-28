@@ -154,6 +154,13 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     return row ? hydrateBatch({ ...row, fast_no_op: true }) : null;
   }
 
+  /** Serializes, until commit, the confirms that import the same plan again for one account. */
+  async function lockImportingAgain(planFingerprint: string, context: EventStoreContext): Promise<void> {
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `catalog-import-again:${context.audit.forAccountId}:${planFingerprint}`,
+    ]);
+  }
+
   // One preview to import sets again starts at most one batch. Its answer is the batch it started, or one of the same
   // plan that was under way when the preview was made: that batch already asked the providers for this operator.
   async function findImportingAgain(input: {
@@ -408,6 +415,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     create,
     get,
     findCompletedByFingerprint,
+    lockImportingAgain,
     findImportingAgain,
     listUnits,
     cancel,

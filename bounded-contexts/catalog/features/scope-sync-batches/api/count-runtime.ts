@@ -238,9 +238,7 @@ export function createScopeSyncCountRuntime(deps: {
         const { planFingerprint, confirmedPreviewAt } = input.preview;
         if (confirmedPreviewAt) {
           // Held until commit, and looked up again under it, so confirms at the same moment cannot each start a batch.
-          await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-            `catalog-import-again:${input.context.audit.forAccountId}:${planFingerprint}`,
-          ]);
+          await batches.lockImportingAgain(planFingerprint, input.context);
           const started = await batches.findImportingAgain({
             planFingerprint,
             previewedAt: confirmedPreviewAt,
