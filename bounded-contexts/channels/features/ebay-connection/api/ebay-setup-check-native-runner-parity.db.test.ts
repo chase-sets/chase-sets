@@ -30,10 +30,7 @@ import type { ChannelOAuthTokenSet } from "../../credentials/domain/contracts";
 import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject";
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
 import { policyTypes, type PolicyType } from "../domain/setup-material";
-import {
-  ebaySellerSetupReconciliationPolicy,
-  type EbaySellerSetupReconciliationAdmission,
-} from "../domain/setup-reconciliation";
+import { ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
 import { createEbaySellerSetupReconciliationProjector } from "../read-model/setup-reconciliation-projection";
 import { startEbayStandIn } from "../tests/ebay-stand-in";
 import { choice, location, policy } from "../tests/setup-fixtures";
@@ -232,9 +229,9 @@ async function startEbay() {
 }
 type Ebay = Awaited<ReturnType<typeof startEbay>>;
 
-/** What a deployment has: the Connection it has checked, and unless it lacks them an application and a keyring. */
+/** What a deployment has: the Connection native checks, and unless it lacks them an application and a keyring. */
 type Host = Readonly<{
-  admission: EbaySellerSetupReconciliationAdmission | null;
+  admission: Readonly<{ environment: ChannelEnvironment; connectionId: string; accountId: string }> | null;
   application?: false;
   keyring?: false;
 }>;
@@ -249,7 +246,6 @@ function services({ db }: Side, host: Host = { admission: null }, environment: C
     ebayOAuthConfiguration:
       host.application === false ? null : parseEbayOAuthConfiguration(environment, id, secret, ruName, true),
     channelCredentialKeyring: host.keyring === false ? null : keyring,
-    ...(host.admission ? { ebaySellerSetupReconciliationAdmission: host.admission } : {}),
   });
 }
 

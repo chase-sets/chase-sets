@@ -10,6 +10,7 @@ import type { Assignment, Scan } from "../../ebay-connection/domain/listing-matc
 import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
 import { ebaySku, ebayVariation } from "../../ebay-connection/domain/sku";
+import { readSetupProblems } from "../../ebay-connection/read-model/setup-problems";
 import { startEbayListingSales } from "../../ebay-orders/read-model/store";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
@@ -47,7 +48,7 @@ type Target = Readonly<{ connectionId: string; accountId: string }>;
 export type SellerListingPhotos = (accountId: string) => Promise<ReadonlyMap<string, readonly string[]>>;
 
 /** What the seller has to do before anything can be listed. */
-export type NewListingNeed = "access" | "checking" | "matches" | "settings";
+export type NewListingNeed = "access" | "checking" | "matches" | "settings" | "setup";
 
 export type NewListingItem = Readonly<{
   listingId: string;
@@ -126,7 +127,7 @@ export function createEbayNewListings(deps: {
         ? last
         : null;
     const settings = await readSettings(db, target.connectionId);
-    const needs: NewListingNeed | null = !state.scope.writable
+    const missing: NewListingNeed | null = !state.scope.writable
       ? "access"
       : check === "checking"
         ? "checking"
@@ -135,8 +136,11 @@ export function createEbayNewListings(deps: {
           : !settings
             ? "settings"
             : null;
+    const setupProblems = await readSetupProblems(db, target, state.scope.setupGeneration);
+    // A listing that may already be up still has to be looked for, so a broken setup keeps its scope.
+    const needs = missing ?? (setupProblems.some(({ item }) => item !== "location") ? "setup" : null);
     const listing: NewListingScope | null =
-      needs === null
+      missing === null
         ? {
             connection: {
               ...target,
@@ -147,6 +151,7 @@ export function createEbayNewListings(deps: {
             },
             settings: settings!,
             setup: state.setup,
+            setupProblems,
             scan: scan!,
           }
         : null;
@@ -164,7 +169,7 @@ export function createEbayNewListings(deps: {
     const photos = (await deps.readPhotos?.(target.accountId)) ?? new Map<string, readonly string[]>();
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
       const { needs, listing } = await readState(target, db, envelope);
-      if (!listing) {
+      if (!listing || needs) {
         if (wanted) throw new EbaySetupError(needs === "access" ? "read-only" : "generation-conflict");
         return { needs, ready: nothing, waiting: nothing, refused: nothing, problems: [], withoutPhoto: 0 };
       }

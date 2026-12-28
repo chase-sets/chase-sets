@@ -24,7 +24,7 @@ import {
   type SetupSelection,
 } from "../domain/setup-selection";
 import { readSetupSelection, resolveEbaySetupPolicy } from "../read-model/setup-selection";
-import { readSetupLists, type SetupRead } from "./setup-listing";
+import { readSetupLists, type SetupLists, type SetupRead } from "./setup-listing";
 import {
   createdLocationKey,
   createEbayLocation,
@@ -36,6 +36,11 @@ import {
 import type { EbayConnectionServices } from "./runtime";
 import { createEbayListingMatches } from "./listing-matches";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
+import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
+import { healthDigest } from "../../connection-health/domain/identity";
+import { findSetupProblems, type SetupProblem } from "../domain/setup-problems";
+import { readSetupProblems } from "../read-model/setup-problems";
+import { setupHealthAnswer } from "./setup-health";
 
 /** Saving holds a transaction open during this read, and the database ends one that is idle for 15 seconds. */
 const listsWithinTransactionMs = 12_000;
@@ -46,6 +51,8 @@ export function createEbaySellerSetupRuntime(deps: {
   ebayConnection: EbayConnectionServices;
   storageLocationAuthority: ChannelStorageLocationAuthorityResolver;
   connectionEpochs?: ConnectionEpochs;
+  /** Told when a save fixes the setup, so the seller's attention item clears with it. */
+  health?: Pick<ConnectionHealthServices, "readConnectionHealth" | "submitObservation">;
   read?: SetupRead;
   write?: SetupWrite;
   resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
@@ -80,7 +87,7 @@ export function createEbaySellerSetupRuntime(deps: {
       return { ...choice, materialFingerprint: materialFingerprint(item) };
     });
     const location = (key: string) => lists.locations.items.find((item) => item.merchantLocationKey === key);
-    return { policies, location };
+    return { lists, policies, location };
   }
   async function requireStorage(accountId: string, storageLocationId: string) {
     const authority = await deps.storageLocationAuthority.resolve({ accountId, storageLocationId });
@@ -92,6 +99,48 @@ export function createEbaySellerSetupRuntime(deps: {
     )
       throw new EbaySetupError("invalid-selection");
     return authority;
+  }
+  /** The last check's findings, and what eBay shows now about the policies and locations it lists. */
+  async function currentProblems(db: PgQueryable, target: Target, selection: SetupSelection | null, lists: SetupLists) {
+    if (!selection) return [];
+    const problems: SetupProblem[] = [...(await readSetupProblems(db, target, selection.setupGeneration))];
+    for (const problem of findSetupProblems(selection, lists)) {
+      // Only the check asks eBay for a location by its key, which is what proves that it is gone.
+      if (problem.item === "location" && problem.reason === "missing") continue;
+      if (!problems.some(({ item, key }) => item === problem.item && key === problem.key)) problems.push(problem);
+    }
+    return problems;
+  }
+  /** Clears the seller's attention item when everything just chosen can be used. */
+  async function reportFixed(
+    db: PgQueryable,
+    target: Target,
+    selection: SetupSelection,
+    at: string,
+    context: EventStoreContext,
+  ) {
+    if (!deps.health) return;
+    const { health, policyAvailable } = await deps.health.readConnectionHealth(target, db);
+    const open = health.reasons.some(({ reasonCode, state }) => reasonCode === "seller-setup" && state !== "closed");
+    if (!open || !policyAvailable) return;
+    const sourceWorkId = healthDigest(["ebay-seller-setup-selected", target.connectionId, selection.setupGeneration]);
+    await deps.health.submitObservation(
+      {
+        schemaVersion: "ChannelHealthObservation/v1",
+        sourceKind: "seller-setup",
+        sourceWorkId,
+        sourceAttempt: 1,
+        resultOrdinal: 1,
+        policyRevision: health.policyRevision,
+        evaluationGeneration: health.evaluationGeneration,
+        connectionId: target.connectionId,
+        reasonCode: "seller-setup",
+        ...setupHealthAnswer(health, target.connectionId, "current", sourceWorkId)!,
+        occurredAt: at,
+      },
+      context,
+      db,
+    );
   }
   /**
    * Creates the eBay locations the seller asked for, before anything is saved and while no database
@@ -140,12 +189,15 @@ export function createEbaySellerSetupRuntime(deps: {
     async load(target: Target) {
       return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material, capabilities) => {
         await requireOpen(readerOn(db), target, envelope.environment);
+        const selection = await readSetupSelection(db, target.accountId, target.connectionId);
+        const lists = await readSetupLists(
+          { environment: envelope.environment, accessToken: material.accessToken },
+          deps.read,
+        );
         return {
-          selection: await readSetupSelection(db, target.accountId, target.connectionId),
-          lists: await readSetupLists(
-            { environment: envelope.environment, accessToken: material.accessToken },
-            deps.read,
-          ),
+          selection,
+          lists,
+          problems: await currentProblems(db, target, selection, lists),
           canCreateLocations: capabilities.includes("inventoryPublication"),
         };
       });
@@ -162,7 +214,7 @@ export function createEbaySellerSetupRuntime(deps: {
             };
             await requireOpen(store, target, envelope.environment);
             await requireGeneration(db, target, command.expectedSetupGeneration);
-            const { policies, location } = await readChosen(
+            const { lists, policies, location } = await readChosen(
               { environment: envelope.environment, accessToken: material.accessToken },
               command,
               AbortSignal.timeout(listsWithinTransactionMs),
@@ -245,6 +297,7 @@ export function createEbaySellerSetupRuntime(deps: {
               { ...target, credentialReference: envelope.rowId, bindings },
               context,
             );
+            if (!findSetupProblems(selection, lists).length) await reportFixed(db, target, selection, at, context);
             return { selection, status: result.state.status };
           },
           db,

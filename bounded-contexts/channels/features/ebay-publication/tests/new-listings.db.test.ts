@@ -3,6 +3,8 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createEbayListingMatches } from "../../ebay-connection/api/listing-matches";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
+import type { SetupProblem } from "../../ebay-connection/domain/setup-problems";
+import type { SellerSetupResult } from "../../ebay-connection/domain/setup-reconciliation";
 import { ebayPublicationScope } from "../../ebay-connection/read-model/listing-matches";
 import { context, fixture, owner } from "../../ebay-connection/tests/db-support";
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
@@ -11,6 +13,7 @@ import { deriveChannelListingId } from "../../listing-composition/domain/canonic
 import { createEbayNewListings } from "../api/new-listings";
 
 const f = fixture("new_listings");
+const paymentGone = { item: "payment", key: "payment-1", reason: "missing" } as const;
 const { form, condition } = catalogSeedIds.dimensions;
 const options = JSON.stringify([
   { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
@@ -94,7 +97,7 @@ async function shop(cards: readonly string[]) {
   const db = f.db();
   await db.query(`TRUNCATE channels_inventory_item_facts,channels_listing_publication_facts,
     channels_catalog_item_category_facts,channels_connection_facts,channels_connection_publication_settings,
-    channels_ebay_listing_checks`);
+    channels_ebay_listing_checks,channels_ebay_setup_cycles,channels_ebay_setup_lifecycle`);
   const r = f.runtime();
   const { authorizationUrl } = await r.service.start(owner, true);
   const state = new URL(authorizationUrl).searchParams.get("state")!;
@@ -181,6 +184,29 @@ async function shop(cards: readonly string[]) {
        VALUES ($1,'','','','null','[]',now(),1)`,
       [connectionId],
     );
+  /** What the daily check of the seller's eBay setup last recorded. */
+  const setupCheck = async (result: SellerSetupResult, problems?: readonly SetupProblem[]) => {
+    const fact = {
+      schemaVersion: "ChannelSellerSetupEligibility/v1",
+      connectionId,
+      setupGeneration: 1,
+      scheduleGeneration: 1,
+      result,
+      eligible: result === "current",
+      observedAt: "2026-12-01T00:00:00.000Z",
+      problems,
+    };
+    await db.query("INSERT INTO channels_ebay_setup_lifecycle (connection_id) VALUES ($1) ON CONFLICT DO NOTHING", [
+      connectionId,
+    ]);
+    await db.query(
+      `INSERT INTO channels_ebay_setup_cycles
+       (connection_id,setup_generation,account_id,selected_at,policy_revision,eligibility)
+       VALUES ($1,1,$2,now(),'fallback',$3::jsonb)
+       ON CONFLICT (connection_id,setup_generation) DO UPDATE SET eligibility=EXCLUDED.eligibility`,
+      [connectionId, owner, JSON.stringify(fact)],
+    );
+  };
   const startCheck = () => matches.listingMatches(target, { context: context(), value: { intent: "scan" } });
   const check = async () => {
     await startCheck();
@@ -194,6 +220,7 @@ async function shop(cards: readonly string[]) {
     photos,
     hold,
     settings,
+    setupCheck,
     startCheck,
     check,
     view: () => service.newListings(target),
@@ -448,6 +475,57 @@ describe("listing on eBay what it does not have yet", () => {
     await s.due();
     expect(await s.process()).toBe(1);
     expect(s.ebay.published).toEqual(["itmalpha"]);
+  });
+
+  it("sends nothing new while a chosen policy is gone, and keeps what is on eBay up to date", async () => {
+    const s = await readyShop(["alpha", "beta"]);
+    await s.list(["lst_alpha"]);
+    await s.process();
+    await s.list(["lst_beta"]);
+    await s.setupCheck("attention-required", [paymentGone]);
+    expect(await s.view()).toMatchObject({ needs: "setup", ready: { count: 0 }, waiting: { count: 0 } });
+    await expect(s.list("ready")).rejects.toThrow("generation-conflict");
+    expect(await s.process()).toBe(1);
+    expect(s.ebay.published).toEqual(["itmalpha"]);
+    expect([...s.ebay.items.keys()]).toEqual(["itmalpha"]);
+    // Price, stock and end updates ask only this.
+    expect(await ebayPublicationScope(s.db, owner, s.target.connectionId, "lst_alpha")).toBe("current");
+    // An outage does not repair the policy.
+    await s.setupCheck("unknown", [paymentGone]);
+    expect(await s.view()).toMatchObject({ needs: "setup" });
+    await s.setupCheck("current");
+    await s.list("ready");
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha", "itmbeta"]);
+  });
+
+  it("lists as usual while eBay never answered the setup check", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.setupCheck("unknown");
+    await s.list("ready");
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha"]);
+  });
+
+  it("stops only the listings of a location eBay no longer uses, and says so", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.setupCheck("attention-required", [{ item: "location", key: "warehouse-1", reason: "unusable" }]);
+    expect(await s.view()).toMatchObject({ needs: null, ready: { count: 0 }, problems: [{ problem: "setup" }] });
+    await s.setupCheck("attention-required", [{ item: "location", key: "warehouse-2", reason: "missing" }]);
+    expect(await s.view()).toMatchObject({ needs: null, ready: { count: 1 }, problems: [] });
+  });
+
+  it("still finds a listing that may be live when a policy goes meanwhile", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.list("ready");
+    s.ebay.failures.set("publish", "lost-answer");
+    await s.process();
+    await s.setupCheck("attention-required", [paymentGone]);
+    await s.due();
+    expect(await s.process()).toBe(1);
+    expect(s.ebay.published).toEqual(["itmalpha"]);
+    expect(await s.sales()).toEqual([expect.objectContaining({ external_listing_id: "listing-900" })]);
+    expect(await s.rows()).toEqual([]);
   });
 
   it("waits without using up a try while the seller has to renew eBay access", async () => {

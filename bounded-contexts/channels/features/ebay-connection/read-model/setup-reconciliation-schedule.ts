@@ -3,6 +3,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import { listActivePolicyDocuments } from "@chase-sets/platform-policy/queries";
 import { pickEffectiveCandidate } from "@chase-sets/platform-policy/resolver";
 import type { JsonValue } from "@chase-sets/primitives/json";
+import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import {
   decodeChannelSellerSetupEligibility,
   ebaySellerSetupFallbackRevision,
@@ -100,6 +101,19 @@ const claimPredicate = `connection_id=$1 AND account_id=$2 AND setup_generation=
 
 export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => Date) {
   return {
+    /** Connections of this environment whose check is due, longest waiting first. */
+    async due(environment: ChannelEnvironment, limit: number): Promise<readonly SetupTarget[]> {
+      const { rows } = await pool.query<{ connection_id: string; account_id: string }>(
+        `SELECT cycle.connection_id,cycle.account_id FROM channels_ebay_setup_cycles cycle
+          JOIN channels_ebay_seller_bindings binding
+            ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id
+          WHERE binding.environment=$1 AND NOT cycle.retired AND cycle.due_at IS NOT NULL
+            AND COALESCE(cycle.lease_until,cycle.due_at)<=$2
+          ORDER BY COALESCE(cycle.lease_until,cycle.due_at),cycle.connection_id LIMIT $3`,
+        [environment, now(), limit],
+      );
+      return rows.map((row) => ({ connectionId: row.connection_id, accountId: row.account_id }));
+    },
     async claim(target: SetupTarget): Promise<SetupClaim | null> {
       return withPgTransaction(pool, async (db) => {
         const current = await lockCurrentSetup(db, target);

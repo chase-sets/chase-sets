@@ -50,7 +50,7 @@ describe("ebay-seller-setup-day-after", () => {
       const input = censusInput("proof");
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(at);
-      let changed = false;
+      let gone = false;
       const reads = vi.fn();
       const transport = vi.fn<typeof fetch>(async (input, options) => {
         const url = new URL(String(input));
@@ -77,13 +77,14 @@ describe("ebay-seller-setup-day-after", () => {
         const type = policyTypes.find((type) => url.pathname === `/sell/account/v1/${type}_policy`);
         if (type) {
           reads(url.href);
+          if (gone && type === "payment") return Response.json({ total: 0 });
           return Response.json({
             total: 1,
             [`${type}Policies`]: [
               {
                 [`${type}PolicyId`]: `${type}-1`,
                 marketplaceId: "EBAY_US",
-                name: changed && type === "payment" ? "changed" : type,
+                name: type,
               },
             ],
           });
@@ -163,10 +164,7 @@ describe("ebay-seller-setup-day-after", () => {
         },
         context,
       );
-      const channels = channelsModule.createServices(db, {
-        ...ports,
-        ebaySellerSetupReconciliationAdmission: { ...target, environment: "sandbox" },
-      });
+      const channels = channelsModule.createServices(db, ports);
       const projector = channels.projectors.find(
         ({ projectionName }) => projectionName === "ebay-seller-setup-reconciliation",
       )!;
@@ -194,7 +192,7 @@ describe("ebay-seller-setup-day-after", () => {
         ).rows,
       });
       reads.mockClear();
-      changed = mode === "attention-required";
+      gone = mode === "attention-required";
       const firstDue = Date.parse(activation.occurredAt) + cadence;
       const pending = await snapshot();
       vi.setSystemTime(firstDue - 1);
@@ -206,7 +204,7 @@ describe("ebay-seller-setup-day-after", () => {
       expect(reads).toHaveBeenCalledTimes(4);
       expect(await facts()).toHaveLength(1);
       expect(await channels.ebaySellerSetupReconciliation.readEligibility(target)).toMatchObject({
-        result: changed ? "attention-required" : "current",
+        result: gone ? "attention-required" : "current",
       });
 
       if (mode === "disconnected") {
@@ -232,7 +230,8 @@ describe("ebay-seller-setup-day-after", () => {
         expect(transport).toHaveBeenCalledTimes(4);
         expect(reads).toHaveBeenCalledTimes(4);
         expect(await facts()).toHaveLength(2);
-        expect((await snapshot()).observations).toHaveLength(2);
+        // A problem is reported when it starts, not again every day.
+        expect((await snapshot()).observations).toHaveLength(gone ? 1 : 2);
         await expect(runner.runOnce()).resolves.toMatchObject({ processed: 0 });
         expect(reads).toHaveBeenCalledTimes(4);
       }
