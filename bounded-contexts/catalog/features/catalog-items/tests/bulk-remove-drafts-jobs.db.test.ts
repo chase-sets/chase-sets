@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -141,7 +141,7 @@ describeDb("Catalog bulk draft removal jobs (db)", () => {
     expect(partial).toMatchObject({
       status: "running",
       progress: { completed: 1, total: 4 },
-      result: { total: 1, candidates: expect.any(Array) },
+      result: null,
     });
     const abandoned = await unitStore().claimNext({
       claimOwnerId: "owner_b",
@@ -371,4 +371,238 @@ describeDb("Catalog bulk draft removal jobs (db)", () => {
     });
     expect(await tagged()).toEqual(["cat_5"]);
   });
+
+  describe("a job's progress", () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `cat_${String(index).padStart(3, "0")}`);
+    const removed = (id: string) => ({
+      item_ids: [id],
+      total: 1,
+      succeeded_count: 1,
+      skipped_count: 0,
+      failed_count: 0,
+      candidates: [{ catalog_item_id: id, title: id, status: "removed", outcome: "succeeded", reason: null }],
+    });
+    /** The Catalog services, with what a unit does to its item replaced. */
+    const removing = (remove: (id: string) => Promise<ReturnType<typeof removed>> = async (id) => removed(id)) =>
+      ({ items: { removeDraftsBulk: ([id]: string[]) => remove(id!) } }) as unknown as CatalogServices;
+    const run = (claimOwnerId: string, doing = removing(), claimTtlMs = 60_000) =>
+      jobs.processNext({
+        claimOwnerId,
+        claimTtlMs,
+        services: doing,
+        workflowMaxActiveClaims: 2,
+        jobMaxActiveClaims: 2,
+      });
+    const stored = async (jobId: string) =>
+      (
+        await pool.query<{ progress: { completed: number; total: number }; result: unknown }>(
+          "SELECT progress, result FROM catalog_authoring_bulk_jobs WHERE job_id = $1",
+          [jobId],
+        )
+      ).rows[0]!;
+    const snapshotsOf = async (jobId: string) =>
+      (
+        await pool.query<{ snapshot: NonNullable<Awaited<ReturnType<typeof jobs.get>>> }>(
+          "SELECT snapshot FROM catalog_authoring_bulk_job_events WHERE job_id = $1 ORDER BY sequence",
+          [jobId],
+        )
+      ).rows.map(({ snapshot }) => snapshot);
+    const candidateIds = (result: unknown) =>
+      (result as { candidates: { catalog_item_id: string }[] }).candidates.map(
+        (candidate) => candidate.catalog_item_id,
+      );
+    const waitForLocks = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const waiting = await pool.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+          );
+          expect(waiting.rows).toHaveLength(count);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+
+    it("D9: stores as much for the last unit as for the first, and the complete result once", async () => {
+      const job = await enqueue(ids(60));
+      while (await run("owner_a"));
+
+      const completed = await jobs.get(job.jobId, context);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { phase: "completed", completed: 60, total: 60 },
+        result: { item_ids: ids(60), total: 60, succeeded_count: 60, skipped_count: 0, failed_count: 0 },
+      });
+      expect(candidateIds(completed?.result)).toEqual(ids(60));
+
+      const snapshots = await snapshotsOf(job.jobId);
+      expect(snapshots.at(-1)).toEqual(completed);
+      const before = snapshots.slice(0, -1);
+      expect(before.every((snapshot) => snapshot.status !== "completed" && snapshot.result === null)).toBe(true);
+      expect(new Set(before.map((snapshot) => snapshot.progress.completed))).toEqual(new Set(range(60)));
+      const sizes = before.slice(2).map((snapshot) => JSON.stringify(snapshot).length);
+      // One digit more in `completed`.
+      expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+    });
+
+    it("D10: counts a unit once, by the worker that ends it", async () => {
+      const job = await enqueue(ids(3));
+      let finishLate = () => {};
+      const late = new Promise<void>((resolve) => (finishLate = resolve));
+      const slow = run(
+        "owner_slow",
+        removing(async (id) => {
+          await late;
+          return removed(id);
+        }),
+        20,
+      );
+      await vi.waitFor(async () => {
+        const expired = await jobs.getWorkUnitSummary({ jobId: job.jobId });
+        expect(expired.expiredClaims).toBe(1);
+      });
+
+      expect(await run("owner_b")).toBe(true);
+      expect((await stored(job.jobId)).progress).toMatchObject({ completed: 1, total: 3 });
+      finishLate();
+      expect(await slow).toBe(false);
+      expect((await stored(job.jobId)).progress).toMatchObject({ completed: 1, total: 3 });
+
+      // A unit given back has not ended.
+      const handedBack = removing(async () => Promise.reject(new Error("Lost lease synthetic handoff")));
+      expect(await run("owner_c", handedBack)).toBe(false);
+      expect((await stored(job.jobId)).progress).toMatchObject({ completed: 1, total: 3 });
+
+      while (await run("owner_d"));
+      const completed = await jobs.get(job.jobId, context);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { completed: 3, total: 3 },
+        result: { total: 3 },
+      });
+      expect(candidateIds(completed?.result)).toEqual(ids(3));
+    });
+
+    it("D11: two units that end at the same moment leave one complete result", async () => {
+      const job = await enqueue(ids(3));
+      expect(await run("owner_a")).toBe(true);
+      const holder = await pool.connect();
+      let ending: Promise<boolean[]> | undefined;
+      try {
+        let release = () => {};
+        const together = new Promise<void>((resolve) => (release = resolve));
+        let started = 0;
+        const last = removing(async (id) => {
+          started += 1;
+          await together;
+          return removed(id);
+        });
+        ending = Promise.all([run("owner_b", last), run("owner_c", last)]);
+        await vi.waitFor(() => expect(started).toBe(2));
+        // Both have ended their unit before either may write to the job.
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM catalog_authoring_bulk_jobs WHERE job_id = $1 FOR UPDATE", [job.jobId]);
+        release();
+        await waitForLocks(2);
+      } finally {
+        await holder.query("COMMIT");
+        holder.release();
+      }
+      expect(await ending).toEqual([true, true]);
+
+      const completed = await jobs.get(job.jobId, context);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { completed: 3, total: 3 },
+        result: { total: 3 },
+      });
+      expect(candidateIds(completed?.result)).toEqual(ids(3));
+      expect((await snapshotsOf(job.jobId)).filter(({ status }) => status === "completed")).toHaveLength(1);
+    });
+
+    it.each([
+      ["in the middle", 1],
+      ["last", 2],
+    ])("D12: stays right when a worker of an earlier release ends the unit %s", async (_name, before) => {
+      const job = await enqueue(ids(3));
+      for (const _ of range(before)) expect(await run("owner_a")).toBe(true);
+      const claimed = await unitStore().claimNext({
+        claimOwnerId: "owner_old",
+        claimTtlMs: 60_000,
+        workflowMaxActiveClaims: 1,
+        jobMaxActiveClaims: 1,
+        jobKinds: [kind],
+      });
+      const { claimToken, claimOwnerId, unit } = claimed.claim!;
+      // It counted every unit each time, and stored what became of them so far.
+      const ended = ids(before + 1);
+      const partial = {
+        item_ids: ids(3),
+        total: ended.length,
+        succeeded_count: ended.length,
+        skipped_count: 0,
+        failed_count: 0,
+      };
+      const written = {
+        parentProgress: {
+          phase: before === 2 ? ("completed" as const) : ("running" as const),
+          completed: ended.length,
+          total: 3,
+          currentName: null,
+          status: before === 2 ? "completed" : "running",
+        },
+        parentResult: { ...partial, candidates: ended.flatMap((id) => removed(id).candidates) },
+        completeJob: before === 2,
+      };
+      expect(
+        await unitStore().recordTerminal({
+          jobId: job.jobId,
+          unitId: unit.unitId,
+          claimOwnerId,
+          claimToken,
+          state: "completed",
+          unitResult: { itemId: unit.unitId, result: removed(unit.unitId) },
+          errorMessage: null,
+          ...written,
+        }),
+      ).toBe("recorded");
+      if (before === 1) {
+        // What it stored so far is not passed on as the job's result.
+        expect((await stored(job.jobId)).result).toMatchObject({ total: 2 });
+        expect(await jobs.get(job.jobId, context)).toMatchObject({ status: "running", result: null });
+      }
+
+      while (await run("owner_b"));
+      const completed = await jobs.get(job.jobId, context);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { completed: 3, total: 3 },
+        result: { total: 3 },
+      });
+      expect(candidateIds(completed?.result)).toEqual(ids(3));
+    });
+
+    it("D13: keeps the complete result when the last unit fails", async () => {
+      const job = await enqueue(ids(3));
+      for (const _ of range(2)) expect(await run("owner_a")).toBe(true);
+      expect(
+        await run(
+          "owner_a",
+          removing(async () => Promise.reject(new Error("Synthetic failure."))),
+        ),
+      ).toBe(true);
+
+      const completed = await jobs.get(job.jobId, context);
+      expect(completed).toMatchObject({
+        status: "completed",
+        progress: { completed: 3, total: 3 },
+        result: { total: 2 },
+      });
+      expect(candidateIds(completed?.result)).toEqual(ids(2));
+      expect(await jobs.getWorkUnitSummary({ jobId: job.jobId })).toMatchObject({ completed: 2, failed: 1 });
+    });
+  });
 });
+
+function range(count: number): number[] {
+  return Array.from({ length: count }, (_, index) => index);
+}
