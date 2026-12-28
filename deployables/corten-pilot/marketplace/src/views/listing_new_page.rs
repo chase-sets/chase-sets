@@ -1,6 +1,6 @@
 //! Create listing's page (marketplace's `MarketplaceListingCreatePage`): the header with Back to
-//! listings, then one form. Its left column is the product (the catalog search and its matches,
-//! or the chosen item and its options), the price, the quantity and, for an account without its
+//! listings, then one form. Its left column is the product (the seller's stock as it is, the catalog
+//! search and its matches, or the chosen item and its options), the price, the quantity and, for an account without its
 //! Listing stock, the ship-from address; the right is the photos and the ones the item still
 //! needs. The seller's own stock and the buyer limits fold under them, then the three buttons and
 //! what the price would pay.
@@ -16,12 +16,17 @@ use platform::{
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
-use super::{Fold, on_public, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{
+    Fold, on_public,
+    photo_checks::PhotoChecks,
+    product_options::{named_options, options_text},
+    take_home_line::TakeHomeLine,
+};
 use crate::{
-    api::{SupplyItem, TermsPreview},
+    api::{Dimension, SupplyItem, TermsPreview},
     app::url,
-    items,
-    listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
+    items::{self, Picks},
+    listing_new::{self, Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
     text::{InventoryMsg, ListingNewMsg, Pilot},
 };
 
@@ -49,6 +54,9 @@ pub struct ProductId;
 /// The photos the inventory item needs.
 #[derive(Id)]
 pub struct ReadinessId;
+/// What a refused form says of an option that was not chosen, by its dimension.
+#[derive(Id)]
+struct MissingOptionId<'a>(&'a str);
 /// What the price would pay.
 #[derive(Id)]
 pub struct FeesId;
@@ -257,7 +265,12 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewL
     let stocked = !d.inventory_item_id.is_empty();
     html! {
         <div id={ProductId} class={Column}>
-            <CatalogPicker t={t} p={p} m={m} screen={screen} />
+            <input type="hidden" name={f.stock_shown} value={screen.selected().map_or("", |item| item.item_id.as_str())}>
+            if let Some(item) = screen.selected() {
+                <ChosenStock p={p} screen={screen} item={item} />
+            } else {
+                <CatalogPicker t={t} p={p} m={m} screen={screen} />
+            }
             <div class={Grid}>
                 <label class={Field}>
                     <span class={Label}>{p.listing_new_price()}</span>
@@ -408,6 +421,46 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewL
     }
 }
 
+/// The seller's stock the listing is made from: its options are what it is, not a choice. An item
+/// chosen before it goes along unseen, for a seller who leaves the stock again.
+#[component(css = NewListingPage)]
+fn ChosenStock<'a>(p: Pilot, screen: &'a NewListingScreen, item: &'a SupplyItem) -> impl Render {
+    let f = ListingFields::FIELDS;
+    let d = &screen.draft;
+    let facts = if item.selected_options.is_empty() { Vec::new() } else { named_options(item.product_summary.as_deref()) };
+    html! {
+        <div class={Picker}>
+            if !d.catalog_item_id.is_empty() {
+                <input type="hidden" name={f.catalog_item_id} value={&d.catalog_item_id}>
+                for (dimension, option) in &d.options {
+                    <input type="hidden" name={format!("{OPTION}{dimension}")} value={option}>
+                }
+            }
+            <div class={Chosen}>
+                <div>
+                    <p class={Strong}>{item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id)}</p>
+                    if let Some(subtitle) = item.item_subtitle.as_ref().filter(|s| !s.trim().is_empty()) {
+                        <p class={Muted}>{subtitle}</p>
+                    }
+                    if !facts.is_empty() {
+                        <dl class={Facts}>
+                            for (name, value) in facts {
+                                <div>
+                                    <dt>{name.unwrap_or(p.inventory_options())}</dt>
+                                    <dd>{value}</dd>
+                                </div>
+                            }
+                        </dl>
+                    }
+                </div>
+                <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
+                    {p.listing_new_change_item()}
+                </button>
+            </div>
+        </div>
+    }
+}
+
 /// The catalog search and its matches, or the chosen item and its options.
 #[component(css = NewListingPage)]
 fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
@@ -420,6 +473,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
         Catalog::Failed => Some(t.page_catalog_item_lookup_failed()),
         Catalog::Chosen { .. } => None,
     };
+    let missing = |dimension: &Dimension, picks: &Picks| screen.refused && listing_new::unchosen(dimension, picks);
     html! {
         <div class={Picker}>
             if let Catalog::Chosen { item, picks, reset } = &screen.catalog {
@@ -445,26 +499,35 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                 if let Some(schema) = &item.product_schema {
                     <div class={Grid}>
                         for dimension in items::active_dimensions(schema, picks) {
-                            <label class={Field}>
-                                <span class={Label}>{&dimension.dimension_name}</span>
-                                <select
-                                    name={format!("{OPTION}{}", dimension.dimension_id)}
-                                    data-redraw
-                                    required={dimension.required}
-                                >
-                                    if !picks.contains_key(&dimension.dimension_id) {
-                                        <option value="" selected>{t.page_choose_product_option()}</option>
-                                    }
-                                    for option in items::ordered_options(dimension, picks) {
-                                        <option
-                                            value={&option.option_id}
-                                            selected={picks.get(&dimension.dimension_id) == Some(&option.option_id)}
-                                        >
-                                            {items::option_label(option)}
-                                        </option>
-                                    }
-                                </select>
-                            </label>
+                            <div class={Field}>
+                                <label class={Field}>
+                                    <span class={Label}>{&dimension.dimension_name}</span>
+                                    <select
+                                        name={format!("{OPTION}{}", dimension.dimension_id)}
+                                        data-redraw
+                                        required={dimension.required}
+                                        aria-invalid={missing(dimension, picks).then_some("true")}
+                                        aria-describedby={missing(dimension, picks).then_some(MissingOptionId(&dimension.dimension_id))}
+                                    >
+                                        if !picks.contains_key(&dimension.dimension_id) {
+                                            <option value="" selected>{t.page_choose_product_option()}</option>
+                                        }
+                                        for option in items::ordered_options(dimension, picks) {
+                                            <option
+                                                value={&option.option_id}
+                                                selected={picks.get(&dimension.dimension_id) == Some(&option.option_id)}
+                                            >
+                                                {items::option_label(option)}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                if missing(dimension, picks) {
+                                    <p id={MissingOptionId(&dimension.dimension_id)} class="field-error">
+                                        {p.listing_new_choose_option(&dimension.dimension_name)}
+                                    </p>
+                                }
+                            </div>
                         }
                     </div>
                     <p>

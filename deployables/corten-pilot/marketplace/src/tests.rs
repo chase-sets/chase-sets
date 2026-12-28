@@ -16725,8 +16725,12 @@ async fn the_catalog_search_finds_chooses_and_asks_for_each_option_that_applies(
     assert!(text(&html).contains("Nothing matched. Try fewer words."), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?q=broken"), Some("lister"))).await;
     assert!(text(&html).contains("We couldn&#39;t search just now. Try again."), "{html}");
-    // Chosen: a raw card asks for its condition, not a grade.
+    // Chosen: the form first, and what a card needs once the seller says which it is.
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?choose=cat_card"), Some("lister"))).await;
+    assert!(html.contains(r#"name="option.dim_form""#) && !html.contains(r#"name="option.dim_condition""#), "{html}");
+    // A raw card asks for its condition, not a grade.
+    let (_, _, html) =
+        pilot.send(get(&format!("{LISTING_NEW}?catalogItemId=cat_card&option.dim_form=chc_raw&redraw=1"), Some("lister"))).await;
     assert!(html.contains(r#"name="option.dim_form""#) && html.contains(r#"name="option.dim_condition""#), "{html}");
     assert!(!html.contains(r#"name="option.dim_grade""#), "{html}");
     // Graded: the grade, and no condition.
@@ -21146,6 +21150,10 @@ async fn create_inventory_item_finds_chooses_and_sends_the_options() {
     let (status, headers, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers.contains_key("corten-patch") || !html.contains("<html"), "a patch: {html}");
+    assert!(html.contains(r#"name="option.dim_form""#) && !html.contains(r#"name="option.dim_condition""#), "{html}");
+    let mut req = get("/account/inventory?catalogItemId=cat_card&option.dim_form=chc_raw&redraw=1", Some("seller"));
+    req.headers_mut().insert("corten", "action".parse().unwrap());
+    let (_, _, html) = pilot.send(req).await;
     assert!(html.contains(r#"name="option.dim_form""#) && html.contains(r#"name="option.dim_condition""#), "{html}");
     assert!(!html.contains(r#"name="option.dim_grade""#), "a grade applies only to graded cards");
     let attempt = item_attempt(&html);
@@ -32844,9 +32852,11 @@ async fn the_resolution_drawer_finds_an_item_sends_the_fix_and_moves_to_the_next
     let (_, _, html) = pilot.send(get(&format!("{at}&q=twilight&redraw=1"), Some("seller"))).await;
     assert!(html.contains(r#"name="choose" value="cat_etb""#), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{at}&choose=cat_card&storageLocationId=loc_main"), Some("seller"))).await;
-    assert!(html.contains(r#"name="option.dim_form""#) && html.contains(r#"name="option.dim_condition""#), "{html}");
+    assert!(html.contains(r#"name="option.dim_form""#) && html.contains("/rows/row_2/resolve\" disabled"), "{html}");
     assert!(html.contains(r#"<option value="loc_main" selected>"#), "the location kept: {html}");
-    assert!(!html.contains("/rows/row_2/resolve\" disabled"), "every required option has its first: {html}");
+    let chosen = "catalogItemId=cat_card&option.dim_form=chc_raw&option.dim_condition=chc_lp&redraw=1";
+    let (_, _, html) = pilot.send(get(&format!("{at}&{chosen}&storageLocationId=loc_main"), Some("seller"))).await;
+    assert!(!html.contains("/rows/row_2/resolve\" disabled"), "every required option is chosen: {html}");
 
     // Apply: the API's body with the row's facts, as the form's attempt, then the next row that needs the seller.
     let attempt = new_attempt();

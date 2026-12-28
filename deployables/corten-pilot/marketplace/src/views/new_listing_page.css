@@ -145,6 +145,20 @@
   padding: 0;
   list-style: none;
 }
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0 0;
+}
+.facts dt {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+}
 .match {
   display: flex;
   flex-wrap: wrap;
