@@ -34,7 +34,7 @@ const onePixelPng = Uint8Array.from(
 );
 
 /** A card-like picture: a plain border that trims away, then soft shapes with camera-like noise and some alpha. */
-async function picture(format: "jpeg" | "png") {
+function pictureRaster(format: "jpeg" | "png") {
   const [width, height, border] = [420, 560, 20];
   const pixels = Buffer.alloc(width * height * 4, 255);
   let state = 0x7766;
@@ -49,8 +49,46 @@ async function picture(format: "jpeg" | "png") {
       if (format === "png" && x > 300) pixels[offset + 3] = 128;
     }
   }
+  return { pixels, width, height };
+}
+
+async function picture(format: "jpeg" | "png") {
+  const { pixels, width, height } = pictureRaster(format);
   const image = sharp(pixels, { raw: { width, height, channels: 4 } });
   return new Uint8Array(await (format === "jpeg" ? image.jpeg({ quality: 90 }) : image.png()).toBuffer());
+}
+
+type Place = (row: number, column: number, width: number, height: number) => readonly [x: number, y: number];
+
+/** For each EXIF orientation, where in the upright picture a pixel of the camera's own rows and columns belongs. */
+const exifPlaces: readonly (readonly [orientation: number, sideways: boolean, place: Place])[] = [
+  [1, false, (row, column) => [column, row]],
+  [2, false, (row, column, width) => [width - 1 - column, row]],
+  [3, false, (row, column, width, height) => [width - 1 - column, height - 1 - row]],
+  [4, false, (row, column, _width, height) => [column, height - 1 - row]],
+  [5, true, (row, column) => [row, column]],
+  [6, true, (row, column, width) => [width - 1 - row, column]],
+  [7, true, (row, column, width, height) => [width - 1 - row, height - 1 - column]],
+  [8, true, (row, column, _width, height) => [row, height - 1 - column]],
+];
+
+/** The upright picture as a camera held another way records it: turned pixels and a tag that says how. */
+async function taggedPicture(orientation: number, sideways: boolean, place: Place) {
+  const { pixels, width, height } = pictureRaster("png");
+  const [columns, rows] = sideways ? [height, width] : [width, height];
+  const recorded = Buffer.alloc(pixels.length);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const [x, y] = place(row, column, width, height);
+      pixels.copy(recorded, (row * columns + column) * 4, (y * width + x) * 4, (y * width + x + 1) * 4);
+    }
+  }
+  const body = await sharp(recorded, { raw: { width: columns, height: rows, channels: 4 } })
+    .withMetadata({ orientation })
+    .png()
+    .toBuffer();
+  expect(await sharp(body).metadata()).toMatchObject({ width: columns, height: rows, orientation });
+  return new Uint8Array(body);
 }
 
 function assetStorage(putObject: (key: string, body: Uint8Array) => Promise<void>) {
@@ -201,6 +239,38 @@ describe("normalizeListingPhoto", () => {
     expect(actual.equals(expected.data)).toBe(true);
   });
 
+  it.each(exifPlaces)(
+    "stores a photo with EXIF orientation %i upright in every size, without the tag",
+    async (...exif) => {
+      const store = async (sourceBody: Uint8Array) => {
+        const stored = new Map<string, Uint8Array>();
+        const { assetSet } = await normalizeListingPhoto({
+          ...upload,
+          sourceBody,
+          photoStorage: assetStorage(async (key, body) => void stored.set(key, body)),
+        });
+        return [assetSet.source, ...assetSet.variants].map(({ width, height, storageKey }) => ({
+          width,
+          height,
+          body: Buffer.from(stored.get(storageKey)!),
+        }));
+      };
+      const upright = await store(await picture("png"));
+      const tagged = await store(await taggedPicture(...exif));
+
+      expect(tagged[0]).toMatchObject({ width: 380, height: 520 });
+      expect(tagged.map(({ width, height }) => [width, height])).toEqual(
+        upright.map(({ width, height }) => [width, height]),
+      );
+      for (const [index, { width, height, body }] of tagged.entries()) {
+        expect(body.equals(upright[index]!.body)).toBe(true);
+        const metadata = await sharp(body).metadata();
+        expect(metadata).toMatchObject({ width, height });
+        expect(metadata.orientation).toBeUndefined();
+        expect(metadata.exif).toBeUndefined();
+      }
+    },
+  );
   it("stores all sizes at the same time and lists them in their own order", async () => {
     let running = 0;
     let mostRunning = 0;
