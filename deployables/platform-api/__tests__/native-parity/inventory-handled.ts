@@ -107,9 +107,7 @@ export async function handledEvents(bench: Bench) {
   await bench.waitForHandledEvents(true);
   for (const [source, position] of idle)
     await read(`after an event of ${source} nobody handles`, source, position, expected(source, []));
-  const logged = await waitLogged(bench, () =>
-    compare.ask(after(bench, all, { inventory: idle.get("inventory")! })),
-  );
+  const logged = await waitLogged(bench, () => compare.ask(after(bench, all, { inventory: idle.get("inventory")! })));
   const skipped = Number(/skipped=(\d+)/u.exec(logged)?.[1]);
   compare.note("the waits the native host skipped", skipped === own("inventory").length ? null : logged);
 
