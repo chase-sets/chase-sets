@@ -11819,6 +11819,26 @@ pub struct ListingDifferences {
     /// The newest comparison could not check everything.
     pub incomplete: bool,
     pub rows: Vec<ListingDifference>,
+    /// Listings that ended on the channel and are still for sale here.
+    pub ended: EndedListings,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EndedListings {
+    pub total: u64,
+    pub rows: Vec<EndedListing>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EndedListing {
+    /// Answered with `keep` once the seller has seen it.
+    pub key: String,
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    /// When Chase Sets noticed.
+    pub ended_at: String,
 }
 
 /// One listing that differs, with both sides' values.
@@ -11834,6 +11854,8 @@ pub struct ListingDifference {
     pub in_chase_sets: ListingSide,
     /// The channel has fewer for sale, so a sale there may not be recorded here yet.
     pub maybe_sold: bool,
+    /// The listing here, where its price can be changed for good.
+    pub listing_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -11850,6 +11872,8 @@ pub struct ListingSide {
 pub struct SettledDifferences {
     pub settled: u64,
     pub changed: u64,
+    /// Chase Sets sends its values by itself, without a sync of the seller's.
+    pub sending: bool,
 }
 
 /// What Channels says of a pairing. A state this page does not know fails the read, so the page
