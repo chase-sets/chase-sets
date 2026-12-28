@@ -7,6 +7,10 @@ export {
 } from "./support/runtime-support/asset-and-observation-bindings";
 export { catalogApiPermissionMiddleware } from "./support/request-support/permission-middleware";
 export { createCatalogSavedListProductLookup } from "./support/request-support/saved-list-product-lookup";
+export type {
+  CatalogProductSelection,
+  CatalogProductSelectionResolution,
+} from "./support/request-support/product-selection";
 export {
   catalogIntegrationSeedRequirements,
   inspectCatalogIntegrationSeedState,
