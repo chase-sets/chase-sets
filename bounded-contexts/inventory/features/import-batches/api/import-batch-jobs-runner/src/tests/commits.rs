@@ -164,7 +164,7 @@ fn the_rules_are_the_incumbent_text() {
             ITEMS,
             "    createItem: async (params, context) => {",
             "    listItems: (params) =>",
-            0xccad_05a6_62f6_008e,
+            0x9494_7449_0e0b_443d,
         ),
         (
             ITEMS,
