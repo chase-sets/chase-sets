@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { contradictsItself } from "../domain/answer-coverage";
 import type { ProviderObservationCapture } from "../domain/provider-observation-mapper";
 
 export type MarketCaptureCursor = Readonly<{ afterExternalKey: string; generation: number }>;
@@ -117,7 +118,8 @@ export async function commitProviderObservationCapture(
       ],
     );
   }
-  for (const row of capture.weekly) {
+  // These two keep one row per week and per day, so an answer that contradicts itself must not replace a good one.
+  for (const row of contradictsItself(capture.header.history?.coverage) ? [] : capture.weekly) {
     await db.query(
       `INSERT INTO pricing_external_weekly_sale_buckets (
            provider_key, external_key, catalog_item_id, catalog_product_key, week_start, provider_condition,
@@ -162,7 +164,7 @@ export async function commitProviderObservationCapture(
       ],
     );
   }
-  for (const row of capture.snapshots) {
+  for (const row of contradictsItself(capture.header.listings?.coverage) ? [] : capture.snapshots) {
     await db.query(
       `INSERT INTO pricing_external_listing_snapshots (
            provider_key, catalog_item_id, provider_variant, provider_language, provider_condition, observed_on,
