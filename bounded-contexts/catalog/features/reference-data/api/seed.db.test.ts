@@ -10,7 +10,11 @@ import {
   createTestDatabaseSnapshot,
   type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
 import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
@@ -142,7 +146,11 @@ describeDb("English Pokemon reference data seed against the TCGdex English set l
 
   const drain = () => drainLocalProjectionHandlerSets("catalog", pool, services.projectors);
   const promotionDeps = () =>
-    ({ eventStore: createPostgresEventStore({ pool }), db: pool }) as object as CatalogRuntimeDeps;
+    ({
+      eventStore: createPostgresEventStore({ pool }),
+      checkpointStore: createPostgresProjectionStore({ db: pool }),
+      db: pool,
+    }) as object as CatalogRuntimeDeps;
 
   async function runSeed(): Promise<void> {
     await seedReferenceData(services);
