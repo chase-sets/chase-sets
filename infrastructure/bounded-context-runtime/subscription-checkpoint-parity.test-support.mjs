@@ -22,6 +22,13 @@ const rust = (...args) =>
     .split(/\r?\n/)
     .map((line) => line.split("\t"));
 
+// The native statement bounds its own wait for the fence and is otherwise the incumbent's.
+const boundedHead = (sql) =>
+  sql.replace(
+    "WITH append_fence AS MATERIALIZED ( SELECT pg_advisory_xact_lock($1::bigint) )",
+    "WITH patience AS MATERIALIZED ( SELECT set_config('lock_timeout', '5s', true) ), append_fence AS MATERIALIZED ( SELECT pg_advisory_xact_lock($1::bigint) FROM patience )",
+  );
+
 for (const scenario of cases) {
   const trace = [];
   let active = scenario !== "lost-before";
@@ -127,7 +134,7 @@ for (const [head, expected] of headCases) {
   const trace = [];
   const source = {
     async query(statement, params) {
-      trace.push(["sql", statement.trim().replace(/\s+/g, " "), ...params.map(String)]);
+      trace.push(["sql", boundedHead(statement.trim().replace(/\s+/g, " ")), ...params.map(String)]);
       if (head === "query-error") throw new Error("query-error");
       return { rows: head === "absent" ? [] : [{ head: head === "null" ? null : head }] };
     },
@@ -164,7 +171,7 @@ for (const [variant, overrides, expected] of pageCases) {
     async query(statement, params) {
       const sql = statement.trim().replace(/\s+/g, " ");
       if (sql.startsWith("WITH append_fence AS MATERIALIZED")) {
-        trace.push(["sql", sql, ...params.map(String)]);
+        trace.push(["sql", boundedHead(sql), ...params.map(String)]);
         return { rows: [{ head: "9007199254740996" }] };
       }
       trace.push(["sql", sql]);

@@ -99,6 +99,15 @@ function contentHash(value: unknown): string {
   return `sha256:${createHash("sha256").update(stableStringify(value)).digest("hex")}`;
 }
 
+/** An ISO-8601 time the database can store too: Date.parse also reads a bare year and rolls February 30 into March. */
+function isIsoTime(value: string): boolean {
+  const day = /^([12]\d{3}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)?)?$/.exec(
+    value,
+  )?.[1];
+  if (!day || Number.isNaN(Date.parse(value))) return false;
+  return new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
+}
+
 function documentVersion(document: PolicyDocument): number {
   return document.history?.length ?? 1;
 }
@@ -553,8 +562,17 @@ export function createListingEvidencePolicyRuntime(
       }>,
       context: EventStoreContext,
     ) {
-      if (!input.effectiveFrom || Number.isNaN(Date.parse(input.effectiveFrom)))
-        throw new Error("An explicit effective time is required before activation.");
+      const { effectiveFrom, effectiveUntil } = input;
+      if (!isIsoTime(effectiveFrom))
+        throw new Error("An explicit effective time is required before activation, for example 2026-12-28T00:00:00Z.");
+      // Checked before anything is written: the version in force is ended before the new one is created.
+      if (
+        effectiveUntil !== null &&
+        !(isIsoTime(effectiveUntil) && Date.parse(effectiveUntil) > Date.parse(effectiveFrom))
+      )
+        throw new Error(
+          "effectiveUntil must be a time after effectiveFrom, for example 2026-12-28T00:00:00Z. Leave it out for no end.",
+        );
       const document = await getDocument(documentId);
       const draft = policyFromDocument(document);
       if (document.status !== "inactive" || draft.lifecycle !== "validated" || !draft.validation) {
