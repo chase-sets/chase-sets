@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import { readFileSync } from "node:fs";
@@ -33,6 +34,7 @@ import {
 import {
   capturedTcgdexSet,
   context,
+  grantFreeRowLease,
   lorcanaCardPrintObservation,
   pokemonObservation,
   tcgdexSetObservation,
@@ -138,8 +140,11 @@ function harness(projected: readonly ProjectedReferenceRecord[] = []) {
   const { eventStore } = createInMemoryEventStore();
   const deps = {
     eventStore,
+    checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        const lease = grantFreeRowLease<T>(sql, values);
+        if (lease) return lease;
         const rows = sql.includes("attributes ->> $2")
           ? projected.filter((row) => row.type_key === values[0] && row.attributes[String(values[1])] === values[2])
           : sql.includes("WHERE type_key = $1 AND key = $2")
@@ -618,6 +623,38 @@ describe("promotion reference hierarchy provisioning against authoritative Refer
     );
   });
 
+  it.each([
+    ["never comes free", "INSERT INTO catalog_sync_fanout_leases"],
+    ["is lost before the write", "UPDATE catalog_sync_fanout_leases"],
+  ])("creates no Set and fails as a passing conflict when the set creation lease %s", async (_, refused) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const h = harness();
+      const db = h.deps.db;
+      const deps = {
+        ...h.deps,
+        db: {
+          query: async (sql: string, values: readonly unknown[] = []) =>
+            sql.includes(refused) ? { rowCount: 0, rows: [] } : db.query(sql, values),
+        },
+      } as object as CatalogRuntimeDeps;
+      const provisioned = expect(
+        resolvePromotionReferenceHierarchy({
+          deps,
+          referenceData: h.referenceData,
+          profile: syntheticProfile(),
+          normalized,
+          context,
+        }),
+      ).rejects.toMatchObject({ code: "concurrency_conflict" });
+      await vi.advanceTimersByTimeAsync(31_000);
+      await provisioned;
+      expect(await h.types(recordStream)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe("reuse candidates are proven by their discovering selector (F2)", () => {
     const projectedByKey: ProjectedReferenceRecord = {
       reference_record_id: reusedId,
@@ -896,8 +933,11 @@ function seededExpansionHarness(
   const projected = new Map<string, ProjectedReferenceRecord & { status: string }>();
   const deps = {
     eventStore,
+    checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        const lease = grantFreeRowLease<T>(sql, values);
+        if (lease) return lease;
         const discoverable = [...projected.values()].filter(
           (row) => !sql.includes("status IN ('draft', 'active')") || row.status === "draft" || row.status === "active",
         );
