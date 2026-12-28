@@ -534,12 +534,13 @@ const admissions: readonly (readonly [Fact, readonly string[]])[] = [
     ["req_twice 101 acc_a chn_a 1 1"],
   ],
   // A read that observed a card's asks deletes the seller's own from more than a
-  // day before it, in its currency. Every sale stays.
+  // day before it, in its currency, unless its listings failed part way or
+  // contradict themselves. Every sale stays.
   [
     read(
       "req_n_old",
       3 * day,
-      [201, 202, 203, 204, 205].map((id) => product(id)),
+      [201, 202, 203, 204, 205, 207, 208, 209].map((id) => product(id)),
     ),
     [
       "req_n_old 201 acc_a chn_a 1 0",
@@ -547,6 +548,9 @@ const admissions: readonly (readonly [Fact, readonly string[]])[] = [
       "req_n_old 203 acc_a chn_a 1 0",
       "req_n_old 204 acc_a chn_a 1 0",
       "req_n_old 205 acc_a chn_a 1 0",
+      "req_n_old 207 acc_a chn_a 1 1",
+      "req_n_old 208 acc_a chn_a 1 1",
+      "req_n_old 209 acc_a chn_a 1 0",
     ],
   ],
   [read("req_n_past", day + 1, [product(206)]), ["req_n_past 206 acc_a chn_a 1 0"]],
@@ -561,12 +565,19 @@ const admissions: readonly (readonly [Fact, readonly string[]])[] = [
       product(202, { listings: answer([], { status: "unavailable", coverage: "none" }) }),
       product(203, { listings: answer([]) }),
       product(206),
+      product(207, { listings: answer([ask()], { coverage: "unknown" }) }),
+      product(208, { listings: answer([ask()], { coverage: "inconsistent" }) }),
+      // Only the coverage of its listings counts.
+      product(209, { sales: answer([sale()], { coverage: "inconsistent" }) }),
     ]),
     [
       "req_n_now 201 acc_a chn_a 1 1",
       "req_n_now 202 acc_a chn_a 1 0",
       "req_n_now 203 acc_a chn_a 1 0",
       "req_n_now 206 acc_a chn_a 1 1",
+      "req_n_now 207 acc_a chn_a 1 1",
+      "req_n_now 208 acc_a chn_a 1 1",
+      "req_n_now 209 acc_a chn_a 1 1",
     ],
   ],
   // One request in two events of its stream, each with another product.
