@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn suggestions_another_service_looks_up_are_not_native() {
         let native = |path: &str, contexts: &str, more: &[(&str, &str)]| {
-            let vars = [&NATIVE, &[(CONTEXTS, contexts)], more].concat();
+            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
             let var = |name: &str| {
                 let mut set = vars.iter().rev();
                 let found = set.find(|(key, _)| *key == name);
