@@ -64,6 +64,16 @@ const PAGES = [
   ["projections", "/platform/projections", "projections-operator"],
   ["projections-operation", "/platform/projections?selected=op_run", "projections-operator"],
   ["projections-poison", "/platform/projections?selected=poison-event%3Aevt_1", "projections-operator"],
+  [
+    "projections-group",
+    "/platform/projections?selected=settlement%3Asettlement-fulfillment-source-projection",
+    "projections-operator",
+  ],
+  [
+    "projections-blocked",
+    "/platform/projections?selected=settlement-fulfillment-source-projection%3Afulfillment%3Av2%3Afulfillment.shipment-shp_1",
+    "projections-operator",
+  ],
   ["projections-reference", "/platform/projections/reference", "ops"],
   ["provider-connections", "/platform/provider-connections", "providers-admin"],
 

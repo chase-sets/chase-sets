@@ -1464,7 +1464,7 @@ describe("Admin page projections", () => {
       preview.candidates.find((candidate: { catalog_item_id: string }) => candidate.catalog_item_id === invalidItemId),
     ).toMatchObject({
       outcome: "blocked",
-      reason: `Missing required field values: ${fieldId}.`,
+      reason: "Missing required field values: Card Name.",
     });
 
     const confirmResponse = await app.fetch(

@@ -231,13 +231,25 @@ describe("risk-alert request-manual-payout-review action", () => {
     const queueOnly = createActionHarness({ permissions: ["support.manage", "reported-content.view"] });
     const queueOnlyResponse = await queueOnly.post(knownAlertId, { action: "request-manual-payout-review" });
     expect(queueOnlyResponse.status).toBe(403);
-    expect(await queueOnlyResponse.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+    expect(await queueOnlyResponse.json()).toEqual({
+      error: {
+        code: "authorization_forbidden",
+        message:
+          "You don't have permission to hold this account's payouts. Ask someone who does to request the review.",
+      },
+    });
+    const outsider = createActionHarness({ permissions: ["support.manage"] });
+    const outsiderResponse = await outsider.post(knownAlertId, { action: "acknowledge" });
+    expect(outsiderResponse.status).toBe(403);
+    expect(await outsiderResponse.json()).toEqual({
+      error: { code: "authorization_forbidden", message: "You don't have access to risk alerts." },
+    });
 
     const unmounted = createActionHarness({ payoutReviewHoldMounted: false });
     const unmountedResponse = await unmounted.post(knownAlertId, { action: "request-manual-payout-review" });
     expect(unmountedResponse.status).toBe(400);
 
-    for (const harness of [tooLong, unknown, queueOnly, unmounted]) {
+    for (const harness of [tooLong, unknown, queueOnly, outsider, unmounted]) {
       expect(harness.placeRiskAlertHold).not.toHaveBeenCalled();
       expect(harness.appendToStream).not.toHaveBeenCalled();
     }
@@ -311,7 +323,7 @@ describe("risk-alerts HTTP action outcomes", () => {
       error: {
         code: "validation_failed",
         reason: "action-not-allowed",
-        message: "The risk alert action was rejected.",
+        message: "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
       },
     });
   });
@@ -332,7 +344,7 @@ describe("risk-alerts HTTP action outcomes", () => {
       error: {
         code: "not_found",
         reason: "alert-not-found",
-        message: "The risk alert action was rejected.",
+        message: "This alert isn't in the queue any more. Go back to Risk Alerts and open it from the list.",
       },
     });
   });
@@ -386,7 +398,7 @@ describe("risk-alerts HTTP action outcomes on the real runtime", () => {
       error: {
         code: "validation_failed",
         reason: "action-not-allowed",
-        message: "The risk alert action was rejected.",
+        message: "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
       },
     });
     expect(placeRiskAlertHold).not.toHaveBeenCalled();
@@ -407,7 +419,7 @@ describe("risk-alerts HTTP action outcomes on the real runtime", () => {
       error: {
         code: "not_found",
         reason: "alert-not-found",
-        message: "The risk alert action was rejected.",
+        message: "This alert isn't in the queue any more. Go back to Risk Alerts and open it from the list.",
       },
     });
     expect(placeRiskAlertHold).not.toHaveBeenCalled();

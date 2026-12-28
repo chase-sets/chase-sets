@@ -12219,7 +12219,7 @@ pub struct EbayOrderToCheck {
     pub inventory_item_id: Option<String>,
     pub quantity: Option<u64>,
     pub sold_at: String,
-    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    /// `unmapped`, `refused`, `in-check`, `cancelled`, `refunded` or `quantity-changed`.
     pub reason: String,
     /// Why Channels could not match an `unmapped` line.
     pub detail: Option<String>,

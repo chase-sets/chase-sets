@@ -7,6 +7,7 @@ pub mod orders;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod provider;
+pub mod refunds;
 pub mod shipped;
 pub mod shipping;
 #[cfg(test)]

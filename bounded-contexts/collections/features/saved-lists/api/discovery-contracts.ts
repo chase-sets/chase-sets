@@ -50,11 +50,6 @@ export type SavedListAdditionResponse = Readonly<{
   analyticsLabel: SavedListDiscoveryAnalyticsLabel;
 }>;
 
-export type RecentSavedListsResponse = Readonly<{
-  items: readonly RecentSavedList[];
-  count: number;
-}>;
-
 export type AnonymousSavedListIntentStatus = "active" | "claiming" | "claimed" | "expired";
 
 export type AnonymousSavedListIntent = Readonly<{

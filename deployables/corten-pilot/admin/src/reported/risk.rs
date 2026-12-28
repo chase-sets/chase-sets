@@ -20,7 +20,7 @@ use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{ActionForm, chosen, views};
+use super::{ActionForm, Refused, chosen, views};
 use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
@@ -163,8 +163,10 @@ async fn list(
 #[derive(Serialize, ToJson)]
 pub struct AlertScreen {
     pub alert: RiskAlert,
-    /// Why the last response was refused.
+    /// Which response was refused last, and why.
     pub refusal: Option<String>,
+    /// The note the refused response was sent with, to send again.
+    pub note: String,
     /// Whether the page shows the alert before the response it follows, which is not readable yet.
     pub catching_up: bool,
 }
@@ -192,7 +194,7 @@ async fn draw(
     headers: &HeaderMap,
     alert_id: &str,
     receipt: Option<Receipt>,
-    refusal: Option<String>,
+    refused: Option<Refused>,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -209,7 +211,8 @@ async fn draw(
         }
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    let screen = AlertScreen { alert, refusal, catching_up };
+    let (refusal, note) = Refused::shown(refused);
+    let screen = AlertScreen { alert, refusal, note, catching_up };
     let t: Ops = req.t();
     let title = t.risk_detail_meta_title(&views::alert_kind(t, &screen.alert.alert_kind)).to_string();
     let view = html! { <views::AlertPage t={t} p={req.t()} screen={&screen} /> };
@@ -252,13 +255,12 @@ async fn act(
                 Some(status) if status.is_client_error() => status,
                 _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
             };
-            let p: crate::text::Pilot = req.t();
-            let refusal = Some(error.refusal().unwrap_or(p.access_refused()).to_owned());
+            let refused = Refused::new(&req, &views::risk_action(req.t(), &form.action), &error, form.note);
             let status = match status {
                 StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
                 _ => StatusCode::UNPROCESSABLE_ENTITY,
             };
-            draw(&req, &staff.viewer, &config, &headers, alert_id, None, refusal, status).await
+            draw(&req, &staff.viewer, &config, &headers, alert_id, None, Some(refused), status).await
         }
     }
 }
