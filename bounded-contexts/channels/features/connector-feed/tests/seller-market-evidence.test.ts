@@ -93,7 +93,7 @@ describe("seller market evidence pace", () => {
     );
   });
 
-  it("waits twice as long as the pages read take, or the whole interval after an answer with gaps", () => {
+  it("waits after an answer twice as long as its pages take, or the whole interval when it has gaps", () => {
     const after = (salesPages: number, allRead: boolean) =>
       nextMarketRequestAt(new Date(issuedAt), { salesPages, allRead }).getTime() - Date.parse(issuedAt);
     expect([0, 1, 3, 4].map((pages) => after(pages, true))).toEqual([20_000, 20_000, 60_000, 80_000]);
@@ -158,6 +158,9 @@ describe("what a card's read adds", () => {
   it("remembers nothing of a read TCGplayer did not answer in full", () => {
     expect(settle([1, 30], { listings: unavailableAsks }).state).toBeNull();
     expect(settle([1, 30], { coverage: "unknown" }).state).toBeNull();
+    // Its reported total contradicts its rows, or changed between two pages.
+    expect(settle([1, 30], { coverage: "inconsistent" }).state).toBeNull();
+    expect(settle([1, 30], { listings: { coverage: "inconsistent", reportedTotal: 9 } }).state).toBeNull();
   });
 });
 

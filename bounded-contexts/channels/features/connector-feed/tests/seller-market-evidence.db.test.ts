@@ -681,12 +681,15 @@ describeDb("seller market evidence admission", () => {
     later(60_000);
     expect((await claim("granted")).work).toBeNull();
     expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
-    // One page of sales was read a minute ago, so the next request goes out at once.
+    // One page of sales takes 10 seconds at the extension's starting pace. Twice that must pass after the answer.
+    later(19_999);
+    expect((await claim("granted")).work).toBeNull();
+    later(1);
     const second = (await claim("granted")).work!;
     expect(productIds(second.request)).toEqual([202]);
     // The answer bound the seller, so the connector can stop before reading as anyone else.
     expect(second.seller).toBe(sellerDigest);
-    // Four pages take 40 seconds at the extension's starting pace. Twice that must pass.
+    // Four pages take 40 seconds.
     const soldAt = Array.from({ length: 100 }, (_, index) => Date.now() - (index + 1) * 86_400_000);
     const batch = evidenceBatch(second.request, { override: () => ({ sales: evidenceSales(soldAt) }) });
     expect((await ingest(evidenceSubmission(second.request, { batch }))).status).toBe(202);
@@ -707,6 +710,54 @@ describeDb("seller market evidence admission", () => {
     expect((await claim("granted")).work).toBeNull();
     later(1);
     expect(productIds((await claim("granted")).work!.request)).not.toEqual(productIds(request));
+  });
+
+  it("counts the wait from the answer, however late the browser gave it", async () => {
+    for (const id of [101, 202, 303, 404]) await stock("cat_" + id, id, [id * 10]);
+    const minute = 60_000;
+    /** Claims, answers `after` the claim, and expects nothing new until `wait` after the answer. */
+    async function answerLate(after: number, wait: number, override?: Override, settled?: () => Promise<unknown>) {
+      await h.refresh();
+      const { request } = (await claim("granted")).work!;
+      later(after);
+      const batch = evidenceBatch(request, override && { override });
+      expect((await ingest(evidenceSubmission(request, { batch }))).status).toBe(202);
+      await settled?.();
+      await h.refresh();
+      later(wait - 1);
+      expect((await claim("granted")).work).toBeNull();
+      later(1);
+    }
+    // The browser may have read the page just before it answered, so the time since the request is no wait.
+    await answerLate(13 * minute, 20_000);
+    // An answer with gaps is followed by the whole interval, also when it comes just before the request expires.
+    await answerLate(14 * minute, 15 * minute, () => ({ listings: unavailableAsks }));
+    // The previous release records no next time.
+    await answerLate(14 * minute, 15 * minute, undefined, () =>
+      h.db.query("UPDATE channel_seller_market_evidence_requests SET next_request_at=NULL, first_read=NULL"),
+    );
+    expect((await claim("granted")).work).not.toBeNull();
+  });
+
+  it("does not count an answer that contradicts itself as a read of the card", async () => {
+    for (const id of [101, 202]) {
+      await stock("cat_" + id, id, [id * 10]);
+      await changed("cat_" + id);
+    }
+    const { request } = (await claim("granted")).work!;
+    expect(productIds(request)).toEqual([101]);
+    // TCGplayer reported another number of asks than it listed.
+    const batch = evidenceBatch(request, {
+      override: () => ({ listings: { coverage: "inconsistent", reportedTotal: 9 } }),
+    });
+    expect((await ingest(evidenceSubmission(request, { batch }))).status).toBe(202);
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_products")).rows).toEqual([]);
+    later(15 * 60_000 - 1);
+    expect((await claim("granted")).work).toBeNull();
+    later(1);
+    // The other card goes first, then this one again: it is still unread.
+    expect(productIds(await read())).toEqual([202]);
+    expect(productIds(await read())).toEqual([101]);
   });
 
   it("waits the whole interval after a request the previous release answered", async () => {

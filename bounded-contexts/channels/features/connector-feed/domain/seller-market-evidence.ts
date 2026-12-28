@@ -196,9 +196,15 @@ export type MarketReadState = Readonly<{
   fullReadAfter: Date;
 }>;
 
-/** Whether both reads of a card were answered. A page that failed part way leaves coverage unknown. */
+/**
+ * Whether both reads of a card were answered. A page that failed part way leaves coverage unknown. A
+ * reported total that contradicts the rows, or changed between two pages, leaves it inconsistent.
+ */
 export function marketProductRead({ sales, listings }: SecondaryProduct): boolean {
-  return [sales, listings].every((endpoint) => endpoint.status === "observed" && endpoint.coverage !== "unknown");
+  return [sales, listings].every(
+    (endpoint) =>
+      endpoint.status === "observed" && endpoint.coverage !== "unknown" && endpoint.coverage !== "inconsistent",
+  );
 }
 
 /**
@@ -229,8 +235,7 @@ export function settleMarketRead(
   const gap = full
     ? pageEnd !== undefined && pageEnd > capturedAt.getTime() - marketSalesOverlapMs
     : // Only a read that ended before its page budget has seen every sale there is.
-      !["complete", "inconsistent"].includes(coverage) &&
-      (latestKnown === null || !times.some((at) => at <= latestKnown));
+      coverage !== "complete" && (latestKnown === null || !times.some((at) => at <= latestKnown));
   return {
     product: trimmed,
     state: {

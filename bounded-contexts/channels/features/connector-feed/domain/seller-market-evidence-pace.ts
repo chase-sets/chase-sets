@@ -39,7 +39,7 @@ export const marketRefreshAfterMs = 20 * 3_600_000;
 export const marketFullReadAfterMs = 90 * 86_400_000;
 /**
  * A later read keeps sales up to this much older than the newest sale already known, because a sale
- * can be listed late. Pricing counts a sale that two reads saw once.
+ * can be listed late. Pricing counts a sale that two reads saw unchanged once.
  */
 export const marketSalesOverlapMs = 86_400_000;
 /** After an answer that is missing or could not be read in full, wait this long before asking again. */
@@ -74,12 +74,19 @@ export const newestSalesMarketEvidencePosture: TcgplayerMarketObservationPosture
 });
 
 /**
- * When a connection may be issued its next request, from the one it just answered. A full answer is
- * followed as soon as the pace allows for the pages it read; any other waits the whole interval.
+ * When a connection may be issued its next request, from the time its answer was admitted. A full
+ * answer is followed once the pace allows for the pages it read; any other waits the whole interval.
+ *
+ * The wait never counts from the request: the extension may start a read late or be held up in it, and
+ * then its last page is only just read, however old the request is. Counted from there, two reads
+ * could follow each other at the extension's full pace.
  */
-export function nextMarketRequestAt(issuedAt: Date, answer: Readonly<{ salesPages: number; allRead: boolean }>): Date {
+export function nextMarketRequestAt(
+  admittedAt: Date,
+  answer: Readonly<{ salesPages: number; allRead: boolean }>,
+): Date {
   const wait = answer.allRead
     ? Math.max(1, answer.salesPages) * marketSalesPageSpacingMs * marketPaceShare
     : marketRequestIntervalMs;
-  return new Date(issuedAt.getTime() + wait);
+  return new Date(admittedAt.getTime() + wait);
 }

@@ -63,7 +63,6 @@ type RequestRow = {
   request: unknown;
   catalog_items: Record<string, string>;
   currency_code: string;
-  issued_at: Date;
   expires_at: Date;
   admitted_digest: string | null;
 };
@@ -127,20 +126,21 @@ export async function claimSellerMarketEvidence(
         issued_at: Date;
         expires_at: Date;
         admitted_digest: string | null;
+        admitted_at: Date | null;
         next_request_at: Date | null;
         first_read: boolean | null;
       }>(
-        `SELECT issued_at,expires_at,admitted_digest,next_request_at,first_read
+        `SELECT issued_at,expires_at,admitted_digest,admitted_at,next_request_at,first_read
          FROM channel_seller_market_evidence_requests
          WHERE connection_id=$1 ORDER BY issued_at DESC LIMIT 1`,
         [scope.connectionId],
       )
     ).rows;
     if (last) {
-      // The previous release answers without a next time. Its interval still holds then.
+      // The previous release admits an answer without a next time. The whole interval holds then.
       const nextAt = last.next_request_at
         ? new Date(last.next_request_at).getTime()
-        : new Date(last.issued_at).getTime() + marketRequestIntervalMs;
+        : new Date(last.admitted_at ?? last.issued_at).getTime() + marketRequestIntervalMs;
       const answerable = last.admitted_digest === null && new Date(last.expires_at).getTime() > now.getTime();
       if (answerable || nextAt > now.getTime()) return null;
       lastWasFirstRead = last.first_read !== false;
@@ -292,7 +292,7 @@ export async function admitSellerMarketEvidence(
     throw new ConnectorPairingError("authorization-refused");
   const [row] = (
     await db.query<RequestRow>(
-      `SELECT pairing_id,grant_id,request,catalog_items,currency_code,issued_at,expires_at,admitted_digest
+      `SELECT pairing_id,grant_id,request,catalog_items,currency_code,expires_at,admitted_digest
        FROM channel_seller_market_evidence_requests
        WHERE request_id=$1::uuid AND connection_id=$2 AND account_id=$3 FOR UPDATE`,
       [submission.requestId, scope.connectionId, scope.accountId],
@@ -328,7 +328,7 @@ export async function admitSellerMarketEvidence(
       digest,
       now,
       JSON.stringify(marketProductChecks(products, now)),
-      nextMarketRequestAt(new Date(row.issued_at), {
+      nextMarketRequestAt(now, {
         salesPages: products.reduce((pages, product) => pages + product.sales.pagesFetched, 0),
         allRead: products.every(marketProductRead),
       }),
