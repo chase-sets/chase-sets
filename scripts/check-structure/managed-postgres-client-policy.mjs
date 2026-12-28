@@ -118,7 +118,7 @@ const nativeProof = {
         "../search-paging/Cargo.toml": "1f3c6c851de4b2a458e5674ec009628616b80039875e710db073679dd93b7f10",
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
-        "../search-paging/src/bulk_cart.rs": "a077393db2e420b952fc6176f471174fae50b711ca3eb8e6006911f427d04884",
+        "../search-paging/src/bulk_cart.rs": "9ccee571bae5bba596e89b1331eafdce4b866acff6cf189ea41ec102392f33b4",
         "../search-paging/src/lexical.rs": "20c57a78a4e0a98f2c45e231e7d925f8ee81190803f6216cc0287766f9fb8076",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
@@ -396,26 +396,26 @@ const searchWriter = {
     "../search-projection-backend/src/apply/cascade.rs":
       "002153084621b49d3e409f371ab66f4e4f410ad715a4c0901c87047db6e64e0d",
     "../search-projection-backend/src/apply/mirrors.rs":
-      "60758fef3ff6d6204ed9915c78609277af51ff92cf556faca7461eaf5fcd79b8",
+      "9d1faedb3c4aa7937bf844e6593e71bc62c41379794d1f5a656b604818440bb1",
     "../search-projection-backend/src/apply/rebuild.rs":
       "95352a88a762b0323d006a6cdf79819ba94064dd4c7168b855834f8c3a25f2da",
     "../search-projection-backend/src/apply/refresh.rs":
       "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
-    "../search-projection-backend/src/apply/sql.rs": "e2ffe4615777fce99c7a03ba064bcaae81ad7c0a7915fae9e4b110f2513b7933",
+    "../search-projection-backend/src/apply/sql.rs": "e492908611f55b10ae87e413c9a467361fb13862fd6a21c01461a981233728b9",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
     "../search-projection-backend/src/document.rs": "2095637760818f087061d26b769e5549098b762398d71757f2ccd3136973a773",
     "../search-projection-backend/src/embedding.rs": "fb2010fdbe3ea0670c1c9a7e33e75ceda522e783dae84c4f237d0e6ddb1e9837",
     "../search-projection-backend/src/envelope.rs": "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
     "../search-projection-backend/src/fields.rs": "b8e94eab588e2dee1047ab6137b93ac05f64d7fc3a70fa275aff188b2936d8f9",
     "../search-projection-backend/src/items.rs": "8770e1a159863979f988095f8851bd952f116095eaf5fdf27b7ba20c921c4e89",
-    "../search-projection-backend/src/lib.rs": "ac241be62eb348dcb133aca03851ad73d0f87e76bfc24dcee513eedba9db48e2",
+    "../search-projection-backend/src/lib.rs": "95eec45a9cd27f5830d24d07cfe51fddb70fd75768c100e49aafa5333b2402bd",
     "../search-projection-backend/src/localized.rs": "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../search-projection-backend/src/references.rs":
       "61cff80423f6e6096ce21e7e9c09d1f9d9f9be9dadcc30a79f2d23957793ee84",
     "../search-projection-backend/src/search_text.rs":
       "26acfa3e9ae1a6c858f6e6846aca60f527eb44f087def6213c7f6b2b90e6cb2b",
     "../search-projection-backend/src/structures.rs":
-      "c1994a21f8818cbf434f91a5465ab5b55af5a8dff0851d6dc64e0cd4d035bf3d",
+      "32a650d6aa66fbbb840d08acec207ffcb82911e1b3e56c0a403c4c83f5a4aab1",
     "../../../../support/runtime-support/slug-backend/Cargo.toml":
       "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../../../support/runtime-support/slug-backend/src/lib.rs":
@@ -495,11 +495,11 @@ const itemDetailWriter = {
   dir: "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner",
   manifest: "c8af5f4b17ee01737ce58f7fc9eabf79c13bd50ad8023d3ae928d1e6d4f0c22d",
   statements: {
-    "src/sql.rs": "5842583067dab4fe31a40ddbd79a6148862678bdf4e2378b26ea638f34827e18",
+    "src/sql.rs": "c20b51ada07c3150bf7a0aa1ce359550c58eacd91405c94ea9fe5594caa61202",
     "../../../search/read-model/search-projection-backend/Cargo.toml":
       "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
     "../../../search/read-model/search-projection-backend/src/lib.rs":
-      "ac241be62eb348dcb133aca03851ad73d0f87e76bfc24dcee513eedba9db48e2",
+      "95eec45a9cd27f5830d24d07cfe51fddb70fd75768c100e49aafa5333b2402bd",
     "../../../search/read-model/search-projection-backend/src/localized.rs":
       "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../../../search/read-model/search-projection-backend/src/envelope.rs":
@@ -512,10 +512,10 @@ const itemDetailWriter = {
   consumers: {
     "examples/item_detail_runner_parity.rs": "829ef7a49874f6e6d342cb1e50c9dd46fb4ffb3151abbdd5f814263b525ba770",
     "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
-    "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
-    "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
+    "src/page.rs": "66e0aa65a38de7841a9929a597dde7c9e1059a51c0921b4d0ba0b1cb3abaef56",
+    "src/plan.rs": "18fbf0bddc8a4b94b3193f70104c48c93eb3060f74f823920ecfa080ca38c3da",
     "src/postgres.rs": "b0c40a0ec3b6404bd392a0c0be6c0bb874b1205c2c7dd12e4e36f5dffcd25b8f",
-    "src/tests.rs": "df9286859e2eb3488206a452e24d6356b6891349a35fb005b77b87558f9165e1",
+    "src/tests.rs": "0597d3005f30fc9e615bc5f8dfdf7514c047b0a0ff7a0957231c0a6147144a49",
   },
 };
 // The Checkout catalog mirror runner holds Checkout's Catalog mirror writes and reads the mirror back to rebuild

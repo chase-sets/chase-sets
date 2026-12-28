@@ -39,6 +39,7 @@ const row = (id: string, name: string, option: string | null, label: string | nu
   option_id: option,
   option_code: option,
   option_label: label,
+  option_applies_when: (option === null ? null : []) as { dimensionId: string; optionIds: string[] }[] | null,
 });
 
 const schemaRows = [
@@ -51,8 +52,24 @@ const schemaRows = [
   row("finish", "Finish", null, null, false),
 ];
 
+// Only a slab grades to 10, and only a 10 has a gold label, which comes before the grade.
+const guardedRows = [
+  row("form", "Form", "raw", "Raw"),
+  row("form", "Form", "slab", "Slab"),
+  {
+    ...row("label", "Label", "gold", "Gold", false),
+    option_applies_when: [{ dimensionId: "grade", optionIds: ["ten"] }],
+  },
+  {
+    ...row("grade", "Grade", "ten", "10", false),
+    option_applies_when: [{ dimensionId: "form", optionIds: ["slab"] }],
+  },
+  row("grade", "Grade", "nine", "9", false),
+];
+
 const form = (optionId: string) => ({ dimensionId: "form", optionId });
 const grade = { dimensionId: "grade", optionId: "ten" };
+const gold = { dimensionId: "label", optionId: "gold" };
 const mixed = [standard, item("same", "blueprint_card"), item("seed", "blueprint_without_schema"), item("plain")];
 const many = Array.from({ length: 201 }, (_, i) =>
   item(String(i).padStart(3, "0"), i === 200 ? "lookahead_must_not_read" : null),
@@ -115,6 +132,11 @@ const fixtures: Fixture[] = [
     request: { search: "Charizard", status: "active", cursor: "ignored", offset: 80 },
     terms: { english: "Charizard", simple: "Charizard", expanded: false, hasIdentityText: true },
   },
+  make("an option that applies to the other choices is added", [form("slab"), grade, gold], {
+    schemaRows: guardedRows,
+  }),
+  make("an option that does not apply to the other choices is not", [form("raw"), grade], { schemaRows: guardedRows }),
+  make("nor is one that depends on a choice not made", [form("slab"), gold], { schemaRows: guardedRows }),
 ];
 
 type Statement = { sql: string; bindings: readonly unknown[] };
