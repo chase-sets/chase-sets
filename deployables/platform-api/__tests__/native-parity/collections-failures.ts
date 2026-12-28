@@ -116,8 +116,10 @@ export async function failures(bench: Bench) {
       compare.note(`the caller of the host that died, ${n}`, await answer);
     });
     await until("the end of the broken write", async () => {
+      // A pooler keeps its own connection when the host is gone.
       const busy = await native.query<{ busy: boolean }>(
-        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database()) AS busy",
+        `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native'
+           AND datname = current_database() AND state <> 'idle') AS busy`,
       );
       return busy.rows[0]?.busy === false;
     });
