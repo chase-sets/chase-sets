@@ -119,10 +119,6 @@ const platformPolicyStaleServedAge = lazyHistogram("chase_sets_platform_policy_s
 const projectionBlockedStreams = lazyGauge("chase_sets_projection_blocked_streams");
 const projectionPoisonEvents = lazyGauge("chase_sets_projection_poison_events");
 const projectionStatusObservedTimestamp = lazyGauge("chase_sets_projection_status_observed_timestamp_seconds");
-const workerCounter = lazyCounter("chase_sets_worker_runs_total");
-const workerDuration = lazyHistogram("chase_sets_worker_run_duration_ms", {
-  unit: "ms",
-});
 const realtimeConnectionCounter = lazyCounter("chase_sets_realtime_connections_total");
 const realtimeActiveConnections = lazyUpDownCounter("chase_sets_realtime_active_connections");
 const realtimeStreamDuration = lazyHistogram("chase_sets_realtime_stream_duration_ms", {
@@ -775,7 +771,7 @@ export function startObservability(config = loadObservabilityConfig()): Observab
     instrumentations: [
       getNodeAutoInstrumentations({
         "@opentelemetry/instrumentation-fs": { enabled: false },
-        // The worker polls all day outside any span. A trace of one such query explains nothing and costs CPU.
+        // The worker queries all day outside any span. A trace of one such query explains nothing and costs CPU.
         "@opentelemetry/instrumentation-pg": { requireParentSpan: true },
         "@opentelemetry/instrumentation-undici": {
           ignoreRequestHook: () => context.active().getValue(originOnlyFetchContextKey) === true,
@@ -1050,16 +1046,6 @@ export function recordPlatformPolicyStaleServed(event: PlatformPolicyStaleServed
   platformPolicyStaleServedAge.record(Math.max(0, Math.round(event.ageMs)), {
     policy_key: boundedMetricLabel(event.policyKey),
     context: boundedMetricLabel(event.contextName),
-  });
-}
-
-export function observeWorker<T>(name: string, attributes: Attributes, work: () => Promise<T>): Promise<T> {
-  return observeOperation({
-    name: `worker.${name}`,
-    attributes,
-    counter: workerCounter,
-    duration: workerDuration,
-    work,
   });
 }
 

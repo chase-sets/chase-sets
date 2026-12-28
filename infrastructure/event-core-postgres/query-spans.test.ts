@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createTcpServer, type AddressInfo, type Server } from "node:net";
-import { loadObservabilityConfig, observeWorker, startObservability } from "@chase-sets/observability";
+import { loadObservabilityConfig, observeEventStoreOperation, startObservability } from "@chase-sets/observability";
 import { expect, it, vi } from "vitest";
 
 it("traces a query inside a span and leaves one outside any span alone", async () => {
@@ -36,14 +36,16 @@ it("traces a query inside a span and leaves one outside any span alone", async (
   try {
     await client.connect();
     await client.query("SELECT 'outside'");
-    await observeWorker("test-pass", {}, () => client.query("SELECT 'inside'"));
+    await observeEventStoreOperation("read_stream", {}, () => client.query("SELECT 'inside'"));
   } finally {
     await client.end();
     await runtime.shutdown();
     vi.unstubAllEnvs();
+    const closed = Promise.all([once(collector, "close"), once(database, "close")]);
     collector.close();
     collector.closeAllConnections();
     database.close();
+    await closed;
   }
 
   const exported = Buffer.concat(traces);
