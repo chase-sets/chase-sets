@@ -1,3 +1,4 @@
+import { expect, vi } from "vitest";
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
@@ -89,14 +90,18 @@ const some: Readonly<Record<string, readonly string[]>> = {
   [guestList]: ["checkout.sell-list-projection"],
 };
 
-/** A read that names what was just stored waits for the projections it is made of. */
-export async function readAfterWrite(bench: Bench) {
-  const { compare } = bench;
-  /** Several contexts share the prefix, and the apps name the one they read. */
-  const after = (path: string, sources: Readonly<Record<string, Seen>>, caller: CallerName = "owner"): Ask => {
+/** Several contexts share the prefix, and the apps name the one they read. */
+const afterIn =
+  (bench: Bench) =>
+  (path: string, sources: Readonly<Record<string, Seen>>, caller: CallerName = "owner"): Ask => {
     const ask = fresh.after(bench, path, sources, caller);
     return { ...ask, headers: { ...ask.headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: "checkout" } };
   };
+
+/** A read that names what was just stored waits for the projections it is made of. */
+export async function readAfterWrite(bench: Bench) {
+  const { compare } = bench;
+  const after = afterIn(bench);
   const all = [
     list,
     readiness,
@@ -131,6 +136,158 @@ export async function readAfterWrite(bench: Bench) {
   // Checkout follows none of these.
   for (const source of ["fulfillment", "auth"])
     await compare.same(`readiness does not wait for ${source}`, 200, after(readiness, { [source]: 99 }));
+}
+
+/** With the setting on, a read waits for the events a projection selects and for no others. */
+export async function handledEvents(bench: Bench) {
+  const { compare, databases } = bench;
+  const after = afterIn(bench);
+  const own = follows.checkout;
+  const [cart, sellList, session] = own;
+  const lineAdded = "checkout.sell-list.line-added";
+  const cancelled = "checkout.session.cancelled";
+  const unhandled = "checkout.parity.noted";
+  const groups = "event_projection_group_generations";
+
+  const start = await fresh.append(bench, "checkout", "checkout.parity-start", [unhandled]);
+  await fresh.applied(bench, "checkout", "checkout", start, own);
+  const noted = await fresh.append(bench, "checkout", "checkout.parity-noted", [unhandled]);
+  await compare.same("an event nobody handles, by the checkpoint", 503, after(readiness, { checkout: noted }));
+
+  await bench.waitForHandledEvents(true);
+  await compare.same("a projection of no known revision", 503, after(readiness, { checkout: noted }));
+  // What the worker writes when a group first runs.
+  for (const [projection, revision] of [
+    [cart[0], 1],
+    [sellList[0], 1],
+    [session[0], 1],
+    ["checkout.offer-standing-projection", 1],
+    ["checkout-marketplace-listing-options-projection", 3],
+    ["checkout-seller-accounts-projection", 2],
+  ] as const) {
+    await everywhere(bench, "INSERT INTO event_projection_group_revisions VALUES ('checkout', $1, $2, now())", [
+      projection,
+      revision,
+    ]);
+    await everywhere(
+      bench,
+      `INSERT INTO ${groups} (target_context_name, projection_name, state, updated_at)
+        VALUES ('checkout', $1, 'active', now())`,
+      [projection],
+    );
+  }
+  for (const path of [list, guestList, readiness])
+    await compare.same(`${path} after an event nobody handles`, 200, after(path, { checkout: noted }));
+
+  // One transaction, of which only the first event is a projection's.
+  const added = await fresh.append(bench, "checkout", "checkout.sell-list-parity", [lineAdded, unhandled, unhandled]);
+  const told = await compare.same("one event of three is handled", 503, after(readiness, { checkout: added }));
+  for (const [projection] of own)
+    compare.note(
+      `what is waited for: ${projection}`,
+      told.typescript.text.includes(projection) === (projection === sellList[0]) ? null : told.typescript.text,
+    );
+  await compare.same("a list of that one projection", 503, after(guestList, { checkout: added }));
+  await fresh.applied(bench, "checkout", "checkout", added - 2, [sellList]);
+  for (const path of [list, guestList, readiness])
+    await compare.same(`${path} once the handled event is applied`, 200, after(path, { checkout: added }));
+
+  // The session projection selects streams too.
+  const elsewhere = await fresh.append(bench, "checkout", "checkout.parity-session", [cancelled]);
+  await compare.same("a handled type on another stream", 200, after(readiness, { checkout: elsewhere }));
+  const ended = await fresh.append(bench, "checkout", "checkout.session-parity", [cancelled]);
+  await compare.same("a handled type on its own stream", 503, after(readiness, { checkout: ended }));
+  await compare.same("a receipt from before it", 200, after(readiness, { checkout: elsewhere }));
+  await fresh.applied(bench, "checkout", "checkout", ended, [session]);
+  await compare.same("that event applied", 200, after(readiness, { checkout: ended }));
+  // With or without the setting, the hosts call a projection at the end of the source by two names here.
+  for (const side of sides)
+    await compare.alone("a receipt ahead of the source", side, after(readiness, { checkout: ended + 1 }), "front", 503);
+
+  // The cart projection has nothing to apply, and its checkpoint is behind.
+  const key = `${cart[0]}:checkout:v1`;
+  const ofCart = "WHERE target_context_name = 'checkout' AND projection_name = $1";
+  for (const [name, spoil, mend, value] of [
+    [
+      "another revision",
+      `UPDATE event_projection_group_revisions SET projection_revision = 2 ${ofCart}`,
+      `UPDATE event_projection_group_revisions SET projection_revision = 1 ${ofCart}`,
+      cart[0],
+    ],
+    [
+      "a rebuild",
+      `UPDATE ${groups} SET rebuilding_generation = 2, state = 'rebuilding' ${ofCart}`,
+      `UPDATE ${groups} SET rebuilding_generation = NULL, state = 'active' ${ofCart}`,
+      cart[0],
+    ],
+    [
+      "a blocked stream",
+      `INSERT INTO event_projection_blocked_streams (projection_key, stream_id, first_blocked_global_position,
+          first_blocked_stream_version, last_seen_global_position, state, updated_at)
+        VALUES ($1, 'checkout.parity-start', 1, 1, 1, 'blocked', now())`,
+      "DELETE FROM event_projection_blocked_streams WHERE projection_key = $1",
+      key,
+    ],
+    [
+      "rows lost in a crash",
+      "UPDATE event_projection_recovery_markers SET last_global_position = 0 WHERE projection_key = $1",
+      `UPDATE event_projection_recovery_markers SET last_global_position = ${start} WHERE projection_key = $1`,
+      key,
+    ],
+  ] as const) {
+    await everywhere(bench, spoil, [value]);
+    await compare.same(`a cart with ${name}`, 503, after(readiness, { checkout: ended }));
+    await compare.same(`a list beside a cart with ${name}`, 200, after(guestList, { checkout: ended }));
+    await everywhere(bench, mend, [value]);
+    await compare.same(`a cart without ${name}`, 200, after(readiness, { checkout: ended }));
+  }
+
+  // The native host has no address of Marketplace's database for Checkout, so it cannot look there.
+  const abroad = await fresh.append(bench, "marketplace", "marketplace.parity-noted", ["marketplace.parity.noted"]);
+  const there = after(readiness, { marketplace: abroad });
+  await compare.alone("an event of another context", "typescript", there, "front", 200);
+  await compare.alone("an event of a context it cannot ask", "native", there, "front", 503);
+
+  // More events than one look takes in.
+  const many = await fresh.append(bench, "checkout", "checkout.parity-many", new Array<string>(1_000).fill(unhandled));
+  await compare.same("a checkpoint too far behind", 503, after(readiness, { checkout: many }));
+  await fresh.applied(bench, "checkout", "checkout", many - 1_000, own);
+  await compare.same("a checkpoint just near enough", 200, after(readiness, { checkout: many }));
+
+  // PostgreSQL 18 says null both for a sequence nobody used and for one the login may not read. Only
+  // the second is a failure, and both keep to the checkpoint.
+  const sequence = "event_store_events_global_position_seq";
+  const native = databases.on("native", "checkout");
+  const kept = async (name: string, hasFailed: boolean) => {
+    const ask = after(readiness, { checkout: many });
+    const said = await waitLogged(bench, () => compare.alone(name, "native", ask, "front", 503));
+    compare.note(`${name}, in the log`, said.endsWith(`queryFailed=${hasFailed}`) ? null : said);
+  };
+  await native.query("SELECT setval($1, $2, false)", [sequence, many]);
+  await kept("a source nobody has written to", false);
+  await native.query("SELECT setval($1, $2, true)", [sequence, many]);
+  await native.query(`REVOKE USAGE ON SEQUENCE ${sequence} FROM platform_api_native`);
+  await kept("a login without the sequence", true);
+  await native.query(`GRANT USAGE ON SEQUENCE ${sequence} TO platform_api_native`);
+  await compare.same("a login with the sequence again", 200, after(readiness, { checkout: many }));
+
+  await bench.waitForHandledEvents(false);
+  await compare.same("the setting off again", 503, after(readiness, { checkout: many }));
+  await fresh.applied(bench, "checkout", "checkout", many, own);
+  await fresh.applied(bench, "checkout", "marketplace", abroad, follows.marketplace);
+}
+
+/** What the native host logs about the wait of the one read `ask` sends. */
+export async function waitLogged({ native }: Bench, ask: () => Promise<unknown>): Promise<string> {
+  const said = () =>
+    native()
+      .log()
+      .match(/Read-after-write freshness evaluated\..*queryFailed=(?:true|false)/gu) ?? [];
+  const before = said().length;
+  await ask();
+  // The log comes through a pipe of its own, perhaps after the answer.
+  await vi.waitFor(() => expect(said()).toHaveLength(before + 1), 5_000);
+  return said().at(-1)!;
 }
 
 export async function relayed(bench: Bench) {

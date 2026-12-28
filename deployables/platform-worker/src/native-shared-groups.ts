@@ -334,6 +334,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     reaction: true,
     zeroTaxOrders: true,
   }),
+  // The same runner's other reaction: a sale that ended with part of its batch accepted orders that part.
+  "offer-batch-end": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-unfinished-offer-batch",
+    sourceContextName: "checkout",
+    reaction: true,
+    zeroTaxOrders: true,
+  }),
   "offer-work": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-managed-offer-reaction",
@@ -1288,6 +1296,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "pricing-seller-market-evidence-projection",
     sourceContextNames: Object.freeze(["channels", "identity"] as const),
     furtherContextNames: Object.freeze(["channels"] as const),
+  }),
+  // Signals: a cancelled order's refund is reserved here, and payments.reconciliation asks Stripe for it.
+  "cancel-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-order-cancellation-refund-effect",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+    signals: true,
+  }),
+  // Signals: so is the refund a support request ends in, once any return it waits for allows it.
+  "support-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-support-refund-effect",
+    sourceContextNames: Object.freeze(["platform-operations", "fulfillment"] as const),
+    signals: true,
   }),
 } as const);
 

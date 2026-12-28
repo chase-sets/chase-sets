@@ -1323,6 +1323,14 @@ describe("bounded context subscription runner", () => {
     expect(status.sourceLagEventCount).toBe("3");
     expect(status.applicableLagEstimate).toBeNull();
     expect(sourceQuery.mock.calls.some(([sql]) => String(sql).includes("SELECT COUNT(*) AS count"))).toBe(false);
+
+    // A caller with a position of its own gets the checkpoint, and changes nothing for the others.
+    const kept = runner.getStatus();
+    sourceQuery.mockClear();
+    getCheckpointStore(targetPool).set(runner.checkpointKey, "2");
+    await expect(runner.refreshStatus({ sourceHead: false })).resolves.toMatchObject({ lastGlobalPosition: "2" });
+    expect(sourceQuery).not.toHaveBeenCalled();
+    expect(runner.getStatus()).toEqual(kept);
   });
 
   it("surfaces reaction-kind subscription status separately from projection subscriptions", async () => {

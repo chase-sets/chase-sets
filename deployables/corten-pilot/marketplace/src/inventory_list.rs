@@ -821,6 +821,8 @@ mod tests {
             title: "Card".into(),
             subtitle: None,
             status: "active".into(),
+            blueprint_id: None,
+            card_variant: None,
             product_schema: Some(card()),
             graded_selections,
         };

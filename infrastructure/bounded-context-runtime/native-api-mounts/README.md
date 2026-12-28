@@ -31,8 +31,8 @@ does, `coerce` holds JavaScript's conversions, `money` counts in whole cents, an
 About the wait:
 
 1. A projection that a read still waits for is reported as `behind` or `degraded`. It is
-   `caught-up` when it is past the write and only its record of the write is missing. The host
-   compares with the write, and the TypeScript API with the source's last position.
+   `caught-up` when it is past the write and only its record of the write is missing. Both hosts
+   compare with the write.
 2. A wait does not ask the workers to hurry (`platform_projection_wake_intents`). They poll every
    second, so a wait can last that long.
 3. A reaction can be waited for by its own checkpoint, as `Waits::All` does. A read that names one
@@ -41,4 +41,20 @@ About the wait:
 4. `Waits::Through` reads the events of the write from the context that wrote them, so
    `Context::reads` must name it.
 5. A write too large to name its events waits until the readers reach the last event the context has.
-   TypeScript stops at the last one below any transaction still open, so this never waits for less.
+   Both hosts read that without the append fence.
+6. With `Patience::handled_events_only` a projection has to reach only the last event of the write
+   that it handles. `handled-events.json` says what each subscription of the TypeScript API handles.
+   A test there writes it and compares it:
+   `pnpm exec vitest run __tests__/native-handled-events.test.ts -u` in `deployables/platform-api`.
+   A context that is not in it waits for checkpoints as before, so a new one is right before it is
+   added to that test's list. A reaction, `Waits::Through` and a source whose database the
+   `Context` does not name wait for checkpoints too.
+
+One test of these statements needs a database and is ignored without being asked for:
+`cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that
+speaks TLS as `localhost`, and three variables:
+
+1. `API_MOUNTS_TEST_DATABASE_URL`:
+   `postgresql://<user>:<password>@localhost:<port>/<database>?sslmode=verify-full&sslrootcert=<ca file>&uselibpqcompat=true`
+2. `CHASE_SETS_DEV_POSTGRES_CA`: the same `<ca file>`, as an absolute path.
+3. `DEPLOYMENT_ENVIRONMENT=test`, without which that file is not trusted.

@@ -483,6 +483,7 @@ export type NotBoughtReason =
   | "unavailable"
   | "changed"
   | "test-only"
+  | "uninsured"
   | "voided"
   | "expired"
   | "dropped";
@@ -537,6 +538,8 @@ export function packageState(
         "seller-dropped": "dropped",
         // The carrier took the label back before it was charged: there is no label, and none was paid for.
         "label-refunded-at-provider": "not-purchased",
+        // The label came without the insurance asked for: it was given back, and none was paid for.
+        "label-uninsured": "uninsured",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
     }

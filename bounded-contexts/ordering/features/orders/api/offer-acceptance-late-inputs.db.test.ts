@@ -546,7 +546,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
           accepted.eventId,
         ])
       ).rows,
-    ).toEqual([{ error_message: `Committed Listing ${fixture.listing.listingId} is not available in Ordering.` }]);
+    ).toEqual([{ error_message: `Committed Listing ${fixture.listing.listingId} has no stock left.` }]);
     expect(await createdOrders()).toEqual([]);
   });
 
@@ -626,7 +626,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
       ).rows,
     ).toEqual([
       {
-        error_message: `Committed Listing ${fixture.listing.listingId} is not available in Ordering.`,
+        error_message: `Committed Listing ${fixture.listing.listingId} has no stock left.`,
       },
     ]);
     expect(await createdOrders()).toEqual([]);

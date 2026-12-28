@@ -73,6 +73,7 @@ pub enum ConfigRefused {
     /// A setting that an enabled context needs.
     MissingSetting(&'static str),
     NotPositive(&'static str),
+    NotBoolean(&'static str),
 }
 
 impl fmt::Display for ConfigRefused {
@@ -88,6 +89,7 @@ impl fmt::Display for ConfigRefused {
             Self::MissingDatabase(name) => write!(f, "neither {name} nor DATABASE_URL is set"),
             Self::MissingSetting(name) => write!(f, "{name} is not set"),
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
+            Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
         }
     }
 }
@@ -121,6 +123,15 @@ impl Config {
                 .transpose()
         };
         let ms = Duration::from_millis;
+        // `getBooleanEnv`, off when unset.
+        let is_on = |name: &'static str| {
+            let value = set(name).map(|value| value.to_ascii_lowercase());
+            match value.as_deref() {
+                None | Some("0" | "false" | "no" | "off") => Ok(false),
+                Some("1" | "true" | "yes" | "on") => Ok(true),
+                Some(_) => Err(ConfigRefused::NotBoolean(name)),
+            }
+        };
 
         let upstream = set(UPSTREAM)
             .ok_or(ConfigRefused::MissingUpstream)?
@@ -174,11 +185,15 @@ impl Config {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
             wait: duration("DATABASE_POOL_CONNECTION_TIMEOUT_MS")?.unwrap_or(ms(5_000)),
-            idle_transaction: duration("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS")?,
+            idle_transaction: Some(
+                duration("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS")?
+                    .unwrap_or(ms(15_000)),
+            ),
         };
         let patience = Patience {
             timeout: duration("READ_CONSISTENCY_TIMEOUT_MS")?.unwrap_or(ms(2_500)),
             poll: duration("READ_CONSISTENCY_POLL_INTERVAL_MS")?.unwrap_or(ms(75)),
+            handled_events_only: is_on("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")?,
         };
         Ok(Self {
             upstream,
@@ -320,6 +335,39 @@ mod tests {
             ("DEPLOYMENT_ENVIRONMENT", "preview"),
         ];
         assert_eq!(url(&preview), managed);
+    }
+
+    #[test]
+    fn a_read_waits_by_handled_events_only_when_it_is_told_to() {
+        const NAME: &str = "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED";
+        let told = |value| with(&[(NAME, value)]).map(|told| told.patience.handled_events_only);
+        assert!(!with(&[]).unwrap().patience.handled_events_only);
+        for value in ["", "false", "Off", "0", "no"] {
+            assert_eq!(told(value), Ok(false), "{value}");
+        }
+        for value in ["true", " ON ", "1", "yes"] {
+            assert_eq!(told(value), Ok(true), "{value}");
+        }
+        assert_eq!(told("maybe"), Err(ConfigRefused::NotBoolean(NAME)));
+    }
+
+    #[test]
+    fn a_transaction_that_stalls_always_has_a_limit() {
+        const NAME: &str = "DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS";
+        let limit = |more: &[_]| with(more).map(|told| told.databases.limits.idle_transaction);
+        for unset in [&[][..], &[(NAME, " ")]] {
+            assert_eq!(limit(unset), Ok(Some(Duration::from_secs(15))));
+        }
+        assert_eq!(
+            limit(&[(NAME, "900")]),
+            Ok(Some(Duration::from_millis(900)))
+        );
+        for wrong in ["0", "-1", "soon"] {
+            assert_eq!(
+                limit(&[(NAME, wrong)]),
+                Err(ConfigRefused::NotPositive(NAME))
+            );
+        }
     }
 
     #[test]

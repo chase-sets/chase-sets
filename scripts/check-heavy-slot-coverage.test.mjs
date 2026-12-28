@@ -95,14 +95,12 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "scripts/identity-creation-position-guard.mjs",
     "scripts/managed-postgres-authority-guard.mjs",
     "scripts/run-e2e-suite.mjs",
-    "scripts/run-script-tests.mjs",
     "scripts/run-workspaces.mjs",
     "vitest.scripts.config.mjs",
   ];
   // public-web's vitest config left with that deployable; admin-web's vitest config and its React Router build
-  // wrapper left with admin-web. The qualification probe added its Vitest config, and the script tests their
-  // own launcher.
-  assert.equal(result.entrypoints.length, 88);
+  // wrapper left with admin-web. The qualification probe added its Vitest config.
+  assert.equal(result.entrypoints.length, 87);
   assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
   assert.deepEqual(
     expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),
@@ -551,9 +549,6 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/provider-object-disposition/test-window-browser-admission.test.mjs":
     "browser fixture does not spawn the guard",
   "scripts/provider-object-disposition/test-window-main.test.mjs": "browser fixture does not spawn the guard",
-  "scripts/route-census/admission.test.mjs": "route census does not spawn the guard",
-  "scripts/route-census/partition-scope.test.mjs": "route census does not spawn the guard",
-  "scripts/route-census/publication.test.mjs": "route census does not spawn the guard",
   "scripts/run-e2e-suite.test.mjs": "suite test does not spawn a guarded child",
   "scripts/run-workspaces.test.mjs": "workspace test owns its child admission",
   "scripts/stripe-embed-uat.test.mjs": "global setup tests only exercise disabled or refused UAT before admission",
@@ -609,7 +604,7 @@ test("every script test that reaches a real heavy-slot acquisition is a declared
   const candidates = deriveInheritedOwnerCandidates();
   const classification = classifyInheritedOwnerCandidates(candidates);
   // Discovery's parity scope test and the static check test name the managed Postgres guard as a path.
-  assert.equal(candidates.length, 36);
+  assert.equal(candidates.length, 33);
   assert.equal(inheritedOwnerScriptTests.length, 6);
   assert.deepEqual(classification, {
     unclassified: [],

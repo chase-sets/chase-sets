@@ -415,10 +415,11 @@ type Group = {
   quote: string;
   generation: number;
 };
+/** The fourth shipment's digits tell a time no ULID holds, as a derived one's may, and seeds named the fifth's orders. */
 const grouping = (n: number, round = 1): Group => ({
-  shipment: ulid("shp", n),
-  order: ulid("ord", n),
-  member: ulid("ord", round * 100_000 + n),
+  shipment: n === 4 ? "shp_ZZARYZ6S410000000000000004" : n === 5 ? "shp_seed_5" : ulid("shp", n),
+  order: n === 5 ? "ord_seed_5" : ulid("ord", n),
+  member: n === 5 ? `ord_seed_member_${round}` : ulid("ord", round * 100_000 + n),
   id: ulid("ogr", round * 100_000 + n),
   request: `request-${n}-${round}`,
   quote: `quote-${n}-${round}`,

@@ -57,6 +57,9 @@ recorded as completed. The others still have their turn.
 - A lost claim ends the seller's turn at once.
 - Without an application the job is not due.
 - A host with a commit wake context is told of this job's Channels events too.
+- eBay dates a line's refund once it is issued. A date in another form than the one eBay
+  documents, such as a day without a time, says nothing here, so nothing changes. The
+  incumbent takes every date that JavaScript reads.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
   headers Node adds. They use no proxy.
 - An error is a fixed code: `claim-lost`, `sale-command-refused`, `stale-fence`, or one of the
@@ -73,7 +76,7 @@ is read from eBay when a label or slip is made.
 its own copy of the deployed Channels and Inventory schemas, with one stand-in for eBay on the
 same machine. After each pass it compares the requests eBay got, every column of every table
 except ids a store decides, the order of the stock events, the schedule and the commit wakes.
-It covers sales, refunds, orders to ship, shipments, eBay's refusals, unusable grants, listings
+It covers sales, refunds and those that did not go through, orders to ship, shipments, eBay's refusals, unusable grants, listings
 sent again, stock a repricing request holds, and changes made while a pass waits. For the
 native job alone it ends the process at each step above, takes its lease away, cuts its
 sessions, locks its rows for longer than a statement waits and keeps eBay silent. It also runs

@@ -566,7 +566,7 @@ export async function recomputeProductMarketAggregate(
     queryTradeWindowStats(db, params, since30, policy.minimumTradeSample, policy.outlierTrimPercentile),
     queryTradeWindowStats(db, params, since90, policy.minimumTradeSample, policy.outlierTrimPercentile),
     db.query<{ active_listing_quantity: number }>(
-      `SELECT COALESCE(SUM(quantity_cap), 0)::integer AS active_listing_quantity
+      `SELECT LEAST(COALESCE(SUM(quantity_cap), 0), 2147483647)::integer AS active_listing_quantity
        FROM pricing_market_listing_inputs
        WHERE catalog_catalog_item_id = $1 AND product_id = $2 AND status = 'active'`,
       [params.catalogItemId, params.productId],

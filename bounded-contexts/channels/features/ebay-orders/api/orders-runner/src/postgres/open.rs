@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     money,
+    orders::REFUNDED,
     shipping::{Open, Readiness, Sale, Status, readiness},
 };
 use chase_sets_channels_ebay::PROVIDER;
@@ -92,8 +93,7 @@ pub(super) async fn save(
         let status = match (prior, order) {
             (Some(prior), _) if prior.status != Status::Active => prior.status,
             (_, Some(order)) => order.status,
-            _ if lines.iter().any(|sold| sold.line.cancelled) => Status::Cancelled,
-            _ => Status::Active,
+            _ => ended(lines),
         };
         let mut standing = match order {
             Some(order) if status == Status::Active => {
@@ -143,6 +143,19 @@ pub(super) async fn save(
         }
     }
     Ok(())
+}
+
+/// How an order that left eBay's list ended, by its sales. It shipped unless they say
+/// otherwise (`endedAs`).
+fn ended(lines: &[Sold]) -> Status {
+    let refunded = |sold: &Sold| sold.line.detail.as_deref() == Some(REFUNDED);
+    if lines.iter().any(|sold| sold.line.cancelled) {
+        Status::Cancelled
+    } else if !lines.is_empty() && lines.iter().all(refunded) {
+        Status::Refunded
+    } else {
+        Status::Active
+    }
 }
 
 /// The orders kept here that eBay lists, or listed and has not closed.
