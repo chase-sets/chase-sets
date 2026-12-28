@@ -4,7 +4,8 @@ import { compareBulkCartPreviews, incumbentBulkCartPreviews } from "./search-bul
 const binary = process.env.DISCOVERY_SEARCH_BULK_CART_PARITY_BINARY;
 
 it("observes option decisions, thumbnail selection, and the incumbent's two preview limits", async () => {
-  const [raw, graded, ambiguous, invalid, limited, empty, ranked] = await incumbentBulkCartPreviews();
+  const [raw, graded, ambiguous, invalid, limited, empty, ranked, applies, stale, unmet] =
+    await incumbentBulkCartPreviews();
   expect(raw?.schema?.bindings).toEqual([["blueprint_card", "blueprint_without_schema"]]);
   expect(raw?.preview.lines[0]).toMatchObject({
     product_id: "cat_standard::form:raw|grade:-|finish:-",
@@ -36,9 +37,23 @@ it("observes option decisions, thumbnail selection, and the incumbent's two prev
     schema: null,
     preview: { totalMatches: null, overLimit: false, lines: [] },
   });
+  expect(applies?.preview.lines[0]).toMatchObject({
+    product_id: "cat_standard::form:slab|label:gold|grade:ten",
+    product_summary: "Form: Slab, Label: Gold, Grade: 10",
+  });
+  for (const [refused, dimension] of [
+    [stale, "Grade"],
+    [unmet, "Label"],
+  ] as const) {
+    expect(refused?.preview.lines.map((line) => line.catalog_item_id)).toEqual(["cat_seed", "cat_plain"]);
+    expect(refused?.preview.skippedItems[0]).toMatchObject({
+      reason: "invalid-product-selection",
+      message: `${dimension} does not match this item.`,
+    });
+  }
 });
 
 it.skipIf(!binary)("matches the incumbent preview and all four bound statements in Rust", async () => {
   if (!binary) throw new Error("Expected the locked Rust bulk cart preview example.");
-  expect(await compareBulkCartPreviews(binary)).toBe(7);
+  expect(await compareBulkCartPreviews(binary)).toBe(10);
 });

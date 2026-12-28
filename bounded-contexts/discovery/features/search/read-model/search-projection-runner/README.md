@@ -49,7 +49,8 @@ and an independent 64-hex password. Set the database comment externally to
 `search-runner-parity:` followed by the fresh 64-hex
 `DISCOVERY_SEARCH_RUNNER_MARKER`. Set `DISCOVERY_SEARCH_RUNNER_BINARY` to the
 absolute path of the `search_projection_runner_parity` example built with
-`native-postgres`. The admin creates separate limited source, target and
+`native-postgres`. For a PostgreSQL 16 cluster, also set
+`DISCOVERY_SEARCH_RUNNER_PG_MAJOR` to `16`. The admin creates separate limited source, target and
 lease roles for the TLS probe. Each case needs its own fresh cluster, so
 select one with `-t`. Destroy the entire disposable cluster afterward.
 This does not prove managed authority or live cutover.

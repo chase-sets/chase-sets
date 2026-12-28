@@ -146,8 +146,12 @@ CREATE TABLE IF NOT EXISTS discovery_search_catalog_dimension_options (
   display_order integer NOT NULL DEFAULT 0,
   numeric_value numeric NULL,
   status text NOT NULL DEFAULT 'active',
+  applies_when jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE discovery_search_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS discovery_search_catalog_dimension_options_dimension_idx
   ON discovery_search_catalog_dimension_options (dimension_id, display_order);
@@ -435,6 +439,15 @@ export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
   ADD COLUMN IF NOT EXISTS last_global_position bigint NOT NULL DEFAULT 0;`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_catalog_categories_status_idx
   ON discovery_search_catalog_categories (status);`,
+    ],
+  },
+  {
+    migrationId: "20261228_discovery_search_dimension_option_applies_when",
+    description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE discovery_search_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
     ],
   },
 ];

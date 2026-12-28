@@ -5161,7 +5161,7 @@
             },
             {
               "type": "text",
-              "value": ", or "
+              "value": ", "
             },
             {
               "type": "code",
@@ -5169,7 +5169,23 @@
             },
             {
               "type": "text",
-              "value": " outcomes and a downloadable results CSV. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page."
+              "value": ", or "
+            },
+            {
+              "type": "code",
+              "value": "unconfirmed"
+            },
+            {
+              "type": "text",
+              "value": " outcomes and a downloadable results CSV. For an "
+            },
+            {
+              "type": "code",
+              "value": "unconfirmed"
+            },
+            {
+              "type": "text",
+              "value": " row, we couldn't tell whether the price changed, so check the listing before you upload it again. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page."
             }
           ]
         },

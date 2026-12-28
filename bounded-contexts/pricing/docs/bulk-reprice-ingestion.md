@@ -44,9 +44,18 @@ mechanical:
 3. **Chunked apply**: deltas are pushed through Marketplace's `applyBulkListingPriceUpdates` port (the same
    one `pricing/features/recommendations` uses), one Marketplace call per wave, respecting the chunk-size
    and yield-interval dials this feature declares independently in `domain/policy.ts`.
-4. **Per-row outcomes**: every row's final state (`applied` / `unchanged` / `failed` + reason) is persisted
-   to `pricing_bulk_reprice_rows` and downloadable as a results CSV
-   (`GET /api/marketplace/account/bulk-reprice/jobs/:jobId/results.csv`).
+4. **Per-row outcomes**: when a job ends, every row has one result in `pricing_bulk_reprice_rows`, downloadable
+   as a results CSV (`GET /api/marketplace/account/bulk-reprice/jobs/:jobId/results.csv`): `applied`,
+   `unchanged`, `failed` with its reason, or `unconfirmed` when nobody could tell whether the price changed.
+   Some rows are `failed` without being sent to Marketplace: the row is invalid, its SKU or listing cannot be
+   found, the listing is not active or draft or has no price currency, or an earlier row in the file already
+   changes the same listing. When a job ends early, a row it did not send is `failed` only when that is certain:
+   the job was cancelled before it started, or the one worker that ran it had not reached the row. Otherwise the
+   row is `unconfirmed`. A later result replaces `unconfirmed`; nothing replaces
+   a known result with it. An ended job's counts are read from these rows and add up to the rows in the file.
+   Cancelling a job, or ending it after its last attempt, stores the missing results in the same transaction. The
+   event stored in `pricing_bulk_reprice_job_events` keeps the state of the moment the job ended, so readers of an
+   ended job use the job and its rows, not that event.
 5. **Guardrails**: one active job per account and a create-job rate limit, both declared in
    `domain/policy.ts` / `api/route.ts`; mid-run cancellation is checked at wave boundaries so a cancelled
    job stops promptly instead of finishing every remaining wave.
@@ -74,7 +83,7 @@ stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-re
 | --- | --- |
 | `bounded-contexts/pricing/api.ts` | Remove the `createBulkRepriceIngestionRoutes` import and the `app.route("/account/bulk-reprice", ...)` line. |
 | `bounded-contexts/pricing/index.ts` | Remove the `createBulkRepriceIngestionJobRunners` import and its registration in the Pricing module's scheduled-job exports. |
-| `bounded-contexts/pricing/server.ts` | Remove the `BulkRepriceIngestionServices` type export and the `bulkRepriceIngestionPolicy` and `createBulkRepriceIngestionJobRunners` re-exports. |
+| `bounded-contexts/pricing/server.ts` | Remove the `BulkRepriceIngestionServices` type export and the `createBulkRepriceIngestionJobRunners` re-export. |
 | `bounded-contexts/pricing/support/runtime-support/services.ts` | Remove the `createBulkRepriceIngestionRuntime` import, the `bulkRepriceIngestion` field on `PricingServices`, and its construction. |
 | `bounded-contexts/pricing/support/runtime-support/schema.ts` | Remove the `pricingBulkRepriceIngestionSchemaSql` and `pricingBulkRepriceIngestionSchemaMigrations` imports, their entries in `pricingSchemaSql` and `pricingFeatureSchemaMigrations`, and the comments for Bulk Reprice Ingestion. Keep the `platformPolicySchemaSql` entry used by market-stat hygiene and market-analytics display. Leave the historical tables in place unless a separate data-purge decision is approved. |
 | `bounded-contexts/pricing/support/runtime-support/worker-jobs.ts` | Remove `createBulkRepriceIngestionJobRunners`, including its read of `pricing?.bulkRepriceIngestion`. Keep the other Pricing runners and generic worker composition. |

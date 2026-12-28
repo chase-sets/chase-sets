@@ -1063,8 +1063,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // So is the native read of the wallet adjustment reconciliation report.
       // The native runner that asks what became of a payment added sixteen, all persistent, and the one that asks
       // what became of a wallet funding seven.
-      discovered: 219,
-      persistentCount: 215,
+      // Pricing's server entry point left when it stopped exporting a browser test's price seed.
+      discovered: 218,
+      persistentCount: 214,
       ruledCount: 4,
     });
   });
@@ -1132,10 +1133,8 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect(meetsInventory(bootstrap, persistent)).toBe(true);
   });
 
-  it.each([
-    "bounded-contexts/identity/support/seed-support/market-following-verification.ts",
-    "bounded-contexts/pricing/server.ts",
-  ])("discovers and classifies the retained market-following seed caller %s as persistent_required", (filePath) => {
+  it("discovers and classifies the retained market-following seed caller as persistent_required", () => {
+    const filePath = "bounded-contexts/identity/support/seed-support/market-following-verification.ts";
     expect(discovered).toContain(filePath);
     const record = classifyReleaseQualificationScope({
       base: DUMMY_BASE,
