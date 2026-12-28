@@ -163,6 +163,74 @@ export async function failures(bench: Bench) {
   await compare.same("the claim of a caller who left, again", 200, ask);
 }
 
+/**
+ * Callers who ask for a slow read and leave. The database works on each statement until it is done, so
+ * the read keeps its connection until then, and the host never has more at work than its pool allows.
+ */
+export async function readersWhoLeave(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const native = databases.on("native", "collections");
+  const most = 2;
+  const pool = { DATABASE_POOL_MAX: String(most), DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" };
+  const recent = at("/account/lists/recent", "owner");
+  const atWork = async () => {
+    const { rows } = await native.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE usename = 'platform_api_native' AND datname = current_database() AND state = 'active'`,
+    );
+    return rows[0]?.count ?? 0;
+  };
+  /** Asks, leaves before the answer, and returns once the host has had the time to see it. */
+  const askAndLeave = async () => {
+    const left = httpRequest({
+      host: "127.0.0.1",
+      port: bench.native().port,
+      agent: false,
+      path: recent.path,
+      headers: { ...recent.headers, host: publicHost },
+    });
+    left.on("error", () => {});
+    left.end();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    left.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  };
+  /** Keeps every read of the lists waiting while `during` runs. */
+  const blocked = async (during: () => Promise<void>) => {
+    const client = await native.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "LOCK TABLE collections_saved_list_summaries, collections_saved_list_lines, collections_saved_list_picker",
+      );
+      await during();
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  };
+
+  await bench.restart(pool);
+  await blocked(async () => {
+    for (let caller = 0; caller < 3 * most; caller += 1) await askAndLeave();
+    const count = await atWork();
+    compare.note("reads at work for callers who left", count >= 1 && count <= most ? null : `${count} of ${most}`);
+  });
+  await compare.same("a read after the callers who left", 200, recent);
+  await until("the end of the reads of callers who left", async () => (await atWork()) === 0);
+
+  // A host that is told to stop does not wait for them.
+  await blocked(async () => {
+    await askAndLeave();
+    compare.note("a read at work when the host is told to stop", (await atWork()) === 1 ? null : "none");
+    const told = performance.now();
+    await bench.native().stop("SIGTERM");
+    const ms = Math.round(performance.now() - told);
+    compare.note("the stop of a host that a caller left", ms < 5_000 ? null : `took ${ms} ms`);
+  });
+  await bench.restart();
+}
+
 /** What the native host leaves to the TypeScript API. */
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
