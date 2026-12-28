@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::{
-    api::{Kind, under},
+    api::Kind,
     command_at, daily,
     provider::{self, Done, again, answer},
 };
@@ -159,7 +159,7 @@ pub(crate) async fn save(
         return again(&req, &staff, &config, &headers, &route.key, &context, super::not_offered(req.t())).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let rest = format!("/provider-profiles{}", under(&route.key, &[&version, "sections", section]));
+    let rest = provider::profile_command(&route.key, &uri, &[&version, "sections", section]);
     let revision = form.get(SECTION_FINGERPRINT).map_or("", |v| v.trim());
     let sent = command_at(&caller, Method::PATCH, Kind::SourceObservations, &rest, &section_edit(&form), revision).await;
     let changes = [("profileVersion", Some(version.as_str()))];

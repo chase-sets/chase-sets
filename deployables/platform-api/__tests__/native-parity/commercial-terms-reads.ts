@@ -55,6 +55,20 @@ export async function terms(bench: Bench) {
       expected(bench, `${path} by ${query}`, native, () => shown(native), [count, total, count]);
     }
   }
+  // Of one type and one time, so that their ids alone put them in order, on one page and over several.
+  const alike = (page: Answer) =>
+    page
+      .json<Items>()
+      .items.map((one) => String(one.schedule_id))
+      .filter((one) => (schedules.alike as readonly string[]).includes(one));
+  const { native: whole } = await compare.same("every schedule", 200, at(allSchedules, operator));
+  expected(bench, "schedules alike", whole, () => alike(whole), ["cts_B", "cts_b", "cts_ä", "cts_a"]);
+  const paged: string[] = [];
+  for (let offset = 0; offset < 14; offset += 3) {
+    const page = at(`${allSchedules}?limit=3&offset=${offset}`, operator);
+    paged.push(...alike((await compare.same(`three schedules from ${offset}`, 200, page)).native));
+  }
+  compare.note("schedules alike over pages", paged.join() === alike(whole).join() ? null : `are ${paged.join()}`);
   const { native } = await compare.same("one's own agreements", 200, at(allAgreements, operator));
   const ids = () => native.json<Items>().items.map((one) => one.agreement_id);
   const mine = [agreements.next, agreements.ending, agreements.running].map((n) => id("cag", n));
@@ -62,7 +76,7 @@ export async function terms(bench: Bench) {
 
   type Told = Line & Readonly<{ history: readonly Line[] }>;
   for (const [name, one, right] of [
-    ["held", schedules.held, ["90", "100", "81"]],
+    ["held", schedules.held, ["100", "90", "81"]],
     ["next", schedules.next, []],
     ["odd", schedules.odd, []],
     ["untyped", schedules.untyped, []],

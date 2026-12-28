@@ -316,16 +316,14 @@ function promotionReferenceHierarchyPayload(normalized: ReferenceHierarchySource
   }
 
   if (normalized.kind === "lorcana-set-reference") {
-    return toJsonValue({
-      ...normalized,
-      set: {
-        id: normalized.setId,
-        code: normalized.setCode,
-        name: normalized.setName,
-        release_date: normalized.releaseDate,
-      },
-      set_name: normalized.setName,
-    });
+    const set = {
+      id: normalized.setId,
+      code: normalized.setCode,
+      name: normalized.setName,
+      release_date: normalized.releaseDate,
+    };
+    // Scrydex hierarchy rules use the provider's expansion paths.
+    return toJsonValue({ ...normalized, set, expansion: set, set_name: normalized.setName });
   }
 
   if (normalized.kind === "magic-card-print" || normalized.kind === "magic-sealed-product") {
@@ -353,18 +351,18 @@ function promotionReferenceHierarchyPayload(normalized: ReferenceHierarchySource
   }
 
   if (normalized.kind === "lorcana-sealed-product") {
+    const set = normalized.setName
+      ? {
+          id: normalized.setId,
+          code: normalized.setCode,
+          name: normalized.setName,
+          release_date: normalized.releaseDate,
+        }
+      : null;
     return toJsonValue({
       ...normalized,
-      sealedProduct: {
-        set: normalized.setName
-          ? {
-              id: normalized.setId,
-              code: normalized.setCode,
-              name: normalized.setName,
-              release_date: normalized.releaseDate,
-            }
-          : null,
-      },
+      // Scrydex hierarchy rules use the provider's sealedProduct.expansion paths.
+      sealedProduct: { set, expansion: set },
       set_name: normalized.setName,
     });
   }

@@ -14,7 +14,15 @@ import { createCountStore, countAccountSlot } from "../read-model/count-store";
 import { createCountAcquisition } from "./count-acquisition";
 import { createScopeSyncBatchRuntime } from "./runtime";
 import { createScopeSyncCountRuntime } from "./count-runtime";
-import { previewCatalogSyncProviderParticipation } from "../../source-observations/api/catalog-sync-scope-planner";
+import {
+  previewCatalogSyncProviderParticipation,
+  type CatalogSyncProviderParticipationPreview,
+} from "../../source-observations/api/catalog-sync-scope-planner";
+import {
+  catalogScopeSyncStateChildScope,
+  catalogScopeSyncStateDescriptor,
+} from "../../source-observations/api/source-observation-job-serialization";
+import { computeCatalogSyncScopeKey } from "../../scope-sync-state/domain/state";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/providers/provider-integration-profile-store";
 import { createPgCatalogProviderOptionQueryCacheStore } from "../../source-observations/api/providers/provider-option-query-cache";
 import { ProviderAdapterRegistry } from "../../source-observations/api/provider-adapters/registry";
@@ -186,6 +194,7 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
       adapterOptions,
       now: () => now,
     });
+    const participations = new Map<string, CatalogSyncProviderParticipationPreview>();
     const runtime = createScopeSyncBatchRuntime({
       db: pools.catalog,
       counts,
@@ -193,14 +202,44 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
       enqueueCatalogSyncRun: enqueue,
       getCatalogSyncRun: vi.fn(),
       cancelIntegrationJob: vi.fn(),
-      previewCatalogSyncScope: async (input) =>
-        previewCatalogSyncProviderParticipation({
+      previewCatalogSyncScope: async (input) => {
+        const participation = previewCatalogSyncProviderParticipation({
           ...input,
           acceptedScopeMappings: input.acceptedScopeMappings ?? [],
           providerProfileVersions: await profiles.listProfileVersions(),
           providerAdapterRegistry: new ProviderAdapterRegistry([createScrydexOnePieceProviderAdapter(adapterOptions)]),
-        }),
+        });
+        participations.set(input.scope.reference.scopeRecordId, await participation);
+        return participation;
+      },
     });
+    /** Leaves the unit of the last previewed plan as a completed import leaves it. */
+    async function settle(scopeRecordId: string, unitKey: string) {
+      const { scope, units } = participations.get(scopeRecordId)!;
+      const unit = units.find((candidate) => candidate.unitKey === unitKey)!;
+      const jobId = `job-${scopeRecordId}-${unitKey}`;
+      await pools.catalog.query(
+        `INSERT INTO catalog_source_observation_integration_durable_jobs (job_id,job_kind,status,created_at,updated_at)
+         VALUES ($1,'integration','completed',now(),now())`,
+        [jobId],
+      );
+      await pools.catalog.query(
+        `INSERT INTO catalog_scope_sync_state
+           (scope_key,provider_key,unit_key,product_domain,display_name,role,requirement,child_execution_scope,state,last_job_id,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'settled',$9,now())`,
+        [
+          computeCatalogSyncScopeKey(catalogScopeSyncStateDescriptor(scope)),
+          unit.providerKey,
+          unitKey,
+          scope.productDomain,
+          unit.displayName,
+          unit.role,
+          unit.requirement,
+          JSON.stringify(catalogScopeSyncStateChildScope(unit.childExecutionScope, unit.profileContentDigest)),
+          jobId,
+        ],
+      );
+    }
     const countHistory = async () =>
       (await pools.catalog.query("SELECT * FROM catalog_scope_sync_count_history ORDER BY position")).rows;
     let expectedCountHistory = await countHistory();
@@ -239,6 +278,7 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
       send,
       write,
       noEffects,
+      settle,
       poisonSealed,
       counts,
       captureCountHistory,
@@ -265,6 +305,29 @@ describe("#9424 real sealed Scope Sync Batch runtime", () => {
     expect(f.enqueue).not.toHaveBeenCalled();
     expect(f.send).not.toHaveBeenCalled();
     expect(f.write).not.toHaveBeenCalled();
+  });
+  it("#14244 counts the sets already imported and still estimates the credits of importing them again", async () => {
+    const f = await fixture();
+    expect(await f.runtime.preview({ selection, budget, context })).toMatchObject({ alreadyImportedScopes: 0 });
+    await f.settle("scope-synthetic-a", cardUnit);
+    expect(await f.runtime.preview({ selection, budget, context })).toMatchObject({ alreadyImportedScopes: 0 });
+    await f.settle("scope-synthetic-a", sealedUnit);
+    const usual = await f.runtime.preview({ selection, budget, context });
+    expect(usual).toMatchObject({ alreadyImportedScopes: 1 });
+    const again = await f.runtime.preview({ selection, budget, importAgain: true, context });
+    expect(again).toMatchObject({
+      importAgain: true,
+      alreadyImportedScopes: 1,
+      confirmAllowed: true,
+      providerRequestEstimates: { scrydex: 6 },
+    });
+    expect(again.planFingerprint).not.toBe(usual.planFingerprint);
+    await f.noEffects();
+    // The credit limit holds for importing again as it does for a first import.
+    const limited = { creditedProviderRequestLimits: { scrydex: 5 } };
+    const refused = await f.runtime.preview({ selection, budget: limited, importAgain: true, context });
+    expect(refused.confirmAllowed).toBe(false);
+    expect(refused.blockers.map((item) => item.code)).toContain("credited-provider-budget-exceeded");
   });
   it.each(["missing", "stale", "future", "invalid", "wrong-query", "wrong-source"] as const)(
     "AC3 %s sealed evidence closes real direct confirm with mixed null sums and zero effects",

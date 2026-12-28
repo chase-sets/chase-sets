@@ -24,9 +24,10 @@ import {
   type CatalogProviderProfileLifecycleBlockingJob,
 } from "../providers/provider-profile-review";
 import { CatalogProviderProfileEditableSectionChangedError } from "../providers/provider-profile-section-fingerprint";
-import type {
-  CatalogProviderIntegrationProfileVersionRecord,
-  CatalogProviderProfileVersionSelector,
+import {
+  CatalogProviderProfileVersionAmbiguousError,
+  type CatalogProviderIntegrationProfileVersionRecord,
+  type CatalogProviderProfileVersionSelector,
 } from "../provider-integration-profiles";
 import type {
   BulkReviewJobServices,
@@ -56,6 +57,14 @@ export function providerProfileRoutes(
   profileVersions?: CatalogProviderIntegrationProfileVersionStore,
 ) {
   const app = new Hono<CatalogAuthoringEnv>();
+
+  // A version several profiles carry needs the profile's key or its unit in the query.
+  app.onError((error, c) => {
+    if (error instanceof CatalogProviderProfileVersionAmbiguousError) {
+      return c.json({ error: { code: error.code, message: error.message } }, 409);
+    }
+    throw error;
+  });
 
   app.get("/provider-profiles", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "provider-profile-read");
