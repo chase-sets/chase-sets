@@ -192,9 +192,14 @@ fn a_malformed_account_enforcement_quarantines_the_stream() {
             );
         }
         // The version is read as a JavaScript number, and a full reference is accepted.
-        let reference = json!({ "kind": "support-request", "supportRequestId": SUP });
         assert!(matches!(record("version", Some(json!(1.0))), Ok(Some(_))));
-        assert!(matches!(record("reference", Some(reference)), Ok(Some(_))));
+        for request in [SUP, "sup_0123456789abcdef0123456789", "sup_seed_case_1"] {
+            let reference = json!({ "kind": "support-request", "supportRequestId": request });
+            assert!(
+                matches!(record("reference", Some(reference)), Ok(Some(_))),
+                "{request}"
+            );
+        }
         for payload in [
             json!({ "enforcement": null }),
             json!({ "enforcement": [] }),
