@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 use super::{
     Sent,
     api::{
-        Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List, Readiness,
-        ReferenceRow, Written, under,
+        Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List, NotPublished,
+        Readiness, ReferenceRow, Written, under,
     },
     command,
     form::{
@@ -117,11 +117,13 @@ pub mod url {
     #[route("/catalog/catalog-items/{id}/fields", get = field_dialog, post = set_field)]
     pub struct Fields<'a> {
         pub id: &'a str,
+        /// The field the dialog opens on.
+        pub field_id: Option<String>,
     }
 
     impl<'a> Fields<'a> {
         pub fn of(id: &'a str) -> Self {
-            Fields { id }
+            Fields { id, field_id: None }
         }
     }
 
@@ -515,10 +517,15 @@ async fn publish(
 ) -> HtmlResult {
     let id = route.id;
     let caller = caller(&config, &headers, None);
-    let errors =
-        sent!(req, id, item_command(&caller, Method::POST, &id, &["publish"], Some(&input.body())).await, Change::Published);
+    let (errors, missing_field) = match caller.publish_item(&id, &input.body()).await {
+        Ok(written) => return to_item(&req, &id, &written, Change::Published),
+        Err(NotPublished { error, missing_field }) => match refused(error) {
+            Ok(errors) => (errors, missing_field),
+            Err(denied) => return denied.answer(&req),
+        },
+    };
     let readiness = readiness_now(&caller, &id).await;
-    let draft = Draft { input, errors: name_refusal(req.t(), errors) };
+    let draft = Draft { input: PublishInput { missing_field }, errors: name_refusal(req.t(), errors) };
     let form = views::PublishForm { t: req.t(), id: &id, form: &draft, readiness: &readiness };
     invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Publish(draft.clone())).await
 }
@@ -716,7 +723,7 @@ async fn field_dialog(
 ) -> HtmlResult {
     let id = route.id;
     let choices = field_choices(&caller(&config, &headers, None)).await;
-    let draft = Draft::new(FieldValueInput::default());
+    let draft = Draft::new(FieldValueInput { field_id: route.field_id.unwrap_or_default(), ..Default::default() });
     let dialog = views::FieldDialog { t: req.t(), p: req.t(), id: &id, form: &draft, choices: &choices };
     opened(&req, &staff.viewer, &config, &headers, &id, dialog, ItemBack::Field(draft.clone(), choices.clone())).await
 }

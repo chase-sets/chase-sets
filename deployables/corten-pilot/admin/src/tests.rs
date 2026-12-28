@@ -4786,7 +4786,10 @@ async fn publishing_an_item_without_a_required_value_leads_to_where_it_is_set() 
     assert!(html.contains(r#"<option value="fld_seed" selected"#), "{html}");
     // A refusal that is not about a value leads nowhere.
     let (_, _, html) = pilot.send(post("/catalog/catalog-items/cat_named_ready/publish", "", false)).await;
-    assert!(html.contains("Catalog Item blueprint must be active before publish.") && !html.contains("/fields?field_id"), "{html}");
+    assert!(
+        html.contains("Catalog Item blueprint must be active before publish.") && !html.contains("/fields?field_id"),
+        "{html}"
+    );
 }
 
 /// What each fold on a page is titled, with the note beside it, in order.

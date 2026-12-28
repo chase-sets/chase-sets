@@ -419,6 +419,7 @@ function createCatalogItemCommandHandler(
       blueprint_id: blueprintId,
       blueprint_status: blueprint?.blueprint_status ?? null,
       blueprint_field_rules: blueprint?.blueprint_field_rules ?? null,
+      blueprint_field_names: blueprint?.blueprint_field_names ?? null,
       field_values: loaded.state.fieldValues,
     });
     if (precondition) {
@@ -867,7 +868,7 @@ function classifyBulkPublishCandidate(
 function publicationPreconditionForRow(
   row: Pick<
     BulkPublishCatalogItemRow,
-    "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "field_values"
+    "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "blueprint_field_names" | "field_values"
   >,
 ): Readonly<{ reason: string; missingFieldIds: readonly string[] }> | null {
   const requiredFieldIds = requiredFieldIdsFromBlueprint(row.blueprint_field_rules);
@@ -888,9 +889,16 @@ function publicationPreconditionForRow(
     return { reason: "Catalog Item blueprint must be active before publish.", missingFieldIds: [] };
   }
   if (missingFieldIds.length > 0) {
-    return { reason: `Missing required field values: ${missingFieldIds.join(", ")}.`, missingFieldIds };
+    const missingFields = missingFieldIds.map((fieldId) => fieldName(row.blueprint_field_names, fieldId));
+    return { reason: `Missing required field values: ${missingFields.join(", ")}.`, missingFieldIds };
   }
   return null;
+}
+
+/** What a person calls a field. One that has no name, or is gone, keeps its id. */
+function fieldName(names: unknown, fieldId: string): string {
+  const name = (names as Readonly<Record<string, unknown>> | null)?.[fieldId];
+  return (typeof name === "string" && name.trim()) || `unnamed field (${fieldId})`;
 }
 
 function requiredFieldIdsFromBlueprint(fieldRules: unknown): string[] {

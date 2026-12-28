@@ -234,7 +234,10 @@ describe("Catalog Item publication runtime", () => {
 
   it("names the missing fields to a person in a bulk preview, and one without a name by its id", async () => {
     const harness = await createHarness("current", false, rawItem, {
-      blueprintFieldRules: ["fld_name", "fld_gone", "fld_blank", "constructor"].map((fieldId) => ({ fieldId, required: true })),
+      blueprintFieldRules: ["fld_name", "fld_gone", "fld_blank", "constructor"].map((fieldId) => ({
+        fieldId,
+        required: true,
+      })),
     });
 
     const preview = await harness.services.previewBulkPublish({ mode: "ids", ids: ["cat_1"] });

@@ -266,13 +266,13 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x1cbb_b95f_4a87_d82d,
+            0x385f_0062_307d_4b6a,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0xaf7b_1f77_a615_21e7,
+            0x8343_0bf8_9865_f600,
         ),
         (
             ITEM_RUNTIME,
@@ -284,7 +284,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0x02a8_6d5b_7298_8131,
+            0xf87a_5c95_25da_be5c,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (
