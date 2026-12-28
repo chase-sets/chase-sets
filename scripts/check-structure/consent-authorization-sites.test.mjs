@@ -376,21 +376,35 @@ describe("changes the guard rejects", () => {
   });
 
   // Where a file kind has syntax of its own, the call sits inside it, so parsing
-  // the file as another kind is noticed as well as not reading it.
-  it.each(consentAuthorizationExtensionDispositions.filter(({ scanned }) => scanned))(
-    "an unregistered call in a $extension file",
-    ({ extension, scriptKind }) => {
-      const probe = {
-        TS: "function seventhProbe() { return <Result>authorizeConsentForActor(context); }",
-        TSX: "function seventhProbe() { return <p>{authorizeConsentForActor(context)}</p>; }",
-        JSX: "function seventhProbe() { return <p>{authorizeConsentForActor(context)}</p>; }",
-        JS: unregisteredCall,
-      }[scriptKind];
-      const result = analyze({ [`arbitrary/module${extension}`]: probe });
-      expect(codes(result)).toEqual(["partition-drift", "site-unregistered"]);
-      expect(result.partition.consumptions[0].owner).toBe("seventhProbe");
-    },
-  );
+  // the file as another kind is noticed as well as not reading it. The pairs are
+  // written out here: taken from the guard's table, a wrong kind there would pick
+  // the probe that matches it.
+  const assertionProbe = "function seventhProbe() { return <Result>authorizeConsentForActor(context); }";
+  const jsxProbe = "function seventhProbe() { return <p>{authorizeConsentForActor(context)}</p>; }";
+  const probeByExtension = {
+    ".ts": assertionProbe,
+    ".d.ts": assertionProbe,
+    ".tsx": jsxProbe,
+    ".mts": assertionProbe,
+    ".d.mts": assertionProbe,
+    ".cts": assertionProbe,
+    ".d.cts": assertionProbe,
+    ".js": unregisteredCall,
+    ".jsx": jsxProbe,
+    ".mjs": unregisteredCall,
+    ".cjs": unregisteredCall,
+  };
+
+  it("has a probe for every extension it reads", () => {
+    const scanned = consentAuthorizationExtensionDispositions.filter((entry) => entry.scanned);
+    expect(Object.keys(probeByExtension).sort()).toEqual(scanned.map(({ extension }) => extension).sort());
+  });
+
+  it.each(Object.entries(probeByExtension))("an unregistered call in a %s file", (extension, probe) => {
+    const result = analyze({ [`arbitrary/module${extension}`]: probe });
+    expect(codes(result)).toEqual(["partition-drift", "site-unregistered"]);
+    expect(result.partition.consumptions[0].owner).toBe("seventhProbe");
+  });
 
   it("says where an unregistered call is and what changed in the partition", () => {
     const { violations, drift: delta } = analyze({ [files.other]: `\n\n${unregisteredCall}` });
