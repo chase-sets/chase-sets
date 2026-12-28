@@ -107,6 +107,7 @@ The source hash keeps replay/idempotency stable while allowing a future provider
 - If an approved provider does not provide an image, the observation records no image URLs.
 - If an approved provider provides an image but download, processing, or storage fails, the observation fails and should be retried.
 - A Merge Candidate whose picture fails is still promoted, with the `asset-processing-failed` diagnostic. The worker logs one `catalog.promotion-picture.failed` line with the Catalog Item, the provider and the refusal code. Promoting the candidate again fills the missing picture.
+- Catalog asks only the picture hosts it knows for a provider, listed in `picture-hosts.ts`, and checks a redirect the same way before following it. A picture anywhere else is not asked for: the card or product is promoted without one and without a diagnostic. The worker logs the same `catalog.promotion-picture.failed` line with `errorName` `PictureHostRefusedError` when a Lorcana or Pokemon address was refused. If a provider has moved its pictures, add the new host there and promote again.
 - Re-imports of the same source image use the same deterministic object keys.
 - Discovery and downstream contexts should continue using the previously projected Product Asset Set until a new Catalog asset event projects successfully.
 - Preview assets expire after 90 days through the preview bucket lifecycle rule. Staging and production assets do not expire automatically.

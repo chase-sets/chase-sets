@@ -1341,6 +1341,41 @@ describe("source observation runtime: promotion and reapply", () => {
     expect(harness.appendedSourceEvents).toEqual([]);
   });
 
+  it("promotes a Lorcana card without a picture when its address is not on a known picture host", async () => {
+    const harness = createChangedObservationRefreshHarness({
+      providerKey: "lorcanajson",
+      externalKey: "card:TFC:41",
+      sourceUrl: "https://lorcanajson.org/files/current/en/sets/setdata.TFC.json",
+      sourceProfileKey: "lorcana-card-reference-data",
+      sourceProfileVersion: "2026.06.23",
+      sourceMappingFingerprint: "fingerprint:lorcanajson:lorcana-card:2026.06.23",
+      status: "observed",
+      promotedCatalogItemId: null,
+      normalized: lorcanaCardPrintObservation({
+        imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
+      }),
+    });
+    const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+    const originalFetch = globalThis.fetch;
+    const fetcher = vi.fn<typeof globalThis.fetch>();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    globalThis.fetch = fetcher;
+    const result = await services.promoteObservation({ observationId: "obs_changed", context }).finally(() => {
+      globalThis.fetch = originalFetch;
+    });
+    const logged = warn.mock.calls.map(([line]) => String(line));
+    warn.mockRestore();
+
+    expect(result.catalogItemId).toMatch(/^cat_/);
+    expect(fetcher).not.toHaveBeenCalled();
+    const commands = harness.itemCommands.map((entry) => entry.command);
+    expect(commands).toContainEqual({ type: "SetCatalogItemImageUrls", imageUrls: [] });
+    expect(commands).toContainEqual({ type: "SetCatalogItemProductAssetSets", productAssetSets: [] });
+    expect(JSON.stringify(commands)).not.toContain("tcgplayer-cdn");
+    expect(logged.filter((line) => line.includes("PictureHostRefusedError"))).toHaveLength(1);
+    expect(logged.join()).not.toContain("tcgplayer-cdn");
+  });
+
   it("reuses a partially promoted TCGdex draft Catalog Item when retrying an observed Source Observation", async () => {
     const harness = createChangedObservationRefreshHarness({
       status: "observed",

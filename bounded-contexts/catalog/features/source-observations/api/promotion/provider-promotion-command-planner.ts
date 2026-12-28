@@ -949,9 +949,12 @@ function pokemonCardCommands(input: {
   productAssetSet: ProductAssetSet | null;
 }): readonly CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
+  // A picture Catalog did not store is not shown from its provider's address either.
   const imageUrls = input.productAssetSet
     ? productAssetSetCompatibilityImageUrls(input.productAssetSet)
-    : [...input.normalized.imageUrls];
+    : input.normalized.imageBaseUrl
+      ? []
+      : [...input.normalized.imageUrls];
 
   if (input.mode === "create") {
     commands.push({
@@ -1269,9 +1272,7 @@ function commonLorcanaCatalogItemCommands(
   tags: readonly string[],
 ): CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
-  const imageUrls = input.productAssetSet
-    ? productAssetSetCompatibilityImageUrls(input.productAssetSet)
-    : [...input.normalized.imageUrls];
+  const imageUrls = input.productAssetSet ? productAssetSetCompatibilityImageUrls(input.productAssetSet) : [];
 
   if (input.mode === "create") {
     commands.push({

@@ -913,6 +913,8 @@ describe("planCatalogProviderPromotionCommands", () => {
           type: "SetCatalogItemTags",
           tags: ["lorcana", "lorcanajson", "set:tfc", "kind:lorcana-card-print", "card-type:dreamborn", "ink:amethyst"],
         },
+        // Without a stored picture, its provider's address is not shown either.
+        { type: "SetCatalogItemImageUrls", imageUrls: [] },
         {
           type: "LinkExternalCatalogItemReference",
           providerKey: "tcgplayer",

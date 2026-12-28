@@ -29,6 +29,7 @@ import {
 import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
+import { PictureHostRefusedError } from "./providers/picture-hosts";
 import {
   approvedPromotionImageUrls,
   extractApprovedLorcanaImageEvidence,
@@ -640,6 +641,20 @@ function logPictureFailure(
   );
 }
 
+/** A picture whose address is not known is left out, and the Item goes on without one. Any other failure stands. */
+async function withoutRefusedPicture<T>(
+  picture: Readonly<{ catalogItemId: CatalogItemId; providerKey: string }>,
+  prepare: () => Promise<T>,
+): Promise<T | null> {
+  try {
+    return await prepare();
+  } catch (error) {
+    if (!(error instanceof PictureHostRefusedError)) throw error;
+    logPictureFailure(picture, error);
+    return null;
+  }
+}
+
 async function storePromotionProductAssetSet(input: {
   deps: CatalogRuntimeDeps;
   catalogItemId: CatalogItemId;
@@ -675,14 +690,17 @@ async function storePromotionProductAssetSet(input: {
   }
 
   if (input.normalized.kind === "pokemon-card" && input.normalized.imageBaseUrl) {
-    return normalizeTcgdexImageAsset({
-      profile: input.providerProfile,
-      imageBaseUrl: input.normalized.imageBaseUrl,
-      storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
-      observedAt: input.observedAt,
-      fetcher: globalThis.fetch,
-      assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
-    });
+    const { imageBaseUrl } = input.normalized;
+    return withoutRefusedPicture(input, () =>
+      normalizeTcgdexImageAsset({
+        profile: input.providerProfile,
+        imageBaseUrl,
+        storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
+        observedAt: input.observedAt,
+        fetcher: globalThis.fetch,
+        assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
+      }),
+    );
   }
 
   if (input.normalized.kind === "lorcana-card-print" || input.normalized.kind === "lorcana-sealed-product") {
@@ -691,18 +709,21 @@ async function storePromotionProductAssetSet(input: {
       imageUrls: input.normalized.imageUrls,
     });
     if (evidence.status !== "current") {
+      if (evidence.status === "unapproved") logPictureFailure(input, new PictureHostRefusedError());
       return null;
     }
 
-    return normalizeLorcanaImageAsset({
-      shape,
-      providerKey: input.providerKey,
-      imageUrls: evidence.imageUrls,
-      observedAt: input.observedAt,
-      storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
-      fetcher: globalThis.fetch,
-      assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
-    });
+    return withoutRefusedPicture(input, () =>
+      normalizeLorcanaImageAsset({
+        shape,
+        providerKey: input.providerKey,
+        imageUrls: evidence.imageUrls,
+        observedAt: input.observedAt,
+        storageBaseKey: catalogItemAssetObjectBaseKey(input.catalogItemId),
+        fetcher: globalThis.fetch,
+        assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
+      }),
+    );
   }
 
   const [sourceUrl] = approvedPromotionImageUrls(input);
