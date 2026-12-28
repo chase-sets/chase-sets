@@ -15,7 +15,8 @@ const GAIN_MAP = 0x050000;
 const XMP = "http://ns.adobe.com/xap/1.0/\0";
 const GAIN_MAP_XMP = `${XMP}<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="2.3" hdrgm:HDRCapacityMax="2.3"/></rdf:RDF></x:xmpmeta>`;
 const APPLE_GAIN_MAP_XMP = `${XMP}<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/"><HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion></rdf:Description></rdf:RDF></x:xmpmeta>`;
-const ISO_GAIN_MAP = "urn:iso:std:iso:ts:21496:-1\0\0\0\0\0";
+const ISO_NAMESPACE = "urn:iso:std:iso:ts:21496:-1\0";
+const ISO_GAIN_MAP = ISO_NAMESPACE + "\0".repeat(61);
 
 type Extra = Readonly<{ type: number; body: Uint8Array; at?: number; size?: number }>;
 
@@ -162,6 +163,8 @@ describe("JPEGs that hold other pictures", () => {
       indexed(primary, [
         { type: UNDEFINED, body: new Uint8Array(Buffer.concat([small, segment(0xe1, GAIN_MAP_XMP)])) },
       ])],
+    ["whose ISO 21496-1 segment holds only a version", () =>
+      indexed(primary, [{ type: UNDEFINED, body: withSegments(small, segment(0xe2, ISO_NAMESPACE + "\0".repeat(4))) }])],
     ["whose gain map note is only a comment", () =>
       indexed(primary, [{ type: UNDEFINED, body: withSegments(small, segment(0xfe, GAIN_MAP_XMP)) }])],
     ["whose note names the namespace but no gain map", () =>
