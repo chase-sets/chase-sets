@@ -116,6 +116,15 @@ function createServices(
           : null,
       ),
       getAccountState: vi.fn(async () => null),
+      wallet: {
+        read: vi.fn(async () => ({
+          currencyCode: "usd",
+          available: "0.00",
+          pending: "0.00",
+          prepaid: "0.00",
+          unfinished: false,
+        })),
+      },
       projectors: [],
     },
     users: {

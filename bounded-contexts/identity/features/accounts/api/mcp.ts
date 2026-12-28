@@ -10,6 +10,7 @@ import { accountEnforcementReasonCodes, accountEnforcementReversalReasonCodes } 
 import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
 import { accountBadgeKeys } from "../domain/domain";
 import type { AccountServices } from "./runtime";
+import { closeAccount as closeAccountCommand } from "./account-closure";
 import { readAccountEnforcementReference, submitAccountEnforcement } from "./account-enforcement";
 
 export type AccountMcpHandlers = Readonly<{
@@ -60,7 +61,10 @@ function mutationResult(id: string, result: { version: number; state: Readonly<{
   return { id, version: result.version, status: result.state.status };
 }
 
-function enforcementRequest(args: Readonly<Record<string, unknown>>, reasons: readonly string[]) {
+function enforcementRequest<Reason extends string>(
+  args: Readonly<Record<string, unknown>>,
+  reasons: readonly Reason[],
+) {
   return {
     reason: enumString(args, "reason", reasons),
     reference: readAccountEnforcementReference(args.reference),
@@ -131,11 +135,9 @@ export function createAccountMcpHandlers(services: AccountServices): AccountMcpH
   const closeAccount: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireOperator(actor, "accounts.manage");
     const accountId = readMcpTypedIdArgument(args, "accountId", "acc");
-    const result = await submitAccountEnforcement(
+    const result = await closeAccountCommand(
       services,
-      accountId,
-      "close",
-      enforcementRequest(args, accountEnforcementReasonCodes),
+      { accountId, request: enforcementRequest(args, accountEnforcementReasonCodes), operator: true },
       createActorEventStoreContext(scopedActor),
     );
     return mutationResult(accountId, result);

@@ -13,6 +13,7 @@ import {
 } from "../domain/domain";
 import { getAccount, listAccounts, type AccountRow } from "../read-model/queries";
 import { buildAccountProjectionHandlers } from "../read-model/projection";
+import type { AccountWalletReader } from "./account-closure";
 
 export type AccountServices = Readonly<{
   commandHandler: CommandHandler<AccountCommand, AccountState, AccountEvent>;
@@ -20,6 +21,8 @@ export type AccountServices = Readonly<{
   getAccount: (accountId: string) => ReturnType<typeof getAccount>;
   getAccountForRead: (accountId: string) => Promise<AccountRow | null>;
   getAccountState: (accountId: string) => Promise<AccountState | null>;
+  /** What the account's Wallet holds, asked before it is closed. Absent on a host without Settlement. */
+  wallet?: AccountWalletReader;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -61,7 +64,7 @@ export function createIdentityManualPayoutReviewBadgeReader(eventStore: Identity
   };
 }
 
-export function createAccountRuntime(deps: IdentityRuntimeDeps): AccountServices {
+export function createAccountRuntime(deps: IdentityRuntimeDeps, wallet?: AccountWalletReader): AccountServices {
   const { commandHandler, repository } = createAccountAggregate(deps.eventStore);
 
   return {
@@ -80,6 +83,7 @@ export function createAccountRuntime(deps: IdentityRuntimeDeps): AccountServices
       const state = await loadAccountState(accountId);
       return state.id ? state : null;
     },
+    ...(wallet ? { wallet } : {}),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "identity-account-projection",
