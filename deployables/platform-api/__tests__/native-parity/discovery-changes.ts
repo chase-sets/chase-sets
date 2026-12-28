@@ -116,6 +116,8 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   for (const [name, status, ask] of [
     ["a search for a cart", 200, at("/items/bulk-cart-preview", "nobody")],
+    ["the printings of a page's items", 200, at("/items/card-variants?catalogItemIds=charizard,nothing", "nobody")],
+    ["the printings of no item", 400, at("/items/card-variants", "nobody")],
     ["what somebody types", 200, at("/items/suggest?q=char", "nobody")],
     ["items like it", 404, at("/items/nothing/similar", "nobody")],
     ["what operators run", 401, at("/google-shopping/feed-rows", "nobody")],

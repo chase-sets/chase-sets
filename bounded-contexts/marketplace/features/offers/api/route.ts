@@ -19,7 +19,7 @@ import {
 } from "./runtime";
 import type { AccountId, OfferId } from "@chase-sets/primitives/typed-ids";
 import { omitPrivateOfferResponseFields, publicOfferListResponse, submittedOfferResponse } from "./response-shape";
-import { requireOfferAccess, requireOfferLifecycleAccess } from "./access";
+import { requireOfferAccess, requireOfferLifecycleAccess, requireOfferSubmitAccess } from "./access";
 import { ManagedOfferConflictError } from "./managed-authority";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
@@ -98,29 +98,6 @@ function requireOfferMatchReadAccess(c: { get(key: "actor"): MarketplaceApiEnv["
       },
     ),
   };
-}
-
-function requireSignedInAccount(c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] }) {
-  const actor = c.get("actor");
-  if (!actor) {
-    return {
-      actor: null,
-      response: new Response(
-        JSON.stringify({
-          error: {
-            code: "authentication_required",
-            message: t("marketplace.features.offers.api.route.authentication.required"),
-          },
-        }),
-        {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
-    };
-  }
-
-  return { actor, response: null };
 }
 
 function errorMessage(error: unknown) {
@@ -405,7 +382,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
   });
 
   app.post("/offers/submitted", async (c) => {
-    const access = requireSignedInAccount(c);
+    const access = requireOfferSubmitAccess(c);
     if (access.response) {
       return access.response;
     }
@@ -467,7 +444,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
   });
 
   app.patch("/offers/submitted/:id/price", async (c) => {
-    const access = requireSignedInAccount(c);
+    const access = requireOfferLifecycleAccess(c);
     if (access.response) {
       return access.response;
     }

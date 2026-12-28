@@ -84,13 +84,18 @@ export function createPublicReputationRoutes(services: ReviewServices) {
   app.get("/:accountId/reviews", async (c) => {
     const limit = Number(c.req.query("limit") ?? 50);
     const offset = Number(c.req.query("offset") ?? 0);
+    const accountId = c.req.param("accountId");
+    const actor = c.get("actor");
     const result = await services.listPublicAccountReviews({
-      accountId: c.req.param("accountId"),
+      accountId,
       role: readRoleFilter(c.req.query("role")),
       limit,
       offset,
+      // The account's own reviews page reads this list and links each order.
+      includeOrder: actor?.accountId === accountId && actor.permissions.includes("reputation.view"),
     });
 
+    c.header("Cache-Control", "private, no-store");
     return c.json({
       items: result.items,
       total: result.total,

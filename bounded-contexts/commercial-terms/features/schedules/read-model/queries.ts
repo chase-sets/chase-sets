@@ -76,7 +76,7 @@ export async function listSchedules(db: PgQueryable, params: Readonly<{ limit?: 
     db.query<CommercialTermsScheduleRow>(
       `${scheduleSelect}
        WHERE policy_key LIKE 'commercial-terms.schedule.%'
-       ORDER BY value->>'accountType' ASC, effective_from DESC, updated_at DESC
+       ORDER BY value->>'accountType' ASC, effective_from DESC, updated_at DESC, document_id DESC
        LIMIT $1 OFFSET $2`,
       [limit, offset],
     ),
@@ -121,7 +121,7 @@ export async function listScheduleHistory(db: PgQueryable, scheduleId: string) {
        recorded_at
      FROM platform_policy_document_history
      WHERE document_id = $1
-     ORDER BY recorded_at DESC, history_id DESC`,
+     ORDER BY recorded_at DESC, platform_policy_document_history.history_id DESC`,
     [scheduleId],
   );
 

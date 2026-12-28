@@ -62,14 +62,14 @@ impl Listed {
     }
 }
 
-/// Every revision of a document, the last one recorded first, and those of one moment by the text of
-/// their id. The columns are named as each route tells them.
+/// Every revision of a document, the last one recorded first, and those of one moment by the number of
+/// their id, which is told as text. The columns are named as each route tells them.
 fn history(document: &str, value: &str) -> String {
     format!(
         "SELECT history_id::text AS history_id, event_id, {document}, event_type, actor_user_id, \
              status, {value}, effective_from, effective_until, recorded_at \
          FROM platform_policy_document_history WHERE document_id = $1 \
-         ORDER BY recorded_at DESC, history_id DESC"
+         ORDER BY recorded_at DESC, platform_policy_document_history.history_id DESC"
     )
 }
 

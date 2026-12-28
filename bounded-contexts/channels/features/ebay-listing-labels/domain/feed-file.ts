@@ -99,7 +99,7 @@ const local = (name: string) => name.slice(name.indexOf(":") + 1);
 const child = (element: Element, name: string) =>
   element.children.find((candidate) => candidate.name === name)?.text.trim() || null;
 
-/** eBay's words for the seller, without the markup they can carry. */
+/** eBay's words for the seller, without the markup they can carry. PostgreSQL refuses half a character in JSON. */
 function plainWords(text: string | null) {
   const words =
     text &&
@@ -107,7 +107,7 @@ function plainWords(text: string | null) {
       .replace(/<[^>]*>/gu, " ")
       .replace(/[\s\u0000-\u001f\u007f]+/gu, " ")
       .trim();
-  return words ? words.slice(0, 300) : null;
+  return words ? words.slice(0, 300).replace(/\p{Cs}/gu, "") : null;
 }
 
 export type LabelAnswer = Readonly<{ accepted: true } | { accepted: false; message: string | null }>;

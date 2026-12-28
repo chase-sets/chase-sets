@@ -67,13 +67,14 @@ export type CensusPlan = Readonly<{
   target: string;
   sources: readonly string[];
   indexing: boolean | undefined;
+  prepaid: boolean | undefined;
 }>;
 
 /** Reactions that write rows and append no events, so they fold no stream of their target. */
 const ROWS_ONLY: readonly NativeSharedGroupName[] = ["evidence-erasure", "repricing-signal"];
 
-/** The groups in order: registered, distinct, one target context, and the indexing decision only where read. */
-export function planCensus(names: readonly string[], indexing: string | undefined): CensusPlan {
+/** The groups in order: registered, distinct, one target context, and each setting only where a group reads it. */
+export function planCensus(names: readonly string[], indexing: string | undefined, prepaid?: string): CensusPlan {
   if (names.length === 0 || names.length > 32) throw new Error("Name between 1 and 32 groups.");
   for (const [i, name] of names.entries()) {
     if (!isNativeSharedGroupName(name) || names.indexOf(name) !== i)
@@ -93,7 +94,16 @@ export function planCensus(names: readonly string[], indexing: string | undefine
   const reads = groups.some((name) => sharedGroupReadsIndexing(name));
   if (indexing !== undefined && !["on", "off"].includes(indexing)) throw new Error("Indexing is on or off.");
   if (reads !== (indexing !== undefined)) throw new Error("Give the indexing decision exactly when a group reads it.");
-  return Object.freeze({ groups, target, sources, indexing: indexing === undefined ? undefined : indexing === "on" });
+  if (prepaid !== undefined && !["on", "off"].includes(prepaid)) throw new Error("Prepaid balance is on or off.");
+  if (groups.includes("funding-source") !== (prepaid !== undefined))
+    throw new Error("Say whether prepaid balance is on exactly when funding-source is named.");
+  return Object.freeze({
+    groups,
+    target,
+    sources,
+    indexing: indexing === undefined ? undefined : indexing === "on",
+    prepaid: prepaid === undefined ? undefined : prepaid === "on",
+  });
 }
 
 /** A deployed context URL as the host would verify it, re-pointed at the census CA bundle. */
@@ -328,6 +338,7 @@ export type CensusOptions = Readonly<{
   environment: string;
   groups: readonly string[];
   indexing?: string;
+  prepaid?: string;
   binary: string;
   out: string;
   env: Readonly<Record<string, string | undefined>>;
@@ -340,7 +351,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
   if (!["staging", "production", "test"].includes(options.environment)) throw new Error("Unknown environment.");
   if (!isAbsolute(options.binary) || /^[/\\]{2}/u.test(options.binary))
     throw new Error("The binary path must be local and absolute.");
-  const plan = planCensus(options.groups, options.indexing);
+  const plan = planCensus(options.groups, options.indexing, options.prepaid);
   const managedCa = options.env.PGSSLROOTCERT;
   if (!managedCa || !isAbsolute(managedCa)) throw new Error("The managed Postgres CA was not exported.");
   const admin = disposableUrl(options.env.CENSUS_DISPOSABLE_URL);
@@ -418,6 +429,7 @@ export async function runNativeGroupCensus(options: CensusOptions) {
       target: verified(target),
       control: verified(control),
       ...(plan.indexing === undefined ? {} : { indexing: plan.indexing }),
+      ...(plan.prepaid === undefined ? {} : { prepaidBalance: plan.prepaid }),
     };
     const { groups, reference, history } = parseBinaryReport(
       await runBinary(options.binary, runnerTemp, input, timeoutMs),
@@ -465,6 +477,7 @@ async function main() {
       environment: { type: "string" },
       groups: { type: "string" },
       indexing: { type: "string" },
+      prepaid: { type: "string" },
       binary: { type: "string" },
       out: { type: "string" },
       plan: { type: "boolean" },
@@ -473,19 +486,20 @@ async function main() {
   });
   if (values.plan) {
     // Before any authority exists: validate the groups and name the contexts to export.
-    if (!values.groups) throw new Error("Usage: --plan --groups a,b [--indexing on|off]");
-    const plan = planCensus(splitGroups(values.groups), values.indexing);
+    if (!values.groups) throw new Error("Usage: --plan --groups a,b [--indexing on|off] [--prepaid on|off]");
+    const plan = planCensus(splitGroups(values.groups), values.indexing, values.prepaid);
     process.stdout.write(plan.sources.join(",") + "\n");
     return 0;
   }
   if (!values.environment || !values.groups || !values.binary || !values.out)
     throw new Error(
-      "Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off]",
+      "Usage: --environment <staging|production> --groups a,b --binary <path> --out <file> [--indexing on|off] [--prepaid on|off]",
     );
   const record = await runNativeGroupCensus({
     environment: values.environment,
     groups: splitGroups(values.groups),
     indexing: values.indexing,
+    prepaid: values.prepaid,
     binary: values.binary,
     out: values.out,
     env: process.env,
