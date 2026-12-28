@@ -682,7 +682,10 @@
     "infrastructure/web-notifications/index.ts",
     "scripts/catalog-provider-send-window.ts"
   ],
-  "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
+  "unprovableForm": [
+    "bounded-contexts/catalog/features/scope-sync-batches/api/count-runtime.ts",
+    "infrastructure/platform-runtime/realtime-stream-limiter.ts"
+  ],
   "unresolvedMemberRoots": {
     "count": 312,
     "fileCounts": {

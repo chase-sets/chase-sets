@@ -234,11 +234,13 @@ export function createScopeSyncCountRuntime(deps: {
     countSpend: (input: { before?: string; limit?: number }) => deps.store.history(input.limit, input.before),
     reserveBatch: (input: Parameters<ReturnType<typeof createScopeSyncBatchStore>["create"]>[0]) =>
       withPgTransaction(deps.pool, async (tx) => {
-        await lockCountHeadroom(tx, deps.store.slot);
         const batches = createScopeSyncBatchStore(tx);
         const { planFingerprint, confirmedPreviewAt } = input.preview;
         if (confirmedPreviewAt) {
-          // Read under the lock every reservation takes, so confirms at the same moment cannot each start a batch.
+          // Held until commit, and looked up again under it, so confirms at the same moment cannot each start a batch.
+          await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+            `catalog-import-again:${input.context.audit.forAccountId}:${planFingerprint}`,
+          ]);
           const started = await batches.findImportingAgain({
             planFingerprint,
             previewedAt: confirmedPreviewAt,
@@ -246,6 +248,7 @@ export function createScopeSyncCountRuntime(deps: {
           });
           if (started) return started;
         }
+        await lockCountHeadroom(tx, deps.store.slot);
         if (await deps.store.allocationConflict(tx)) throw new CountAcquisitionRefused();
         const cacheStore = deps.adapterOptions.cacheStore ? createPgCatalogProviderOptionQueryCacheStore(tx) : null;
         for (const plan of input.plans)
