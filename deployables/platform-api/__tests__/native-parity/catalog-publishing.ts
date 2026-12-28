@@ -35,10 +35,10 @@ export async function publishing(bench: Bench) {
     }
   };
   let n = 860;
-  /** A draft with all its Blueprint asks for. It is at version 4. */
-  const drafted = async (name: string, set: unknown = "Base Set", about: object = {}) => {
+  /** A draft with all its Blueprint asks for. It is at version 4. Without a title of its own it has its id for one. */
+  const drafted = async (name: string, set: unknown = "Base Set", about: object = {}, titled = true) => {
     const itemId = id("cat", (n += 1));
-    const made = { itemId, title: name, subtitle: `Of ${name}`, ...about };
+    const made = { itemId, title: titled ? name : itemId, subtitle: `Of ${name}`, ...about };
     await change(`${name}: created`, 201, ["POST", "/items"], made);
     await change(`${name}: a blueprint`, 200, ["POST", `/items/${itemId}/blueprint`], {
       blueprintId: blueprint.active,
@@ -105,6 +105,10 @@ export async function publishing(bench: Bench) {
     await drafted("Held"),
     await drafted("Tagged"),
   ];
+  const [untitled, renamed] = [
+    await drafted("Untitled", "Base Set", {}, false),
+    await drafted("Renamed", "Base Set", {}, false),
+  ];
   const abroad = await drafted("Abroad", "Base Set", {
     languageCode: "ja",
     title: { defaultLocale: "en", values: { en: "Abroad", ja: "\u6d77\u5916" } },
@@ -120,7 +124,24 @@ export async function publishing(bench: Bench) {
   await meddle(bereft, "title = 'Another'");
   await meddle(held, "title = 'Another'");
   await meddle(unknown, "language_code = 'xx'");
-  const drafts = { any, plain, empty, blank, outdated, moved, broken, old, bereft, unknown, held, tagged, abroad };
+  await meddle(renamed, "title = 'Another'");
+  const drafts = {
+    any,
+    plain,
+    empty,
+    blank,
+    outdated,
+    moved,
+    broken,
+    old,
+    bereft,
+    unknown,
+    held,
+    tagged,
+    abroad,
+    untitled,
+    renamed,
+  };
   for (const [name, itemId] of Object.entries({ ...drafts, unread })) await told(name, itemId);
   const some = [item.full, plain, bare, item.archived, empty, whole, outdated, unknown, abroad, item.missing, broken];
   await previewed("many", [...some, plain]);
@@ -138,6 +159,8 @@ export async function publishing(bench: Bench) {
   await publish("shown as it is not, with a value that is nothing", 409, bereft);
   await publish("not shown at all", 409, unknown);
   await publish("in another language and a category", 200, abroad);
+  await publish("with its id for a title", 200, untitled);
+  await publish("with its id for a title, shown as it is not", 200, renamed);
   const asked = (itemId: string) => at(`/items/${itemId}/publish`, "platform admin", { method: "POST", body: {} });
   await inTurn(
     bench,

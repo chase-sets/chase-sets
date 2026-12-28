@@ -78,6 +78,24 @@ pub(super) fn language(t: Cat, code: &str) -> &str {
     }
 }
 
+/// An item's title to a person. One made by hand has its own id for a title until it is published.
+pub(super) fn titled<'a>(t: Cat, title: &'a str, id: &str) -> &'a str {
+    if title == id { t.item_untitled() } else { title }
+}
+
+/// An item's title in a table, and the id of one that has none.
+#[component(css = ItemForm)]
+pub(super) fn ItemTitle<'a>(t: Cat, title: &'a str, id: &'a str, status: &'a str) -> impl Render {
+    // The API names a record it did not find by its id.
+    let missing = status == "missing";
+    html! {
+        {if missing { title } else { titled(t, title, id) }}
+        if title == id && !missing {
+            <span class={ItemId}>{id}</span>
+        }
+    }
+}
+
 /// What the items page draws besides its rows: a create form that came back (drawn open), the
 /// toast, whether the viewer may change the items, a dialog that answers (drawn open), and the
 /// job the page follows.
@@ -367,7 +385,7 @@ fn ItemTableRow<'a>(t: Cat, row: &'a ItemRow, select: Option<Pilot>) -> impl Ren
             }
             <td>
                 <CellLabel>{t.item_list_title()}</CellLabel>
-                {&row.title}
+                <ItemTitle t={t} title={&row.title} id={&row.catalog_item_id} status={&row.status} />
             </td>
             <td>
                 <CellLabel>{t.item_list_subtitle()}</CellLabel>
@@ -476,6 +494,7 @@ pub fn ItemPreviewDialog<'a>(
             )
         }
         Some(ItemPreview::Lifecycle(v)) => (
+            // Only the archive has a bulk preview here, and it takes active items.
             t.bulk_preview_title(label).to_string(),
             Some(
                 t.bulk_preview_description(crate::text::cat::BulkPreviewDescription {
@@ -484,7 +503,7 @@ pub fn ItemPreviewDialog<'a>(
                 })
                 .to_string(),
             ),
-            None,
+            v.candidates.iter().any(|c| c.status == "draft").then(|| t.item_list_bulk_archive_drafts_note()),
         ),
         None if publish => (t.item_list_bulk_publish_preview().to_owned(), None, None),
         None if input.family() == Some(crate::catalog::form::Family::Edit) => {
@@ -575,7 +594,7 @@ fn PublishTable<'a>(t: Cat, candidates: &'a [PublishCandidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.item_list_title()}</CellLabel>
-                            {&c.title}
+                            <ItemTitle t={t} title={&c.title} id={&c.catalog_item_id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.item_list_source()}</CellLabel>
@@ -629,7 +648,7 @@ fn EditTable<'a>(t: Cat, candidates: &'a [EditCandidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.item_list_title()}</CellLabel>
-                            {&c.title}
+                            <ItemTitle t={t} title={&c.title} id={&c.catalog_item_id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.item_list_status()}</CellLabel>
