@@ -200,7 +200,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINT_ROUTES,
             "export function blueprintRoutes(",
             "",
-            0x7734_77f7_2baa_80f8,
+            0x4a38_34ef_cbe8_3775,
         ),
         (
             BLUEPRINT_RUNTIME,

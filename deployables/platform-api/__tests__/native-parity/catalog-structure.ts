@@ -282,9 +282,11 @@ export async function blueprints(bench: Bench) {
     ["another one", 400, [size, dimension.draft]],
     ["all", 200, [size, condition]],
     ["all, the other way round", 200, [condition, size]],
+    ["all, with blanks around one", 200, [` ${size} `, condition]],
+    ["all, back again", 200, [condition, size]],
   ] as const)
     await setOrder(name, status, order);
-  for (const wrong of [undefined, null, {}, size, [size, 7]])
+  for (const wrong of [undefined, null, {}, size, [size, 7], [size, option(1)]])
     await setOrder(`that is ${JSON.stringify(wrong)}`, 400, wrong as never);
   await setDimensions("one goes and one comes", 200, [chosen("dim_b"), chosen(size)]);
   await publish("with an order that lacks one", 400);

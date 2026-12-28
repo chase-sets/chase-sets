@@ -271,9 +271,16 @@ describe("the rules of a Blueprint", () => {
     await refused("PUT", `${blueprint}/fields`, { fieldRules }, told);
   });
 
-  it.each([[undefined], [null], [""], ["dim_1"], [{}], [[1]]])("refuses the order %j", async (order) => {
+  it.each([
+    [undefined, "canonicalDimensionOrder must start with dim_."],
+    [null, "canonicalDimensionOrder must start with dim_."],
+    ["", "canonicalDimensionOrder must start with dim_."],
+    ["dim_1", "canonicalDimensionOrder must start with dim_."],
+    [{}, "canonicalDimensionOrder must start with dim_."],
+    [[1], "canonicalDimensionOrder[0] must start with dim_."],
+    [["dim_1", "fld_1"], "canonicalDimensionOrder[1] must start with dim_."],
+  ])("refuses the order %j", async (order, told) => {
     const { blueprint, refused } = await withBlueprint();
-    const told = "canonicalDimensionOrder must be a list of texts.";
     await refused("PUT", `${blueprint}/product-resolution-rules`, { canonicalDimensionOrder: order }, told);
   });
 
@@ -287,6 +294,8 @@ describe("the rules of a Blueprint", () => {
     expect(await accepted("PUT", `${blueprint}/dimensions`, { dimensionRules })).toEqual({ dimensionRules });
     const order = { canonicalDimensionOrder: [dimensionId] };
     expect(await accepted("PUT", `${blueprint}/product-resolution-rules`, order)).toEqual(order);
+    const spaced = { canonicalDimensionOrder: [` ${dimensionId} `] };
+    expect(await accepted("PUT", `${blueprint}/product-resolution-rules`, spaced)).toEqual(order);
   });
 });
 

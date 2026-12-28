@@ -5,15 +5,11 @@ import { parseTypedIdArrayBoundary, parseTypedIdBoundary } from "@chase-sets/htt
 import type { BlueprintServices } from "./runtime";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import { parseApplicabilityBoundary } from "../../../support/authoring-support/applicability-boundary";
-import {
-  parseRequiredBoundary,
-  parseTextListBoundary,
-} from "../../../support/authoring-support/authored-input-boundary";
+import { parseRequiredBoundary } from "../../../support/authoring-support/authored-input-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
 import { CatalogDomainError } from "../../../support/runtime-support/common";
-import type { DimensionId } from "../../../ids";
 
 export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -157,11 +153,11 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
       streamId: `catalog.blueprint-${blueprintId}`,
       command: {
         type: "SetBlueprintProductResolutionRules",
-        // The domain takes exactly the Dimensions the Blueprint has.
-        canonicalDimensionOrder: parseTextListBoundary(
+        canonicalDimensionOrder: parseTypedIdArrayBoundary(
           body.canonicalDimensionOrder,
+          "dim",
           "canonicalDimensionOrder",
-        ) as DimensionId[],
+        ),
       },
       context,
     });

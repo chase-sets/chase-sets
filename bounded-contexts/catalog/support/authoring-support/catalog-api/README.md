@@ -126,8 +126,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 3. The rules of a Component or a Blueprint name a Field or a Dimension by its id, and `required` is
    true or false. A Dimension rule lists `allowedOptionIds`, which only a Component may leave out, and
    may say in `appliesWhen` which Options of other Dimensions it is for, each with its `dimensionId`
-   and `optionIds`. `canonicalDimensionOrder` is a list of texts. `displayOrder` is a whole number of
-   32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
+   and `optionIds`. `canonicalDimensionOrder` is a list of Dimension ids. `displayOrder` is a whole
+   number of 32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
 4. A revision that leaves out `description` keeps a Component's, and empties that of any other kind.
    One that names no `displayOrder` keeps the Category's. A Category is not its own parent, and its
    parent is not below it. What each one is under is read from the streams, so two changes made at
