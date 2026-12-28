@@ -83,7 +83,10 @@ pub fn AtOrderLimit(p: Pilot, limit: Option<u64>) -> impl Render {
                 <p><strong>{p.offer_matches_limit_title()}</strong></p>
                 <p>{p.offer_matches_limit(limit)}</p>
                 <p>
-                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::SellerListings::default()}>
+                    <a
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                        href={url::SellerListings::default()}
+                    >
                         {p.offer_matches_limit_change()}
                     </a>
                 </p>

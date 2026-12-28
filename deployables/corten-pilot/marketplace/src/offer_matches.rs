@@ -104,12 +104,10 @@ pub(crate) async fn list(
     MATCHES.read(&read, receipt.is_some());
     let matches = match read {
         Ok(matches) => matches,
-        Err(error) if receipt.is_some() && error.catching_up() => {
-            match plain.offer_matches().await {
-                Ok(matches) => matches,
-                Err(error) => return read_failed(&req, Some(&viewer), error, None),
-            }
-        }
+        Err(error) if receipt.is_some() && error.catching_up() => match plain.offer_matches().await {
+            Ok(matches) => matches,
+            Err(error) => return read_failed(&req, Some(&viewer), error, None),
+        },
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
     let req = &req;
