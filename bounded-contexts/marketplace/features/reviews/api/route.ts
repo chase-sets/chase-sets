@@ -95,6 +95,7 @@ export function createPublicReputationRoutes(services: ReviewServices) {
       includeOrder: actor?.accountId === accountId && actor.permissions.includes("reputation.view"),
     });
 
+    c.header("Cache-Control", "private, no-store");
     return c.json({
       items: result.items,
       total: result.total,

@@ -665,6 +665,7 @@ describeDb("marketplace review double-blind reveal SQL persistence boundary (m10
     const get = async (path: string) => {
       const response = await app.request(path);
       expect(response.status).toBe(200);
+      if (path.startsWith("/accounts/")) expect(response.headers.get("Cache-Control")).toBe("private, no-store");
       return (await response.json()) as Record<string, unknown> & { items: Record<string, unknown>[] };
     };
     const tool = async (side: string, subjectAccountId?: string) =>
