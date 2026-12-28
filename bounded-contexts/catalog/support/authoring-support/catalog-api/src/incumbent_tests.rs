@@ -249,7 +249,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0xce51_b304_1e40_f12c,
+            0x8d83_518d_cb8c_0cb4,
         ),
         (
             ITEM_ROUTES,
@@ -261,19 +261,19 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export type BulkPublishCandidateStatus =",
             "\nexport type BulkPublishPreview =",
-            0x92bf_804d_0b19_962f,
+            0xe19e_e96f_361f_6ce7,
         ),
         (
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x3769_786a_c3e8_947d,
+            0xe43b_a6d1_7baf_eb1b,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0x8343_0bf8_9865_f600,
+            0x4941_ff99_6db8_53f2,
         ),
         (
             ITEM_RUNTIME,
