@@ -12,15 +12,21 @@ import { keep } from "corten";
  * @typedef {object} Selection
  * @property {HTMLFormElement} form The bulk form; every box belongs to it.
  * @property {HTMLOutputElement} count
- * @property {HTMLButtonElement} preview Preview: the checked rows, so none checked is nothing to preview.
+ * @property {HTMLButtonElement} preview Preview selected: none checked is nothing to preview.
  * @property {HTMLButtonElement} clear
  */
 
 /**
  * The count's text, passed once when the rows are drawn and kept for the changes after it: how
  * many records match, while none is checked, and for checked rows the catalog's message, in the
- * page's locale, with the records' plural name. The markup builds it, `js::Count { .. }`.
- * @typedef {{ matching: string, entity: string, selected: Message<"count" | "entityName"> }} Count
+ * page's locale, with the records' plural name; and, in the same two states, the words of the buttons
+ * that take the checked rows: Preview, and the one marked `data-checked` (Remove drafts), where a list
+ * has it. The markup builds it, `js::Count { .. }`.
+ * @typedef {{
+ *   matching: string, entity: string, selected: Message<"count" | "entityName">,
+ *   preview: string, previewing: Message<"count">,
+ *   drafts: string, removing: Message<"count">,
+ * }} Count
  */
 
 /** The count's text the rows were last drawn with, kept by this BulkRows. */
@@ -85,9 +91,11 @@ function tally(sel) {
     box.checked = n > 0 && n === rows.length;
     box.indeterminate = n > 0 && n < rows.length;
   }
+  if (text) sel.preview.textContent = n === 0 ? text.preview : text.previewing({ count: n });
   sel.preview.disabled = n === 0;
   sel.clear.hidden = n === 0;
   for (const button of Array.from(sel.form.querySelectorAll("button[data-checked]"))) {
     /** @type {HTMLButtonElement} */ (button).disabled = n === 0;
+    if (text) button.textContent = n === 0 ? text.drafts : text.removing({ count: n });
   }
 }

@@ -60,12 +60,14 @@ impl<'a> From<Create<'a>> for Work<'a> {
 /// count follows a live change; a box the user checked keeps its mark through it.
 ///
 /// The count's text for checked rows is the catalog's message, sent unfilled (`t.js()`), so the
-/// script formats it in the page's locale.
+/// script formats it in the page's locale. So are the words of the buttons that take the checked rows,
+/// which say how many those are; without the script they say only that it is the checked ones. The
+/// button that takes every match says how many the filters match, which is what the API acts on.
 ///
 /// `fields` are drawn after the action (what an action takes, such as the catalog items' tags)
 /// and `more` after the preview buttons (another submit of the form, with its `formaction`).
-/// A submit marked `data-checked` is enabled only while a row is checked (admin-web's Remove
-/// drafts); without the script the API refuses none checked.
+/// A submit marked `data-checked` (admin-web's Remove drafts) is enabled, and says how many rows it
+/// takes, only while a row is checked; without the script the API refuses none checked.
 ///
 /// A `Create` bar has neither: its form is a `POST` with one button, which works without the script
 /// too, when the page's own answer says that none was checked.
@@ -88,11 +90,20 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
         Work::Create(create) => (create.entity, create.matching.to_owned()),
     };
     let sel = js::Selection { form, count, preview, clear };
+    let text = js::Count {
+        matching: &matching,
+        entity,
+        selected: t.js().bulk_selected(),
+        preview: t.bulk_preview(),
+        previewing: t.js().bulk_preview_selected(),
+        drafts: t.item_list_remove_drafts_from_selected(),
+        removing: t.js().item_list_remove_drafts_from_count(),
+    };
     html! {
         <div
             id={ids::ROWS}
             class={Rows}
-            on:connect={js::drawn(sel, js::Count { matching: &matching, entity, selected: t.js().bulk_selected() })}
+            on:connect={js::drawn(sel, text)}
             on:change={js::changed(event, sel)}
             on:reset={js::cleared(event, sel)}
         >
@@ -120,7 +131,11 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
                             {&fields}
                             <button ref={preview} type="submit" class={small::outline()} name={f.mode} value="ids">{t.bulk_preview()}</button>
                             <button type="submit" class={small::outline()} name={f.mode} value="filter">
-                                {t.bulk_preview_matching()}
+                                if bar.total == 0 {
+                                    {t.bulk_preview_matching()}
+                                } else {
+                                    {t.bulk_preview_all(bar.total)}
+                                }
                             </button>
                             {&more}
                             <button ref={clear} type="reset" class={small::ghost()}>{t.bulk_clear_selection()}</button>

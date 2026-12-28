@@ -1005,6 +1005,9 @@ const outputs = [
         ["catalog.support.shellSupport.ui.entityListPage.", "list"],
         ["catalog.support.shellSupport.ui.entityDetailPage.", "detail"],
         ["catalog.support.shellSupport.ui.lifecycleControls.", "lifecycle"],
+        // `_one` and `_other` end a plural form's name in a Corten catalog, so these are renamed.
+        ["catalog.support.shellSupport.ui.bulkLifecycleActions.preview.all.one", "bulk.preview.all_one"],
+        ["catalog.support.shellSupport.ui.bulkLifecycleActions.preview.all.other", "bulk.preview.all_other"],
         ["catalog.support.shellSupport.ui.bulkLifecycleActions.", "bulk"],
         ["catalog.support.shellSupport.ui.realtimeReloadActionBar.", "realtime"],
         ["catalog.support.shellSupport.ui.realtimeConnectionStatus.", "live_status"],
@@ -1075,6 +1078,12 @@ const outputs = [
         ["catalog.features.sourceObservations.ui.primaryWorkbench.sourceOptions.", "wb_options"],
         ["catalog.features.sourceObservations.ui.primaryWorkbench.sourceScopeWorkset.", "wb_workset"],
         ["catalog.features.providerScopeDiscovery.ui.schedulePanel.", "schedule"],
+        ...["already", "closed"].flatMap((what) =>
+          ["one", "other"].map((form) => [
+            `catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.${what}.${form}`,
+            `item_list.bulk.publish.${what}_${form}`,
+          ]),
+        ),
         ["catalog.features.catalogItems.ui.catalogItemListPage.", "item_list"],
         ["catalog.features.catalogItems.ui.catalogItemDetailPage.", "item"],
         ["catalog.routes.admin.dimensions.dimensions.catalog.admin", "route.dimensions"],
