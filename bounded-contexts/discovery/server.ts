@@ -1,24 +1,14 @@
 export { createDiscoverySuggestionReader } from "./features/search/api/suggestion-reader-client";
-export type { GoogleShoppingPayloadInput } from "@chase-sets/google-shopping-export";
 export type {
   GoogleShoppingSyncMerchantClient,
-  GoogleShoppingSyncProviderResult,
   GoogleShoppingSyncServices,
 } from "./features/google-shopping-operations/api/sync-job";
 export type { GoogleShoppingSyncMode } from "./features/google-shopping-operations/api/sync-job";
 export { createDiscoveryUcpHandlers } from "./support/ucp-support/catalog";
 export { createDiscoveryPublicListingLookup } from "./support/market-support/runtime";
-export {
-  discoveryRealtimeManifest,
-  discoveryRealtimeRegistration,
-  discoveryRealtimeRouteTopics,
-  discoveryRealtimeTopicPolicyManifest,
-  discoveryRealtimeTopics,
-} from "./support/realtime-support/topics";
+export { discoveryRealtimeManifest, discoveryRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 
 export type { DiscoveryServices } from "./support/runtime-support/services";
-
-export { queryVocabularyPolicy } from "./features/search/domain/query-vocabulary-policy";
 
 export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
 export { createDiscoverySearchHostPorts } from "./support/runtime-support/search-host-ports";

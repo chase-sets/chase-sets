@@ -185,26 +185,6 @@ export function createSellerConnectorRoutes(services: ConnectorFeedServices) {
       return refusal.response;
     }
   });
-  app.post("/:id/connector-pairing/ready-to-ship-canary", async (c) => {
-    try {
-      if (c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
-        throw new ConnectorPairingError("invalid-request");
-      const origin = c.req.header("origin");
-      const fetchSite = c.req.header("sec-fetch-site");
-      // A same-origin browser request can arrive through a proxy that rewrites Host.
-      if (fetchSite ? fetchSite !== "same-origin" : origin !== undefined && origin !== new URL(c.req.url).origin)
-        throw new ConnectorPairingError("authorization-refused");
-      const actor = await seller(services, c.req.raw);
-      await services.startReadyToShipCanary(
-        { accountId: actor.accountId, connectionId: c.req.param("id") },
-        actor,
-        await body(c.req.raw, 1_048_576),
-      );
-      return c.body(null, 204, { "Cache-Control": "no-store" });
-    } catch (error) {
-      return safeError(error).response;
-    }
-  });
   for (const action of ["code", "unpair"] as const) {
     app.post(`/:id/connector-pairing/${action}`, async (c) => {
       try {
