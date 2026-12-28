@@ -13,19 +13,20 @@ Profiles match Catalog Items and resolved Products by:
 - Field values the Catalog Item records, such as a sealed product's form. These profiles are stored as `active-by-field`, which releases that cannot read the values skip.
 - Selected Product Options.
 
-The profile produces a `Resolved Product Measure` for each matching Product. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
+The profile produces a `Resolved Product Measure` for each matching Product. A selection with an Option that does not apply to the other selected Options is not a Product, so it gets no measure. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
 
 ## Publishing Resolved Product Measures
 
 Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared.
 
-A changed Blueprint or profile gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
+A changed Blueprint or profile, or a change to when an Option applies, gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
 
-- Every minute it compares each published Blueprint's rules, and the profiles that can match it, with what it last checked that Blueprint's items against. When they differ, it goes through the active items of that Blueprint in pages, for about five seconds a minute, and publishes where the measures differ.
+- Every minute it compares each published Blueprint's rules, the Options of its Dimensions that apply only with certain other Options, and the profiles that can match it, with what it last checked that Blueprint's items against. When they differ, it goes through the active items of that Blueprint in pages, for about five seconds a minute, and publishes where the measures differ.
 - `catalog_product_measure_sweeps` holds one row per Blueprint with the position, so a stopped job goes on where it was. `completed_at` is empty while items are left.
 - An item it cannot publish is counted in `failed_items`, with the latest reason in `last_error`, and the others go on. The job then fails that pass, so the worker logs an error, and tries the Blueprint's items again after an hour.
-- It waits while the Catalog Item or Blueprint projection is behind or being rebuilt, and logs why.
-- When a code change gives other measures for the same rules and profiles, raise `sweepVersion` in `features/product-measures/read-model/sweeps.ts`; the job then checks every item once.
+- It waits while the Catalog Item, Blueprint or Dimension projection is behind or being rebuilt, and logs why.
+- A rebuild of the Dimension projection, by an operator, after a database crash or by the Catalog seed, can end with the rows it began with, while an item event that arrived during it was resolved from missing or older ones. So for a Blueprint with a Dimension whose Options were ever limited to certain other Options, the job also compares the projection's rebuild count (`active_generation`). It checks that Blueprint's items when the rebuild ends and again two minutes later, for a reaction that was still publishing, and publishes only where the measures differ. Other Blueprints are not checked for a rebuild.
+- When a code change gives other measures for the same rules, Options and profiles, raise `sweepVersion` in `features/product-measures/read-model/sweeps.ts`; the job then checks every item once.
 
 Both follow the same rules for an item:
 
