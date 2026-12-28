@@ -98,6 +98,79 @@ describe("bounded context read consistency audit", () => {
     expect(JSON.stringify(auditRecords)).not.toContain("chk_secret_session");
   });
 
+  it("says how many projections a read did not wait for, to the log and not to the caller", async () => {
+    const middlewares: ((context: unknown, next: () => Promise<void>) => Promise<unknown>)[] = [];
+    const auditRecords: unknown[] = [];
+    let events: readonly Readonly<Record<string, string>>[] = [];
+    const pool = {
+      query: async (text: string) =>
+        text.startsWith("SET LOCAL")
+          ? [{ rows: [] }, { rows: events }]
+          : { rows: [{ checkpoint_key: "sessions:checkout:v1", checkpoint: "4" }] },
+    } as never;
+    attachReadConsistencyMiddleware(
+      { use: (_path, middleware) => middlewares.push(middleware) },
+      [{ contextName: "checkout", mountPath: "/api/marketplace", readFreshnessRoutes: [] }],
+      [
+        {
+          targetContextName: "checkout",
+          projectionName: "checkout.session-projection",
+          projectionRevision: 1,
+          targetPool: pool,
+          subscriptionRunners: [
+            {
+              sourceContextName: "checkout",
+              checkpointKey: "sessions:checkout:v1",
+              eventTypes: ["checkout.session-started"],
+              sourcePool: pool,
+              refreshStatus: async () => ({
+                lastGlobalPosition: "4",
+                sourceHeadGlobalPosition: "5",
+                state: "behind",
+                lastError: null,
+              }),
+            },
+          ],
+        },
+      ],
+      { handledEventsOnly: true, timeoutMs: 0, recordReadConsistencyAudit: (record) => auditRecords.push(record) },
+    );
+    const receipt = encodeFreshWriteReceipt({
+      observedAtMs: Date.now(),
+      sources: [{ sourceContextName: "checkout", maxGlobalPosition: "5", eventIds: ["evt_5"] }],
+    });
+    const json = vi.fn();
+    const request = {
+      req: {
+        method: "GET",
+        path: "/api/marketplace/anything",
+        header: (name: string) =>
+          name.toLowerCase() === CHASE_SETS_READ_AFTER_WRITE_HEADER.toLowerCase() ? receipt : undefined,
+      },
+      json,
+    };
+
+    const next = vi.fn(async () => undefined);
+    await middlewares[0]!(request, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    events = [{ position: "5", event_type: "checkout.session-started", stream_id: "checkout.session-1" }];
+    await middlewares[0]!(request, next);
+    expect(next).toHaveBeenCalledTimes(1);
+
+    expect(auditRecords).toEqual([
+      expect.objectContaining({
+        outcome: "fresh",
+        handledEventWaits: { skipped: 1, keptCheckpointRule: 0, queryFailed: false },
+      }),
+      expect.objectContaining({
+        outcome: "timeout",
+        handledEventWaits: { skipped: 0, keptCheckpointRule: 0, queryFailed: false },
+      }),
+    ]);
+    expect(json).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(json.mock.calls)).not.toContain("handledEventWaits");
+  });
+
   it("audits successful exact dependency waits without logging raw token, path ids, or event ids", async () => {
     const middlewares: ((context: unknown, next: () => Promise<void>) => Promise<unknown>)[] = [];
     const auditRecords: unknown[] = [];

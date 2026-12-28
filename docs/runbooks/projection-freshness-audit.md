@@ -28,6 +28,7 @@ The generated route inventory at `artifacts/read-after-write-route-inventory.md`
 | `receiptSourceCount` | Number of source contexts in the receipt. | Numeric count. |
 | `receiptEventCount` | Total event count in the receipt. | Numeric count only; no event ids. |
 | `dependencies` | Target context and projection group selected for the wait. | Projection names only. |
+| `handledEventWaits` | Present when `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` is on and something was behind at the first check: `skipped` subscriptions that had nothing of the write to apply, `keptCheckpointRule` subscriptions held to their checkpoint, and whether one of its queries failed. | Counts and a boolean only. |
 | `pending` | Timeout-only pending projection source pairs. | Context/projection names, global positions, lag, state, and last-error presence only. |
 
 ## Guest Buy Now Classification

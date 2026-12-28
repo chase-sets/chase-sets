@@ -19,7 +19,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
-import { syncContextProjectionGroups } from "./index";
+import { drainContextRuntime, syncContextProjectionGroups } from "./index";
 
 const NO_API_ENTRIES: readonly BcApiEntry[] = [];
 const ITEM = "shop.item-recorded";
@@ -123,7 +123,7 @@ describeDb("waits for handled events only", () => {
     // Every checkpoint stands on something it has applied.
     await append("shop.item-first", [ITEM]);
     await append("shop.note-first", [NOTE]);
-    for (const runner of runtime.subscriptionRunners) await runner.runOnce();
+    await drainContextRuntime(runtime);
   });
 
   afterAll(async () => {

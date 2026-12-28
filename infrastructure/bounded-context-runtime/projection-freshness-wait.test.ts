@@ -6,6 +6,124 @@ vi.mock("@chase-sets/event-core-postgres", () => createEventCorePostgresMock());
 
 import { ProjectionFreshnessTimeoutError, waitForProjectionFreshness } from "./index";
 
+// The rule itself runs against Postgres in handled-event-waits.db.test.ts.
+describe("freshness by handled events", () => {
+  function fixture() {
+    const query = vi.fn(async (text: string, _values?: readonly unknown[]): Promise<unknown> =>
+      text.startsWith("SET LOCAL")
+        ? [{ rows: [] }, { rows: [] }]
+        : { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] },
+    );
+    const pool = { query } as never;
+    const runner = {
+      sourceContextName: "ordering",
+      checkpointKey: "orders:ordering:v1",
+      eventTypes: ["ordering.order-placed"] as readonly string[] | undefined,
+      streamPrefixes: ["ordering."] as readonly string[] | undefined,
+      sourcePool: pool,
+      refreshStatus: async () => ({
+        lastGlobalPosition: "8",
+        sourceHeadGlobalPosition: "9",
+        state: "behind",
+        lastError: null,
+      }),
+    };
+    const group = {
+      targetContextName: "ordering",
+      projectionName: "orders",
+      projectionRevision: 1,
+      handlerKind: "projection",
+      targetPool: pool,
+      subscriptionRunners: [runner],
+    };
+    const input = {
+      projectionGroups: [group],
+      targetContextNames: ["ordering"],
+      dependencies: [{ targetContextName: "ordering", projectionName: "orders" }],
+      receipt: {
+        observedAtMs: 1,
+        sources: [{ sourceContextName: "ordering", maxGlobalPosition: "9", eventIds: ["evt_9"] }],
+      },
+      timeoutMs: 0,
+      pollIntervalMs: 1,
+      handledEventsOnly: true,
+    };
+    return { query, runner, group, input };
+  }
+  const kept = { skipped: 0, keptCheckpointRule: 1, queryFailed: false };
+
+  it("asks nothing and says nothing unless it is turned on", async () => {
+    const { input, query } = fixture();
+    for (const handledEventsOnly of [undefined, false]) {
+      const refused = await waitForProjectionFreshness({ ...input, handledEventsOnly }).catch((error) => error);
+      expect(refused).toBeInstanceOf(ProjectionFreshnessTimeoutError);
+      expect(refused.details).not.toHaveProperty("handledEventWaits");
+      expect(refused.details.pending).toEqual([expect.objectContaining({ requiredGlobalPosition: "9" })]);
+    }
+    expect(query).not.toHaveBeenCalled();
+    await expect(waitForProjectionFreshness(input)).resolves.toEqual({
+      wakeRequestCount: 0,
+      workSignalErrorPresent: false,
+      handledEventWaits: { skipped: 1, keptCheckpointRule: 0, queryFailed: false },
+    });
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["its event types are unknown", { eventTypes: undefined }],
+    ["it selects no event type", { eventTypes: [] }],
+    ["it selects no stream", { streamPrefixes: [] }],
+    ["its source is unknown", { sourcePool: undefined }],
+  ])("keeps the checkpoint rule, unasked, when %s", async (_why, change) => {
+    const { input, runner, query } = fixture();
+    Object.assign(runner, change);
+    await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({ details: { handledEventWaits: kept } });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "8"])("keeps the checkpoint rule when the source's safe head is %s", async (head) => {
+    const { input, runner, query } = fixture();
+    const status = await runner.refreshStatus();
+    runner.refreshStatus = async () => ({ ...status, sourceHeadGlobalPosition: head as string });
+    await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({ details: { handledEventWaits: kept } });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("reads every stream when the subscription names no prefix", async () => {
+    const { input, runner, query } = fixture();
+    runner.streamPrefixes = undefined;
+    query.mockImplementation(async (text) =>
+      text.startsWith("SET LOCAL")
+        ? [{ rows: [] }, { rows: [{ position: "9", event_type: "ordering.order-placed", stream_id: "other-1" }] }]
+        : { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] },
+    );
+    await expect(waitForProjectionFreshness(input)).rejects.toMatchObject({
+      details: { handledEventWaits: { skipped: 0, keptCheckpointRule: 0, queryFailed: false } },
+    });
+  });
+
+  it.each(["reaction", "reader"])("leaves a reaction and what reads after it to their own rules: the %s", async (who) => {
+    const { input, group, query } = fixture();
+    const reaction = {
+      ...group,
+      projectionName: "reaction",
+      handlerKind: "reaction",
+      subscriptionRunners: [
+        { ...group.subscriptionRunners[0]!, readReceiptApplicationOutputs: async () => ({ state: "pending" as const, outputPositions: [] }) },
+      ],
+    };
+    const dependencies = [{ targetContextName: "ordering", projectionName: "reaction" }, ...input.dependencies];
+    await expect(
+      waitForProjectionFreshness(
+        who === "reader"
+          ? { ...input, projectionGroups: [reaction, group], dependencies }
+          : { ...input, projectionGroups: [reaction], dependencies: undefined },
+      ),
+    ).rejects.toBeInstanceOf(ProjectionFreshnessTimeoutError);
+    expect(query).not.toHaveBeenCalled();
+  });
+});
+
 describe("reaction output freshness", () => {
   function fixture() {
     const reaction = {
