@@ -232,10 +232,16 @@ describeDb("waits for handled events only", () => {
     });
   });
 
-  it("keeps the checkpoint rule while one of the projection's streams is blocked", async () => {
+  it.each([
+    ["one of its streams is blocked", "event_projection_poison_events"],
+    ["one of its events failed", "event_projection_blocked_streams"],
+  ])("keeps the checkpoint rule while %s", async (_why, settled) => {
     await append("shop.item-poisoned", [ITEM]);
     failItems = true;
     await runnerOf("shop.items").runOnce();
+    // Either of the two is enough.
+    const { rowCount } = await pools.shop.query(`UPDATE ${settled} SET state = 'resolved' WHERE state = 'blocked'`);
+    expect(rowCount).toBe(1);
     const [note] = await append("shop.note-second", [NOTE]);
     await expect(read("shop.items", note!)).rejects.toMatchObject({
       details: { ...behind(note!).details, handledEventWaits: { keptCheckpointRule: 1 } },
