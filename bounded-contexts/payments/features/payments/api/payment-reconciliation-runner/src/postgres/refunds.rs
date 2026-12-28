@@ -107,6 +107,7 @@ pub(crate) const LIST_UNCONFIRMED: &str = "SELECT operation.operation_key,
             refund.refund_id,
             refund.payment_id,
             refund.amount::text AS amount,
+            refund.currency_code,
             payment.processor_payment_reference,
             operation.completed_at <= now() - interval '24 hours',
             count(*) OVER () AS total
@@ -528,6 +529,7 @@ struct Unconfirmed {
     payment: String,
     /// All of it, wallet credit included.
     amount: String,
+    currency: String,
     /// What Stripe calls the payment.
     target: Option<String>,
     /// Whether that was a day ago or more.
@@ -547,8 +549,9 @@ async fn unconfirmed(reach: &mut Reach<'_, '_>, tally: &mut Tally) -> Result<(),
                 id: of(1)?,
                 payment: of(2)?,
                 amount: of(3)?,
-                target: row.try_get(4).map_err(|_| Error::State)?,
-                long: row.try_get(5).map_err(|_| Error::State)?,
+                currency: of(4)?,
+                target: row.try_get(5).map_err(|_| Error::State)?,
+                long: row.try_get(6).map_err(|_| Error::State)?,
             })
         });
         let due: Result<Vec<Unconfirmed>, Error> = due.collect();
@@ -604,10 +607,18 @@ impl Unconfirmed {
         };
         let part = reach.on(checked).await?.map_err(Fault::Left)?;
         let id = &self.id;
-        let Some(refund) = held else {
-            return Ok(self.long.then(|| format!(
-                "Refund {id} was handed to the payment processor more than a day ago and is not recorded as issued. The processor could not be asked about it; look it up there."
-            )));
+        let unanswered = |why| {
+            Ok(self.long.then(|| format!(
+                "Refund {id} was handed to the payment processor more than a day ago and is not recorded as issued. {why}; look it up there."
+            )))
+        };
+        let refund = match held {
+            None => return unanswered("The processor could not be asked about it"),
+            // In another currency, or in none that can be read, it does not answer for this one.
+            Some(Some(refund)) if refund.currency.as_deref() != Some(&*self.currency) => {
+                return unanswered("The processor does not list it in the currency recorded here");
+            }
+            Some(refund) => refund,
         };
         Ok(match refund {
             None => Some(format!(

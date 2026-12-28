@@ -8,6 +8,8 @@ import type {
 import type { GradedCardDetails } from "../domain/domain";
 import type { InventoryHoldRow } from "../../holds/read-model/queries";
 import {
+  readStoredSchema,
+  readStoredSelectedOptions,
   summarizeSelectedOptions,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
@@ -173,9 +175,7 @@ function enrichInventoryItemRows(
   return rows.map((row) => {
     const { total_count: _totalCount, ...itemRow } = row;
     const catalogItem = catalogItems.get(row.catalog_catalog_item_id);
-    const selectedOptions = Array.isArray(row.selected_options)
-      ? (row.selected_options as InventorySelectedOptionEntry[])
-      : [];
+    const selectedOptions = readStoredSelectedOptions(row.selected_options);
     const productSchema =
       typeof catalogItem?.product_schema === "object" && catalogItem.product_schema !== null
         ? (catalogItem.product_schema as InventoryProductSchema)
@@ -189,7 +189,7 @@ function enrichInventoryItemRows(
       card_variant:
         (CARD_BLUEPRINT_IDS.includes(catalogItem?.blueprint_id ?? "") && catalogItem?.card_variant?.trim()) || null,
       selected_options: selectedOptions,
-      product_summary: summarizeSelectedOptions(productSchema, selectedOptions) || null,
+      product_summary: readStoredSchema(() => summarizeSelectedOptions(productSchema, selectedOptions)) || null,
       graded_card:
         typeof row.graded_card === "object" && row.graded_card !== null ? (row.graded_card as GradedCardDetails) : null,
       ship_from_address:
@@ -360,8 +360,8 @@ export async function listInventoryItems(
     ]);
 
   const itemsResult = await read(limit, offset);
-  // The count comes with the rows, so a page past the last match has none: ask the first match for it.
-  const counted = searching && offset > 0 && itemsResult.rows.length === 0 ? await read(1, 0) : itemsResult;
+  // The count comes with the rows, so a page past the last item has none: ask the first item for it.
+  const counted = offset > 0 && itemsResult.rows.length === 0 ? await read(1, 0) : itemsResult;
 
   const catalogItems = await loadCatalogItemSummaries(db, [
     ...new Set(itemsResult.rows.map((row) => row.catalog_catalog_item_id)),
@@ -374,6 +374,35 @@ export async function listInventoryItems(
   };
 }
 
+/**
+ * What the export says in place of an option that can't be read. It isn't any card's option and no card has a
+ * choice by that name, so an import of the same file refuses the row instead of guessing.
+ */
+const unreadableOption = "unreadable";
+/** A choice the import can read back as a column of its own. */
+const optionColumn = /^[A-Za-z0-9_-]+$/;
+/** How many of the items with unreadable options one log entry names. */
+const unreadableItemsLogged = 50;
+
+/** An item's options for the export, with the unreadable ones marked: under their choice when it is known. */
+function exportedOptions(stored: unknown): Readonly<{ options: InventorySelectedOptionEntry[]; unreadable: number }> {
+  const entries: readonly unknown[] = Array.isArray(stored) ? stored : [stored];
+  const options: InventorySelectedOptionEntry[] = [];
+  const unread: unknown[] = [];
+  for (const entry of entries) {
+    const [option] = readStoredSelectedOptions([entry]);
+    if (option?.dimensionId.trim() && option.optionId.trim()) options.push(option);
+    else unread.push(entry);
+  }
+  const named = new Set(options.map((option) => option.dimensionId));
+  for (const entry of unread) {
+    const dimensionId = (entry as Readonly<{ dimensionId?: unknown }> | null)?.dimensionId;
+    const known = typeof dimensionId === "string" && optionColumn.test(dimensionId) && !named.has(dimensionId);
+    options.push({ dimensionId: known ? dimensionId : unreadableOption, optionId: unreadableOption });
+  }
+  return { options, unreadable: unread.length };
+}
+
 export async function listNativeInventoryExportItems(
   db: PgQueryable,
   params: Readonly<{
@@ -382,6 +411,7 @@ export async function listNativeInventoryExportItems(
 ): Promise<NativeInventoryExportItemRow[]> {
   const result = await db.query<
     Readonly<{
+      item_id: string;
       catalog_item_id: string;
       storage_location_id: string;
       total_quantity: number;
@@ -391,6 +421,7 @@ export async function listNativeInventoryExportItems(
     }>
   >(
     `SELECT
+       item.item_id,
        item.catalog_catalog_item_id AS catalog_item_id,
        item.storage_location_id,
        item.total_quantity,
@@ -403,12 +434,20 @@ export async function listNativeInventoryExportItems(
     [params.accountId],
   );
 
-  return result.rows.map((row) => ({
-    ...row,
-    selected_options: Array.isArray(row.selected_options)
-      ? (row.selected_options as InventorySelectedOptionEntry[])
-      : [],
-  }));
+  const unreadable: Readonly<{ itemId: string; options: number }>[] = [];
+  const exported = result.rows.map(({ item_id: itemId, ...row }) => {
+    const read = exportedOptions(row.selected_options);
+    if (read.unreadable > 0) unreadable.push({ itemId, options: read.unreadable });
+    return { ...row, selected_options: read.options };
+  });
+  if (unreadable.length > 0) {
+    console.warn("inventory.export.options-unreadable", {
+      accountId: params.accountId,
+      itemCount: unreadable.length,
+      items: unreadable.slice(0, unreadableItemsLogged),
+    });
+  }
+  return exported;
 }
 
 /** A certification number as it is compared: without spaces, a leading # or a difference of case. */

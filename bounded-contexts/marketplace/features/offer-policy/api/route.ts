@@ -6,6 +6,8 @@ import { BuyerOfferPolicyError } from "../domain/domain";
 import type { BuyerOfferPolicyServices } from "./runtime";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
+import { listingErrorResponse } from "../../listings/api/listing-errors";
+import { parsePage } from "../../listings/api/page-query";
 import { refuseOfferAccess } from "../../offers/api/access";
 
 export function createBuyerOfferPolicyRoutes(services: BuyerOfferPolicyServices) {
@@ -34,16 +36,17 @@ export function createBuyerOfferPolicyRoutes(services: BuyerOfferPolicyServices)
       return c.json({ error: { code: "invalid_authority" } }, 400);
     throw error;
   });
-  app.get("/", async (c) =>
-    c.json(
-      await services.list(
-        c.get("actor")!.accountId,
-        c.req.query("after") ?? "",
-        Number(c.req.query("limit") ?? 100),
-        c.req.queries("offerId") ?? [],
-      ),
-    ),
-  );
+  app.get("/", async (c) => {
+    let limit: number;
+    try {
+      ({ limit } = parsePage(c, 100));
+    } catch (error) {
+      return listingErrorResponse(error, ["query-invalid"]);
+    }
+    return c.json(
+      await services.list(c.get("actor")!.accountId, c.req.query("after") ?? "", limit, c.req.queries("offerId") ?? []),
+    );
+  });
   app.get("/:id", async (c) => c.json(await services.get(c.req.param("id"), c.get("actor")!.accountId)));
   app.post("/:id/commands", async (c) => {
     const request = buyerOfferPolicyRequestSchema.parse(await c.req.json());

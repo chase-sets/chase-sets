@@ -204,7 +204,13 @@ describe("issue-7169-c1-boundary-recovery: AC9/10/13 full router", () => {
         expect.any(String),
         expect.objectContaining({ audit: { performedByUserId: "usr_synthetic", forAccountId: "acc_synthetic" } }),
       );
+      const head = await app.request("/api/inventory/mutation-attempts/053210b9-1a0d-41b7-b95f-f13a4f2053bc", {
+        method: "HEAD",
+      });
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
       expect((await app.request("/api/inventory/items")).status).toBe(403);
+      expect((await app.request("/api/inventory/items", { method: "HEAD" })).status).toBe(403);
     },
   );
 });

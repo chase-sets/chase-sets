@@ -59,13 +59,16 @@ pub fn key(written: &str, told: &str) -> Result<String, Refused> {
 }
 
 /// `toLocalizedTextMap` of the text `name` of an item: an object that has a `defaultLocale` and
-/// `values` is taken as it is, and a text is the English one. Nothing is a blank text.
+/// texts in `values` is taken as it is, and a text is the English one. Nothing is a blank text.
 pub fn of_item(given: Option<&Value>, name: &str) -> Result<Value, Refused> {
     let text = match given {
         Some(Value::Object(map))
             if map.contains_key("defaultLocale") && map.contains_key("values") =>
         {
-            return Ok(map.clone().into());
+            let texts = map["values"].as_object();
+            let are_texts = texts.is_some_and(|texts| texts.values().all(Value::is_string));
+            let told = format!("{name}.values must hold a text for each locale.");
+            return must(are_texts, &told).map(|()| map.clone().into());
         }
         Some(Value::String(text)) => text.as_str(),
         None | Some(Value::Null) => "",
@@ -237,9 +240,22 @@ mod tests {
 
     #[test]
     fn a_text_of_an_item_is_a_whole_map_or_text() {
-        let map = json!({ "defaultLocale": "ja", "values": 7, "more": 1 });
+        let map = |values: Value| json!({ "defaultLocale": 7, "values": values, "more": 1 });
         let read = |given: Option<Value>| of_item(given.as_ref(), "title");
-        assert_eq!(read(Some(map.clone())).unwrap(), map);
+        for whole in [map(json!({})), map(json!({ "no such": " " }))] {
+            assert_eq!(read(Some(whole.clone())).unwrap(), whole);
+        }
+        for values in [
+            json!(null),
+            json!("a"),
+            json!(["a"]),
+            json!({ "en": "a", "ja": null }),
+        ] {
+            assert_eq!(
+                read(Some(map(values))).unwrap_err().0,
+                "title.values must hold a text for each locale."
+            );
+        }
         for (given, english) in [
             (Some(json!(" a ")), " a "),
             (Some(json!(null)), ""),

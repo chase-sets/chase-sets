@@ -24,8 +24,8 @@ statements and gives them their rows. The host relays every other request under 
 all writes, the seven other contexts that share the prefix, and these reads of Discovery.
 
 1. `/items`, `/items/{id}/similar` and `/sets/{slug}` search, and may ask the retrieval provider.
-2. `/items/suggest` and `/items/bulk-cart-preview` are relayed by name, because `/items/{id}` would
-   take them.
+2. `/items/suggest`, `/items/bulk-cart-preview` and `/items/card-variants` are relayed by name,
+   because `/items/{id}` would take them.
 3. Everything under `/google-shopping` is for operators and goes with its sync jobs.
 
 ## Who may read what

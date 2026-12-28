@@ -74,6 +74,8 @@ const allSteps = (workflow) => Object.values(workflow.jobs).flatMap((job) => job
 const referencesSecrets = (value) => JSON.stringify(value ?? {}).includes("secrets.");
 const asList = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
 
+const successfulBaselineCaptures = new Map();
+
 function ingressEvidenceFixture(check) {
   const workflow = parseYaml(source);
   const before = receiptsCommand("before");
@@ -300,11 +302,8 @@ kubectl() {
       overrides.BASELINE_MANIFEST_FIXTURE ??
       stringifyYaml(manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"));
     const attemptedManifest = overrides.ATTEMPT_MANIFEST_FIXTURE ?? stringifyYaml(manifest("applied"));
-    return spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
+    const inputs = {
       input: `${fakeCommands}\n${body}`,
-      // The receipts must change to the release checkout themselves.
-      cwd: body === before || body === after ? directory : repoRoot,
-      encoding: "utf8",
       env: {
         PATH: process.env.PATH,
         SystemRoot: process.env.SystemRoot,
@@ -334,7 +333,30 @@ kubectl() {
         VERSION_FIXTURE: '{"serverVersion":{"gitVersion":"v1.36.0"}}',
         ...overrides,
       },
-    });
+    };
+    const launch = () =>
+      spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
+        ...inputs,
+        // The receipts must change to the release checkout themselves.
+        cwd: body === before || body === after ? directory : repoRoot,
+        encoding: "utf8",
+      });
+    if (body !== before) return launch();
+    // Most cases start from the same healthy capture. Run it once for each distinct set of inputs and give the later
+    // cases a copy of the files it wrote. A failed capture is never reused.
+    const key = JSON.stringify(inputs).replaceAll(JSON.stringify(inputs.env.EVIDENCE_DIR).slice(1, -1), "");
+    const captured = successfulBaselineCaptures.get(key);
+    if (captured) {
+      expect(readdirSync(directory)).toEqual([]);
+      for (const [file, content] of captured.files) writeFileSync(path.join(directory, file), content);
+      return captured.result;
+    }
+    const result = launch();
+    if (result.status === 0) {
+      const files = readdirSync(directory).map((file) => [file, readFileSync(path.join(directory, file))]);
+      successfulBaselineCaptures.set(key, { result, files });
+    }
+    return result;
   };
   try {
     const readArtifact = (name) => JSON.parse(readFileSync(path.join(directory, `ingress-nginx-${name}.json`), "utf8"));

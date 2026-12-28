@@ -1,11 +1,13 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
+import { TermsNotRecordedError, type TermsWaitReason } from "../../economics/domain/recorded-terms";
 import type { RepricingRule } from "../../repricing-policies/domain/domain";
 import { planRepricingRound } from "../domain/round";
 import type { RepricingEnginePolicyValue } from "../domain/policy";
 import {
   loadRepricingRoundInputsPage,
+  RepricingEconomicsResolveError,
   repricingProductKey,
   type RepricingRoundInputs,
   type RepricingRoundListing,
@@ -30,11 +32,14 @@ export type OpeningPrice = Readonly<{ listingId: string }> &
     | Readonly<{ amount: null; currencyCode: string | null; reason: "no-market-price" | "rules-set-no-price" }>
   );
 
+/** No item has a price yet: a rule of the seller needs fees that Commercial Terms has not recorded. Ask again later. */
+export type OpeningPricesWait = Readonly<{ waitsFor: TermsWaitReason }>;
+
 export type OpeningPriceServices = Readonly<{
-  /** At most 500 items; one result per item, in the order given. */
+  /** At most 500 items; one result per item, in the order given, or none of them while the seller's fees are missing. */
   priceUnlistedStock: (
     input: Readonly<{ sellerAccountId: string; items: readonly UnlistedStock[] }>,
-  ) => Promise<readonly OpeningPrice[]>;
+  ) => Promise<readonly OpeningPrice[] | OpeningPricesWait>;
 }>;
 
 type AssignedPolicy = Readonly<{
@@ -59,7 +64,7 @@ const NO_CURRENT_PRICE = "0.01";
 export function createOpeningPriceServices(
   deps: Readonly<{
     db: PgQueryable;
-    economics: Pick<EconomicsServices, "resolve">;
+    economics: Pick<EconomicsServices, "resolveFromRecordedTerms">;
     resolvePolicy: () => Promise<RepricingEnginePolicyValue>;
     resolveSellerMarketPolicies: () => Promise<SellerMarketCurvePolicies>;
     sellerMarketNames?: OwnMarketNamesReader | undefined;
@@ -120,9 +125,14 @@ export function createOpeningPriceServices(
         capturedAt,
         policy,
         sellerMarketPolicies,
-        economics: deps.economics,
+        economics: { resolve: deps.economics.resolveFromRecordedTerms },
         ...(deps.sellerMarketNames ? { sellerMarketNames: deps.sellerMarketNames } : {}),
+      }).catch((error: unknown) => {
+        const cause = error instanceof RepricingEconomicsResolveError ? error.cause : null;
+        if (cause instanceof TermsNotRecordedError) return { waitsFor: cause.reason };
+        throw error;
       });
+      if ("waitsFor" in rounds) return rounds;
       const priced = new Map<string, OpeningPrice>();
       for (const round of rounds.values()) {
         const listings = round.listings.map((listing) => ({ ...listing, priceAmount: startingAmount(round, listing) }));

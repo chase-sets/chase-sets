@@ -120,6 +120,7 @@ fn found(cents: i64, status: Status) -> Refund {
     Refund {
         reference: "re_1".into(),
         amount: cents,
+        currency: Some("usd".into()),
         status,
         failure_reason: None,
         failure_transaction: None,
