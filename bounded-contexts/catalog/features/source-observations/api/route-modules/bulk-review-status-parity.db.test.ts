@@ -552,6 +552,8 @@ async function compareCancelledStatus(db: PgQueryable, executable: string) {
     errorMessage: null,
     cancellation: { done: 1, left: 2 },
   });
+}
+
 /** A promotion of 50 observations, whose outcome is event 101. */
 async function comparePromotionOutcome(db: PgQueryable, executable: string) {
   const id = "promotion_of_many";
