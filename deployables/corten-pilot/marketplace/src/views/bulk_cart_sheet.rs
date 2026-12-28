@@ -13,7 +13,7 @@ use platform::{
     },
 };
 
-use super::{on_marketplace, product_options::options_text, srcset_on_marketplace};
+use super::{on_marketplace, printing_line::PrintingLine, product_options::options_text, srcset_on_marketplace};
 use crate::{
     api::{BulkCartLine, BulkCartSkipped},
     app::url,
@@ -200,6 +200,11 @@ fn PreviewLines<'a>(lines: &'a [BulkCartLine]) -> impl Render {
                         <div>
                             <strong>{&line.title}</strong>
                             if let Some(text) = &line.subtitle { <p class={Muted}>{text}</p> }
+                            <PrintingLine
+                                printing={line.card_variant.as_deref()}
+                                said={line.subtitle.as_deref()}
+                                lead={false}
+                            />
                             if let Some(summary) = &options_text(line.product_summary.as_deref()) {
                                 <p class={Variant}>{summary}</p>
                             }
@@ -240,6 +245,7 @@ fn Reason<'a>(item: &'a BulkCartSkipped) -> impl Render {
     html! {
         <span>
             if let Some(title) = &item.title { <strong>{title}</strong> }
+            <PrintingLine printing={item.card_variant.as_deref()} said={item.title.as_deref()} lead={false} />
             <span class={Muted}>{&item.message}</span>
         </span>
     }

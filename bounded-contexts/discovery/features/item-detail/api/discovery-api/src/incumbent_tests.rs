@@ -141,19 +141,19 @@ fn the_typescript_is_the_one_this_follows() {
             MARKET_QUERIES,
             "function reviewRoleToAuthorRole(",
             "\nexport async function getDiscoveryPublicListingById(",
-            0xc844_825d_6853_499f,
+            0x93a9_ae7a_e5a2_f6c2,
         ),
         (
             MARKET_QUERIES,
             "export const DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE",
             "",
-            0xf719_8696_4d04_b895,
+            0xc167_f11f_0463_4d82,
         ),
         (
             PUBLIC_LISTING,
             "export const DISCOVERY_PUBLIC_LISTING_FIELDS",
             "",
-            0xb013_0564_2d40_603c,
+            0xdf0c_144e_829e_2542,
         ),
         (
             VISIBILITY,

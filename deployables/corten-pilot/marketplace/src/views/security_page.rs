@@ -1,8 +1,8 @@
 //! The user's security page (Identity's `SecurityPage`): what the last write did; a secret a key's
 //! write issued, once, with Copy (with the script) and a link that leaves it once it is stored; how
-//! the user signs in, with the way to where they are signed in; their password, to set or change; a passkey, to add; their
-//! names; and the API keys they already have, a card each, with Replace and Revoke (dialogs that ask
-//! first).
+//! the user signs in, with the way to where they are signed in; their password, to set or change; their
+//! passkeys, a card each with Remove (a dialog that asks first), and one to add; their names; and the API
+//! keys they already have, a card each, with Replace and Revoke.
 use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
@@ -19,18 +19,20 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, FactList, LastWrite, RecordActions, WideFact, outcome, sign_in_method, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, WideFact, outcome, sign_in_method,
+        to_account,
     },
     account_home_page::humanized,
     form_fields::{FormBody, FormField, FormFields, FormRefusal, Kind},
-    record_card::{RecordCard, RecordList},
+    record_card::{RecordCard, RecordCards, RecordList},
 };
 use crate::{
     addresses::Said,
-    api::{AccountAction, ApiKey, KeySecret},
+    api::{AccountAction, ApiKey, KeySecret, Passkey, Passkeys},
     app::url,
     auth::Viewer,
-    security::{ADD_PASSKEY, Done, Draft, Place, SET_PASSWORD, SecurityInput, SecurityScreen},
+    clock::Clock,
+    security::{ADD_PASSKEY, Done, Draft, Place, REMOVE_PASSKEY, RemovalFailed, SET_PASSWORD, SecurityInput, SecurityScreen},
     sign_in::Ask,
     text::{Pilot, SecurityMsg},
 };
@@ -49,7 +51,7 @@ pub struct SecretId;
 
 /// The page.
 #[component(css)]
-pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'a SecurityScreen) -> impl Render {
+pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a SecurityScreen) -> impl Render {
     let user = &screen.user;
     let methods = if user.auth_methods.is_empty() {
         p.account_pages_security_no_methods().to_owned()
@@ -63,6 +65,7 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
         KeySecret::None => match screen.done {
             Some(Done::Password) => Some((AlertVariant::Success, p.account_pages_security_password_saved())),
             Some(Done::Passkey) => Some((AlertVariant::Success, p.account_pages_security_passkey_added())),
+            Some(Done::PasskeyRemoved) => Some((AlertVariant::Success, p.account_pages_security_passkey_removed())),
             None => outcome(&screen.said, t, screen.refused),
         },
     };
@@ -104,12 +107,21 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
         <Section title={p.account_pages_security_password()}>
             <PasswordForm p={p} asks_current={screen.asks_current()} errors={&screen.password} />
         </Section>
-        // A passkey is created for an email, which signing in with it asks for.
-        if let Some(email) = &user.primary_email {
-            <Section title={p.account_pages_security_passkeys()}>
-                <PasskeyForm p={p} email={email} errors={&screen.passkey} />
-            </Section>
-        }
+        <Section title={p.account_pages_security_passkeys()}>
+            <div class={Stack { gap: Gap::Lg }}>
+                if let Some(failed) = &screen.removal {
+                    <RemovalRefused p={p} failed={failed} />
+                }
+                match &screen.passkeys {
+                    Some(passkeys) => <PasskeyCards p={p} clock={clock} passkeys={passkeys} />,
+                    None => <p>{p.account_pages_security_passkeys_unread()}</p>,
+                }
+                // A passkey is created for an email, which signing in with it asks for.
+                if let Some(email) = &user.primary_email {
+                    <PasskeyForm p={p} email={email} errors={&screen.passkey} />
+                }
+            </div>
+        </Section>
         <Section title={p.account_pages_security_name()}>
             <div class={Stack { gap: Gap::Md }}>
                 <p>{p.account_pages_security_name_about()}</p>
@@ -206,6 +218,76 @@ fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Re
                 </RecordActions>
             </FormBody>
         </form>
+    }
+}
+
+/// Why a passkey was not removed, read first, with the same removal to send again when it may be half done.
+#[component(css = SecurityPage)]
+fn RemovalRefused<'a>(p: Pilot, failed: &'a RemovalFailed) -> impl Render {
+    let f = SecurityInput::FIELDS;
+    html! {
+        <form class={Stack { gap: Gap::Md }} method="post" action={url::Security::default()}>
+            <FormRefusal errors={&failed.why} />
+            if let Some(id) = &failed.again {
+                <input type="hidden" name={f.intent} value={REMOVE_PASSKEY}>
+                <input type="hidden" name={f.passkey_id} value={id}>
+                <RecordActions>
+                    <button class={outline()} type="submit">{p.account_pages_security_passkey_remove_again()}</button>
+                </RecordActions>
+            }
+        </form>
+    }
+}
+
+/// The user's passkeys. Auth keeps no name for one, so when it was added and last used tell them apart.
+#[component(css = SecurityPage)]
+fn PasskeyCards<'a>(p: Pilot, clock: Clock, passkeys: &'a Passkeys) -> impl Render {
+    html! {
+        if passkeys.items.is_empty() {
+            <p>{p.account_pages_security_passkeys_none()}</p>
+        } else {
+            <RecordCards>
+                for passkey in &passkeys.items {
+                    <PasskeyCard p={p} clock={clock} passkey={passkey} can_remove={passkeys.can_remove} />
+                }
+            </RecordCards>
+        }
+    }
+}
+
+/// A passkey: when it was added and last used, and Remove, or why it stays.
+#[component(css = SecurityPage)]
+fn PasskeyCard<'a>(p: Pilot, clock: Clock, passkey: &'a Passkey, can_remove: bool) -> impl Render {
+    let f = SecurityInput::FIELDS;
+    let added = clock.recorded_moment(&passkey.added_at);
+    let used = match &passkey.last_used_at {
+        Some(at) => clock.recorded_moment(at),
+        None => p.account_pages_security_passkey_unused().to_owned(),
+    };
+    let dialog = format!("remove-passkey-dialog-{}", passkey.id);
+    let name = p.account_pages_security_passkey_since(&added).to_string();
+    let title = p.account_pages_security_passkey_remove_title(&added).to_string();
+    html! {
+        <RecordCard name={name} retired={false} badges={()}>
+            <FactList><Fact name={p.account_pages_security_passkey_used()} value={&used} /></FactList>
+            if can_remove {
+                <RecordActions><AskFirst id={&dialog} label={p.account_pages_security_passkey_remove()} /></RecordActions>
+                <ConfirmDialog
+                    p={p}
+                    id={&dialog}
+                    title={&title}
+                    text={p.account_pages_security_passkey_remove_text()}
+                    action={url::Security::default()}
+                    confirm={p.account_pages_security_passkey_remove()}
+                    held={false}
+                >
+                    <input type="hidden" name={f.intent} value={REMOVE_PASSKEY}>
+                    <input type="hidden" name={f.passkey_id} value={&passkey.id}>
+                </ConfirmDialog>
+            } else {
+                <div class={Stack { gap: Gap::Md }}><p>{p.account_pages_security_passkey_only()}</p></div>
+            }
+        </RecordCard>
     }
 }
 

@@ -73,8 +73,11 @@ pub fn weigh(ledger: Ledger, sold: Option<i64>, now: i64) -> Weighed {
 
 /// `ebayQuantityToShow`. Taking a listing off sale is left to the delist that
 /// follows.
-pub fn to_show(wanted: i64, available: i64, unread: i64, known: bool) -> i64 {
+pub fn to_show(wanted: i64, available: Option<i64>, unread: i64, known: bool) -> i64 {
     let quantity = (wanted - unread).max(0);
+    let Some(available) = available else {
+        return quantity;
+    };
     if !known && quantity > available {
         return available;
     }

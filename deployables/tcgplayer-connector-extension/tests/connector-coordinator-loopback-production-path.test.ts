@@ -152,7 +152,6 @@ describe("connector-coordinator-loopback-production-path", () => {
     // Listing work is the staged import's now, so the connector advertises it and is not paused by it.
     expect(server.claimBodies).toContainEqual({
       capabilities: ["tcgplayer-live-export", "publish", "update", "delist"],
-      readyToShipCanary: true,
     });
     expect((await f.product.background.status()).state).toBe("paired-idle");
     // This platform serves no Staged basis: the batch is held before any provider request.
