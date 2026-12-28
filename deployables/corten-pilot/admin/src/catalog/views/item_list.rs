@@ -134,7 +134,7 @@ pub fn item_list<'a>(
             <Pick
                 label={t.list_status()}
                 name={f.status}
-                all={t.list_all_statuses()}
+                all={t.list_all_but_archived()}
                 options={&statuses}
                 value={value(&query.status)}
             />
