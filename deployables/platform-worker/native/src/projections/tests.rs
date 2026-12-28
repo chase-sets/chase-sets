@@ -1858,6 +1858,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
             "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
             _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
             _ if s == decision => return wakes.map(String::from),
+            jobs::PREPAID_BALANCE if name == jobs::FUNDING_GROUP => return Some("off".into()),
             _ => {}
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
@@ -1894,6 +1895,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_settlement_payment_source_runner as payments;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
+    use chase_sets_settlement_wallet_funding_source_runner as fundings;
     use chase_sets_support_shipment_source_runner as shipments;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
@@ -2026,6 +2028,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         (
             "payment-source",
             &payments::REPLAY,
+            &[][..],
+            &["PAYMENTS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "funding-source",
+            &fundings::REPLAY,
             &[][..],
             &["PAYMENTS", "SETTLEMENT"][..],
             "",
@@ -3684,7 +3693,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
 }
 
 #[test]
-fn only_the_job_that_settles_wallet_fundings_comes_with_the_prepaid_setting() {
+fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_setting() {
     let said = |text| {
         let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
         config.prepaid_balance
@@ -3702,6 +3711,19 @@ fn only_the_job_that_settles_wallet_fundings_comes_with_the_prepaid_setting() {
     let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
     let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
+    let (socket, wakes) = (
+        shared::socket_variable(jobs::FUNDING_GROUP),
+        shared::wakes_variable(jobs::FUNDING_GROUP),
+    );
+    let mut group = edits.clone();
+    group.extend([
+        (socket.as_str(), Some("/run/funding.sock")),
+        (wakes.as_str(), Some("off")),
+    ]);
+    group.push((jobs::PREPAID_BALANCE, Some("on")));
+    assert_eq!(job_config(&group).unwrap().prepaid_balance, Some(true));
+    group.last_mut().unwrap().1 = None;
+    assert!(job_config(&group).is_none());
     edits.push((jobs::PREPAID_BALANCE, None));
     assert_eq!(job_config(&edits).unwrap().prepaid_balance, None);
 }

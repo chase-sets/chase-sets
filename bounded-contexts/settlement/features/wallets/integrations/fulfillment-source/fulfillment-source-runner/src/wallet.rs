@@ -3,7 +3,8 @@
 //! `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
 //! `MarkLedgerEntryAvailable`, `RefundBalanceCredit`, `ReleaseSpendHold`,
 //! `RetireSpendHold` and `SetSpendHoldExpiry` branches of `decideWallet`. `refund`
-//! has the ones of a refund to the card.
+//! has the ones of a refund to the card, and `funding` the ones of money the
+//! account adds by card.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -15,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 pub use prepaid::Prepaid;
 
+pub mod funding;
 pub mod prepaid;
 pub mod refund;
 
