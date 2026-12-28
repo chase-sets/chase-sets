@@ -105,6 +105,7 @@ export const checkedServerExports = new Map([
       "resolveOfferPaymentEnforcement",
     ]),
   ],
+  ["bounded-contexts/ordering", new Set(["productionTaxQuoteProviderMissingMessage"])],
   [
     "bounded-contexts/pricing",
     new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
