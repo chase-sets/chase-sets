@@ -55,7 +55,6 @@ pub(crate) fn failed_scope(raw: &str) -> Option<Cow<'_, str>> {
     // Hono looks one key up as it reads the whole map: the first that decodes to it counts.
     ListQuery::parse(raw).scope
 }
-
 fn query_component(value: &str) -> Cow<'_, str> {
     if value.contains('+') {
         Cow::Owned(decode_runs(&value.replace('+', " "), false).into_owned())
@@ -147,7 +146,7 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{failed_scope, matched_segment, segment_id};
+    use super::{ListQuery, failed_scope, matched_segment, segment_id};
 
     // The answers in both tests are those of Hono 4.13.28, the version the incumbent routes run on.
     #[test]
@@ -178,6 +177,27 @@ mod tests {
         ] {
             assert_eq!(matched_segment(raw), matched, "{raw}");
             assert_eq!(segment_id(&matched_segment(raw)), id, "{raw}");
+        }
+    }
+
+    // The answers of `c.req.query("scopeRecordId")` in Hono 4.13.28. Before
+    // 4.13.14 a key written without escapes won over an earlier escaped one.
+    #[test]
+    fn the_first_scope_wins_however_its_key_is_written() {
+        for (raw, scope) in [
+            ("scopeRecordId=a&scopeRecord%49d=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId", Some("a")),
+            ("scopeRecordId&scopeRecord%49d=a", Some("")),
+            ("scopeRecord%49d=a+b%2B", Some("a b+")),
+            ("scope=a&scopeRecordIds=b", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                ListQuery::parse(raw).filter().scope_record_id,
+                scope,
+                "{raw}"
+            );
         }
     }
 }

@@ -2,8 +2,9 @@
 //! (`ebay-publication/api/new-listings.ts`).
 use super::{Pass, Stop, context, get, now, sales, sales::Since, state, whole_ms};
 use crate::{
+    Refusal,
     draft::{self, Refused},
-    judge::{self, Facts, New, judge},
+    judge::{self, Facts, New, Stopped, judge},
     matching::{Assignment, Link, Scan},
     sha256, sku,
 };
@@ -11,6 +12,7 @@ use chase_sets_channels_desired_state_runner::{
     compose::{Connection, EBAY, channel_listing},
     postgres::{buffer, presented, publishable_units, settings},
 };
+use chase_sets_channels_ebay_setup_check_runner::{postgres::problems, problems::Problem};
 use chase_sets_channels_outbound_operations_runner::postgres::{
     held::{self, Cutover},
     writers::ConnectionHealth,
@@ -41,6 +43,8 @@ pub(crate) const STARTED: Duration = Duration::from_secs(20);
 pub(crate) const PUBLISHED: Duration = Duration::from_secs(45);
 const ROWS: i64 = 100;
 const LEASE_SECONDS: f64 = 300.0;
+/// How often a listing that waits for a working eBay setup is looked at.
+const SETUP_SECONDS: f64 = 600.0;
 
 /// A worker that dies gives them back when the lease ends.
 pub(crate) const CLAIM: &str = "WITH claim AS (SELECT gen_random_uuid() AS lease),
@@ -66,6 +70,10 @@ pub(crate) const POSTPONE: &str =
     "UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$4),
        attempts=attempts-CASE WHEN $5 THEN 1 ELSE 0 END
      WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3::text::uuid";
+/// Until the seller's eBay setup works again. eBay has said there is no listing of an earlier
+/// try, so nothing is looked for until then, and the listing starts over with all its tries.
+pub(crate) const AWAIT: &str = "UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$4),attempts=0,publishing_at=NULL
+     WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3::text::uuid";
 /// Everything the seller has waiting, because none of it can be sent yet.
 pub(crate) const POSTPONE_ALL: &str =
     "UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$3),
@@ -73,6 +81,15 @@ pub(crate) const POSTPONE_ALL: &str =
      WHERE connection_id=$1 AND (lease_id=$2::text::uuid OR due_at<=now())";
 pub(crate) const DROP: &str = "DELETE FROM channels_ebay_new_listings WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3::text::uuid";
 pub(crate) const CHECK: &str = "SELECT state FROM channels_ebay_listing_checks WHERE binding_id=$1";
+/// The graded cards the last finished check saw for sale on eBay, whatever the seller answered
+/// about them. Null when there is no such check to read: none ran, or a confirmation that
+/// failed replaced its rows.
+pub(crate) const LISTED: &str = "SELECT CASE WHEN result ? 'rows' THEN COALESCE((
+       SELECT jsonb_agg(jsonb_build_object('certificate',seen->>'certificate','title',seen->>'title'))
+       FROM jsonb_array_elements((result->'rows')||COALESCE(result#>'{legacy,rows}','[]')) seen
+       WHERE seen->>'certificate' IS NOT NULL AND seen->>'quantity' IS DISTINCT FROM '0' AND NOT seen ? 'ended'
+     ),'[]') END AS listed
+     FROM channels_ebay_listing_checks WHERE binding_id=$1";
 /// eBay stops naming an offer's SKU once it sells out, so the next check looks these up
 /// itself.
 pub(crate) const REMEMBER: &str =
@@ -115,11 +132,11 @@ struct Waiting {
     publishing: Option<DateTime<Utc>>,
 }
 
-/// What a listing should say on eBay now. It sells nothing there while `listing` is None.
+/// What a listing should say on eBay now, or what stops it.
 #[derive(PartialEq, Eq)]
 struct Work {
     item: String,
-    listing: Option<New>,
+    listing: Result<New, Stopped>,
 }
 
 struct Wanted {
@@ -146,6 +163,9 @@ enum Next {
     Refuse(&'static str, Option<String>),
     /// Later, by so many seconds. One that never started is not counted as tried.
     Postpone { seconds: f64, uncounted: bool },
+    /// Once the seller's eBay setup works again. The seller asked for it and only that is in
+    /// the way, so it stays asked for.
+    Await,
 }
 
 impl Next {
@@ -299,16 +319,19 @@ async fn take(handler: &Handler<'_>, environment: &str) -> Result<Option<Claim>,
     }))
 }
 
-/// The seller's setup and last check, and the state of the one after it.
+/// The seller's setup and last check, the state of the one after it, and what is wrong with
+/// the setup.
 async fn standing(
     pass: &Pass<'_, '_>,
     handler: &Handler<'_>,
     claim: &Claim,
-) -> Result<(state::State, Option<String>), Stop> {
-    let state = state::read(pass, handler, &claim.account, &claim.connection).await?;
+) -> Result<(state::State, Option<String>, Vec<Problem>), Stop> {
+    let (account, connection) = (&claim.account, &claim.connection);
+    let state = state::read(pass, handler, account, connection).await?;
     let check = handler.rows(CHECK, &[&state.scope.binding_id]).await?;
     let check = check.first().map(|row| get(row, "state")).transpose()?;
-    Ok((state, check))
+    let wrong = problems(handler, account, connection, state.scope.setup_generation).await?;
+    Ok((state, check, wrong.ok_or(Refusal::InvalidSelection)?))
 }
 
 /// The check that links can be added to: a finished one of the setup in use now.
@@ -320,6 +343,22 @@ fn finished<'a>(state: &'a state::State, check: Option<&str>) -> Option<&'a Scan
     stands.then_some(scan)
 }
 
+/// The certificates of [`LISTED`], or None without a check that says.
+async fn listed(handler: &Handler<'_>, binding: &str) -> Result<Option<HashSet<String>>, Error> {
+    let rows = handler.rows(LISTED, &[&binding]).await?;
+    let slabs: Option<Value> = match rows.first() {
+        Some(row) => get(row, "listed")?,
+        None => None,
+    };
+    let Some(slabs) = slabs else {
+        return Ok(None);
+    };
+    let slabs = slabs.as_array().ok_or(Error::State)?.iter();
+    let certificates = slabs.map(|slab| slab["certificate"].as_str().map(str::to_owned));
+    let certificates: Option<_> = certificates.collect();
+    certificates.map(Some).ok_or(Error::State)
+}
+
 /// What these listings should say on eBay right now, or None while eBay may not be changed
 /// (`readWork`). One without facts is in no answer.
 async fn wanted(
@@ -329,8 +368,9 @@ async fn wanted(
     listings: &[&str],
 ) -> Result<Option<Wanted>, Stop> {
     let (connection, account) = (&claim.connection, &claim.account);
-    let (state, check) = standing(pass, handler, claim).await?;
+    let (state, check, problems) = standing(pass, handler, claim).await?;
     let settings = settings(handler, connection).await?;
+    let listed = listed(handler, &state.scope.binding_id).await?;
     let at = append::now()?;
     let killed = held::kill_switch(handler, &at).await?;
     let holds = held::sources(
@@ -347,7 +387,7 @@ async fn wanted(
         .filter(|scan| !scan.unidentified && scan.legacy.as_deref() == Some("complete"))
         .filter(|_| state.scope.writable && holds.is_empty())
         .cloned();
-    let (Some(scan), Some(settings)) = (scan, settings) else {
+    let (Some(scan), Some(listed), Some(settings)) = (scan, listed, settings) else {
         return Ok(None);
     };
     let scope = judge::Scope {
@@ -359,7 +399,9 @@ async fn wanted(
         },
         settings,
         setup: state.setup,
+        problems,
         scan,
+        listed,
     };
     let buffer = buffer(handler).await?;
     let rows = handler
@@ -397,6 +439,9 @@ async fn send<'a>(
 ) -> Result<Came<'a>, Error> {
     // eBay may have published the listing without its answer arriving.
     let mut unknown = row.publishing.is_some();
+    if !unknown && work.listing == Err(Stopped::Setup) {
+        return Ok(Came::Left(Next::Await));
+    }
     // Until the last try, such a listing may be up without eBay showing it to us yet.
     let unsettled = unknown && row.attempts < MOST;
     let trying = attempt(pass, claim, (row, context), token, work, &mut unknown);
@@ -455,12 +500,14 @@ async fn attempt<'a>(
     }
     let kept = offers.iter().find(|offer| offer.managed_kind);
     // Forgetting it, or making another offer, could leave a listing nobody keeps up to date.
-    if unsettled && (work.listing.is_none() || kept.is_none()) {
+    if unsettled && (work.listing.is_err() || kept.is_none()) {
         return Err(Refused::from(draft::UNAVAILABLE).into());
     }
     *unknown = false;
-    let Some(listing) = &work.listing else {
-        return Ok(Came::Left(Next::Drop));
+    let listing = match &work.listing {
+        Ok(listing) => listing,
+        Err(Stopped::Setup) => return Ok(Came::Left(Next::Await)),
+        Err(Stopped::Other) => return Ok(Came::Left(Next::Drop)),
     };
     if row.attempts > MOST {
         return Ok(Came::Left(Next::Refuse("unanswered", None)));
@@ -529,6 +576,11 @@ async fn put(
                 .run(POSTPONE, &[connection, &listing, lease, seconds, uncounted])
                 .await
         }
+        Next::Await => {
+            handler
+                .run(AWAIT, &[connection, &listing, lease, &SETUP_SECONDS])
+                .await
+        }
     }?;
     Ok(())
 }
@@ -579,7 +631,7 @@ async fn link(
     claim: &Claim,
     sent: &[Sent<'_>],
 ) -> Result<bool, Stop> {
-    let (state, check) = standing(pass, handler, claim).await?;
+    let (state, check, _) = standing(pass, handler, claim).await?;
     // Also while a check runs, which would otherwise finish on links it has not seen.
     let (Some(scan), Some(head)) = (finished(&state, check.as_deref()), &state.head) else {
         return Ok(false);

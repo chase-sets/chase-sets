@@ -220,6 +220,28 @@ describe("marketplace offer domain", () => {
     ).toThrow("Offer quantity requested must be a positive whole number.");
   });
 
+  it("accepts a quantity the read models can store and refuses a larger one", () => {
+    const submit = (quantityRequested: number) =>
+      decideMarketplaceOffer(initialMarketplaceOfferState, {
+        type: "SubmitOffer",
+        offerId: "off_test" as never,
+        buyerAccountId: "acc_buyer" as never,
+        catalogItemId: "cat_charizard",
+        productId: "cat_charizard::" as never,
+        itemTitle: "Charizard",
+        itemSubtitle: null,
+        selectedOptions: [],
+        productSummary: null,
+        priceAmount: "10.00",
+        priceCurrencyCode: "USD",
+        quantityRequested,
+        shippingDestinationSnapshot,
+      });
+
+    expect(submit(2_147_483_647)[0]?.data).toMatchObject({ quantityRequested: 2_147_483_647 });
+    expect(() => submit(2_147_483_648)).toThrow("Offer quantity requested must be at most 2147483647.");
+  });
+
   it("rejects duplicate offer submission on an existing aggregate", () => {
     const submittedState = decideMarketplaceOffer(initialMarketplaceOfferState, {
       type: "SubmitOffer",

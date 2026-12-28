@@ -25,7 +25,8 @@ const failedPath = "/source-observations/merge-candidate-bulk-jobs/failed";
 const binary = bulkStatusProbePath(process.env.CATALOG_OBSERVATION_BULK_CORTEN_PARITY_BINARY);
 
 // Exact incumbent statements: durable-job-store.get/listActive and Catalog
-// listMatchingCatalogMergeCandidateBulkJobs (active and failed) / listCompletedCatalogMergeCandidateBulkJobs.
+// listMatchingCatalogMergeCandidateBulkJobs (active and failed) / listCompletedCatalogMergeCandidateBulkJobs,
+// and the last event getBulkReviewPromotionOutcome reads.
 // Keep SQL from the probe inert until both the statement bytes and the typed
 // values match this fixture's reviewed read and owner.
 const statementDigests = {
@@ -34,6 +35,7 @@ const statementDigests = {
   active: "d9b0ceb4a1899d13a1817b6d149dd22fe3ad04fbc9a7d949e44fa008fb9bb952",
   completed: "a76794ab04022d29b80dd1a9ab90322462dde40fe97fda77aac836b21bec49f5",
   failed: "2da1e34b697f267bce487574550122a5c77beda0e497185d0fe6cb44fc71cb8e",
+  lastEvent: "a7e0343dc210401f2265972c957c4c339bfe824835955554eba8d11b95efb5d2",
 } as const;
 type Read = { sql: string; parameters: readonly unknown[] };
 type Expected = { statement: keyof typeof statementDigests; parameters: readonly unknown[]; count: number };
@@ -550,6 +552,63 @@ async function compareCancelledStatus(db: PgQueryable, executable: string) {
     errorMessage: null,
     cancellation: { done: 1, left: 2 },
   });
+/** A promotion of 50 observations, whose outcome is event 101. */
+async function comparePromotionOutcome(db: PgQueryable, executable: string) {
+  const id = "promotion_of_many";
+  const progress = { phase: "completed", completed: 50, total: 50, currentName: null, status: "promoted" };
+  const result = { requested: 50, promoted: 49, skipped: 0, failed: 1, outcomes: [] };
+  await db.query(
+    `INSERT INTO catalog_source_observation_bulk_review_jobs
+       (job_id, job_kind, status, payload, progress, result, event_context, created_at, completed_at, updated_at)
+     VALUES ($1, 'promote', 'completed', $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb,
+             $6::timestamptz, $7::timestamptz, $7::timestamptz)`,
+    [
+      id,
+      JSON.stringify({ ...observation, action: "promote" }),
+      JSON.stringify(progress),
+      JSON.stringify(result),
+      JSON.stringify(context),
+      createdAt,
+      updatedAt,
+    ],
+  );
+  await db.query(
+    `INSERT INTO catalog_source_observation_bulk_review_job_events (job_id, sequence, event_name, snapshot, created_at)
+     SELECT $1, i, 'status', CASE WHEN i = 101 THEN $2::jsonb ELSE $3::jsonb END, $4::timestamptz
+       FROM generate_series(1, 101) AS series(i)`,
+    [
+      id,
+      JSON.stringify({ action: "promote", status: "completed", progress, result, errorMessage: null }),
+      JSON.stringify({ action: "promote", status: "running", progress, result: null, errorMessage: null }),
+      updatedAt,
+    ],
+  );
+  const target = path + id + "/outcome";
+  const statements = ["status", "lastEvent"] as const;
+  const reads: Read[] = [];
+  const replies: unknown[][] = [];
+  const response = await mountBulkStatus({
+    async query<Row>(sql: string, parameters?: readonly unknown[]) {
+      const statement = statements[reads.length];
+      if (!statement) throw new Error("Unexpected mounted outcome read.");
+      const read = admitRead({ sql, parameters }, { statement, parameters: [id], count: 1 });
+      reads.push(read);
+      const stored = await db.query<Row>(read.sql, read.parameters);
+      replies.push([...stored.rows]);
+      return stored;
+    },
+  })
+    .onError(errorHandler)
+    .request(target);
+  const body: unknown = await response.json();
+  expect({ status: response.status, body }).toMatchObject({
+    status: 200,
+    body: {
+      outcome: { outcomeId: id + ":101", eventSequence: 101, terminalState: "partial", promoted: 49, failed: 1 },
+    },
+  });
+  const actual = native(executable, target, replies);
+  expect({ status: actual.status, body: actual.body, reads: actual.reads }).toStrictEqual({ status: 200, body, reads });
 }
 
 it.skipIf(!config)(
@@ -604,6 +663,7 @@ it.skipIf(!config)(
           await seedFailedCandidates(db);
           await compareFailedLists(db, config.binary);
           await compareCancelledStatus(db, config.binary);
+          await comparePromotionOutcome(db, config.binary);
         } finally {
           await db.query("ROLLBACK");
         }

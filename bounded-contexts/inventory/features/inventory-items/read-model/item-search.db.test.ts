@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "../../../index";
-import { hasSlabInStock, listInventoryItems } from "./queries";
+import { getInventoryItem, hasSlabInStock, listInventoryItems } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -72,6 +72,28 @@ describeDb("searching an account's inventory items", () => {
   it("reads accented and plain spellings as the same word", async () => {
     for (const spelling of ["pokemon", "Pokémon", "POKÉMON", "Poke\u0301mon"]) {
       expect(await find(`${spelling} jungle`)).toEqual({ ids: ["inv_pikachu"], total: 1 });
+    }
+  });
+
+  it("says which printing each card is, and never a sealed product's form", async () => {
+    await pools.inventory
+      .query(`INSERT INTO inventory_catalog_items (catalog_item_id, title, blueprint_id, card_variant, status) VALUES
+      ('cat_nonfoil', 'Acidic Slime', 'bpr_seed_magic_card_print', 'Nonfoil', 'active'),
+      ('cat_foil', 'Acidic Slime', 'bpr_seed_magic_card_print', ' Foil ', 'active'),
+      ('cat_plain', 'Acidic Slime', 'bpr_seed_magic_card_print', NULL, 'active'),
+      ('cat_pack', 'Acidic Slime Pack', 'bpr_seed_magic_sealed_product', 'booster-pack', 'active')`);
+    await pools.inventory.query(`INSERT INTO inventory_items
+      (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity)
+      SELECT 'inv_' || id, 'acc_seller', 'cat_' || id, id, 'loc_1', 1 FROM unnest(ARRAY['nonfoil', 'foil', 'plain', 'pack']) AS id`);
+    const printings = { inv_nonfoil: "Nonfoil", inv_foil: "Foil", inv_plain: null, inv_pack: null };
+
+    const { items } = await listInventoryItems(pools.inventory, { accountId: "acc_seller", search: "slime" });
+    expect(Object.fromEntries(items.map((item) => [item.item_id, item.card_variant]))).toEqual(printings);
+    for (const [itemId, printing] of Object.entries(printings)) {
+      expect(await getInventoryItem(pools.inventory, itemId, "acc_seller"), itemId).toHaveProperty(
+        "card_variant",
+        printing,
+      );
     }
   });
 
