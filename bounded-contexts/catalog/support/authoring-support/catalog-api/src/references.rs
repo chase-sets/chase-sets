@@ -3,11 +3,12 @@
 
 use crate::{
     Refused,
-    authored::{Events, Kind, Written, events, paths},
+    authored::{Command, Events, Kind, Written, events, paths},
     must, order, sent,
     table::{Table, escaped},
     text,
 };
+use chase_sets_catalog_set_keys::claimed;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
@@ -197,6 +198,17 @@ impl Kind for ReferenceRecord {
             "relationships": relationships(self.relationships)?,
         }))
     }
+
+    /// A set or an expansion has a page of its own, at an address made from its key.
+    fn claims(command: &Command<Self>, now: Option<&Written<Self>>) -> Option<String> {
+        let (about, had) = match command {
+            Command::Create(_, about) => (about, None),
+            Command::Revise(about) => (about, now),
+            _ => return None,
+        };
+        let had = had.map(|had| (had.text("typeKey"), had.text("key")));
+        claimed(&about.type_key, &about.key, had)
+    }
 }
 
 /// A list a body has. Anything else is an empty one.
@@ -246,10 +258,7 @@ fn relationships(sent: Vec<Relationship>) -> Result<Value, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authored::{
-        Command,
-        tests::{Life, lives},
-    };
+    use crate::authored::tests::{Life, lives};
 
     fn a_type() -> Value {
         json!({ "key": " Set ", "name": "Set", "attributeKeys": ["code", " Released ", "released"] })
@@ -350,6 +359,31 @@ mod tests {
         assert_eq!(told("relationships", json!([one(" ")])), keyless);
         let written = told("relationships", json!({})).unwrap();
         assert_eq!(written["relationships"], json!([]));
+    }
+
+    #[test]
+    fn a_new_address_is_claimed_and_one_a_set_has_is_not() {
+        let about = |kind: &str, key: &str| {
+            let mut about = a_record();
+            about["typeKey"] = kind.into();
+            about["key"] = key.into();
+            ReferenceRecord::sent(&about).unwrap()
+        };
+        let mut life = Life(None);
+        let create = |kind, key| Command::Create("ref_1".into(), about(kind, key));
+        life.does(create("Set", "Base Set")).unwrap();
+        let claims = |command| ReferenceRecord::claims(&command, life.0.as_ref());
+        let revise = |kind, key| Command::Revise(about(kind, key));
+        assert_eq!(claims(revise("expansion", "base-set")), None);
+        assert_eq!(claims(revise("set", " Jungle")), Some("jungle".into()));
+        assert_eq!(claims(revise("artist", "jungle")), None);
+        // One that is created again hears who has its key before it hears that it is there.
+        assert_eq!(claims(create("set", "Base Set")), Some("base set".into()));
+        for command in [Command::Publish, Command::Deprecate, Command::Archive] {
+            assert_eq!(claims(command), None);
+        }
+        let new = ReferenceRecord::claims(&revise("set", "base set"), None);
+        assert_eq!(new, Some("base set".into()));
     }
 
     #[test]

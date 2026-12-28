@@ -5,7 +5,7 @@
 use crate::{
     Refused, Stop,
     command::{Commands, Event, Record, Status},
-    must, sent,
+    keys, must, sent,
 };
 use chase_sets_api_mounts::{Answer, Body, Params};
 use http::StatusCode;
@@ -85,6 +85,11 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
         _command: &Command<Self>,
     ) -> impl Future<Output = Result<(), Stop>> + Send {
         async { Ok(()) }
+    }
+
+    /// The key a command gives the record that is `now` so, if no other may have it.
+    fn claims(_command: &Command<Self>, _now: Option<&Written<Self>>) -> Option<String> {
+        None
     }
 }
 
@@ -247,8 +252,12 @@ pub async fn command<K: Kind>(
     let stream = format!("{}-{id}", K::EVENTS.stream);
     let seen = commands.look::<Written<K>>(&stream).await?;
     K::check(commands, &id, seen.now.as_ref(), &command).await?;
-    let event = command.decide(seen.now.as_ref())?;
-    let told = commands.change(&stream, &id, seen, event).await?;
+    let told = if let Some(key) = K::claims(&command, seen.now.as_ref()) {
+        keys::give(commands, (&stream, &id), &key, |now| command.decide(now)).await?
+    } else {
+        let event = command.decide(seen.now.as_ref())?;
+        commands.change(&stream, &id, seen, event).await?
+    };
     Ok(Some(Answer::new(status, told)))
 }
 

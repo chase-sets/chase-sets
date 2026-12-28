@@ -381,14 +381,20 @@ fn the_typescript_is_the_one_this_follows() {
         (
             REFERENCE_RUNTIME,
             "const referenceTypeBulkLifecycle = createBulkLifecycleOperations<",
-            "\n  return {",
-            0xeacd_f50d_d55a_8125,
+            "\n    listReferenceTypes:",
+            0x91f6_1588_6b77_e1af,
         ),
         (
             REFERENCE_QUERIES,
             "function referenceTypeListQuery(",
             "",
             0xa32d_dff0_c056_acd2,
+        ),
+        (
+            API,
+            "function withOperatorReferenceRecords(",
+            "\n}\n",
+            0x523a_8f2e_da1f_6910,
         ),
         (DRAFTS, "const publishedUses", "", 0xea97_98b0_2629_dad9),
         (
@@ -461,6 +467,13 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// What an operator writes of a record goes through the check of a set's key, which `keys.rs` is.
+#[test]
+fn an_operator_gives_a_set_a_key_that_is_free() {
+    let mounted = "referenceDataRoutes(withOperatorReferenceRecords(services.referenceData), ";
+    assert!(API.contains(mounted));
 }
 
 /// Where the uses of a draft are looked for is the same on both sides, besides how it is laid out.

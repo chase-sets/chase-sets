@@ -4,7 +4,7 @@
 use crate::{NAME, Refused, Stop};
 use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, Stored, append, read_stream,
+    Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, read_stream,
 };
 use http::StatusCode;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -49,6 +49,14 @@ pub struct Seen<R> {
 }
 
 impl<R: Record> Seen<R> {
+    pub async fn on(db: &mut Session, stream: &str) -> Result<Self, StoreError> {
+        let history = read_stream(db, stream, usize::MAX).await?;
+        Ok(Self {
+            now: told(None, &history)?,
+            version: history.last().map_or(0, |event| event.version),
+        })
+    }
+
     /// The record as it is now, for a command that has nothing to change.
     pub fn answer(self, id: &str) -> Result<Value, Stop> {
         let record = self.now.ok_or(StoreError::History)?;
@@ -75,12 +83,7 @@ impl Commands<'_> {
     }
 
     pub async fn look<R: Record>(&self, stream: &str) -> Result<Seen<R>, Stop> {
-        let mut db = self.db.session().await?;
-        let history = read_stream(&mut db, stream, usize::MAX).await?;
-        Ok(Seen {
-            now: told(None, &history)?,
-            version: history.last().map_or(0, |event| event.version),
-        })
+        Ok(Seen::on(&mut self.db.session().await?, stream).await?)
     }
 
     /// Writes what was decided on the record as it was seen, unless someone else changed it since.
@@ -93,9 +96,19 @@ impl Commands<'_> {
         event: Event,
     ) -> Result<Value, Stop> {
         let stored = self.append(stream, seen.version, [event]).await?;
-        self.commits.record(NAME, &stored);
+        self.changed(id, seen, &stored)
+    }
+
+    /// The record after what was stored of it, which the answer's headers name.
+    pub fn changed<R: Record>(
+        &self,
+        id: &str,
+        seen: Seen<R>,
+        stored: &[Stored],
+    ) -> Result<Value, Stop> {
+        self.commits.record(NAME, stored);
         let seen = Seen {
-            now: told(seen.now, &stored)?,
+            now: told(seen.now, stored)?,
             version: seen.version + 1,
         };
         seen.answer(id)
@@ -105,6 +118,18 @@ impl Commands<'_> {
     /// the caller records them, as the TypeScript command handler does.
     pub async fn append(
         &self,
+        stream: &str,
+        version: i64,
+        events: impl IntoIterator<Item = Event>,
+    ) -> Result<Vec<Stored>, Stop> {
+        let mut db = self.db.session().await?;
+        self.append_on(&mut db, stream, version, events).await
+    }
+
+    /// The same on a session of the caller's, whose open transaction it becomes part of.
+    pub async fn append_on(
+        &self,
+        db: &mut Session,
         stream: &str,
         version: i64,
         events: impl IntoIterator<Item = Event>,
@@ -121,13 +146,17 @@ impl Commands<'_> {
             context: &self.context,
             events: &events,
         };
-        let stored = append(&mut self.db.session().await?, write).await;
-        stored.map_err(|error| match error {
-            StoreError::Conflict => Stop::Told(conflict(
-                "Expected stream version does not match current version.",
-            )),
-            error => error.into(),
-        })
+        append(db, write).await.map_err(not_stored)
+    }
+}
+
+/// Why nothing was appended, or why nobody knows whether it was.
+pub fn not_stored(error: StoreError) -> Stop {
+    match error {
+        StoreError::Conflict => Stop::Told(conflict(
+            "Expected stream version does not match current version.",
+        )),
+        error => error.into(),
     }
 }
 

@@ -6,10 +6,6 @@ display templates, reference data and what a sealed product holds with, under `/
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
-**Before the host may name `catalog`:** the TypeScript routes refuse a `set` or `expansion` key that gives
-another such record's page address (`features/reference-data/api/set-keys.ts`), under the lease set creations
-share. `POST` and `PUT /reference-records` here do not check that yet.
-
 | Route | Handler |
 | --- | --- |
 | `GET` and `POST /dimensions` | `dimensions.rs` |
@@ -81,6 +77,10 @@ resolved the way
 it. When what is stored differs from that, publishing first stores it again, unless the item or what
 it is shown as changed in between.
 
+A new key of a set or an expansion is looked for and written in one transaction (`keys.rs`). It has
+[the lease](../../../features/reference-data/api/set-keys-native/README.md) that everyone takes who
+creates such a record.
+
 What a container holds is changed at the version its caller last saw. The change appends two events,
 what was asked for and the lines as they were resolved (`lines.rs`), and then writes the rows of
 those lines itself, with the statements of
@@ -102,10 +102,12 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
    `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
-   `event_projection_blocked_streams`, `event_projection_poison_events`,
+   `catalog_scope_records`, `event_projection_blocked_streams`,
+   `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities`.
-3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents`.
+3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
+   `catalog_sync_fanout_leases`.
 4. `SELECT, INSERT, UPDATE` on `event_store_streams`.
 5. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
@@ -198,6 +200,12 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     published a moment ago may be missed. A change of many leaves drafts as they are.
 23. A list of Categories, Blueprints or items leaves out the archived ones, unless `status` asks for
     them.
+24. A `set` or an `expansion` has a page whose address is made from its key. One that is created, or
+    revised to another address, is 400 when any other record of the two types has that address, also
+    one no read model shows yet. The answer names that record, before anything else that is wrong
+    with the change. A record that keeps its address is not looked at. A change that waits 5 seconds
+    for other sets to be created, or 20 for what is being appended just then, is 400 too, and writes
+    nothing. The TypeScript API waits for the second as long as it takes.
 
 ## Proof
 

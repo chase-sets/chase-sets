@@ -1142,6 +1142,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/auth/support/auth-support/request-actor/**/*.rs
 !bounded-contexts/auth/support/auth-support/request-actor/**/Cargo.toml
 !bounded-contexts/auth/support/auth-support/request-actor/**/Cargo.lock
+!bounded-contexts/catalog/features/reference-data/api/set-keys-native/**/*.rs
+!bounded-contexts/catalog/features/reference-data/api/set-keys-native/**/Cargo.toml
+!bounded-contexts/catalog/features/reference-data/api/set-keys-native/**/Cargo.lock
 !bounded-contexts/catalog/support/authoring-support/catalog-api/**/*.rs
 !bounded-contexts/catalog/support/authoring-support/catalog-api/**/Cargo.toml
 !bounded-contexts/catalog/support/authoring-support/catalog-api/**/Cargo.lock
@@ -1216,6 +1219,7 @@ deployables/platform-worker/native/**/target
 !infrastructure/observability/native/**/Cargo.toml
 !infrastructure/observability/native/**/Cargo.lock
 bounded-contexts/auth/support/auth-support/request-actor/**/target
+bounded-contexts/catalog/features/reference-data/api/set-keys-native/**/target
 bounded-contexts/catalog/support/authoring-support/catalog-api/**/target
 bounded-contexts/catalog/support/request-support/product-selection/**/target
 bounded-contexts/checkout/features/sessions/api/checkout-api/**/target
