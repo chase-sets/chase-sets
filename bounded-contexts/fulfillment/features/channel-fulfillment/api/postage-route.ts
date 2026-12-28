@@ -107,6 +107,17 @@ function selection(input: unknown, keys: readonly string[], optional: readonly s
     : null;
 }
 
+/** One return label of one order: the order's record and the purchase its read named. */
+function returnLabelOf(sent: unknown): Readonly<{ recordId: string; id: string }> | null {
+  const input = body(sent, ["recordId", "id"]);
+  return typeof input?.recordId === "string" &&
+    recordId.test(input.recordId) &&
+    typeof input.id === "string" &&
+    /^pop_[0-9a-f-]{36}$/.test(input.id)
+    ? { recordId: input.recordId, id: input.id }
+    : null;
+}
+
 function writer(c: Context<FulfillmentApiEnv>) {
   const actor = c.get("actor")!;
   const context = c.get("context");
@@ -145,6 +156,18 @@ function failure(c: Context<FulfillmentApiEnv>, error: string | undefined, extra
           },
         },
         400,
+      );
+    case "return_blocked":
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.returnLabel.blocked"),
+            nextAction: t("fulfillment.features.channelFulfillment.returnLabel.blockedAction"),
+          },
+          ...extra,
+        },
+        409,
       );
     case "rates_changed":
     case "cannot_buy":
@@ -241,6 +264,21 @@ function failure(c: Context<FulfillmentApiEnv>, error: string | undefined, extra
         409,
       );
   }
+}
+
+/** What a return label's seller is told where the words for an order's own labels would be untrue. */
+const returnFailures = {
+  selection_unavailable: [409, "missing", "missingAction"],
+  cannot_buy: [409, "changed", "reviewAgain"],
+  address_invalid: [400, "addressInvalid", "addressInvalidAction"],
+  not_voidable: [409, "notVoidable", "notVoidableAction"],
+} as const;
+
+function returnFailure(c: Context<FulfillmentApiEnv>, error: string, extra: Record<string, unknown> = {}) {
+  if (!Object.hasOwn(returnFailures, error)) return failure(c, error, extra);
+  const [status, message, nextAction] = returnFailures[error as keyof typeof returnFailures];
+  const words = (name: string) => t(`fulfillment.features.channelFulfillment.returnLabel.${name}`);
+  return c.json({ error: { code: error, message: words(message), nextAction: words(nextAction) }, ...extra }, status);
 }
 
 /** Reviews and buys USPS labels for a seller's selected channel orders as one batch. */
@@ -510,6 +548,101 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
+  });
+
+  // Return labels bring a shipped order back from its buyer. They are bought one at a time, each as
+  // its own confirmed purchase, and are never one of the order's packages.
+  const returnLabels = postage?.returnLabels;
+  const shown = (c: Context<FulfillmentApiEnv>, result: object) => {
+    if (!("error" in result)) return c.json(result);
+    const { error, ...extra } = result as { error: string };
+    return returnFailure(c, error, extra);
+  };
+  // An order's return labels, and whether another can be bought.
+  app.post("/return-label", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!returnLabels) return failure(c, "sources_unavailable");
+    const input = body(await c.req.json().catch(() => null), ["recordId"]);
+    if (!input || typeof input.recordId !== "string" || !recordId.test(input.recordId))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    return shown(c, await returnLabels.read(scope.actor, input.recordId));
+  });
+  // The seller's shipped orders with one number, for a return that starts from it.
+  app.post("/return-label/find", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!returnLabels) return failure(c, "sources_unavailable");
+    const input = body(await c.req.json().catch(() => null), ["externalOrderReference"]);
+    const reference = typeof input?.externalOrderReference === "string" ? input.externalOrderReference.trim() : "";
+    if (!reference || reference.length > 128 || /\p{Cc}/u.test(reference))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    return c.json({ orders: await returnLabels.find(scope.actor, reference) });
+  });
+  // Prices one return label. It takes the buyer's address the seller typed and stores nothing.
+  app.post("/return-label/review", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!returnLabels) return failure(c, "sources_unavailable");
+    const input = body(await c.req.json().catch(() => null), ["recordId", "from"]);
+    if (!input || typeof input.recordId !== "string" || !recordId.test(input.recordId))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const address = correctedShipTo(input.from);
+    if ("invalid" in address) return returnFailure(c, "address_invalid", { invalid: address.invalid });
+    return shown(c, await returnLabels.review(scope.actor, { recordId: input.recordId, from: address.shipTo }));
+  });
+  // Buys the return label reviewed. The same `attempt` sent again is the same purchase.
+  app.post("/return-label/buy", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!returnLabels) return failure(c, "sources_unavailable");
+    const input = body(await c.req.json().catch(() => null), ["recordId", "attempt", "digest", "amountCents", "from"]);
+    if (
+      !input ||
+      typeof input.recordId !== "string" ||
+      !recordId.test(input.recordId) ||
+      typeof input.attempt !== "string" ||
+      !attemptId.test(input.attempt) ||
+      typeof input.digest !== "string" ||
+      !digestValue.test(input.digest) ||
+      !Number.isSafeInteger(input.amountCents) ||
+      (input.amountCents as number) < 0
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const address = correctedShipTo(input.from);
+    if ("invalid" in address) return returnFailure(c, "address_invalid", { invalid: address.invalid });
+    const result = await returnLabels.buy(scope.actor, scope.context, {
+      recordId: input.recordId,
+      attempt: input.attempt,
+      digest: input.digest,
+      amountCents: input.amountCents as number,
+      from: address.shipTo,
+    });
+    return shown(c, result);
+  });
+  // Finds out how a return label purchase that stopped ended.
+  app.post("/return-label/check", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!returnLabels) return failure(c, "sources_unavailable");
+    const input = returnLabelOf(await c.req.json().catch(() => null));
+    if (!input) return c.json({ error: { code: "validation_failed" } }, 400);
+    return shown(c, await returnLabels.check(scope.actor, input.recordId, input.id));
+  });
+  // Gives a bought return label back to the carrier.
+  app.post("/return-label/void", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    if (!returnLabels) return failure(c, "sources_unavailable");
+    const input = returnLabelOf(await c.req.json().catch(() => null));
+    if (!input) return c.json({ error: { code: "validation_failed" } }, 400);
+    return shown(c, await returnLabels.void(scope.actor, scope.context, input.recordId, input.id));
   });
   return app;
 }

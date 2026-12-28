@@ -13,7 +13,8 @@ export type PostageOperationStatus =
 export type PostageOperationAuthority = Readonly<{
   operation_key: string;
   operation_id: string;
-  operation_kind: "purchase-usps-label" | "void-label" | "orphan-label-void";
+  /** A `purchase-return-label` brings a channel order back. No read of the labels an order ships with finds it. */
+  operation_kind: "purchase-usps-label" | "purchase-return-label" | "void-label" | "orphan-label-void";
   subject_kind: PostageOperationSubjectKind;
   subject_id: string;
   tenant_id: string;
@@ -55,7 +56,7 @@ function opaqueProviderKey(keyDigest: string) {
   return `cs_ful_${createHash("sha256").update(`postage-provider/v1\n${keyDigest}`).digest("base64url")}`;
 }
 
-const operationColumns = `operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+export const operationColumns = `operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
   key_digest, request_hash, target_key, provider_name, provider_mode, provider_idempotency_key, provider_result_json,
   request_json, status, lifecycle_generation, claim_token, claim_expires_at, closed_reason,
   provider_invoked, provider_shipment_id, provider_label_id, tracking_identifier,

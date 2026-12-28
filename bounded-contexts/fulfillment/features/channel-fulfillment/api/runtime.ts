@@ -45,6 +45,12 @@ import { createChannelPostage, type PostageOperations } from "./postage";
 import { createTestModeLabelFunding, type ChannelAddressPort, type ChannelLabelFunding } from "./postage-contract";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
 import { postgresShipToCorrections } from "../read-model/ship-to-corrections";
+import {
+  findShippedChannelOrders,
+  listReturnLabelPurchases,
+  listUnfinishedReturnLabelPurchases,
+  startReturnLabelVoid,
+} from "../read-model/return-labels";
 import { createChannelShippingPreferences } from "./shipping-preferences";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
@@ -101,6 +107,12 @@ export function createChannelFulfillmentRuntime(
     slipLines: (accountId, records) => readSlipLines(records, accountId, ports ?? {}),
     packageState: (packageIds) => readChannelPackageStates(pool, packageIds),
     operations: postgresPostageOperations(pool),
+    returns: {
+      list: (input) => listReturnLabelPurchases(pool, input),
+      unfinished: (input) => listUnfinishedReturnLabelPurchases(pool, input),
+      startVoid: (input) => withPgTransaction(pool, (db) => startReturnLabelVoid(db, input)),
+      shipped: (input) => findShippedChannelOrders(pool, input),
+    },
     provider,
     shipTo: ports?.channelShipToResolver,
     shipToKept: ports?.channelKeptShipToResolver,
