@@ -16,9 +16,12 @@ use corten::{
     Answer, AnyAnswer, Params, Signal,
     answer::{AnyInputs, Format, NotAFeed},
     extract::bytes_up_to,
-    http::{Body, Bytes, HeaderMap, HeaderValue, IntoResponse, Method, Request, Response, header},
+    http::{
+        Body, Bytes, HeaderMap, HeaderValue, IntoResponse, Method, Request, Response, StatusCode,
+        header,
+    },
 };
-use std::{collections::HashMap, fmt, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 use tracing::Instrument;
 
 /// As much as nginx lets through where no route says otherwise.
@@ -101,7 +104,31 @@ impl Native {
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
-        match wait(mount, rule, &parts.headers, hosted, shared.patience).await {
+        let started = Instant::now();
+        let waited = wait(mount, rule, &parts.headers, hosted, shared.patience).await;
+        if waited.has_looked {
+            let handled = waited.handled;
+            let outcome = match &waited.outcome {
+                Ok(()) => "fresh",
+                Err(Unfresh::Told(answer)) if answer.status == StatusCode::SERVICE_UNAVAILABLE => {
+                    "timeout"
+                }
+                Err(_) => "failed",
+            };
+            tracing::info!(
+                r#type = "read-after-write.freshness",
+                outcome,
+                method = %rule.method,
+                route = rule.path,
+                durationMs = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                handledEventsOnly = shared.patience.handled_events_only,
+                handledEventWaits.skipped = handled.map(|one| one.skipped),
+                handledEventWaits.keptCheckpointRule = handled.map(|one| one.kept_checkpoint_rule),
+                handledEventWaits.queryFailed = handled.map(|one| one.query_failed),
+                "Read-after-write freshness evaluated."
+            );
+        }
+        match waited.outcome {
             Ok(()) => {}
             Err(Unfresh::Told(answer)) => return errors::response(answer),
             Err(Unfresh::Failed(why)) => return failed("wait", &why),
