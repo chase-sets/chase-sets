@@ -351,7 +351,7 @@ pub enum Catalog {
     /// The lookup failed (`error`).
     Failed,
     /// An item chosen, its options, and whether some given ones are no longer offered.
-    Chosen { item: CatalogItem, picks: Picks, reset: bool },
+    Chosen { item: Box<CatalogItem>, picks: Picks, reset: bool },
 }
 
 impl Catalog {
@@ -422,7 +422,7 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
                     Some(schema) => resolve(schema, &draft.options, draft.chosen),
                     None => (Picks::new(), false),
                 };
-                Catalog::Chosen { item, picks, reset }
+                Catalog::Chosen { item: Box::new(item), picks, reset }
             }
             Ok(None) => Catalog::NoMatch,
             Err(error) => {
