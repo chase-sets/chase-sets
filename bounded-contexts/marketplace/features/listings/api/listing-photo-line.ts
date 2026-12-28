@@ -32,8 +32,8 @@ const DOWNLOADS: LineSize = { places: 10, placesPerAccount: 5 };
 
 /**
  * One photo of this process is decoded or encoded at a time, because one large photo needs most of the memory a
- * process has. A request takes its place before its first photo and keeps it to the last, so an upload is refused
- * whole or not at all. Turns go by photo: a small upload does not wait for all of a large one.
+ * process has. A request takes its place before its first photo and keeps it to the last, or until
+ * its time is up. Turns go by photo: a small upload does not wait for all of a large one.
  */
 export function createListingPhotoLines(imageWork: ListingPhotoImageWork = (work) => work()) {
   let last: Promise<void> = Promise.resolve();
