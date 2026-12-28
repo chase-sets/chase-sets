@@ -1043,7 +1043,9 @@ async function executeAdmittedProductRound(
   // The round counts for the spiral breaker, gives its unused changes back and is recorded in one transaction: a
   // round that stops before it commits has done none of these, and one that runs again does each of them once.
   let unrecorded: readonly (typeof facts)[number][] = facts;
-  const recordRound = async (client: PgQueryable, trip: Readonly<{ frozenUntil: string }> | null) => {
+  let written = null as Awaited<ReturnType<typeof recordProductRoundDirection>>;
+  const recordRound = async (client: PgQueryable, trip: typeof written) => {
+    written = trip;
     const unusedBySeller = new Map<string, number>();
     for (const { fact, unusedChanges } of unrecorded) {
       const { sellerAccountId } = fact.data;
@@ -1081,7 +1083,7 @@ async function executeAdmittedProductRound(
   // A product's first round adds its row before it is counted, so this counts as an effect before it starts.
   if (recordsDirection) input.markEffectPossible?.();
   let countsRound = recordsDirection;
-  let trip: Awaited<ReturnType<typeof recordProductRoundDirection>> = null;
+  let trip: typeof written = null;
   for (let attempt = 1; countsRound || unrecorded.length > 0; attempt += 1) {
     // Outside the transaction, which must not wait on a second connection. The transaction commits through the
     // round's fenced pool, so a round that loses its lease after this records nothing.
@@ -1109,7 +1111,12 @@ async function executeAdmittedProductRound(
       // Either counted the round too. Without one nothing was kept, and the prices already changed need their record.
       const left: (typeof facts)[number][] = [];
       for (const entry of unrecorded) if (!(await hasEvaluationStream(deps.db, entry.streamId))) left.push(entry);
-      if (left.length < unrecorded.length) countsRound = false;
+      if (left.length < unrecorded.length) {
+        countsRound = false;
+        // Only this attempt's own commit can have frozen the product until exactly the time it wrote.
+        const state = await readProductRoundState(deps.db, job.payload);
+        if (written && activeProductFreeze(state, new Date().toISOString()) === written.frozenUntil) trip = written;
+      }
       unrecorded = left;
     }
   }

@@ -1671,16 +1671,46 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         db,
       });
       const marketplace = gateway((listingId) => (listingId === "lst_policy_1" ? "applied" : "conflict"));
+      const onSpiralBreakerTrip = vi.fn();
       await runtime.enqueueMarketPriceSignal(signal("evt_synthetic_conflict"));
       const processed = runtime.processNextEvaluationJob({
         claimOwnerId: "worker:synthetic-conflict",
         claimTtlMs: 30_000,
         marketplaceGatewayForAccount: () => marketplace,
+        onSpiralBreakerTrip,
       });
       await processed.catch(() => undefined);
       expect(marketplace.calls).toHaveLength(1);
-      return { processed, attempts };
+      return { processed, attempts, onSpiralBreakerTrip };
     }
+
+    /** Commits the first transaction that appends an evaluation, and loses the answer. */
+    function losingTheAnswer(pool: PgTransactionalPool) {
+      let recording = false;
+      return {
+        append: (append: Append): Append => {
+          return (client, request) => {
+            recording = true;
+            return append(client, request);
+          };
+        },
+        db: interceptedPool(pool, async (sql, _values, next) => {
+          const result = await next();
+          if (recording && /^\s*commit\b/i.test(sql)) {
+            recording = false;
+            throw new Error("Connection terminated unexpectedly");
+          }
+          return result;
+        }),
+      };
+    }
+
+    const reportedTrips = async (pool: PgTransactionalPool) =>
+      (
+        await pool.query<{ trips: unknown[] }>(
+          "SELECT result->'spiralBreakerTrips' AS trips FROM pricing_repricing_evaluation_jobs",
+        )
+      ).rows.flatMap(({ trips }) => trips);
 
     const changesUsed = async (pool: PgTransactionalPool) =>
       (
@@ -1731,35 +1761,43 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     it("records the round once when only the answer to its commit is lost", async () => {
       const pool = pools.pricing;
       await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
-      let recording = false;
-      const { processed, attempts } = await runRound(
-        pool,
-        (append) => (client, request) => {
-          recording = true;
-          return append(client, request);
-        },
-        interceptedPool(pool, async (sql, _values, next) => {
-          const result = await next();
-          if (recording && /^\s*commit\b/i.test(sql)) {
-            recording = false;
-            throw new Error("Connection terminated unexpectedly");
-          }
-          return result;
-        }),
-      );
+      const { append, db } = losingTheAnswer(pool);
+      const { processed, attempts, onSpiralBreakerTrip } = await runRound(pool, append, db);
 
       await expect(processed).resolves.toBe(1);
       expect(attempts).toBe(1);
       expect(await evaluationFacts(pool)).toHaveLength(1);
       expect(await changesUsed(pool)).toEqual([1]);
       expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 1 });
+      expect(onSpiralBreakerTrip).not.toHaveBeenCalled();
+    });
+
+    it("reports the freeze it made when only the answer to its commit is lost", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      for (let round = 1; round <= 2; round += 1)
+        await recordProductRoundDirection(pool, product, "up", launch, new Date().toISOString());
+      const { append, db } = losingTheAnswer(pool);
+      const { processed, attempts, onSpiralBreakerTrip } = await runRound(pool, append, db);
+
+      await expect(processed).resolves.toBe(1);
+      expect(attempts).toBe(1);
+      const frozenUntil = new Date((await readProductRoundState(pool, product))!.frozen_until!).toISOString();
+      expect((await evaluationFacts(pool)).map(({ payload }) => payload)).toEqual([
+        expect.objectContaining({ spiralBreaker: { tripped: true, frozenUntil } }),
+      ]);
+      const trip = { ...product, direction: "up", roundCount: 3, affectedSellerCount: 1, frozenUntil };
+      expect(onSpiralBreakerTrip).toHaveBeenCalledExactlyOnceWith(trip);
+      expect(await reportedTrips(pool)).toEqual([trip]);
     });
 
     it("leaves the round as another run recorded it", async () => {
       const pool = pools.pricing;
       await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      for (let round = 1; round <= 2; round += 1)
+        await recordProductRoundDirection(pool, product, "up", launch, new Date().toISOString());
       let refused: Parameters<Append>[1] | undefined;
-      const { processed, attempts } = await runRound(
+      const { processed, attempts, onSpiralBreakerTrip } = await runRound(
         pool,
         () => async (_client, request) => {
           refused = request;
@@ -1778,7 +1816,13 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       expect(attempts).toBe(1);
       expect(await evaluationFacts(pool)).toHaveLength(1);
       expect(await changesUsed(pool)).toEqual([2]);
-      expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 0 });
+      // This run's own count and freeze were undone, so it reports none.
+      expect(await readProductRoundState(pool, product)).toMatchObject({
+        same_direction_rounds: 2,
+        frozen_until: null,
+      });
+      expect(onSpiralBreakerTrip).not.toHaveBeenCalled();
+      expect(await reportedTrips(pool)).toEqual([]);
     });
   });
 
