@@ -4,7 +4,6 @@ import type { AccountId, OrderId, SupportRequestId } from "@chase-sets/primitive
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseSupportEvidenceAttachmentReference } from "./attachment-reference";
-
 export type SupportRequestStatus =
   | "open"
   | "waiting-on-buyer"

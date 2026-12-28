@@ -1,5 +1,3 @@
-import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
-
 export type WaitlistCommerceIntent = "buy" | "sell" | "both";
 export type WaitlistInterest =
   | "low-sales-fees"
@@ -65,7 +63,8 @@ export function assert(condition: boolean, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new PublicPresenceDomainError(unhandledVariantMessage(value));
+  const type = (value as Readonly<{ type?: unknown }> | null)?.type;
+  throw new PublicPresenceDomainError(`Unhandled variant: ${typeof type === "string" ? type : "unknown"}`);
 }
 
 export function normalizeEmail(value: string): string {

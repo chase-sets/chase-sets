@@ -41,7 +41,6 @@ import {
 import type { ListingEvidenceRequirementSnapshot } from "./evidence-requirement-snapshot";
 import type { ListingEvidenceReadinessResult } from "./listing-evidence-readiness";
 import type { CertificateNumberFormat } from "../../listing-evidence-policy/domain/policy";
-
 export type { MarketplaceListingFeeLock, MarketplaceListingFeeTermsSnapshot } from "./fee-lock";
 export { activeListingPhotos } from "./active-listing-photos";
 
