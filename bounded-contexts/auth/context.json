@@ -1164,6 +1164,7 @@
         "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/challenge",
         "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/register",
         "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/sign-in",
+        "api-route:bounded-contexts/auth/support/api-support/password-routes.ts:POST /password",
         "api-route:bounded-contexts/auth/support/api-support/password-routes.ts:POST /password-sign-in",
         "api-route:bounded-contexts/auth/support/api-support/phone-code-routes.ts:POST /phone-code/consume",
         "api-route:bounded-contexts/auth/support/api-support/phone-code-routes.ts:POST /phone-code/request",
@@ -1180,6 +1181,7 @@
           "bounded-contexts/auth/support/api-support/invitation-routes.test.ts",
           "bounded-contexts/auth/support/api-support/magic-link-routes.test.ts",
           "bounded-contexts/auth/support/api-support/passkey-routes.test.ts",
+          "bounded-contexts/auth/support/api-support/password-change.test.ts",
           "bounded-contexts/auth/support/api-support/phone-code-routes.test.ts",
           "bounded-contexts/auth/support/api-support/register-routes.test.ts",
           "bounded-contexts/auth/support/request-support/api-client.test.ts"
