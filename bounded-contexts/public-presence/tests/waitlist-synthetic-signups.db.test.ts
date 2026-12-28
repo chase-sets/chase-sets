@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -14,11 +15,12 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { createAdminWaitlistRoutes, type PublicPresenceApiEnv } from "../api";
 import { createWaitlistRuntime } from "../features/waitlist/api/runtime";
 import { stableWaitlistSignupId } from "../features/waitlist/domain/common";
 import { isSyntheticWaitlistEmail } from "../features/waitlist/domain/synthetic-signup";
 import { BETA_WAVE_LAUNCH_POLICY_VALUE } from "../features/waitlist/domain/wave-policy";
-import { listWaveAdmissionCandidates } from "../features/waitlist/read-model/queries";
+import { getWaitlistSignupCount, listWaveAdmissionCandidates } from "../features/waitlist/read-model/queries";
 import { module as publicPresenceModule } from "../index";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -122,6 +124,7 @@ describeDb("release check signups on the waitlist", () => {
   it("leaves them out of every total, the counter and the admission bar", async () => {
     const runtime = await waitlist();
 
+    expect(await getWaitlistSignupCount(pool())).toBe(3);
     expect(await runtime.getWaitlistMetrics()).toMatchObject({ total_count: 3, both_count: 3 });
     expect(await runtime.getCampaignQualityMetrics()).toMatchObject({
       totalSignups: 3,
@@ -155,7 +158,11 @@ describeDb("release check signups on the waitlist", () => {
     const everyone = await runtime.listWaitlistSignups({ sort: "referrals" });
     expect(everyone.total).toBe(3);
     expect(everyone.items.map((item) => item.email).sort()).toEqual(realEmails);
-    expect(everyone.items[0]).toMatchObject({ email: "grace@example.com", referral_count: 1 });
+    expect(everyone.items.map((item) => [item.email, item.referral_count])).toEqual([
+      ["grace@example.com", 1],
+      [lookalike, 0],
+      ["ada@example.com", 0],
+    ]);
 
     expect(await runtime.listWaitlistSignups({ search: "ops+smoke" })).toMatchObject({
       total: 1,
@@ -165,14 +172,46 @@ describeDb("release check signups on the waitlist", () => {
       total: 1,
       items: [{ email: releaseCheck }],
     });
+    // The lookalike's address contains this one, and it is somebody else's.
+    expect(lookalike).toContain(releaseChecks[0]);
+    expect(await runtime.listWaitlistSignups({ search: releaseChecks[0] })).toMatchObject({
+      total: 1,
+      items: [{ email: releaseChecks[0] }],
+    });
+  });
+
+  it("exports real people only", async () => {
+    const runtime = await waitlist();
+    const app = new Hono<PublicPresenceApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", {
+        sessionId: "ses_test",
+        tenantId: "tnt_test",
+        userId: "usr_operator",
+        accountId: "acc_test",
+        membershipId: "mem_test",
+        roleKey: "owner",
+        permissions: ["public-presence.view"],
+      });
+      await next();
+    });
+    app.route("/", createAdminWaitlistRoutes(runtime));
+
+    const response = await app.request("/waitlist/export");
+    expect(response.status).toBe(200);
+    const [, ...rows] = (await response.text()).split("\n");
+    expect(rows.map((row) => row.split(",")[0]!.replaceAll('"', "")).sort()).toEqual(realEmails);
   });
 
   it("never offers or admits them to a wave", async () => {
     const runtime = await waitlist();
 
     const candidates = await listWaveAdmissionCandidates(pool(), 2);
-    expect(candidates.map((candidate) => candidate.email).sort()).toEqual(realEmails);
-    expect(candidates.map((candidate) => candidate.queuePosition).sort()).toEqual([1, 2, 3]);
+    expect(candidates.map((candidate) => [candidate.queuePosition, candidate.email]).sort()).toEqual([
+      [1, "grace@example.com"],
+      [2, "ada@example.com"],
+      [3, lookalike],
+    ]);
     expect(await runtime.admitWave({ waveNumber: 2, ...openGates }, context)).toMatchObject({ admittedCount: 3 });
 
     await expect(

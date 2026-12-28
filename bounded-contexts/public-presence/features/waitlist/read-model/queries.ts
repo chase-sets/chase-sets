@@ -63,7 +63,10 @@ function waitlistFilters(
     clauses.push(`interests @> $${values.length}::jsonb`);
   }
 
-  if (params.search) {
+  if (params.search && isSyntheticWaitlistEmail(params.search)) {
+    values.push(params.search.trim().toLowerCase());
+    clauses.push(`email = $${values.length}`);
+  } else if (params.search) {
     values.push(`%${escapeLikePattern(params.search.trim().toLowerCase())}%`);
     clauses.push(`LOWER(email) LIKE $${values.length} ESCAPE '\\'`);
   }
@@ -88,7 +91,7 @@ export async function listWaitlistSignups(
   const { limit, offset } = normalizePageParams(params);
   const filters = waitlistFilters(params);
   // Naming a release check's whole address is the one way to look its signup up, which is how the
-  // check itself confirms that a signup reaches this list.
+  // check itself confirms that a signup reaches this list. It finds that address and no other.
   const signups = isSyntheticWaitlistEmail(params.search ?? "") ? everySignupSql : realSignupsSql;
   const countResult = await db.query<{ count: string }>(
     `SELECT COUNT(*) AS count
