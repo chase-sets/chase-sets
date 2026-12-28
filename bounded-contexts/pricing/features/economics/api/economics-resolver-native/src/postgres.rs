@@ -98,13 +98,34 @@ pub async fn resolve(
     requests: &[Request],
 ) -> Result<Vec<crate::Result<Resolution>>, Error> {
     let (evidence, waiting) = read(handler, at, requests).await?;
+    Ok(answered(&evidence, &waiting, at, requests))
+}
+
+/// `resolve` for one who cannot wait: Economics are unavailable to an account that
+/// Commercial Terms has no row for, as the TypeScript has it.
+pub async fn resolve_now(
+    handler: &Handler<'_>,
+    at: &str,
+    requests: &[Request],
+) -> Result<Vec<crate::Result<Resolution>>, Error> {
+    let (evidence, mut waiting) = read(handler, at, requests).await?;
+    waiting.retain(|_, refused| *refused != NO_ACCOUNT);
+    Ok(answered(&evidence, &waiting, at, requests))
+}
+
+fn answered(
+    evidence: &Evidence,
+    waiting: &HashMap<String, Refused>,
+    at: &str,
+    requests: &[Request],
+) -> Vec<crate::Result<Resolution>> {
     let answers = evidence.resolve(at, requests).into_iter().zip(requests);
-    Ok(answers
+    answers
         .map(|(answer, own)| match waiting.get(&own.account_id) {
             Some(refused) => answer.and(Err(*refused)),
             None => answer,
         })
-        .collect())
+        .collect()
 }
 
 /// The rows of a page, and the accounts whose terms it has to wait for.

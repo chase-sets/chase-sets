@@ -259,7 +259,6 @@ name = "chase-sets-pricing-repricing-evaluation-jobs-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-listing-command-runner",
- "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-repricing-round-inputs",
  "chase-sets-pricing-repricing-round-planner",
  "chase-sets-projection-runner",
@@ -276,6 +275,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-pricing-economics-resolver",
  "chase-sets-pricing-js-math",
+ "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-repricing-round-planner",
  "chase-sets-projection-runner",
  "serde",

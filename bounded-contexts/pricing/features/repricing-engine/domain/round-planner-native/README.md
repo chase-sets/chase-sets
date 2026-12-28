@@ -3,8 +3,8 @@
 `plan_round` is `planRepricingRound` of `domain/round.ts` in Rust: the next price
 of every assigned listing of one product, from the inputs its round captured. It
 reads no database, clock or network, and it writes nothing. `api/evaluation-jobs-runner`
-calls it, in a lane that no environment lists yet, so the TypeScript worker still plans
-every round.
+and `api/dry-run-jobs-runner` call it, in lanes that no environment lists yet, so the
+TypeScript worker still plans every round.
 
 It covers what a round's price depends on:
 
@@ -55,8 +55,8 @@ as a PostgreSQL client.
   effect.
 
 These stay in TypeScript: shadow goals, of which none is registered, and the check of
-exact evidence in `domain/evaluation-evidence.ts`. The trace a round appends to its
-policy's stream (`traceFromEvaluation`) is written by the job that applies the plan.
+exact evidence in `domain/evaluation-evidence.ts`. `Evaluation::trace` is
+`traceFromEvaluation`, which the job that applies the plan stores.
 
 ## Evidence
 

@@ -28,8 +28,8 @@ and the product's lease:
    back the changes it did not use, records one evaluation for each policy, gives up the
    product's lease and ends the job.
 
-`src/round.rs` decides, `src/policy.rs` reads the engine's policy, and `src/postgres.rs`
-with `src/postgres/tables.rs` reads and writes.
+`src/round.rs` decides, and `src/postgres.rs` with `src/postgres/tables.rs` reads and
+writes.
 
 ## How it behaves
 
@@ -68,8 +68,8 @@ round of thousands of listings.
 
 ## Evidence and cutover
 
-The unit tests cover the plan of a round, each step and each trace, the breaker, the parts
-of a long evaluation, and the policy.
+The unit tests cover the plan of a round, each step and each trace, the breaker, and the
+parts of a long evaluation.
 `pricing-repricing-evaluation-native-runner-parity.db.test.ts`, among the worker's tests,
 runs the example binary and the incumbent's own services, each runtime in schemas of its
 own, on PostgreSQL 18 and 16.

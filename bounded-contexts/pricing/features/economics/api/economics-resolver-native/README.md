@@ -36,6 +36,8 @@ TypeScript's own to the last digit.
   states a share that is no whole number (`fee-document`). Terms that are only late are
   not unavailable ones: the caller has to ask again later. Other accounts are answered.
   Only while Commercial Terms cannot be read at all does the page wait (`Error::Source`).
+- `postgres::resolve_now` is for a caller that has to answer now. An account without a
+  row there has no Economics, as in the TypeScript.
 - Purchases and sales outside the policy's window, and excluded sales, are not read.
 - The policy is read again for every page. The TypeScript may take the one its cache
   still holds.

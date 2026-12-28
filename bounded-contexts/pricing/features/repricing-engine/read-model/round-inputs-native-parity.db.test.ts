@@ -9,14 +9,9 @@ import {
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { createInventoryChannelSkuNameReader } from "@chase-sets/inventory/server";
 import { expect, it, vi } from "vitest";
-import {
-  addRows,
-  databaseFixture,
-  pricingLogins,
-  termsTables,
-  withNativeExample,
-} from "../../../tests/native-database-parity";
+import { addRows, databaseFixture, pricingLogins, withNativeExample } from "../../../tests/native-database-parity";
 import { every } from "../../../tests/native-parity";
+import { createOpeningPriceServices, type OpeningPrice, type UnlistedStock } from "../api/opening-prices";
 import { createEconomicsServices } from "../../economics/api/services";
 import type { EconomicsResolution } from "../../economics/domain/resolution";
 import type { DemandCurveWithPoints } from "../../market-estimates/read-model/demand-curve-queries";
@@ -25,6 +20,7 @@ import type { RepricingListingEvaluation } from "../domain/evaluate";
 import { planRepricingRound, readsDemandCurve } from "../domain/round";
 import { iso, sellers } from "../tests/round-rows";
 import { marketPage, providerCapture, sharedVariants, type MarketPage } from "../tests/seller-market-rows";
+import { roundTables, storeTerms } from "../tests/stored-market";
 import { loadRepricingRoundInputsPage, type RepricingRoundInputs, type RepricingRoundListing } from "./queries";
 import type { SellerMarketSource } from "./seller-market-curve";
 import type { OwnMarketNamesReader } from "./seller-market-names";
@@ -53,29 +49,6 @@ const pages = Number(process.env.PRICING_ROUND_INPUTS_DATABASE_PARITY_PAGES ?? E
 /** What a page says for an anchor, a supply status or a postage fact of a kind that nobody knows. */
 const UNKNOWN = "unknown";
 
-/** What the loader and the Economics it asks for read, the last of which no page fills. */
-const pricingTables = [
-  "platform_policy_documents",
-  "event_subscription_checkpoints",
-  "event_store_events",
-  "pricing_catalog_item_inputs",
-  "pricing_demand_curve_points",
-  "pricing_demand_curve_versions",
-  "pricing_external_weekly_sale_buckets",
-  "pricing_inventory_acquisition_lots",
-  "pricing_inventory_item_inputs",
-  "pricing_market_listing_inputs",
-  "pricing_market_price_estimates",
-  "pricing_market_trades",
-  "pricing_own_sale_observations",
-  "pricing_repricing_policies",
-  "pricing_repricing_policy_assignments",
-  "pricing_seller_market_asks",
-  "pricing_seller_market_captures",
-  "pricing_seller_market_sales",
-  "pricing_shipping_evidence",
-];
-
 type Row = Readonly<Record<string, unknown>>;
 /** A round as JSON, in which the curves of its sellers' own markets are by the ids of their listings. */
 type Inputs = Omit<RepricingRoundInputs, "sellerMarketCurves" | "sellerMarketSources"> &
@@ -94,21 +67,19 @@ type Withheld = Readonly<{
 type Planned = Readonly<{ inputs: Inputs; withheld: readonly Withheld[] }> &
   (Readonly<{ evaluations: readonly RepricingListingEvaluation[] }> | Readonly<{ thrown: string }>);
 type Answer = readonly Planned[] | Readonly<{ thrown: string }>;
+type EconomicsResolver = Parameters<typeof loadRepricingRoundInputsPage>[1]["economics"];
+/** A seller's stock that nobody has listed yet. */
+type Unlisted = Readonly<{ seller: string; stock: readonly UnlistedStock[] }>;
 
 /** The sellers of a round whose Economics it has. */
 const priced = ({ listings }: Inputs): ReadonlySet<string> =>
   new Set(listings.filter((own) => own.economics?.availability === "resolved").map((own) => own.sellerAccountId));
 
-/**
- * What the TypeScript loads a page as, and plans each round of it as, once the policies that the native loader leaves
- * out are left out here too.
- */
-async function incumbent(
-  { capturedAt, policy, products, policies }: MarketPage,
+/** The Economics the TypeScript has, and by its stock why a listing has none that the native loader takes. */
+function economicsOf(
   pricing: PgTransactionalPool,
   terms: PgQueryable,
-  sellerMarketNames: OwnMarketNamesReader,
-): Promise<Answer> {
+): Readonly<{ economics: EconomicsResolver; unresolved: ReadonlyMap<string, string> }> {
   const { readStreamInTransaction } = createPostgresEventStore({ pool: pricing });
   const { resolveInTransaction } = createEconomicsServices({
     eventStore: {} as never,
@@ -117,10 +88,8 @@ async function incumbent(
     commercialTermsResolver: createCommercialTermsResolver({ db: terms }),
     channelConnectionIdentityReader: { resolve: async () => null },
   });
-  /** Why a listing has no Economics to be planned with, by its stock. */
   const unresolved = new Map<string, string>();
-  unmatched.clear();
-  const economics: Parameters<typeof loadRepricingRoundInputsPage>[1]["economics"] = {
+  const economics: EconomicsResolver = {
     resolve: async (request) => {
       const resolution = await withPgTransaction(pricing, (db) =>
         resolveInTransaction({ db, readStream: (input) => readStreamInTransaction(db, input) }, request),
@@ -134,6 +103,88 @@ async function incumbent(
       return { kind: "unavailable", facts: {} } as EconomicsResolution;
     },
   };
+  return { economics, unresolved };
+}
+
+/**
+ * What a seller's stock would be listed at, by the TypeScript services, or the reason a page has to wait: its policy
+ * can not price an item yet, or its round has no plan.
+ */
+async function incumbentOpening(
+  { capturedAt, policy, policies }: MarketPage,
+  { seller, stock }: Unlisted,
+  pricing: PgTransactionalPool,
+  terms: PgQueryable,
+  sellerMarketNames: OwnMarketNamesReader,
+): Promise<readonly OpeningPrice[] | string> {
+  const { economics, unresolved } = economicsOf(pricing, terms);
+  unmatched.clear();
+  const { priceUnlistedStock } = createOpeningPriceServices({
+    db: pricing,
+    economics,
+    resolvePolicy: async () => policy,
+    resolveSellerMarketPolicies: async () => policies,
+    sellerMarketNames,
+  });
+  // It captures the market at the time it is asked.
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(capturedAt) });
+  try {
+    const prices = await priceUnlistedStock({ sellerAccountId: seller, items: stock });
+    return unmatched.size > 0 ? "match" : ([...unresolved.values()][0] ?? prices);
+  } catch {
+    return unmatched.size > 0 ? "match" : ([...unresolved.values()][0] ?? "plan");
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+/**
+ * A page whose policies cover what they do not name, and the listings of one of its sellers as stock that is not
+ * listed: under other ids, beside the listings.
+ */
+function unlisted(page: MarketPage, seed: number): readonly [MarketPage, Unlisted] {
+  const listed = page.tables.pricing_market_listing_inputs!;
+  const own = listed.filter((row) => row.inventory_item_id);
+  const seller = (own[seed % Math.max(1, own.length)]?.seller_account_id ?? sellers[0]!) as string;
+  const categories = page.tables.pricing_catalog_item_inputs!.flatMap((row) => row.category_ids as string[]);
+  const policies = page.tables.pricing_repricing_policies!.map((row, place) => ({
+    ...row,
+    ...((seed + place) % 3 === 0
+      ? { scope_kind: "catalog-filter", scope_category_ids: categories.slice(place % 2, 1 + (place % 2)) }
+      : (seed + place) % 3 === 1 || seed % 5 > 0
+        ? { scope_kind: "all-listings" }
+        : {}),
+  }));
+  const stock = own
+    .filter((row) => row.seller_account_id === seller)
+    .map(
+      (row, place): UnlistedStock => ({
+        listingId: `open_${place}`,
+        inventoryItemId: row.inventory_item_id as string,
+        catalogItemId: row.catalog_catalog_item_id as string,
+        productId: row.product_id as string,
+        grading: (row.grading ?? null) as UnlistedStock["grading"],
+        quantity: row.quantity_cap as number,
+      }),
+    );
+  return [
+    { ...page, tables: { ...page.tables, pricing_repricing_policies: policies } },
+    { seller, stock },
+  ];
+}
+
+/**
+ * What the TypeScript loads a page as, and plans each round of it as, once the policies that the native loader leaves
+ * out are left out here too.
+ */
+async function incumbent(
+  { capturedAt, policy, products, policies }: MarketPage,
+  pricing: PgTransactionalPool,
+  terms: PgQueryable,
+  sellerMarketNames: OwnMarketNamesReader,
+): Promise<Answer> {
+  const { economics, unresolved } = economicsOf(pricing, terms);
+  unmatched.clear();
   const planned = (round: RepricingRoundInputs) => {
     const unread = round.demandCurve?.points.some((own) => (own.supplyStatus as string) === UNKNOWN);
     const unknown = ({ directive }: RepricingRoundListing["rules"][number]) =>
@@ -275,46 +326,8 @@ function* reached(rounds: readonly Planned[]): Generator<string> {
   }
 }
 
-/** Every seller a page can have, on one fee schedule. */
-async function storeTerms(terms: PgQueryable): Promise<void> {
-  const from = "2025-01-01T00:00:00Z";
-  for (const table of termsTables) await terms.query(`DELETE FROM ${table}`);
-  await addRows(
-    terms,
-    "commercial_terms_account_pages",
-    sellers.map((account_id) => ({
-      account_id,
-      name: "Seller",
-      display_name: "Seller",
-      account_type: "business",
-      status: "active",
-      updated_at: from,
-    })),
-  );
-  await addRows(terms, "platform_policy_documents", [
-    {
-      document_id: "ctp_schedule",
-      policy_key: "commercial-terms.marketplace-sales-fee-schedule",
-      status: "active",
-      context_name: "round-parity",
-      schema_summary: "",
-      value: {
-        marketplaceSalesFeePercentageBps: 990,
-        marketplaceSalesFeeFixedAmount: "0.00",
-        marketplaceSalesFeeCapAmount: "40.00",
-        shippingAllowancePercentageBps: 500,
-      },
-      effective_from: from,
-      effective_until: null,
-      created_at: from,
-      updated_at: from,
-      stream_version: 1,
-    },
-  ]);
-}
-
 async function store({ tables, links }: MarketPage, pricing: PgQueryable, inventory: PgQueryable): Promise<void> {
-  for (const table of pricingTables)
+  for (const table of roundTables)
     if (table !== "pricing_repricing_policy_assignments") await pricing.query(`DELETE FROM ${table}`);
   for (const [table, rows] of Object.entries(tables)) await addRows(pricing, table, rows);
   await inventory.query("DELETE FROM inventory_channel_sku_links");
@@ -328,7 +341,7 @@ it.skipIf(!fixture)(
     await withNativeExample(
       fixture!,
       {
-        ...pricingLogins(pricingTables),
+        ...pricingLogins(roundTables),
         inventory: {
           create: (db) => bootstrapContextDatabase(inventoryModule, db),
           grants: ["SELECT ON inventory_channel_sku_links"],
@@ -357,6 +370,35 @@ it.skipIf(!fixture)(
           return theirs;
         };
 
+        /** What each stored seller's stock opens at, or why the native loader waits. */
+        const opened = async (own: MarketPage, seed: number, name: string) => {
+          const [page, opening] = unlisted(own, seed);
+          await store(page, pricing, inventory);
+          const { capturedAt, policy, policies } = page;
+          const answer = (await ask({ capturedAt, policy, private: policies, opening })) as Readonly<{
+            /** Without the listing, and without what is null. */
+            prices?: readonly Partial<OpeningPrice>[];
+            withheld?: string;
+          }>;
+          const theirs = await incumbentOpening(page, opening, pricing, terms, names);
+          if (typeof theirs === "string") {
+            // Of several reasons to wait, each side names the first it finds.
+            expect(answer, name).toEqual({ withheld: expect.any(String) as string });
+            return [`waits for ${answer.withheld}`];
+          }
+          // An answer of another kind says what stopped the pass.
+          expect(answer, name).toHaveProperty("prices");
+          expect(
+            answer.prices?.map((price, place) => ({
+              listingId: opening.stock[place]!.listingId,
+              amount: null,
+              ...price,
+            })),
+            name,
+          ).toEqual(theirs);
+          return theirs.map((price) => (price.amount === null ? price.reason : `by ${price.basis}`));
+        };
+
         /** The last page to reach each outcome. */
         const last = new Map<string, MarketPage>();
         /** A page that reads all a page can, for two sellers of a product, and one whose curves need no Economics. */
@@ -364,6 +406,19 @@ it.skipIf(!fixture)(
         let free: MarketPage | undefined;
         await storeTerms(terms);
         await addRows(pricing, "pricing_external_market_captures", [providerCapture]);
+        const openings = new Map<string, number>();
+        for (let seed = firstSeed; seed < firstSeed + pages; seed++)
+          for (const outcome of await opened(marketPage(seed), seed, `The stock of seed ${seed}`))
+            openings.set(outcome, (openings.get(outcome) ?? 0) + 1);
+        if (pages >= ENOUGH_PAGES)
+          expect([...openings.keys()].sort()).toEqual([
+            "by market",
+            "by rules",
+            "no-market-price",
+            "rules-set-no-price",
+            "waits for plan",
+            "waits for policy-not-yet-effective",
+          ]);
         for (let seed = firstSeed; seed < firstSeed + pages; seed++) {
           const page = marketPage(seed);
           const rounds = await agreed(page, `The page of seed ${seed}`);
@@ -438,6 +493,11 @@ it.skipIf(!fixture)(
         expect([...reached(await agreed(asked, "A page of asks that are no amount"))]).toContain(
           "withheld for match beside others",
         );
+        const waits = new Set<string>();
+        for (let seed = 0; seed < listed.length; seed++)
+          for (const outcome of await opened(asked, seed, `Stock ${seed} beside asks that are no amount`))
+            waits.add(outcome);
+        expect([...waits]).toContain("waits for match");
 
         // A shared sale names its product from the moment it was seen.
         const byName = "private curve by a shared name";

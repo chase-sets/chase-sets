@@ -3247,16 +3247,19 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_payments_payment_outcome_runner::postgres as payments;
     use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
+    use chase_sets_pricing_bulk_reprice_jobs_runner::postgres as bulk_reprices;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
+    use chase_sets_pricing_repricing_dry_run_jobs_runner::postgres as dry_runs;
     use chase_sets_pricing_repricing_evaluation_jobs_runner::postgres as repricing_rounds;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
@@ -3303,6 +3306,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <managed_offers::ManagedOfferRecovery as Job>::SCHEDULE.name,
                 "marketplace.managed-offer-recovery.run"
+            ),
+            (
+                unlisted_stock::UnlistedStock::SCHEDULE.name,
+                "marketplace.unlisted-stock-work.run"
             ),
             (
                 <wallets::SpendHolds as Job>::SCHEDULE.name,
@@ -3371,6 +3378,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <repricing_rounds::Evaluations as Lane>::SCHEDULE.name,
                 "job:pricing.repricing-evaluation-jobs.lane-1.run"
+            ),
+            (
+                <bulk_reprices::BulkReprices as Lane>::SCHEDULE.name,
+                "job:pricing.bulk-reprice-jobs.lane-1.run"
+            ),
+            (
+                <dry_runs::DryRuns as Lane>::SCHEDULE.name,
+                "job:pricing.repricing-dry-run-jobs.lane-1.run"
             ),
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,

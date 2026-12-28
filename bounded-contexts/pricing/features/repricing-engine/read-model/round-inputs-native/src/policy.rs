@@ -1,4 +1,5 @@
 //! The values of `pricing.repricing-engine` a round goes by.
+use chase_sets_pricing_repricing_round_planner as planner;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +31,13 @@ impl Policy {
         breaker_rounds: 3,
         freeze_minutes: 120.0,
     };
+
+    /// What the planner reads of it.
+    pub fn planned(&self) -> planner::Policy {
+        planner::Policy {
+            hard_ask_outlier_price_ratio: self.outlier_ratio,
+        }
+    }
 
     /// `decodeRepricingEnginePolicyValue`, of numbers alone: a text or a null that
     /// JavaScript would take for one is refused. A policy from before it had one of

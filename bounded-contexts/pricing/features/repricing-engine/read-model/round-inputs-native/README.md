@@ -5,6 +5,15 @@ Rust: what the rounds of up to 500 products are planned from, read for one captu
 in the caller's transaction. It writes nothing. `api/evaluation-jobs-runner` calls it,
 in a lane that no environment lists yet, so the TypeScript still loads every round.
 
+`postgres::load_candidate` does the same for a policy that is not saved, with what
+Pricing Health reads of its rounds, and `postgres::candidate_products` gives the next
+500 products it would price. `api/dry-run-jobs-runner` calls both.
+
+`postgres::opening_prices` is `priceUnlistedStock` of `api/opening-prices.ts`: what up to
+500 items that a seller has not listed yet would be listed at, by the rules of the policy
+that would cover each or else by the market. Marketplace's `unlisted-stock-runner` calls it.
+`opening.rs` decides a price, and `postgres/opening.rs` reads.
+
 A round has the listings a policy prices, with their stock's cost and their rules,
 the competing asks, the market estimate and the recent sales. Where a rule needs them
 it also has the Demand Curve served at the capture, the private curve of a seller
@@ -12,17 +21,14 @@ whose own connection read the market, the Economics of the listing
 (`economics-resolver-native`) and the baskets of its seller, with what the postage of
 their own orders cost them. `round-planner-native` plans what this loads.
 
-The caller gives the policies in force: `repricingEnginePolicy`, and the four that a
-private curve is built by (`demandCurvePolicy`, `marketEstimatePolicy`,
-`marketStatHygienePolicy` and `providerObservationPolicy`). Where no shared sale names
+The caller gives the policies in force, which `postgres::in_force` reads:
+`repricingEnginePolicy` (`policy.rs`), and the four that a private curve is built by
+(`demandCurvePolicy`, `marketEstimatePolicy`, `marketStatHygienePolicy` and
+`providerObservationPolicy`). Where no shared sale names
 a product, the SKUs its seller matched in Inventory do, so the host keeps that context
 (`contexts::keep`) beside Commercial Terms.
 
-These stay in TypeScript:
-
-- the preview of a policy that is not saved, stock priced before it is listed, exact
-  acceptance and Pricing Health.
-- a channel connection's Economics.
+Exact acceptance and a channel connection's Economics stay in TypeScript.
 
 ## Policies left out
 
@@ -36,6 +42,15 @@ product and a code:
 - `match`: it may need Economics, and one of its listings cannot be matched to a rule.
 - what `economics-resolver-native` refused the Economics of one of its listings for, such
   as `account-terms` while Commercial Terms has no row for its seller.
+
+A policy that is not saved waits for no terms: a seller without a row there has no
+Economics, as in the TypeScript. A product's curve that the planner does not know ends
+the page (`Error::Handler`), since Pricing Health reads it whether or not a rule does.
+
+Stock that is not listed yet has no such gap in it: while one of its items cannot be
+priced as its policy asks, `opening_prices` gives no price at all and says why, with a code
+of these or `plan` for a round that has no plan. The caller comes back for the whole page.
+A seller whose policy needs Economics waits until Commercial Terms has their account.
 
 A policy prices its listings of one product together, so all of them are left out. None
 of them has been evaluated. The caller has to come back for them, and must not record
@@ -70,7 +85,8 @@ TypeScript computed, and pins the ported sources by length and hash.
 `round-inputs-native-parity.db.test.ts` stores generated pages in one disposable
 database, beside rows that each read has to leave out. Both runtimes load each page and
 plan its rounds without the policies that this port leaves out, and their inputs and
-plans have to be the same. It then breaks rows, tables, Commercial Terms and Inventory
+plans have to be the same. So do the prices of each page's stock were it not listed. It
+then breaks rows, tables, Commercial Terms and Inventory
 and checks what each side does.
 `PRICING_ROUND_INPUTS_DATABASE_PARITY_SEED` and `_PAGES` pick other pages. One that
 differs is named by its seed, and that seed with one page replays it.

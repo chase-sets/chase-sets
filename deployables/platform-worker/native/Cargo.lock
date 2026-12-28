@@ -2410,6 +2410,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-unlisted-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-listing-command-runner",
+ "chase-sets-pricing-repricing-round-inputs",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-native-fresh-policy-window"
 version = "0.1.0"
 dependencies = [
@@ -2967,6 +2978,7 @@ dependencies = [
  "chase-sets-marketplace-review-sweeps-runner",
  "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-marketplace-unlisted-stock-runner",
  "chase-sets-notification-dispatch-runner",
  "chase-sets-notification-source-facts-runner",
  "chase-sets-object-storage",
@@ -2999,6 +3011,7 @@ dependencies = [
  "chase-sets-platform-operations-gmv-runner",
  "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
+ "chase-sets-pricing-bulk-reprice-jobs-runner",
  "chase-sets-pricing-catalog-input-runner",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-forecast-ledger-runner",
@@ -3011,6 +3024,7 @@ dependencies = [
  "chase-sets-pricing-order-input-runner",
  "chase-sets-pricing-recommendation-jobs-runner",
  "chase-sets-pricing-recommendation-runner",
+ "chase-sets-pricing-repricing-dry-run-jobs-runner",
  "chase-sets-pricing-repricing-evaluation-jobs-runner",
  "chase-sets-pricing-repricing-evaluation-runner",
  "chase-sets-pricing-repricing-halt-runner",
@@ -3057,6 +3071,18 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "chase-sets-pricing-bulk-reprice-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-listing-command-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -3231,11 +3257,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-repricing-dry-run-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-pricing-economics-resolver",
+ "chase-sets-pricing-js-math",
+ "chase-sets-pricing-market-estimate-runner",
+ "chase-sets-pricing-repricing-round-inputs",
+ "chase-sets-pricing-repricing-round-planner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-pricing-repricing-evaluation-jobs-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-listing-command-runner",
- "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-repricing-round-inputs",
  "chase-sets-pricing-repricing-round-planner",
  "chase-sets-projection-runner",
@@ -3290,6 +3332,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-pricing-economics-resolver",
  "chase-sets-pricing-js-math",
+ "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-repricing-round-planner",
  "chase-sets-projection-runner",
  "serde",

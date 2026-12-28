@@ -581,7 +581,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = inputs();
     // Staging hands the host one long job, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|payment/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|dry-run-jobs|unlisted-stock|payment/u,
     );
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
@@ -616,6 +616,12 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:pricing.recommendation-jobs.lane-1", true)).toBe(4);
     // And Inventory, for the names of a seller's stock.
     expect(nativeDispatchPassSessions("job:pricing.repricing-evaluation-jobs.lane-1", true)).toBe(5);
+    // Nor does an upload of prices ask more: Inventory has what a seller's SKUs stand for.
+    expect(nativeDispatchPassSessions("job:pricing.bulk-reprice-jobs.lane-1", true)).toBe(5);
+    // Marketplace, control, Pricing, and the three that know the fees, the names and the seller.
+    expect(nativeDispatchPassSessions("marketplace.unlisted-stock-work", true)).toBe(6);
+    // A dry run has no use for Marketplace's.
+    expect(nativeDispatchPassSessions("job:pricing.repricing-dry-run-jobs.lane-1", true)).toBe(4);
     // The deletion consumer opens Marketplace's and Auth's beside Channels' and control's, the refresh no other.
     expect(nativeDispatchPassSessions("channels-ebay-orders", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels.ebay-account-deletion-consumer", true)).toBe(4);

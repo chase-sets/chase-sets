@@ -80,6 +80,7 @@ const RESTORES = "marketplace.seller-availability-restore-sweep";
 const STARTS = "marketplace.seller-away-window-start-sweep";
 const PUBLICATION = "marketplace.review-opportunity-publication";
 const BACKFILL = "marketplace.review-opportunity-backfill";
+const UNLISTED = "marketplace.unlisted-stock-work";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
 const DEADLINES = "ordering.payment-deadline-sweep";
@@ -90,6 +91,8 @@ const REMATCH = "inventory.channel-sku-rematch";
 const IMPORTS = "job:inventory.import-batch-jobs.lane-1";
 const RECOMMENDATIONS = "job:pricing.recommendation-jobs.lane-1";
 const ROUNDS = "job:pricing.repricing-evaluation-jobs.lane-1";
+const UPLOADS = "job:pricing.bulk-reprice-jobs.lane-1";
+const TRIALS = "job:pricing.repricing-dry-run-jobs.lane-1";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const SUPPORT = "fulfillment.support-return-labels";
@@ -252,6 +255,8 @@ const bindings = {
   "platform-operations": url("platform_operations"),
   channels: url("channels"),
   inventory: url("inventory"),
+  pricing: url("pricing"),
+  "commercial-terms": url("commercial_terms"),
 };
 const build = "src-" + "a".repeat(40);
 const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
@@ -1130,6 +1135,8 @@ describe("native scheduled jobs", () => {
   it("runs exactly the jobs that are long or wait on another server beside the host's other passes", () => {
     const apart = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobRunsApart);
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
+      // A page of a seller's stock, each item listed and put on sale by itself.
+      UNLISTED,
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
@@ -1148,6 +1155,10 @@ describe("native scheduled jobs", () => {
       RECOMMENDATIONS,
       // Every seller's listings of one product.
       ROUNDS,
+      // As many rows of a seller's upload as fit in its seconds.
+      UPLOADS,
+      // As many products of a seller's dry run.
+      TRIALS,
       CLEANUP,
       SWEEP,
       PURCHASES,
@@ -1262,6 +1273,10 @@ describe("native scheduled jobs", () => {
         ?.replace(/^SELECT .* FROM /u, "SELECT 1 FROM ")
         .replace("$1::text::timestamptz", "now()")
         .replace(/ ORDER BY .* LIMIT /u, " LIMIT "),
+    );
+    const reviews = statement("unlisted-stock/api/unlisted-stock-runner", "DUE");
+    expect(NATIVE_JOBS[UNLISTED].pendingSql).toBe(
+      reviews?.replace(/^SELECT .* FROM /u, "SELECT 1 FROM ").replace(/ ORDER BY .* LIMIT /u, " LIMIT "),
     );
     const claim = flat(
       readFileSync(
@@ -1432,6 +1447,29 @@ describe("native scheduled jobs", () => {
     );
   });
 
+  it("asks for uploads of prices as the TypeScript lane claims them", () => {
+    const own = readFileSync(
+      new URL("../../../bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts", import.meta.url),
+      "utf8",
+    );
+    const [, kind] = /const BULK_REPRICE_JOB_KIND = "([^"]+)"/u.exec(own)!;
+    expect([...own.matchAll(/jobKinds: \[([^\]]*)\]/gu)].map((match) => match[1])).toEqual(["BULK_REPRICE_JOB_KIND"]);
+    expect(NATIVE_JOBS[UPLOADS].pendingSql).toBe(
+      durableLaneWork(UPLOADS, { jobs: "pricing_bulk_reprice_jobs", kinds: [kind!] }),
+    );
+  });
+
+  it("asks for dry runs of a repricing policy as the TypeScript lane claims them", () => {
+    const own = readFileSync(
+      new URL("../../../bounded-contexts/pricing/features/repricing-engine/api/dry-run.ts", import.meta.url),
+      "utf8",
+    );
+    const [, jobs] = /const tables = \{ jobsTable: "([^"]+)"/u.exec(own)!;
+    const [, kind] = /const jobKind = "([^"]+)"/u.exec(own)!;
+    expect([...own.matchAll(/jobKinds: \[([^\]]*)\]/gu)].map((match) => match[1])).toEqual(["jobKind"]);
+    expect(NATIVE_JOBS[TRIALS].pendingSql).toBe(durableLaneWork(TRIALS, { jobs: jobs!, kinds: [kind!] }));
+  });
+
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
     const targets = categoryHostTargets({ ...urls, marketplace }, false, [], {}, jobs);
     expect(Object.keys(targets)).toEqual(["catalog", "discovery", "control", "marketplace"]);
@@ -1584,6 +1622,12 @@ describe("a native job's runner", () => {
     });
     await refresh.dispatch.runner.runOnce();
     expect(refresh.error.mock.calls.map(([, fields]) => [fields.item, fields.errorCode])).toEqual(listed);
+    // A seller whose prices wait for Commercial Terms is nowhere else to be seen.
+    const waiting = await setup(() => "ran 1 0 0 acc_late=prices-wait-account-terms\n", { name: UNLISTED });
+    await waiting.dispatch.runner.runOnce();
+    expect(waiting.error.mock.calls.map(([, fields]) => [fields.item, fields.errorCode])).toEqual([
+      ["acc_late", "prices-wait-account-terms"],
+    ]);
   });
 
   it("reports an idle pass only of a job that runs a minute apart or more", async () => {

@@ -176,6 +176,18 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 60_000,
   }),
+  // Marketplace: works out what a seller's stock that nobody has listed would be listed at and, once the seller has
+  // confirmed it, puts it on sale.
+  "marketplace.unlisted-stock-work": Object.freeze({
+    targetContextName: "marketplace",
+    // The prices, the fees, the names of a seller's own market, and a seller Commercial Terms does not have yet.
+    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM marketplace_unlisted_stock_reviews" +
+      " WHERE status IN ('pricing', 'listing') AND available_at <= now() LIMIT 1",
+    long: true,
+  }),
   // Settlement: returns the credit an expired spend hold reserved.
   "settlement.spend-hold-sweep": Object.freeze({
     targetContextName: "settlement",
@@ -302,6 +314,28 @@ export const NATIVE_JOBS = Object.freeze({
     pendingSql: durableLaneWork("job:pricing.repricing-evaluation-jobs.lane-1", {
       jobs: "pricing_repricing_evaluation_jobs",
       kinds: ["repricing-evaluation"],
+    }),
+    long: true,
+  }),
+  // Pricing: has Marketplace give a seller's listings the prices of an upload, and stores what became of each row.
+  "job:pricing.bulk-reprice-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.bulk-reprice-jobs.lane-1", {
+      jobs: "pricing_bulk_reprice_jobs",
+      kinds: ["bulk-reprice"],
+    }),
+    long: true,
+  }),
+  // Pricing: stores what a repricing policy that is not saved would do to each listing of its seller. It changes none.
+  "job:pricing.repricing-dry-run-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.repricing-dry-run-jobs.lane-1", {
+      jobs: "pricing_repricing_dry_run_jobs",
+      kinds: ["repricing-dry-run"],
     }),
     long: true,
   }),
