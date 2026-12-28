@@ -24,7 +24,7 @@ import {
   targets,
   unspoken,
 } from "./marketplace-reads";
-import { cards, item, listing, listings, photoId, raw, type Row } from "./marketplace-words";
+import { cards, item, listing, listings, photo, photoId, raw, type Row } from "./marketplace-words";
 import * as reads from "./payments-reads";
 import { ago, day } from "./times";
 
@@ -93,6 +93,23 @@ export async function unread(bench: Bench) {
   ]) {
     await page(`[${entry},${kept.slice(1)}`.replace(/,\s*\]$/, "]"));
     for (const [name, ask] of paged) await compare.same(`${name} with the photo ${entry}`, 200, ask);
+  }
+  // So is a picture that is none, and with its only one the photo.
+  const shown = photo(cheap, 2);
+  const set = shown.assetSet as { variants: Row[] };
+  for (const [name, variants, isShown] of [
+    ["a picture that is none", ["x"], false],
+    ["one that is none among its pictures", ["x", ...set.variants, ["x"]], true],
+  ] as const) {
+    await page(JSON.stringify([{ ...shown, assetSet: { ...set, variants } }]));
+    for (const [read, ask] of paged) {
+      const { native } = await compare.same(`${read} with a photo with ${name}`, 200, ask);
+      if (read === "what is offered")
+        compare.note(
+          `${read} with a photo with ${name}`,
+          native.text.includes(photoId(2)) === isShown ? null : `${isShown ? "hides" : "shows"} the photo`,
+        );
+    }
   }
   await page(kept);
   for (const [name, ask] of paged) await compare.same(`${name} that can be read again`, 200, ask);
@@ -217,7 +234,7 @@ export async function settings(bench: Bench) {
   const own = await compare.alone("a seller's without photos", "native", at(all, "owner"), "front", 200);
   compare.note(
     "a seller's without photos",
-    own.text.includes("https://old.example.test/") ? null : "are not as stored",
+    own.text.split("https://old.example.test/").length > 1 ? null : "are not as stored",
   );
   await bench.restart();
 }

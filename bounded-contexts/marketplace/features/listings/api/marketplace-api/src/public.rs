@@ -141,9 +141,11 @@ fn gallery(row: &Row, base: Option<&Base>) -> Result<Vec<Value>, Failed> {
         return Ok(Vec::new());
     };
     let listing = text(row, "listing_id")?;
-    let shown = current(&photos::stored(evidence), |photo, variant| {
-        photos::address_of(base, listing, photo, variant)
-    });
+    let mut photos = photos::stored(evidence);
+    for photo in &mut photos {
+        photos::delivered(base, listing, photo)?;
+    }
+    let shown = current(&photos, |_, variant| variant.get("publicUrl").cloned());
     let mut shown = shown.map_err(|_| rows::unread())?;
     shown.retain(|image| {
         image["assets"]
@@ -312,6 +314,22 @@ mod tests {
         assert_eq!(js::stringify(&told), js::stringify(&said));
         let without = super::told(&row(), None).unwrap();
         assert_eq!(without["public_gallery"], json!([]));
+    }
+
+    #[test]
+    fn a_stored_picture_that_is_none_costs_only_itself() {
+        let base = Base::of("https://photos.example", false).unwrap();
+        let mut row = row();
+        let whole = told(&row, Some(&base)).unwrap();
+        for damaged in [json!(null), json!("x"), json!(1), json!([]), json!({})] {
+            let mut evidence = json!([photo("pho_1"), photo("pho_4")]);
+            let good = evidence[0]["assetSet"]["variants"][0].clone();
+            evidence[0]["assetSet"]["variants"] = json!([damaged, good, damaged]);
+            evidence[1]["assetSet"]["variants"] = json!([damaged]);
+            evidence[0]["assetSet"]["variants"][1]["height"] = json!(280);
+            row.insert("evidence".into(), evidence);
+            assert_eq!(told(&row, Some(&base)).unwrap(), whole, "{damaged}");
+        }
     }
 
     #[test]

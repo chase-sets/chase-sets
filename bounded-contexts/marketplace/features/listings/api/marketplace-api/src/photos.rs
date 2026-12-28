@@ -109,7 +109,7 @@ fn ordered(photo: &Value) -> Result<Value, Failed> {
 }
 
 /// Where a picture made of a photo is served from now, by the key it is stored under.
-pub fn address_of(base: &Base, listing: &str, photo: &str, variant: &Row) -> Option<Value> {
+fn address_of(base: &Base, listing: &str, photo: &str, variant: &Row) -> Option<Value> {
     let text = |name| variant.get(name).and_then(Value::as_str);
     address(base, listing, photo, text("role")?, text("storageKey")?).map(Value::from)
 }
