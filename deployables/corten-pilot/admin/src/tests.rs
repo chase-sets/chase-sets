@@ -572,6 +572,20 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     {
         return unshipped_orders(account, cookie.contains("lagging"));
     }
+    if let Some(account) = uri
+        .path()
+        .strip_prefix("/api/marketplace/operations/accounts/")
+        .and_then(|rest| rest.strip_suffix("/seller-shipping-support"))
+    {
+        return seller_shipping(account, cookie.contains("lagging"));
+    }
+    if uri.path() == "/api/marketplace/operations/seller-shipping-support" && method == Method::POST {
+        // Fulfillment answers a code and no words.
+        return match body.contains("Too late") {
+            true => (StatusCode::CONFLICT, Json(json!({ "error": { "code": "conflicting-operation" } }))).into_response(),
+            false => Json(json!({ "support": {}, "revision": 2, "recordedAt": "2026-12-27T00:00:00.000Z" })).into_response(),
+        };
+    }
     if let Some(rest) = uri.path().strip_prefix("/api/identity/") {
         if rest == "access-hub/accounts/acc_1"
             && cookie.contains("lagging")
@@ -642,6 +656,23 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
         _ => json!({ "channels": [], "shipments": 0 }),
     };
     Json(orders).into_response()
+}
+
+/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// `acc_big` has only prepaid labels on and chose to decide later, any other account has nothing.
+fn seller_shipping(account: &str, down: bool) -> Response {
+    if down {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": { "code": "source-unavailable" } }))).into_response();
+    }
+    let shipping = match account {
+        "acc_1" => json!({ "labelPreference": "prepaid-label", "support": null }),
+        "acc_big" => json!({
+            "labelPreference": "seller-label-later",
+            "support": { "prepaid-label": "enabled", "seller-label-later": "revoked" },
+        }),
+        _ => json!({ "labelPreference": null, "support": null }),
+    };
+    Json(shipping).into_response()
 }
 
 /// An account with thousands of members, as Identity answers its workspace: the first page (a row
@@ -7328,6 +7359,84 @@ async fn closing_an_account_says_what_it_still_has_to_ship() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-only"))).await;
     assert!(!html.contains(has_orders) && !html.contains(unknown), "{html}");
     assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
+}
+
+/// A platform admin sees whether an account can ship what it sells and turns it on, or one label
+/// choice on or off, always with a reason. Nobody else sees it or can send it.
+#[tokio::test]
+async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
+    const CHANGE: &str = "/api/marketplace/operations/seller-shipping-support";
+    let pilot = Pilot::new().await;
+    let card = |html: &str| {
+        let card = &html[html.find(">Shipping</h2>").expect("the shipping card")..];
+        card[..card.find("</section>").expect("the card's end")].to_owned()
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    let waiting = card(&html);
+    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    {
+        assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
+    }
+    assert!(!waiting.contains("<select"), "there is one thing to do first: {waiting}");
+    let operation = waiting.split_once(r#"name="operationId" value=""#).unwrap().1.split_once('"').unwrap().0.to_owned();
+    assert!(operation.starts_with("ssp_"), "{operation}");
+
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_big", Some("access-admin"))).await;
+    let some = card(&html);
+    for words in
+        ["can't confirm a sale until shipping is on", r#"value="enable:seller-label-later""#, r#"value="revoke:prepaid-label""#]
+    {
+        assert!(some.replace("&#39;", "'").contains(words), "{words}: {some}");
+    }
+    assert!(!some.contains(r#"value="initialize""#) && !some.contains(r#"value="enable:prepaid-label""#), "{some}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
+    let closed = card(&html);
+    assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let unread = card(&html);
+    assert!(unread.contains("read this account") && !unread.contains("<form"), "nothing is changed unseen: {unread}");
+
+    let body = format!("intent=change-shipping&shippingChange=initialize&reason=+Checked+their+address+&operationId={operation}");
+    let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/access/accounts/acc_1");
+    let body = "intent=change-shipping&shippingChange=revoke:prepaid-label&reason=Moved+away&operationId=ssp_2";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_big", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent: Vec<Value> = pilot.calls_to(CHANGE).iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    assert_eq!(
+        sent,
+        [
+            json!({ "owner": { "kind": "account", "accountId": "acc_1" }, "action": "initialize",
+                "reason": "Checked their address", "operationId": operation }),
+            json!({ "owner": { "kind": "account", "accountId": "acc_big" }, "action": "revoke",
+                "labelPreference": "prepaid-label", "reason": "Moved away", "operationId": "ssp_2" }),
+        ]
+    );
+
+    let start = "intent=change-shipping&shippingChange=initialize&operationId=ssp_3&reason=";
+    let (status, _, html) =
+        pilot.send(post_as("access-admin", "/access/accounts/acc_1", &format!("{start}Too+late"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("has already been changed") && card(&html).contains(r#"value="Too late""#), "{html}");
+    let writes = pilot.calls_to(CHANGE).len();
+    for reason in ["+", &"a".repeat(501)] {
+        let (status, _, html) =
+            pilot.send(post_as("access-admin", "/access/accounts/acc_1", &format!("{start}{reason}"), false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("Give a reason of up to 500 characters."), "{html}");
+    }
+    for change in ["", "enable", "enable:carrier", "initialize:prepaid-label"] {
+        let body = format!("intent=change-shipping&shippingChange={change}&reason=x&operationId=ssp_4");
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}");
+    }
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-staff"))).await;
+    assert!(!html.contains(">Shipping</h2>"), "{html}");
+    let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &format!("{start}x"), false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.calls_to(CHANGE).len(), writes, "nothing refused here reaches Fulfillment");
 }
 
 /// An address that names a user or a membership (as an access record's page and the access lists

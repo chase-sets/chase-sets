@@ -19,6 +19,9 @@
 //! Whoever may close the account is told in the dialog what it still has to ship, which
 //! Fulfillment counts. The count only warns: the page is drawn and the account can be closed
 //! without it.
+//!
+//! A platform admin also sees and changes whether the account can ship what it sells. Fulfillment
+//! keeps that, audits each change with its reason, and never turns it on by itself.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -29,7 +32,7 @@ use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{
-    api::{self, Hub, Secret, Unshipped},
+    api::{self, Hub, Secret, Shipping, Unshipped},
     url, views,
 };
 use crate::{
@@ -147,6 +150,13 @@ const INVITATION_OPEN_FOR: Duration = Duration::days(7);
 /// How long the page waits for the count of orders to ship.
 const UNSHIPPED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The label choices a seller's shipping setup can have, each turned on and off by itself.
+pub const LABEL_CHOICES: [&str; 2] = ["prepaid-label", "seller-label-later"];
+/// The change that first turns shipping on, with both label choices.
+pub const START_SHIPPING: &str = "initialize";
+/// The longest reason Fulfillment keeps with a change of an account's shipping.
+pub const SHIPPING_REASON_MAX: usize = 500;
+
 /// Whether the viewer may manage `user`'s access (`canManageUser`).
 pub fn manages_user(viewer: &Viewer, user: &str) -> bool {
     viewer.can("security.manage") && (viewer.role_key == "platform-admin" || viewer.user_id == user)
@@ -174,12 +184,18 @@ pub struct HubForm {
     pub auth_method: String,
     pub api_key_id: String,
     pub api_key_name: String,
+    /// `initialize`, or `enable:` or `revoke:` and a label choice.
+    pub shipping_change: String,
+    pub reason: String,
+    /// Names this change, so sending the same form twice makes it once.
+    pub operation_id: String,
 }
 
 /// A form's call: where it goes, and the tab it comes back to.
 enum Call {
     Write { method: Method, rest: String, body: Option<Value>, tab: Tab },
     Secret { rest: String, body: Value, created: bool },
+    Shipping { body: Value },
 }
 
 /// The form's call, or `None` for an intent the workspace does not have; `Err` when the viewer
@@ -216,6 +232,21 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
         ),
         "remove-account-badge" => {
             allow(admin, write(Method::DELETE, format!("/accounts/{acc}/badges/{}", s(&form.badge_key)), None, Tab::Overview))
+        }
+        "change-shipping" => {
+            let (action, choice) = match form.shipping_change.split_once(':') {
+                None if form.shipping_change == START_SHIPPING => (START_SHIPPING, None),
+                Some((action @ ("enable" | "revoke"), choice)) if LABEL_CHOICES.contains(&choice) => (action, Some(choice)),
+                _ => return Some(Err(StatusCode::BAD_REQUEST)),
+            };
+            let mut body = json!({
+                "owner": { "kind": "account", "accountId": account }, "action": action,
+                "reason": form.reason.trim(), "operationId": form.operation_id,
+            });
+            if let Some(choice) = choice {
+                body["labelPreference"] = choice.into();
+            }
+            allow(admin, Call::Shipping { body })
         }
         "create-invitation" => {
             let expires = OffsetDateTime::now_utc() + INVITATION_OPEN_FOR;
@@ -335,6 +366,11 @@ pub struct HubScreen {
     /// What the account still has to ship, for a viewer who may close it; none when it could not
     /// be counted.
     pub unshipped: Option<Unshipped>,
+    /// Whether the account can ship what it sells, for a platform admin; none when it could not be
+    /// read.
+    pub shipping: Option<Shipping>,
+    /// The reason typed in a shipping change that was refused.
+    pub reason: String,
 }
 
 pub(crate) async fn page(
@@ -365,6 +401,7 @@ struct Shown {
     focus: api::Focus,
     secret: Option<Secret>,
     refusal: Option<String>,
+    reason: String,
     status: Option<StatusCode>,
 }
 
@@ -387,10 +424,33 @@ async fn unshipped(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &s
     }
 }
 
+/// Whether the account can ship what it sells, or none when Fulfillment does not answer in time.
+async fn shipping(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str) -> Option<Shipping> {
+    if viewer.role_key != "platform-admin" {
+        return None;
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(UNSHIPPED_WAIT, api::shipping(&caller, id)).await {
+        Ok(Ok(shipping)) => Some(shipping),
+        Ok(Err(error)) => {
+            tracing::warn!("an account's shipping could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("an account's shipping was not read in time");
+            None
+        }
+    }
+}
+
 async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, shown: Shown) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, shown.receipt.as_ref());
     let mut catching_up = false;
-    let (hub, unshipped) = tokio::join!(api::hub(&caller, id, &shown.focus), unshipped(viewer, config, headers, id));
+    let (hub, unshipped, shipping) = tokio::join!(
+        api::hub(&caller, id, &shown.focus),
+        unshipped(viewer, config, headers, id),
+        shipping(viewer, config, headers, id)
+    );
     let hub = match hub {
         Ok(hub) => hub,
         // admin-web's `onPending`: the write is not readable within the receipt's wait, so the
@@ -404,7 +464,16 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         }
         Err(error) => return read_failed(req, error, shown.receipt.is_some()),
     };
-    let screen = HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up, unshipped };
+    let screen = HubScreen {
+        hub,
+        tab: shown.tab.key(),
+        secret: shown.secret,
+        refusal: shown.refusal,
+        catching_up,
+        unshipped,
+        shipping,
+        reason: shown.reason,
+    };
     let t: Acc = req.t();
     let view = html! { <views::AccountPage t={t} p={req.t()} viewer={viewer} screen={&screen} tab={shown.tab} /> };
     req.screen_with_status(
@@ -453,6 +522,24 @@ pub(crate) async fn write(
             }
             Err(error) => (Tab::ApiAccess, error),
         },
+        Call::Shipping { body } => {
+            let p: crate::text::Pilot = req.t();
+            let length = form.reason.trim().encode_utf16().count();
+            let (status, words) = if length == 0 || length > SHIPPING_REASON_MAX {
+                (StatusCode::UNPROCESSABLE_ENTITY, p.access_shipping_reason_needed())
+            } else {
+                match api::change_shipping(&caller, &body).await {
+                    Ok(()) => return req.redirect(&at(&id, None, None, None)),
+                    Err(error) if error.status() == Some(StatusCode::CONFLICT) => {
+                        (StatusCode::CONFLICT, p.access_shipping_changed())
+                    }
+                    Err(error) => return refused(&req, viewer, &config, &headers, &id, Tab::Overview, focus, error).await,
+                }
+            };
+            let shown =
+                Shown { refusal: Some(words.to_owned()), reason: form.reason.clone(), status: Some(status), ..Shown::default() };
+            return draw(&req, viewer, &config, &headers, &id, shown).await;
+        }
     };
     refused(&req, viewer, &config, &headers, &id, tab, focus, error).await
 }
