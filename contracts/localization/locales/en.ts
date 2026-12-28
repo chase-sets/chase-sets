@@ -5832,6 +5832,7 @@ export const englishTranslations = {
   "discovery.features.productAlerts.ui.productAlertListPage.resume": "Resume",
   "discovery.features.productAlerts.ui.productAlertListPage.view.product": "View product",
   "discovery.features.productAlerts.ui.productAlertListPage.watch.selected.products": "Watch selected products for new listings or offer demand that meets your price.",
+  "discovery.features.search.api.route.card.variants.count": "Ask for the printings of 1 to 250 items.",
   "discovery.features.search.readModel.queries.title.asc": "title ASC",
   "discovery.features.search.ui.agentProductCards.empty": "No matching products",
   "discovery.features.search.ui.agentProductCards.empty.description": "Try another search to find products on Chase Sets.",

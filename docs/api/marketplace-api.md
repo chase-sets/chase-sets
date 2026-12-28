@@ -105,6 +105,8 @@ Browse to Buy Cart:
 3. `GET /api/marketplace/products/{productId}/market-summary`
 4. `POST /api/marketplace/account/cart`
 
+The cart, checkout, Sell List, offer and seller listing reads return an item's title and subtitle without its printing. `GET /api/marketplace/items/card-variants?catalogItemIds={id},{id}` returns the `card_variant` of 1 to 250 items; an item that is not a card, or that Discovery does not show, is left out. It is the printing Catalog has now, so do not use it to say what an order was placed for.
+
 Buy Cart to checkout:
 
 1. `GET /api/marketplace/account/cart`
