@@ -101,6 +101,13 @@ import { setProductsRequestLine } from "./providers/tcgplayer/sealed-request-coo
 const INTEGRATION_REAPPLY_JOB_BATCH_SIZE = 10;
 const RETIRED_TCGPLAYER_MESSAGE = "TCGplayer server transport is retired; use the browser handoff.";
 
+// One outcome per set or observation, the latest. A job queued by an earlier release can hold a failed set twice.
+function latestIntegrationJobOutcomes(
+  outcomes: readonly SourceObservationIntegrationJobOutcome[],
+): readonly SourceObservationIntegrationJobOutcome[] {
+  return [...new Map(outcomes.map((outcome) => [outcome.expansionId, outcome])).values()];
+}
+
 // A reapply for one ingestion unit takes only the observations its profile maps, so a sibling
 // unit's observations on the same coordinate stay out of it. Without a unit, or reapplying each
 // observation with its original source profile, every observation on the coordinate is taken.
@@ -584,6 +591,30 @@ export function createSourceObservationIntegrationJobRuntime({
     return job;
   }
 
+  // Every turn is a claim, and every claim counts an attempt. A turn that recorded a new outcome gives its attempts
+  // back, so they limit turns in a row without progress and not how many sets or observations one job can cover.
+  // The outcome is saved by the same statement: a worker that dies before the release does not repeat that work.
+  async function saveIntegrationJobTurnProgress(input: {
+    jobId: string;
+    claimOwnerId: string;
+    progress: BulkSourceObservationProgress;
+    result: SourceObservationIntegrationJobResult;
+  }): Promise<boolean> {
+    const saved = await deps.db.query(
+      `UPDATE catalog_source_observation_integration_durable_jobs
+          SET attempt_count = 0,
+              progress = $3::jsonb,
+              result = $4::jsonb,
+              updated_at = now()
+        WHERE job_id = $1
+          AND claim_owner_id = $2
+          AND status = 'running'
+          AND claimed_until > now()`,
+      [input.jobId, input.claimOwnerId, JSON.stringify(input.progress), JSON.stringify(input.result)],
+    );
+    return (saved.rowCount ?? 0) > 0;
+  }
+
   async function processNextIntegrationJob(
     input: {
       claimOwnerId: string;
@@ -692,6 +723,19 @@ export function createSourceObservationIntegrationJobRuntime({
           recordedAt: new Date().toISOString(),
         });
       } else {
+        if (
+          latestIntegrationJobOutcomes(turnResult.result.outcomes).length >
+          latestIntegrationJobOutcomes(claimed.result?.outcomes ?? []).length
+        ) {
+          await requireSourceObservationJobClaim(
+            saveIntegrationJobTurnProgress({
+              jobId: claimed.jobId,
+              claimOwnerId: input.claimOwnerId,
+              progress: turnResult.progress,
+              result: turnResult.result,
+            }),
+          );
+        }
         await requireSourceObservationJobClaim(
           integrationJobStore.releaseClaim({
             jobId: claimed.jobId,
@@ -1047,17 +1091,17 @@ export function createSourceObservationIntegrationJobRuntime({
     throwIfJobRunCancelled(input.context);
     const targets = await resolveProviderAdapterImportTargets(input.scope, input.providerProfileVersion);
     throwIfJobRunCancelled(input.context);
-    const previousResult = input.job.result ?? summarizeIntegrationJobOutcomes(targets.length, []);
-    const completedTargetIds = new Set(
-      previousResult.outcomes
-        .filter((outcome) => outcome.status !== "failed")
-        .map((outcome) => outcome.expansionId)
-        .filter(Boolean),
+    // Each set is taken once per job: a failed one keeps its outcome, and an operator's retry asks for it again.
+    const previousOutcomes = latestIntegrationJobOutcomes(input.job.result?.outcomes ?? []);
+    const recordedTargetIds = new Set(previousOutcomes.map((outcome) => outcome.expansionId));
+    const remainingTargetIds = new Set(
+      targets.map((target) => target.targetId).filter((targetId) => !recordedTargetIds.has(targetId)),
     );
-    const nextTarget = targets.find((target) => !completedTargetIds.has(target.targetId));
+    const requested = previousOutcomes.length + remainingTargetIds.size;
+    const nextTarget = targets.find((target) => remainingTargetIds.has(target.targetId));
 
     if (!nextTarget) {
-      const result = summarizeIntegrationJobOutcomes(targets.length, previousResult.outcomes);
+      const result = summarizeIntegrationJobOutcomes(requested, previousOutcomes);
       return {
         complete: true,
         progress: bulkProgress(result.requested, result.requested, null, null, "completed"),
@@ -1082,7 +1126,7 @@ export function createSourceObservationIntegrationJobRuntime({
     const recordRenewIntervalMs = Math.max(1_000, Math.floor(input.claimTtlMs / 3));
     let lastRecordRenewedAt = 0;
 
-    await progressCheckpoint.flush(bulkProgress(previousResult.outcomes.length, targets.length, nextTarget.name));
+    await progressCheckpoint.flush(bulkProgress(previousOutcomes.length, requested, nextTarget.name));
 
     const outcome = await importProviderAdapterIntegrationTarget({
       target: nextTarget,
@@ -1103,8 +1147,8 @@ export function createSourceObservationIntegrationJobRuntime({
         throwIfJobRunCancelled(input.context);
         await progressCheckpoint.checkpoint(
           bulkProgress(
-            previousResult.outcomes.length,
-            targets.length,
+            previousOutcomes.length,
+            requested,
             targetProgress.currentName ?? nextTarget.name,
             null,
             "processing",
@@ -1112,10 +1156,10 @@ export function createSourceObservationIntegrationJobRuntime({
         );
       },
     });
-    const result = summarizeIntegrationJobOutcomes(targets.length, [...previousResult.outcomes, outcome]);
+    const result = summarizeIntegrationJobOutcomes(requested, [...previousOutcomes, outcome]);
 
     return {
-      complete: result.outcomes.length >= result.requested,
+      complete: remainingTargetIds.size === 1,
       progress: bulkProgress(result.outcomes.length, result.requested, nextTarget.name, outcome.status),
       result,
     };
