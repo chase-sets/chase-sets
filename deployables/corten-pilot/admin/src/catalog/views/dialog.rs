@@ -148,6 +148,47 @@ pub fn Choice<'a, I: Id>(
     }
 }
 
+/// The records a form offers by name: each one's id, and what it is listed as.
+pub type Records = Vec<(String, String)>;
+
+/// A labelled choice of one of `records` (`choose` is its empty choice), or with none to offer the
+/// record's id, typed (`typed` is that input's label). A value that is not among them (a record
+/// that was archived since) stays the choice, by its id: the form does not change it unasked.
+#[component(css = CatalogDialog)]
+pub fn RecordPick<'a, I: Id, T>(
+    label: &'a str,
+    typed: &'a str,
+    choose: &'a str,
+    name: FieldName<T>,
+    records: &'a [(String, String)],
+    value: &'a str,
+    errors: &'a Within<'a, I>,
+) -> impl Render {
+    let picked = value.trim();
+    let other = !picked.is_empty() && !records.iter().any(|(id, _)| id == picked);
+    html! {
+        <div class={Field}>
+            <label class={Field}>
+                <span class={Label}>{if records.is_empty() { typed } else { label }}</span>
+                if records.is_empty() {
+                    <input type="text" name={name} value={value} {..errors.aria(name)}>
+                } else {
+                    <select name={name} {..errors.aria(name)}>
+                        <option value="">{choose}</option>
+                        if other {
+                            <option value={picked} selected>{picked}</option>
+                        }
+                        for (id, text) in records {
+                            <option value={id} selected={id == picked}>{text}</option>
+                        }
+                    </select>
+                }
+            </label>
+            {errors.message(name)}
+        </div>
+    }
+}
+
 /// A labelled checkbox.
 #[component(css = CatalogDialog)]
 pub fn Check<'a, T>(label: &'a str, name: FieldName<T>, checked: bool) -> impl Render {
@@ -336,20 +377,30 @@ pub fn ComponentForm<'a, I: Id + AttrValue + Copy>(
     }
 }
 
-/// A component's Add Field Rule form: the field's id, typed as in admin-web, and Required.
+/// A component's Add Field Rule form: the field, and Required.
 #[component(css = CatalogDialog)]
 pub fn FieldRuleForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<FieldRuleInput>,
+    fields: &'a [(String, String)],
 ) -> impl Patch {
     let f = FieldRuleInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.component_field_id()} name={f.field_id} value={&i.field_id} errors={&e} />
+            <RecordPick
+                label={t.component_field()}
+                typed={t.component_field_id()}
+                choose={p.catalog_choose_field()}
+                name={f.field_id}
+                records={fields}
+                value={&i.field_id}
+                errors={&e}
+            />
             <div class={Checks}>
                 <Check label={t.component_required_3()} name={f.required} checked={i.required} />
             </div>
@@ -360,21 +411,31 @@ pub fn FieldRuleForm<'a, I: Id + AttrValue + Copy>(
     }
 }
 
-/// A component's Add Dimension Rule form: the dimension's id, Required, the option ids it
-/// allows, and when it applies, typed as in admin-web.
+/// A component's Add Dimension Rule form: the dimension, Required, and the option ids it allows and
+/// when it applies, typed as in admin-web.
 #[component(css = CatalogDialog)]
 pub fn DimensionRuleForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<DimensionRuleInput>,
+    dimensions: &'a [(String, String)],
 ) -> impl Patch {
     let f = DimensionRuleInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.component_dimension_id()} name={f.dimension_id} value={&i.dimension_id} errors={&e} />
+            <RecordPick
+                label={t.component_dimension()}
+                typed={t.component_dimension_id()}
+                choose={p.catalog_choose_dimension()}
+                name={f.dimension_id}
+                records={dimensions}
+                value={&i.dimension_id}
+                errors={&e}
+            />
             <div class={Checks}>
                 <Check label={t.component_required_4()} name={f.required} checked={i.required} />
             </div>
@@ -648,15 +709,30 @@ pub fn BlueprintForm<'a, I: Id + AttrValue + Copy>(
     }
 }
 
-/// A blueprint's Attach Component form: the component's id, typed as in admin-web.
+/// A blueprint's Attach Component form: the component.
 #[component(css = CatalogDialog)]
-pub fn AttachForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, form: &'a Draft<AttachInput>) -> impl Patch {
+pub fn AttachForm<'a, I: Id + AttrValue + Copy>(
+    t: Cat,
+    p: Pilot,
+    id: I,
+    action: &'a str,
+    form: &'a Draft<AttachInput>,
+    components: &'a [(String, String)],
+) -> impl Patch {
     let f = AttachInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.blueprint_component_id()} name={f.component_id} value={&i.component_id} errors={&e} />
+            <RecordPick
+                label={t.blueprint_component()}
+                typed={t.blueprint_component_id()}
+                choose={p.catalog_choose_component()}
+                name={f.component_id}
+                records={components}
+                value={&i.component_id}
+                errors={&e}
+            />
             <div class={Footer}>
                 <button type="submit" class={primary()}>{t.blueprint_attach()}</button>
             </div>
@@ -691,22 +767,29 @@ pub fn OrderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, f
 #[component(css = CatalogDialog)]
 pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<FieldRulesInput>,
+    fields: &'a [(String, String)],
 ) -> impl Patch {
     let f = FieldRulesInput::FIELDS;
-    let rows = form.input.rows();
+    let (rows, e) = (form.input.rows(), form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.blueprint_save_3()}</button>
             {form.errors.form_message()}
             for (row, (field, required)) in rows.iter().enumerate() {
                 <div class={(Row, RuleRow)}>
-                    <label class={Field}>
-                        <span class={Label}>{t.blueprint_field_id()}</span>
-                        <input type="text" name={f.field_id} value={*field}>
-                    </label>
+                    <RecordPick
+                        label={t.blueprint_field()}
+                        typed={t.blueprint_field_id()}
+                        choose={p.catalog_choose_field()}
+                        name={f.field_id}
+                        records={fields}
+                        value={field}
+                        errors={&e}
+                    />
                     <label class={Check}>
                         <input type="checkbox" name={f.required} value={row} checked={*required}>
                         {t.blueprint_required_3()}
@@ -732,12 +815,14 @@ pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
 #[component(css = CatalogDialog)]
 pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<DimensionRulesInput>,
+    dimensions: &'a [(String, String)],
 ) -> impl Patch {
     let f = DimensionRulesInput::FIELDS;
-    let rows = form.input.rows();
+    let (rows, e) = (form.input.rows(), form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.blueprint_save_4()}</button>
@@ -745,10 +830,15 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
             for (row, rule) in rows.iter().enumerate() {
                 <fieldset class={Labels}>
                     <div class={(Row, RuleRow)}>
-                        <label class={Field}>
-                            <span class={Label}>{t.blueprint_dimension_id()}</span>
-                            <input type="text" name={f.dimension_id} value={&rule.dimension_id}>
-                        </label>
+                        <RecordPick
+                            label={t.blueprint_dimension()}
+                            typed={t.blueprint_dimension_id()}
+                            choose={p.catalog_choose_dimension()}
+                            name={f.dimension_id}
+                            records={dimensions}
+                            value={&rule.dimension_id}
+                            errors={&e}
+                        />
                         <label class={Check}>
                             <input type="checkbox" name={f.required} value={row} checked={rule.required}>
                             {t.blueprint_required_4()}

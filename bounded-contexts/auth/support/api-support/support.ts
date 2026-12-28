@@ -7,6 +7,7 @@ import {
   encodeCommitReceipt,
   mergeCommitEventIds,
   getMutationResultCommandReceipt,
+  type FreshWriteReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
 import {
@@ -146,6 +147,14 @@ function mergeSourceCommitPositions(sources: readonly SourceCommitPosition[]) {
   }
 
   return [...byContext.values()].sort((left, right) => left.sourceContextName.localeCompare(right.sourceContextName));
+}
+
+/** What these mutations committed, as one receipt to wait for. Null when none of them wrote anything. */
+export function freshWriteReceiptFromMutations(mutations: readonly unknown[]): FreshWriteReceipt | null {
+  const sources = mergeSourceCommitPositions(
+    mutations.flatMap((mutation) => getMutationResultCommandReceipt(mutation)?.commitPositions ?? []),
+  );
+  return sources.length > 0 ? { observedAtMs: Date.now(), sources } : null;
 }
 
 export function mutationReceiptHeadersFromSources(sources: readonly unknown[]): Record<string, string> {

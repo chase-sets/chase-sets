@@ -34,6 +34,7 @@ import { validateIaRegistry } from "./ia-registry-guard.mjs";
 import { validateReadAfterWriteRouteInventory } from "./read-after-write-inventory.mjs";
 import { findFeatureRouteReexports } from "./feature-route-reexports.mjs";
 import { validateServerBarrelReactFree } from "./server-barrel-react-free.mjs";
+import { createServerExportImporterCheck } from "./server-export-importers.mjs";
 import { findBootSchemaDdlDisciplineViolations } from "./boot-schema-ddl-discipline.mjs";
 import { validateDoksIngressChartVersion } from "./doks-ingress-chart-version.mjs";
 import { validateRetentionSweepCoverage } from "./retention-sweep-coverage.mjs";
@@ -3398,6 +3399,7 @@ export async function runStructureCheck(options = {}) {
     }
   }
 
+  const serverExportImporters = createServerExportImporterCheck({ repoRoot });
   await runImportBoundaryValidation({
     roots: roots.map((root) => path.join(repoRoot, root)),
     walk,
@@ -3463,6 +3465,7 @@ export async function runStructureCheck(options = {}) {
       }
 
       content ??= await readFile(file, "utf8");
+      serverExportImporters.observe(normalizedFile, content);
 
       const deployableBoundaryViolation = findDeployableBoundaryViolation(normalizedFile, content);
       if (deployableBoundaryViolation) {
@@ -4025,6 +4028,7 @@ export async function runStructureCheck(options = {}) {
   for (const warning of serverBarrelReactFreeResult.warnings) {
     warnings.push(warning);
   }
+  violations.push(...serverExportImporters.finish());
 
   const iaRegistryResult = validateIaRegistry({ repoRoot, contextManifests });
   for (const violation of iaRegistryResult.violations) {

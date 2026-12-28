@@ -3933,6 +3933,21 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
+    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
+    // more than one read gives, so one is typed rather than some being out of reach.
+    for (kind, dialog, offered, typed) in [
+        ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
+        ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
+    ] {
+        let at = format!("/catalog/components/cmp_seed/{kind}");
+        assert!(html.contains(&format!(r#"method="get" action="{at}" data-patch"#)), "{at}: {html}");
+        for (patch, request) in [(true, opened(&at)), (false, get(&at, Some("staff")))] {
+            let (status, headers, html) = pilot.send(request).await;
+            assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
+            assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+        }
+    }
+
     let posts = [
         ("/catalog/components/cmp_seed/edit", "key=card-face&name=Card+front&description="),
         ("/catalog/components/cmp_seed/field-rules", "field_id=+fld_x+&required=on"),
@@ -3985,8 +4000,13 @@ async fn components_are_created_and_their_rules_added_and_removed() {
         .collect();
     assert_eq!(
         reads,
-        ["/api/catalog/components?hasFieldRules=true&limit=50&offset=0", "/api/catalog/components/cmp_seed"],
-        "the list and the page; the edit reads nothing"
+        [
+            "/api/catalog/components?hasFieldRules=true&limit=50&offset=0",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+        ],
+        "the list, the page, and the page with each rule's dialog open; the edit reads nothing"
     );
 }
 
@@ -4060,7 +4080,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     assert!(headers.contains_key("corten-patch"), "{headers:?}");
     assert!(html.contains(r#"value="fld_seed""#) && html.matches(r#"name="field_id""#).count() == 1, "{html}");
     assert!(html.contains(r#"name="required" value="0" checked"#), "{html}");
-    let detail_read = pilot.catalog_calls().into_iter().last().unwrap();
+    let detail_read = pilot.catalog_calls().into_iter().rfind(|c| c.path.starts_with("/api/catalog/blueprints/")).unwrap();
     assert_eq!(detail_read.path, "/api/catalog/blueprints/bpr_seed");
     assert!(detail_read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the page's write");
     let (_, _, html) = pilot.send(opened("/catalog/blueprints/bpr_seed/dimension-rules")).await;
@@ -4152,6 +4172,32 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
         assert!(html.contains("An active blueprint can only allow more options."), "{html}");
         assert!(html.contains(r#"value="chc_new""#), "{html}");
     }
+}
+
+#[tokio::test]
+async fn a_blueprints_component_and_an_items_blueprint_and_category_are_picked_by_name() {
+    let pilot = Pilot::new().await;
+    let item = "/catalog/catalog-items/cat_box";
+    for (at, option) in [
+        (
+            "/catalog/blueprints/bpr_seed/components".to_owned(),
+            r#"<option value="cmp_seed">Card face (card-face), draft</option>"#,
+        ),
+        (format!("{item}/categories"), r#"<option value="ctg_seed""#),
+        (format!("{item}/blueprint"), r#"<option value="bpr_seed""#),
+    ] {
+        let (status, headers, html) = pilot.send(opened(&at)).await;
+        assert_eq!(status, StatusCode::OK, "{at}: {html}");
+        assert!(headers.contains_key("corten-patch"), "{at}: {headers:?}");
+        assert!(html.contains(option) && html.contains(r#"<option value="">Choose a "#), "{at}: {html}");
+    }
+    // Refused, the form still offers them, and nothing is sent.
+    for patch in [true, false] {
+        let (status, _, html) = pilot.send(post(&format!("{item}/categories"), "id=", patch)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("Enter a value.") && html.contains(r#"<option value="ctg_seed""#), "{html}");
+    }
+    assert!(pilot.catalog_writes().is_empty());
 }
 
 #[tokio::test]
@@ -4923,6 +4969,31 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
         sent[0]["lines"].as_array().unwrap().iter().map(|l| l["containedCatalogItemId"].as_str().unwrap()).collect();
     assert_eq!(added, ["cat_a", "cat_b"], "the line read, then the new one");
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
+}
+
+/// The item and what contains it wait for the write. What it contains is read from the write's own
+/// stream and its names are not written here: a receipt on either would hold the page for all of
+/// Catalog's projections.
+#[tokio::test]
+async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
+    let pilot = Pilot::new().await;
+    let add = "content_type_id=pct_1&inclusion_policy_id=&contained_catalog_item_id=cat_b&contained_options=&quantity=2\
+               &expected_version=4";
+    let (_, headers, _) = pilot.send(post("/catalog/catalog-items/cat_box/contents", add, true)).await;
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let before = pilot.catalog_calls().len();
+    let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let reads = pilot.catalog_calls().split_off(before);
+    let waits = |path: &str| {
+        let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
+        read.headers.contains_key("chase-sets-read-after-write")
+    };
+    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
+    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+        assert!(!waits(path), "{path}: {reads:?}");
+    }
 }
 
 #[tokio::test]
