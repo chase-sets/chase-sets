@@ -160,7 +160,7 @@ describe("API mount binding", () => {
     expect(resolved.router).toBe(router);
   });
 
-  it("allows literal-preserving router swaps so the ordered parity fingerprint remains the backstop", () => {
+  it("accepts routers swapped between same-path slots, which path and ordinal cannot tell apart", () => {
     const first = new Hono().get("/first", terminal("first"));
     const third = new Hono().get("/third", terminal("third"));
     const resolved = resolveContextApiMounts(

@@ -1,4 +1,4 @@
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { gapSafeHeadSql, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   PROJECTION_GROUP_GENERATIONS_TABLE,
   PROJECTION_GROUP_REVISIONS_TABLE,
@@ -61,8 +61,6 @@ export type HandledEventCandidate = Readonly<{
   targetPool?: PgTransactionalPool;
   sourcePool?: PgTransactionalPool;
   receiptPosition: string;
-  /** The source's gap-safe head, read before this candidate is judged. */
-  sourceHeadPosition: string | null;
 }>;
 
 export type HandledEventRequirement = Readonly<{
@@ -90,7 +88,7 @@ type KnownCandidate = HandledEventCandidate &
     sourcePool: PgTransactionalPool;
   }>;
 
-/** An unknown or empty selection, or a receipt ahead of the source, leaves nothing to judge by. */
+/** An unknown or empty selection leaves nothing to judge by. */
 function isKnown(candidate: HandledEventCandidate): candidate is KnownCandidate {
   return (
     candidate.checkpointKey !== undefined &&
@@ -102,9 +100,7 @@ function isKnown(candidate: HandledEventCandidate): candidate is KnownCandidate 
     ) &&
     Number.isSafeInteger(candidate.projectionRevision) &&
     (candidate.eventTypes?.length ?? 0) > 0 &&
-    candidate.streamPrefixes?.length !== 0 &&
-    candidate.sourceHeadPosition !== null &&
-    BigInt(candidate.sourceHeadPosition) >= BigInt(candidate.receiptPosition)
+    candidate.streamPrefixes?.length !== 0
   );
 }
 
@@ -114,12 +110,13 @@ function isKnown(candidate: HandledEventCandidate): candidate is KnownCandidate 
  * selected ones only. A candidate missing from the result keeps the checkpoint rule.
  *
  * Nothing committed or in flight below the receipt is missed. An append takes the store's shared
- * append fence before its positions are assigned and holds it until commit, and the source head was
+ * append fence before its positions are assigned and holds it until commit, and the source head is
  * read behind the exclusive side of that fence. So once that head has reached the receipt, every
- * position up to the receipt is committed or abandoned, and the later scan sees all of them. One
- * statement could not do both: its snapshot would be older than the fence it waited for.
+ * position up to the receipt is committed or abandoned, and the scan sent after it sees all of them.
+ * One statement could not do both: its snapshot would be older than the fence it waited for.
  *
- * Each database is asked once, and no connection is held while another is taken.
+ * Each database is asked once, so a wait takes a source's fence at most once and no longer than the
+ * limit. No connection is held while another is taken.
  */
 export async function findHandledEventRequirements<Candidate extends HandledEventCandidate>(
   candidates: readonly Candidate[],
@@ -129,11 +126,11 @@ export async function findHandledEventRequirements<Candidate extends HandledEven
   const requirements = new Map<Candidate, HandledEventRequirement>();
   let skipped = 0;
   let queryFailed = false;
-  const orFailed = async <T>(work: Promise<readonly T[]>): Promise<readonly T[] | null> => {
+  const orFailed = async <T>(work: Promise<readonly T[] | null>): Promise<readonly T[] | null> => {
     try {
       return await work;
     } catch {
-      // The checkpoint rule needs neither query.
+      // The checkpoint rule needs none of these queries.
       queryFailed = true;
       return null;
     }
@@ -222,9 +219,16 @@ type SourceEvent = Readonly<{ position: bigint; eventType: string; streamId: str
 
 /**
  * Every event of a short range, whatever its type: the range alone bounds the work, and only the
- * index on `global_position` can serve it.
+ * index on `global_position` can serve it. Null when the source's events end before the range does:
+ * then the receipt does not name what is there.
  */
-async function readEvents(pool: PgTransactionalPool, after: bigint, through: bigint): Promise<readonly SourceEvent[]> {
+async function readEvents(
+  pool: PgTransactionalPool,
+  after: bigint,
+  through: bigint,
+): Promise<readonly SourceEvent[] | null> {
+  const [end] = await queryWithinLimit<Readonly<{ head: string }>>(pool, gapSafeHeadSql("event_store_events"));
+  if (BigInt(end!.head) < through) return null;
   const rows = await queryWithinLimit<Readonly<{ position: string; event_type: string; stream_id: string }>>(
     pool,
     `SELECT global_position::text AS position, event_type, stream_id FROM event_store_events WHERE global_position > ${after} AND global_position <= ${through}`,

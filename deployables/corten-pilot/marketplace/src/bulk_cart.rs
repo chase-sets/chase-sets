@@ -80,7 +80,7 @@ pub enum Sheet {
     Ambiguous { preview: BulkCartPreview, attempt: String },
 }
 
-/// A line the add did not put in the cart: its title, and the reason when the API gave one.
+/// A line the add did not put in the cart: its title and printing, and the reason when the API gave one.
 #[derive(Clone, Debug)]
 pub struct NotAdded {
     pub title: String,
@@ -231,7 +231,11 @@ pub(crate) async fn commit(
                 .iter()
                 .filter(|c| c.outcome != "succeeded")
                 .map(|c| NotAdded {
-                    title: preview.lines.get(c.index).map(|l| l.title.clone()).unwrap_or_default(),
+                    title: preview
+                        .lines
+                        .get(c.index)
+                        .map(|l| crate::printing::named(&l.title, l.card_variant.as_deref()))
+                        .unwrap_or_default(),
                     message: c.message.clone(),
                 })
                 .collect();

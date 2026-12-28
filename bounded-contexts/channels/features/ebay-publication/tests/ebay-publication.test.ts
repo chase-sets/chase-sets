@@ -113,6 +113,25 @@ describe("eBay price and quantity", () => {
     expect(ebay.offer).toMatchObject({ quantity: 5, sold: 4 });
   });
 
+  it.each([undefined, null, "2", -1])("never takes an unreadable quantity (%o) for none", async (availableQuantity) => {
+    const odd = (stock: number, extra = {}) => shop(fakeEbay({ extra: { availableQuantity, ...extra } }), stock);
+    const off = odd(0);
+    expect(await off.delist()).toEqual(succeeded);
+    expect(off.ebay.offer.quantity).toBe(0);
+    const none = odd(0);
+    expect(await none.update(3)).toEqual(succeeded);
+    expect(none.ebay.offer.quantity).toBe(0);
+    const some = odd(4);
+    expect(await some.update(4)).toEqual(succeeded);
+    expect(some.ebay.offer.quantity).toBe(4);
+    store.recordEbaySoldCount.mockResolvedValue({ unread: 0, known: false });
+    const uncounted = odd(1);
+    expect(await uncounted.update(1)).toEqual(succeeded);
+    expect(uncounted.ebay.offer.quantity).toBe(1);
+    // One change each: that eBay still does not say what it shows is no reason to send it again.
+    for (const { ebay } of [off, none, some, uncounted]) expect(ebay.changes()).toHaveLength(1);
+  });
+
   it("repeats an attempt that did not clearly finish without changing the listing twice", async () => {
     const { ebay, update } = shop();
     ebay.fail("change", "unreachable");

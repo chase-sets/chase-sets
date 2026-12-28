@@ -69,7 +69,7 @@ pub struct Offer {
     pub on_hold: bool,
     /// A fixed-price listing on eBay's US site, the only kind Chase Sets manages.
     pub managed_kind: bool,
-    pub available: i64,
+    pub available: Option<i64>,
     pub sold: Option<i64>,
     pub price: Option<Price>,
 }
@@ -86,7 +86,7 @@ impl Offer {
                 && (*status == "ACTIVE" || *status == "OUT_OF_STOCK"),
             on_hold: listing["listingOnHold"] == true,
             managed_kind: offer["marketplaceId"] == "EBAY_US" && offer["format"] == "FIXED_PRICE",
-            available: count(&offer["availableQuantity"]).unwrap_or(0),
+            available: count(&offer["availableQuantity"]),
             sold: count(&listing["soldQuantity"]),
             price: usd(&offer["pricingSummary"]["price"]),
         }
