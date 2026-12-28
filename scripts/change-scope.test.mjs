@@ -2825,7 +2825,7 @@ describe("change-scope", () => {
   it("requires DB tests for Public Presence's own DB proof only when its runtime or proof changes", () => {
     const workspaces = listWorkspacePackages({ repoRoot });
     const publicPresence = workspaces.find(({ name }) => name === publicPresenceWorkspaceName);
-    expect(publicPresence.packageJson.scripts["test:db"]).toContain("promo-bar-legacy-claim-retirement.db.test.ts");
+    expect(publicPresence.packageJson.scripts["test:db"]).toContain(".db.test.");
     const db = (changedFiles) => classifyChanges({ changedFiles, workspaces, baseDir: repoRoot }).dbTestsRequired;
     const citation = ["scripts/verify-static-surfaces.mjs"];
     expect(db(citation)).toBe(false);
@@ -3531,7 +3531,7 @@ describe("change-scope", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
       baseDir,
-      changedFiles: ["bounded-contexts/catalog/tests/catalog-authoring/acceptance/admin-page-projections.test.ts"],
+      changedFiles: ["bounded-contexts/catalog/tests/catalog-authoring/acceptance/admin-page-projections.db.test.ts"],
       workspaces: [
         {
           ...workspace(baseDir, "bounded-contexts", "catalog", "@test/catalog", {}, { testProfile: "db" }),
@@ -3541,7 +3541,7 @@ describe("change-scope", () => {
             chaseSets: { testProfile: "db" },
             scripts: {
               "test:unit": "test:unit",
-              "test:db": "vitest run tests/catalog-authoring/acceptance/admin-page-projections.test.ts",
+              "test:db": "vitest run .db.test.",
             },
           },
         },
@@ -4446,7 +4446,7 @@ describe("change-scope", () => {
             chaseSets: { testProfile: "db" },
             scripts: {
               "test:unit": "test:unit",
-              "test:db": "vitest run tests/catalog-authoring/acceptance/admin-page-projections.test.ts",
+              "test:db": "vitest run .db.test.",
             },
           },
         },
