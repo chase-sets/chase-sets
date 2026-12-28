@@ -68,7 +68,6 @@ const reviewedSites = {
   "scripts/release-health-flake-digest.mjs": 1,
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
   "scripts/release-lock-monitor.mjs": 2,
-  "scripts/review-cadence-digest.mjs": 1,
   // Registers an uninvited address on the marketplace, which must refuse it; it never calls GitHub.
   "scripts/served-marketplace-smoke.mjs": 1,
   "scripts/staging-evidence-authority.mjs": 1,
@@ -132,7 +131,6 @@ const reviewedSiteContexts = {
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "2f693946381c20c605a2683dbfa9b0d79b693845131c74c8191198da0eeca0ea",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
-  "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
   "scripts/served-marketplace-smoke.mjs": "e38a01c10745303740db6c043d394dc2b0279e90f4b6734bc7053c56528b5f06",
   "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",
   "scripts/staging-evidence-window.mjs": "7dce45794b45e8378c1b25e2f5165d061e0777f10fd7b3c11185e53d7a5df816",
@@ -165,7 +163,6 @@ const sharedCallers = [
   "platform-staging-rollback-drill.yml",
   "platform-terraform-state-snapshot.yml",
   "public-docs-stale-review.yml",
-  "review-cadence-digest.yml",
 ];
 // These steps build an incident's title and body; the script creates, updates or closes it.
 const incidentScript = "scripts/file-incident.sh";
@@ -824,7 +821,7 @@ describe("issue creation type contract", () => {
       }
     }
     expect([...new Set(callers)].sort()).toEqual(sharedCallers);
-    expect(count).toBe(43);
+    expect(count).toBe(41);
   });
 
   it("discovers creator callers by action, direct script, ops alias and create target, rejecting suppression at each node", () => {

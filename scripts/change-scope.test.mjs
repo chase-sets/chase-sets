@@ -4835,7 +4835,7 @@ describe("change-scope", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
       baseDir,
-      changedFiles: [".github/workflows/review-cadence-digest.yml"],
+      changedFiles: [".github/workflows/public-docs-stale-review.yml"],
       workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
     });
 
