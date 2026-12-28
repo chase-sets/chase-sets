@@ -370,7 +370,7 @@ export async function moveEbayOrderLine(
   // A change noticed while the sale was being recorded still needs the seller afterwards.
   const { rows } = await db.query(
     `UPDATE channels_ebay_order_lines
-     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END),
+     SET state=$4,detail=coalesce($5::text,CASE WHEN detail IN ('quantity-changed','refunded') THEN detail END),
        committed_sale=coalesce($6::jsonb,committed_sale)
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id`,
     [job.connectionId, line.orderId, line.lineItemId, state, detail, sale && JSON.stringify(sale)],

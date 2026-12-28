@@ -191,8 +191,8 @@ export function planEbayOrderLine(
     const over = stored.cancelled || stored.detail === "refunded";
     const cancelled = stored.cancelled || line.cancelled;
     let { detail } = stored;
-    // A sale still on its way to Inventory is asked about by the next read, once it is recorded.
-    if (!over && line.refunded && !line.cancelled && stored.state === "recorded") detail = "refunded";
+    // Noted at once, and asked as soon as Inventory has the sale.
+    if (!over && line.refunded && !line.cancelled) detail = "refunded";
     else if (!over && line.quantity !== null && line.quantity !== stored.quantity) detail = "quantity-changed";
     if (cancelled === stored.cancelled && detail === stored.detail) return null;
     return { ...stored, cancelled, detail, checked: over && stored.checked };
@@ -200,19 +200,28 @@ export function planEbayOrderLine(
   if (line.cancelled) return stored ? "drop" : null;
   // eBay may name the SKU only later, and a later answer that leaves it out changes nothing.
   const variation = line.variation ?? stored?.variation ?? null;
+  const detail = line.refunded ? "refunded" : null;
+  if (stored?.checked) return null;
   if (
     stored &&
-    (stored.checked ||
-      (stored.variation === variation &&
-        stored.quantity === line.quantity &&
-        stored.unitPriceAmount === line.unitPriceAmount))
+    stored.variation === variation &&
+    stored.quantity === line.quantity &&
+    stored.unitPriceAmount === line.unitPriceAmount
   )
-    return null;
+    return stored.state === "pending" && stored.detail !== detail ? { ...stored, detail } : null;
   const plan = classify({ ...line, variation }, links);
   // The SKU may show that the line sold stock the seller does not manage here.
   if (!plan) return stored ? "drop" : null;
   const { quantity, unitPriceAmount } = line;
-  return { ...plan, variation, quantity, unitPriceAmount, cancelled: false, checked: false };
+  return {
+    ...plan,
+    detail: plan.state === "pending" ? detail : plan.detail,
+    variation,
+    quantity,
+    unitPriceAmount,
+    cancelled: false,
+    checked: false,
+  };
 }
 
 export type EbayOrderProgress = Readonly<{

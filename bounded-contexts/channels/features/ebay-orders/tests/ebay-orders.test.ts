@@ -72,15 +72,20 @@ describe("reading an eBay order page", () => {
   });
   describe("a line refunded in full", () => {
     const usd = (value: string) => ({ value, currency: "USD" });
-    const refund = (value: string, name = "r-1") => ({ refundId: name, amount: usd(value) });
+    // eBay gives a line's refund no status. It dates the refund once the buyer has it.
+    const waiting = (value: string, name = "r-1") => ({ refundId: name, amount: usd(value) });
+    const refund = (value: string, name = "r-1") => ({
+      ...waiting(value, name),
+      refundDate: "2026-12-21T10:00:00.000Z",
+    });
     const refunded = (refunds: unknown, order: Record<string, unknown> = {}, line: Record<string, unknown> = {}) =>
       parseEbayOrderPage({ total: 1, orders: [ebayOrder("11-1", { ...order, line: { ...line, refunds } })] }).lines[0]!
         .refunded;
     const delivery = (value: string, discount?: string) => ({
       pricingSummary: { deliveryCost: usd(value), ...(discount ? { deliveryDiscount: usd(discount) } : {}) },
     });
-    const failed = (name: Record<string, unknown>) => ({
-      paymentSummary: { refunds: [{ ...name, amount: usd("15.00"), refundStatus: "FAILED" }] },
+    const listed = (refundStatus: string | undefined, name: Record<string, unknown> = { refundId: "r-1" }) => ({
+      paymentSummary: { refunds: [{ ...name, amount: usd("15.00"), refundStatus }] },
     });
 
     it("is every line of an order eBay calls fully refunded, however it lists the refund", () => {
@@ -91,7 +96,10 @@ describe("reading an eBay order page", () => {
       ["its price, with delivery kept", [refund("15.00")], delivery("4.50")],
       ["its price in two refunds", [refund("10.00"), refund("5.00", "r-2")]],
       ["what was paid after a discount", [refund("12.00")], {}, { discountedLineItemCost: usd("12.00") }],
-      ["its price, beside another refund that failed", [refund("15.00")], failed({ refundId: "r-2" })],
+      ["its price, beside another refund that failed", [refund("15.00")], listed("FAILED", { refundId: "r-2" })],
+      ["its price, beside another refund that waits", [refund("15.00"), waiting("4.00", "r-2")]],
+      ["a refund its order lists as done", [waiting("15.00")], listed("REFUNDED")],
+      ["a refund that says itself that it is done", [{ ...waiting("15.00"), refundStatus: "REFUNDED" }]],
       ["a low price and its delivery", [refund("1.82")], delivery("1.32"), { lineItemCost: usd("0.50") }],
       [
         "more than delivery after its discount",
@@ -107,10 +115,20 @@ describe("reading an eBay order page", () => {
       ["part of its price", [refund("14.99")]],
       ["one of its three units", [refund("5.00")], {}, { quantity: 3 }],
       ["what may be only its delivery", [refund("1.32")], delivery("1.32"), { lineItemCost: usd("0.50") }],
-      ["a refund that failed", [refund("15.00")], failed({ refundId: "r-1" })],
-      ["a refund that may be the one that failed", [refund("15.00")], failed({})],
-      ["an amount that cannot be read", [{ refundId: "r-1" }]],
-      ["another currency", [{ refundId: "r-1", amount: { value: "15.00", currency: "GBP" } }]],
+      ["a refund its order lists as failed", [refund("15.00")], listed("FAILED")],
+      ["a refund that may be the one that failed", [refund("15.00")], listed("FAILED", {})],
+      ["a refund its order lists as waiting", [refund("15.00")], listed("PENDING")],
+      ["a refund that may be the one waiting", [refund("15.00")], listed("PENDING", {})],
+      ["a refund its order lists with a status nobody knows", [refund("15.00")], listed("HELD")],
+      ["a refund its order lists without a status", [refund("15.00")], listed(undefined)],
+      ["a refund that failed, in no other list", [{ ...refund("15.00"), refundStatus: "FAILED" }]],
+      ["a refund that waits, in no other list", [{ ...refund("15.00"), refundStatus: "PENDING" }]],
+      ["a refund with a status nobody knows", [{ ...refund("15.00"), refundStatus: "HELD" }]],
+      ["a refund without a status or a date", [waiting("15.00")]],
+      ["a refund with a date that cannot be read", [{ ...waiting("15.00"), refundDate: "soon" }]],
+      ["its price only with a refund that waits", [refund("10.00"), waiting("5.00", "r-2")]],
+      ["an amount that cannot be read", [{ ...refund("15.00"), amount: undefined }]],
+      ["another currency", [{ ...refund("15.00"), amount: { value: "15.00", currency: "GBP" } }]],
       ["something that is not a list", refund("15.00")],
       [
         "a refund that names no line",
@@ -340,13 +358,19 @@ describe("what a read of an order line changes", () => {
     const cancelled = { ...recorded, cancelled: true, checked: true };
     expect(planEbayOrderLine(back, [link], cancelled)).toBeNull();
   });
-  it("asks about a refund instead of a count that changed, and only once the sale is recorded", () => {
+  it("asks about a refund instead of a count that changed, and keeps it for after the sale is recorded", () => {
     const back = { ...line, quantity: 2, refunded: true };
     const changed = { ...stored, state: "recorded", detail: "quantity-changed" } as const;
     expect(planEbayOrderLine(back, [link], changed)).toEqual({ ...changed, detail: "refunded" });
-    expect(planEbayOrderLine({ ...line, refunded: true }, [link], { ...stored, state: "recording" })).toBeNull();
+    const single = { ...line, refunded: true };
+    const recording = { ...stored, state: "recording" } as const;
+    expect(planEbayOrderLine(single, [link], recording)).toEqual({ ...recording, detail: "refunded" });
+    expect(planEbayOrderLine(single, [link], { ...recording, detail: "refunded" })).toBeNull();
     // Whether it was sent is not known, so the sale still leaves stock first.
-    expect(planEbayOrderLine({ ...line, refunded: true }, [link], null)).toEqual(stored);
+    const noted = { ...stored, detail: "refunded" } as const;
+    for (const before of [null, stored]) expect(planEbayOrderLine(single, [link], before)).toEqual(noted);
+    expect(planEbayOrderLine(single, [link], noted)).toBeNull();
+    expect(planEbayOrderLine(line, [link], noted)).toEqual(stored);
   });
   it("keeps the recorded amount and asks the seller when eBay later reports another", () => {
     const recorded = { ...stored, state: "recorded" } as const;

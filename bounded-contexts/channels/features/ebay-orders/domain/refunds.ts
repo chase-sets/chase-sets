@@ -18,7 +18,20 @@ export function sum(amounts: readonly (number | null)[]): number | null {
   );
 }
 
-export type Refund = Readonly<{ id: unknown; reference: unknown; amount: number | null; failed: boolean }>;
+export type Refund = Readonly<{
+  id: unknown;
+  reference: unknown;
+  amount: number | null;
+  failed: boolean;
+  /** Whether the buyer has it, or null when this entry does not say. */
+  issued: boolean | null;
+}>;
+
+/** eBay gives a refund on an order a status. On a line it only adds a date, once the refund is issued. */
+function issuedOf({ refundStatus, refundDate }: Record<string, unknown>): boolean | null {
+  if (refundStatus !== undefined && refundStatus !== null) return refundStatus === "REFUNDED";
+  return typeof refundDate === "string" && Number.isFinite(Date.parse(refundDate)) ? true : null;
+}
 
 /** The refunds in one of eBay's lists, or null when it is not a list. */
 export function refundsIn(list: unknown): readonly Refund[] | null {
@@ -31,6 +44,7 @@ export function refundsIn(list: unknown): readonly Refund[] | null {
       reference: refund.refundReferenceId,
       amount: amount === null ? null : Math.abs(amount),
       failed: refund.refundStatus === "FAILED",
+      issued: issuedOf(refund),
     };
   });
 }
@@ -45,19 +59,20 @@ export function sameRefund(one: Refund, other: Refund): boolean | null {
  * Whether the buyer got back all this line cost. eBay says so only of a whole order. Of a line it
  * gives amounts, never whether anything came back, so a refund in part does not count, and neither
  * does one that names no line. Delivery may stay paid, as it often does for a return. A refund no
- * larger than the delivery may be for the delivery alone, so it does not count either.
+ * larger than the delivery may be for the delivery alone, so it does not count either. A refund counts
+ * only once eBay says it was issued: until then it may still fail, and the card is still to be sent.
  */
 export function ebayLineRefunded(order: Record<string, unknown>, line: Record<string, unknown>): boolean {
   if (order.orderPaymentStatus === "FULLY_REFUNDED") return true;
   const whole = refundsIn(fields(order.paymentSummary).refunds);
   const parts = refundsIn(line.refunds);
   if (!whole || !parts?.length) return false;
-  // Only the order's own list says that a refund failed.
-  const failed = whole.filter((refund) => refund.failed);
-  if (parts.some((part) => failed.some((refund) => sameRefund(refund, part) === null))) return false;
-  const refund = sum(
-    parts.filter((part) => !failed.some((other) => sameRefund(other, part))).map((part) => part.amount),
-  );
+  const issued = parts.filter((part) => {
+    // The order's own list may name the same refund, and can then say more of it.
+    if (whole.some((refund) => !refund.issued && sameRefund(refund, part) !== false)) return false;
+    return part.issued ?? whole.some((refund) => sameRefund(refund, part));
+  });
+  const refund = sum(issued.map((part) => part.amount));
   const price = cents(line.discountedLineItemCost ?? line.lineItemCost);
   const { deliveryCost, deliveryDiscount } = fields(order.pricingSummary);
   const discount = optional(deliveryDiscount);

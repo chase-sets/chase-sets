@@ -686,10 +686,68 @@ describe("eBay sales", () => {
     it("records a sale first seen after its refund, and then asks", async () => {
       const shop = await seller([sold("quick", 30, inFull)]);
       await shop.service.readDueOrders();
+      const once = { now: [["quick", "refunded"]], times: [["quick", 1]] };
+      expect(await shop.asked()).toEqual(once);
       await shop.later();
       await shop.service.readDueOrders();
       expect(shop.recorder).toHaveBeenCalledOnce();
-      expect(await shop.asked()).toEqual({ now: [["quick", "refunded"]], times: [["quick", 1]] });
+      expect(await shop.asked()).toEqual(once);
+    });
+
+    /** What eBay says of an order whose one card, not its delivery, was refunded. */
+    const lineRefund = (order: Order, refund: Record<string, unknown>) => ({
+      orderPaymentStatus: "PARTIALLY_REFUNDED",
+      paymentSummary: { refunds: [] },
+      lineItems: [
+        {
+          ...(order.lineItems as Record<string, unknown>[])[0],
+          refunds: [{ refundId: "r-1", amount: usd("15.00"), ...refund }],
+        },
+      ],
+    });
+    const issued = { refundDate: "2026-12-21T10:00:00.000Z" };
+
+    it("asks once about a refund that arrives while the sale is being recorded", async () => {
+      const orders = [sold("midway", 30)];
+      const shop = await seller(orders);
+      const record = shop.recorder.getMockImplementation()!;
+      shop.recorder.mockImplementationOnce(async (command) => {
+        await record(command);
+        throw new Error("connection lost");
+      });
+      await expect(shop.service.readDueOrders()).rejects.toThrow("connection lost");
+      expect(await shop.lines()).toMatchObject([{ state: "recording" }]);
+      orders[0] = { ...orders[0]!, ...lineRefund(orders[0]!, issued) };
+      const once = { now: [["midway", "refunded"]], times: [["midway", 1]] };
+      for (let pass = 0; pass < 2; pass++) {
+        await shop.later();
+        await shop.service.readDueOrders();
+        expect(await shop.lines()).toMatchObject([{ state: "recorded" }]);
+        expect(await shop.held()).toEqual([["midway", "check-sale"]]);
+        expect(await shop.asked()).toEqual(once);
+      }
+      expect(shop.sales.size).toBe(1);
+      await shop.service.answerOrder(shop.target, {
+        orderId: "midway",
+        lineItemId: "midway-line",
+        outcome: "handled",
+      });
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(await shop.asked()).toEqual({ now: [], times: [["midway", 1]] });
+    });
+
+    it("keeps offering an order to pack until its refund is through", async () => {
+      const shop = await recorded("slow");
+      const order = shop.orders[0]!;
+      for (const refund of [{}, { refundStatus: "PENDING" }, { refundStatus: "FAILED" }, { refundStatus: "HELD" }]) {
+        await shop.says(lineRefund(order, refund));
+        expect(await shop.ready()).toEqual(["slow"]);
+        expect(await shop.asked()).toEqual({ now: [], times: [] });
+      }
+      await shop.says(lineRefund(order, issued));
+      expect(await shop.ready()).toEqual([]);
+      expect(await shop.asked()).toEqual({ now: [["slow", "refunded"]], times: [["slow", 1]] });
     });
 
     it.each([
@@ -718,7 +776,7 @@ describe("eBay sales", () => {
       expect(await shop.ready()).toContain("pair");
       await shop.says({
         ...inPart("15.00"),
-        lineItems: [line!, { ...lines[1], refunds: [{ refundId: "r-1", amount: usd("15.00") }] }],
+        lineItems: [line!, { ...lines[1], refunds: [{ refundId: "r-1", amount: usd("15.00"), ...issued }] }],
       });
       expect((await shop.asked()).now).toEqual([["pair", "refunded"]]);
       expect(await shop.ready()).not.toContain("pair");
