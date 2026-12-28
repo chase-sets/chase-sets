@@ -12740,6 +12740,43 @@ async fn each_provider_command_sends_the_apis_path_and_lands_on_the_page() {
     assert!(main_of(&html).contains(r#"role="status""#), "{html}");
 }
 
+/// Several profiles of a provider can carry the same version, so each profile command names the
+/// profile the page showed, and the page's address stays its working set.
+#[tokio::test]
+async fn each_profile_command_names_the_profile_its_form_was_drawn_from() {
+    let pilot = Pilot::new().await;
+    let at = "profileVersion=2026.07.13&unitKey=tcgplayer%3Apokemon%3Acard";
+    let (status, _, html) = pilot.send(get(&format!("/catalog/providers/tcgplayer?{at}"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let action = |form: &str| {
+        let start = format!(r#"action="/catalog/providers/tcgplayer/{form}?"#);
+        let found = html.find(&start).unwrap_or_else(|| panic!("the {form} form: {html}"));
+        html[found + r#"action=""#.len()..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    for form in ["refresh", "jobs/job_9"] {
+        assert!(!action(form).contains("profileKey"), "{}", action(form));
+    }
+
+    let confirm = "confirm%3Aprovider-profile.deprecate%3Atcgplayer%3A2026.07.13";
+    let lifecycle = format!("operation=deprecate&profileVersion=2026.07.13&confirmation={confirm}");
+    let forms = [
+        ("draft", "clone", "sourceProfileVersion=2026.07.13&targetProfileVersion=next"),
+        ("lifecycle", "deprecate", lifecycle.as_str()),
+        ("sections/basics", "sections/basics", "profileVersion=2026.07.13&sectionFingerprint=sha256%3Abasics-read"),
+        ("evidence", "sections/migration-evidence", "profileVersion=2026.07.13&migrationEvidenceText=Replayed"),
+        ("activate", "activate", "profileVersion=2026.07.13"),
+    ];
+    for (form, _, body) in forms {
+        let (status, headers, html) = pilot.send(post(&action(form), body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{form}: {html}");
+        let landed = headers[header::LOCATION].to_str().unwrap();
+        assert!(landed.contains("unitKey=tcgplayer%3Apokemon%3Acard") && !landed.contains("profileKey"), "{form}: {landed}");
+    }
+    let api = "/api/catalog/source-observations/provider-profiles/tcgplayer/2026.07.13";
+    let named = forms.map(|(_, command, _)| format!("{api}/{command}?profileKey=pokemon-card"));
+    assert_eq!(provider_writes(&pilot), named);
+}
+
 #[tokio::test]
 async fn a_refused_provider_command_is_the_page_again_with_its_reason() {
     let pilot = Pilot::new().await;
@@ -12808,7 +12845,10 @@ async fn provider_detail_draws_validation_readiness_and_its_activation_decision(
     assert!(html.contains("Activation decision is blocked"), "{html}");
     let evidence = html.find(r#"data-catalog-validation-evidence-form="true""#).unwrap();
     let form = &html[html[..evidence].rfind("<form").unwrap()..evidence + html[evidence..].find("</form>").unwrap()];
-    assert!(form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13""#), "{form}");
+    assert!(
+        form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#),
+        "{form}"
+    );
     // Only the text and the fixture run: Catalog stamps the time, the author and the fingerprints.
     assert!(!form.contains("migrationRecordedAt") && !form.contains("migrationFingerprint"), "{form}");
     assert!(form.contains("required") && !form.contains("disabled"), "{form}");
@@ -15380,7 +15420,12 @@ async fn a_profile_section_is_drawn_from_its_workspace_and_saved_over_the_stored
         html[at..at + html[at..].find("</details>").unwrap()].to_owned()
     };
     let basics = section("basics");
-    assert!(basics.contains(r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13""#), "{basics}");
+    assert!(
+        basics.contains(
+            r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#
+        ),
+        "{basics}"
+    );
     assert!(basics.contains(r#"name="profileVersion" value="2026.07.13""#), "{basics}");
     assert!(basics.contains(r#"name="sectionFingerprint" value="sha256:basics-read""#), "{basics}");
     assert!(basics.contains(r#"name="displayName" value="TCGplayer Pokemon Cards" required"#), "{basics}");
