@@ -80,14 +80,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut answers = Vec::new();
     if input["identified"] == true {
         let events: Vec<_> = asked.iter().map(identified).collect();
+        let mut named = Vec::new();
         for (append, events) in appends.iter().zip(&events) {
-            let append = AppendIdentified {
+            named.push(AppendIdentified {
                 stream: append.stream,
                 expected: append.expected,
                 context: append.context,
                 events: events.as_ref().ok_or("ids")?,
-            };
-            match append_identified(&mut session, &[append]).await {
+            });
+        }
+        let at_once = if input["together"] == true {
+            named.len()
+        } else {
+            1
+        };
+        for appends in named.chunks(at_once) {
+            match append_identified(&mut session, appends).await {
                 Ok(given) => answers.extend(given.into_iter().map(Ok)),
                 Err(error) => answers.push(Err(error)),
             }

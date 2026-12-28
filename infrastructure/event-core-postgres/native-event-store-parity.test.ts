@@ -333,6 +333,24 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
       ]);
     });
 
+    it("a receipt, what it names and a version it holds, in the caller's transaction", async () => {
+      const payload = { events: ["evt_cat_1-0", "evt_cat_1-1"] };
+      const receipt = { stream: "catalog.attempt-1", expected: 0, events: [{ kind: "catalog.attempt.kept", payload }] };
+      const owner = category("cat_1", 0, ["created", "renamed"]);
+      const appends = [named(receipt), named(owner), category("cat_2", 0, [])];
+      const given = { wakes: "catalog", identified: true, together: true, transaction: "commit" } as const;
+      const kept = await both({ ...given, appends });
+      expect(kept).toMatchObject({
+        answers: [{ stored: [{}] }, { stored: [{}, {}] }, { stored: [] }],
+        ended: "committed",
+      });
+      expect(kept.events.map((event) => event.event_id)).toEqual(["evt_1-0", ...payload.events]);
+      expect(kept.notices).toHaveLength(2);
+      // None of it when the version it holds is another.
+      const moved = await both({ ...given, appends: [...appends.slice(0, 2), category("cat_2", 1, [])] });
+      expect(moved).toMatchObject({ answers: [{ error: "concurrency_conflict" }], events: [], streams: [] });
+    });
+
     it("an id another event has", async () => {
       const [first, second] = [named(category("cat_1", 0, ["created"])), category("cat_2", 0, ["created"])];
       const taken = { ...second, events: second.events.map((event) => ({ ...event, id: "evt_cat_1-0" })) };
@@ -442,7 +460,7 @@ const category = (id: string, expected: number | "any", events: readonly string[
 });
 
 /** The same append with an id for each event, which tells nothing of when it was made. */
-const named = (append: ReturnType<typeof category>) => ({
+const named = (append: Given["appends"][number]) => ({
   ...append,
   events: append.events.map((event, at) => ({ ...event, id: `evt_${append.stream.split("-")[1]}-${at}` })),
 });
