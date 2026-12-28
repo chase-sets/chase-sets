@@ -223,7 +223,7 @@ describe("realtime SSE routes", () => {
       while (!(await reader.read()).done) {
         // A frame sent before the end.
       }
-      expect(limiter.activeConnectionCount?.()).toBe(0);
+      await expect.poll(() => limiter.activeConnectionCount?.()).toBe(0);
     } finally {
       abort.abort();
       await reader.cancel();
