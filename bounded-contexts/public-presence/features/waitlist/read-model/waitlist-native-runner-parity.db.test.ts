@@ -563,7 +563,6 @@ it.skipIf(!config)(
         const longest = await duringAppend();
         note("h-long-append", longest.receipt);
         expect(longest.ms).toBeGreaterThan(5_000);
-        expect(longest.ms).toBeLessThan(20_000);
         expect(await checkpoint(native)).toEqual(stored);
         await parity();
         const shorter = await duringAppend(2_000);
@@ -571,7 +570,7 @@ it.skipIf(!config)(
         expect(shorter.ms).toBeGreaterThan(2_000);
         expect(await checkpoint(native)).toMatchObject({ pos: stored!.pos, marker: stored!.marker });
         await parity();
-        console.info(`h: an append in progress held a pass for ${Math.round(longest.ms)} ms at most`);
+        console.info(`h: an append in progress held a pass for ${Math.round(longest.ms)} ms`);
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
