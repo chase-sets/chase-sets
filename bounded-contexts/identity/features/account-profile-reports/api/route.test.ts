@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createId } from "@chase-sets/primitives/typed-ids";
+import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseIdentityAccountProfileReportSubmittedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { IdentityApiEnv } from "../../../api";
@@ -19,7 +19,8 @@ const context: EventStoreContext = {
   audit: { performedByUserId: createId("usr"), forAccountId: reporter },
 };
 
-function fixture() {
+function fixture(actorAccountId: AccountId = reporter) {
+  const actorContext: EventStoreContext = { ...context, audit: { ...context.audit, forAccountId: actorAccountId } };
   const attempts = new Map<string, string>();
   const reports = new Set<string>();
   const eligibleAccounts = new Set([`identity.account-${active}`]);
@@ -47,13 +48,13 @@ function fixture() {
       c.set("actor", {
         sessionId: "test",
         tenantId: context.tenantId,
-        accountId: reporter,
+        accountId: actorAccountId,
         userId: context.audit.performedByUserId,
         membershipId: "test",
         roleKey: "viewer",
         permissions: [],
       });
-      c.set("context", context);
+      c.set("context", actorContext);
     }
     await next();
   });
@@ -80,7 +81,7 @@ describe("Account Profile Reports", () => {
     expect(response).toEqual({ status: "received" });
     for (const attempt of [
       f.submit(active, body),
-      ...[active, reporter, createId("acc"), suspended, closed, "unknown"].map((target) =>
+      ...[active, reporter, createId("acc"), suspended, closed, "acc_unknown"].map((target) =>
         f.submit(target, { ...body, attemptId: randomUUID() }),
       ),
     ]) {
@@ -147,6 +148,27 @@ describe("Account Profile Reports", () => {
     }
     expect(f.query).not.toHaveBeenCalled();
     expect(f.append).not.toHaveBeenCalled();
+  });
+
+  it("records a report about and from Accounts with named ids", async () => {
+    const f = fixture("acc_platform_admin");
+    f.eligibleAccounts.add("identity.account-acc_seed_demo_account");
+    const response = await f.submit("acc_seed_demo_account", { attemptId: randomUUID(), reason: "other", details });
+    expect(response.status).toBe(202);
+    expect(f.append.mock.calls[0]?.[0][0]?.events[0]?.payload).toMatchObject({
+      targetId: "acc_seed_demo_account",
+      reporterAccountId: "acc_platform_admin",
+    });
+  });
+
+  it("refuses a target that cannot be an Account id instead of answering received", async () => {
+    const f = fixture();
+    for (const target of ["unknown", "acc_", createId("usr"), "acc_1%202", `acc_${"a".repeat(129)}`]) {
+      const response = await f.submit(target, { attemptId: randomUUID(), reason: "other", details });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: { code: "invalid_profile_report" } });
+    }
+    expect(f.query).not.toHaveBeenCalled();
   });
 
   it("account-profile-marker-scan: does not echo or log private payload or reporter when storage fails", async () => {

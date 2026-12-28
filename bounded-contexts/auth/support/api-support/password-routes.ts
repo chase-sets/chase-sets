@@ -1,17 +1,14 @@
 import { t } from "@chase-sets/localization";
-import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { endStartedSignIn } from "../../features/sign-in/api/other-sign-ins";
 import { changePassword, type PasswordChangeRefusal } from "../../features/sign-in/api/password-change";
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
-import {
-  consumeAccountSelectionToken,
-  getPasswordCredentialByUserId,
-  upgradePasswordCredentialHash,
-} from "../auth-support/store";
-import { revokeSession, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { getPasswordCredentialByUserId, upgradePasswordCredentialHash } from "../auth-support/store";
+import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import {
   createIdentityMutations,
   getBootstrapContext,
   getRequiredContext,
+  isFromOwnOrigin,
   jsonWithMutationReceipts,
   type AuthApiApp,
 } from "./support";
@@ -107,11 +104,7 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       current?.secret_hash === passwordCredential.secret_hash ||
       (current !== null && (await services.auth.verifyPassword(String(body.password), current.secret_hash)).valid);
     if (!unchanged) {
-      if (authResult.type === "session-started") {
-        await revokeSession(services, { sessionId: authResult.sessionId, context: getBootstrapContext(c) });
-      } else {
-        await consumeAccountSelectionToken(services.db, services.auth.hashSecret(authResult.selectionToken));
-      }
+      await endStartedSignIn(services, authResult, getBootstrapContext(c));
       return c.json({ error: t("auth.support.apiSupport.passwordRoutes.invalid.email.or.password") }, 401);
     }
 
@@ -120,10 +113,7 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
 
   app.post("/password", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (
-      c.req.header("origin") !== resolvePublicRequestOrigin(c.req.raw) ||
-      c.req.header("sec-fetch-site") === "cross-site"
-    ) {
+    if (!isFromOwnOrigin(c.req.raw)) {
       return c.json(
         {
           error: {

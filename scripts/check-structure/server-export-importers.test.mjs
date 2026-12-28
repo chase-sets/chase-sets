@@ -14,7 +14,8 @@ afterEach(() => {
   for (const directory of tempRepos.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-function check({ server, importers = {}, scheduledJobs, testOnly = [] }) {
+function check({ server, importers = {}, scheduledJobs, testOnly, testOnlyExports = new Map() }) {
+  if (testOnly) testOnlyExports.set(root, new Set(testOnly));
   const repoRoot = mkdtempSync(path.join(tmpdir(), "server-export-importers-"));
   tempRepos.push(repoRoot);
   const directory = path.join(repoRoot, root);
@@ -22,7 +23,7 @@ function check({ server, importers = {}, scheduledJobs, testOnly = [] }) {
   writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: "@chase-sets/orders" }));
   writeFileSync(path.join(directory, "context.json"), JSON.stringify({ scheduledJobs }));
   writeFileSync(path.join(directory, "server.ts"), server);
-  const guard = createServerExportImporterCheck({ repoRoot, checked: new Map([[root, new Set(testOnly)]]) });
+  const guard = createServerExportImporterCheck({ repoRoot, testOnlyExports });
   for (const [file, content] of Object.entries(importers)) guard.observe(file, content);
   return guard.finish();
 }
@@ -67,6 +68,22 @@ describe("server export importers", () => {
     expect(check({ server: "export {};", testOnly: ["place"] })).toEqual(stale);
   });
 
+  it("counts the names a test imports beside the whole module", () => {
+    const content = `import * as orders from "${specifier}";\nimport { place } from "${specifier}";`;
+    const input = { server: 'export { place } from "./orders";', importers: { [hostTest]: content } };
+    expect(check({ ...input, testOnly: ["place"] })).toEqual([]);
+    expect(check({ ...input, importers: { [production]: content } })).toEqual([
+      expect.stringContaining(`${production}: import the names it needs`),
+    ]);
+  });
+
+  it("refuses an entry for a context without a server.ts", () => {
+    const testOnlyExports = new Map([["bounded-contexts/gone", new Set(["place"])]]);
+    expect(check({ server: "export {};", testOnlyExports })).toEqual([
+      expect.stringContaining("bounded-contexts/gone has no server.ts"),
+    ]);
+  });
+
   it("refuses production imports and exports that would hide an unused name", () => {
     const input = { server: "export const place = 1;" };
     for (const content of [
@@ -89,6 +106,6 @@ describe("server export importers", () => {
     [`type A = import("${specifier}").Input;`, []],
     [`import { place } from "@chase-sets/orders";`, []],
   ])("reads %s", (content, expected) => {
-    expect([...collectImportedNames("app.ts", content, specifier)].sort()).toEqual(expected);
+    expect([...collectImportedNames("app.ts", content, specifier).names].sort()).toEqual(expected);
   });
 });

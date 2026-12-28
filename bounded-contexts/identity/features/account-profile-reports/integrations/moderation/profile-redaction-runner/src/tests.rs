@@ -278,7 +278,7 @@ fn an_action_the_closed_reader_refuses_quarantines_and_an_unread_one_stalls() {
     for refused in [
         json!({ "extra": null }),
         json!({ "action": "unlist" }),
-        json!({ "targetId": "acc_1" }),
+        json!({ "targetId": "acc_a.b" }),
         // The reader refuses a record before the handler looks at its target.
         json!({ "targetType": "listing", "action": "unlist", "actionId": "rca_1" }),
     ] {
