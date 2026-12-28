@@ -52,7 +52,7 @@ export async function handledEvents(bench: Bench) {
   const sources = [...new Set(runners.map(({ sourceContextName }) => sourceContextName))];
   compare.note(
     "the sources",
-    sources.toSorted().join() === Object.keys(samples).toSorted().join() ? null : "are others",
+    [...sources].sort().join() === Object.keys(samples).sort().join() ? null : "are others",
   );
 
   /** Every read of `source` up to `position`: held by exactly these projections, or answered. */
@@ -71,7 +71,7 @@ export async function handledEvents(bench: Bench) {
       for (const side of sides) {
         const { status } = answers[side];
         const names = (these: readonly Pick<Runner, "projectionName">[]) =>
-          these.map(({ projectionName }) => projectionName).toSorted();
+          these.map(({ projectionName }) => projectionName).sort();
         const expected = names(behind[side]).filter((projection) => some[path]?.includes(projection) ?? true);
         const held = status === 503 ? names(answers[side].json<Refusal>().error.pending) : [];
         const isRight = status === (expected.length > 0 ? 503 : 200) && held.join() === expected.join();
