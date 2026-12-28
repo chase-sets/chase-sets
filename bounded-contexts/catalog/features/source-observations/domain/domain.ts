@@ -556,6 +556,21 @@ export function isLorcanaSetReferenceSourceObservationNormalized(
   return normalized.kind === "lorcana-set-reference";
 }
 
+export function isSetReferenceSourceObservationNormalized(
+  normalized: SourceObservationNormalized,
+): normalized is
+  | SourceObservationMagicSetReferenceNormalized
+  | SourceObservationYugiohSetReferenceNormalized
+  | SourceObservationOnePieceSetReferenceNormalized
+  | SourceObservationLorcanaSetReferenceNormalized {
+  return (
+    isMagicSetReferenceSourceObservationNormalized(normalized) ||
+    isYugiohSetReferenceSourceObservationNormalized(normalized) ||
+    isOnePieceSetReferenceSourceObservationNormalized(normalized) ||
+    isLorcanaSetReferenceSourceObservationNormalized(normalized)
+  );
+}
+
 export type SourceObservationState = Readonly<{
   id: string | null;
   syncRunId: string | null;

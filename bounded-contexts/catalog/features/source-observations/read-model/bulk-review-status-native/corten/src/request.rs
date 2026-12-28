@@ -144,7 +144,24 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
 mod tests {
     use super::{ListQuery, matched_segment, segment_id};
 
-    // The answers of Hono 4.13.28, the version the incumbent route runs on.
+    // The answers in both tests are those of Hono 4.13.28, the version the incumbent routes run on.
+    #[test]
+    fn the_first_scope_key_counts_however_it_is_spelled() {
+        for (raw, scope) in [
+            ("scopeRecord%49d=a&scopeRecordId=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId", Some("a")),
+            ("scopeRecordId&scopeRecord%49d=a", Some("")),
+            ("scopeRecordIdx=1&scopeRecordId=b%2B+c", Some("b+ c")),
+            ("kind=a", None),
+        ] {
+            assert_eq!(
+                ListQuery::parse(raw).filter().scope_record_id,
+                scope,
+                "{raw}"
+            );
+        }
+    }
+
     #[test]
     fn segments_decode_as_the_incumbent_route_decodes_them() {
         for (raw, matched, id) in [

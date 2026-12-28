@@ -421,26 +421,29 @@ describe("risk-alerts HTTP action outcomes", () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it("gives the runtime the id the page sent, and refuses one that is not a risk alert action's", async () => {
+  it("gives the runtime the id and the latest action the page sent, and refuses an id that is not a risk alert action's", async () => {
     const record = vi.fn<RiskAlertServices["recordRiskAlertAction"]>().mockResolvedValue(recorded);
     const app = authorizedApp(servicesForAction(record));
-    const post = (id: string) =>
+    const post = (id: string, seen = "none") =>
       app.request("/alert_synthetic/actions", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": id, "If-Match": `"${seen}"` },
         body: JSON.stringify({ action: "acknowledge" }),
       });
 
     const actionId = createId("raa");
     expect((await post(actionId)).status).toBe(200);
-    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ actionId }), context);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ actionId, seen: -Infinity }), context);
+    expect((await post(actionId, "2026-12-28 12:49:43.1+00")).status).toBe(200);
+    const seen = Date.parse("2026-12-28T12:49:43.100Z");
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ actionId, seen }), context);
 
     for (const wrong of ["", "raa_1", createId("rca"), actionId.toLowerCase()]) {
       const response = await post(wrong);
       expect(response.status, wrong).toBe(400);
       expect(await response.json()).toMatchObject({ error: { reason: "invalid-request" } });
     }
-    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledTimes(2);
   });
 });
 

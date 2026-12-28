@@ -13,6 +13,7 @@ import {
   parseWorkSignalEnvelope,
   serializeWorkSignalEnvelope,
 } from "./work-signal-composite";
+import { startPostgresProjectionWakePushDispatcher } from "./projection-wake-scheduler";
 
 const NOW = new Date("2026-06-10T12:00:00.000Z");
 
@@ -358,9 +359,81 @@ describe("work signal composite", () => {
     expect(client.isReleased()).toBe(true);
     expect(client.releaseErrors()).toEqual([error]);
   });
+
+  it("releases the listener client once when two stops overlap", async () => {
+    const client = createNotificationClient();
+    const waiter = createPostgresWorkSignalWaiter(createPoolForClient(client), { channel: "durable_job_events" });
+    const wait = waiter.wait({ timeoutMs: 1_000, matches: () => true });
+    await vi.waitFor(() => {
+      expect(client.queries).toContain("LISTEN durable_job_events");
+    });
+
+    await Promise.all([waiter.stop(), waiter.stop()]);
+    await waiter.stop();
+
+    await expect(wait).resolves.toBe("aborted");
+    expect(client.queries.filter((sql) => sql.startsWith("UNLISTEN"))).toHaveLength(1);
+    expect(client.releaseErrors()).toEqual([true]);
+  });
+
+  it("ends a wait whose listener was still connecting when the waiter stopped", async () => {
+    const client = createNotificationClient();
+    let connect: () => void = () => undefined;
+    const connecting = new Promise<void>((resolve) => {
+      connect = resolve;
+    });
+    const pool: PgTransactionalPool = {
+      ...createPoolForClient(client),
+      connect: async () => {
+        await connecting;
+        return client;
+      },
+    };
+    const waiter = createPostgresWorkSignalWaiter(pool, { channel: "durable_job_events" });
+    const wait = waiter.wait({ timeoutMs: 60_000, matches: () => true });
+    const stop = waiter.stop();
+    connect();
+
+    await expect(wait).resolves.toBe("aborted");
+    await stop;
+    expect(client.releaseErrors()).toEqual([true]);
+  });
+
+  it("stops the push dispatcher without releasing its listener client twice", async () => {
+    const client = createNotificationClient();
+    const dispatcher = startPostgresProjectionWakePushDispatcher({
+      listenerPool: createPoolForClient(client),
+      nudge: () => undefined,
+      waitTimeoutMs: 60_000,
+    });
+    await vi.waitFor(() => {
+      expect(client.queries).toContain("LISTEN platform_projection_wake_intents");
+    });
+
+    await expect(dispatcher.stop()).resolves.toBeUndefined();
+
+    expect(client.releaseErrors()).toEqual([true]);
+  });
+
+  it.each(["LISTEN", "UNLISTEN"])("releases the client once when the connection fails during %s", async (command) => {
+    const client = createNotificationClient({ failConnectionDuring: command });
+    const waiter = createPostgresWorkSignalWaiter(createPoolForClient(client), { channel: "durable_job_events" });
+    const wait = waiter.wait({ timeoutMs: 100, matches: () => true });
+    await vi.waitFor(() => {
+      expect(client.queries).toContain("LISTEN durable_job_events");
+    });
+
+    await waiter.stop();
+    await wait;
+
+    expect(client.releaseErrors()).toEqual([expect.objectContaining({ message: "connection terminated" })]);
+    expect(client.listenerCount("notification")).toBe(0);
+  });
 });
 
-function createNotificationClient(options: { failListen?: boolean; recordErrorListenerDuringUnlisten?: boolean } = {}) {
+function createNotificationClient(
+  options: { failListen?: boolean; recordErrorListenerDuringUnlisten?: boolean; failConnectionDuring?: string } = {},
+) {
   const emitter = new EventEmitter();
   const queries: string[] = [];
   const releaseErrors: unknown[] = [];
@@ -377,12 +450,22 @@ function createNotificationClient(options: { failListen?: boolean; recordErrorLi
       if (options.recordErrorListenerDuringUnlisten && sql.includes("UNLISTEN")) {
         hadErrorListenerDuringUnlisten = emitter.listenerCount("error") > 0;
       }
+      if (options.failConnectionDuring && sql.startsWith(`${options.failConnectionDuring} `)) {
+        // As node-postgres does: the client emits the error, then the pending query rejects.
+        const error = new Error("connection terminated");
+        emitter.emit("error", error);
+        throw error;
+      }
       if (options.failListen && sql.includes("LISTEN")) {
         throw new Error("LISTEN is unavailable on this connection.");
       }
       return { rows: [], rowCount: 0 };
     },
     release: (error?: unknown) => {
+      if (released) {
+        // As pg-pool does.
+        throw new Error("Release called on client which has already been released to the pool.");
+      }
       releaseErrors.push(error);
       released = true;
     },

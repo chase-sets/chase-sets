@@ -1,6 +1,6 @@
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import type { McpResourceHandler, McpToolHandler } from "@chase-sets/platform-runtime/mcp";
-import type { ResolvedActor } from "@chase-sets/auth-context";
+import { actsAsPlatformAdmin, type ResolvedActor } from "@chase-sets/auth-context";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { toSessionStreamId } from "../domain/auth-flow";
 import type { SessionServices } from "./runtime";
@@ -30,9 +30,7 @@ function readOptionalPaginationInteger(args: Readonly<Record<string, unknown>>, 
 }
 
 function canManageSession(actor: ResolvedActor, session: SessionRecord) {
-  return (
-    actor.roleKey === "platform-admin" || actor.sessionId === session.session_id || actor.userId === session.user_id
-  );
+  return actsAsPlatformAdmin(actor) || actor.sessionId === session.session_id || actor.userId === session.user_id;
 }
 
 function requireSessionAccess(actor: ResolvedActor, session: SessionRecord) {
@@ -63,7 +61,7 @@ export function createAuthSessionMcpHandlers(services: SessionServices): AuthSes
   const listSessions: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requirePermission(actor, "security.manage");
     const result = await services.listSessions({
-      ...(scopedActor.roleKey === "platform-admin"
+      ...(actsAsPlatformAdmin(scopedActor)
         ? { search: readOptionalString(args, "search") }
         : { userId: scopedActor.userId }),
       status: readOptionalString(args, "status"),

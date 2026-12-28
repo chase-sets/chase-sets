@@ -116,6 +116,95 @@ describeDb("catalog provider integration profile version store db", () => {
     expect(activeRows.rows).toHaveLength(1);
     expect(activeRows.rows[0]?.profile_version).toMatch(/^2026\.06\.0[34]$/);
   });
+
+  it("finds every registered profile by its own key or unit, also where profiles share a version", async () => {
+    const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+    await store.seedProfileVersions();
+
+    for (const version of catalogProviderIntegrationProfileVersions) {
+      const { providerKey, profileKey, profileVersion } = version;
+      const ingestionUnitKey = catalogProviderProfileVersionIngestionUnitKey(version);
+      for (const selector of [{ profileKey }, { ingestionUnitKey }, { profileKey, ingestionUnitKey }]) {
+        expect(
+          await store.getProfileVersion(providerKey, profileVersion, selector),
+          JSON.stringify({ providerKey, profileVersion, selector }),
+        ).toMatchObject({ providerKey, profileKey, profileVersion });
+      }
+    }
+    expect(await store.getProfileVersion("scryfall", "2026.06.19", { profileKey: "unknown" })).toBeNull();
+    // Two profiles carry this version, so a request that names neither has no single answer.
+    await expect(store.getProfileVersion("scryfall", "2026.06.19")).rejects.toThrow(/multiple profile units/);
+  });
+
+  it("deprecates the profile it is asked for, not the first one with that version", async () => {
+    const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+    await store.seedProfileVersions();
+    const lifecycles = async () =>
+      Object.fromEntries((await store.listProfileVersions("scryfall")).map((row) => [row.profileKey, row.lifecycle]));
+
+    await expect(store.deprecateProfileVersion("scryfall", "2026.06.19")).rejects.toThrow(/multiple profile units/);
+    expect(await lifecycles()).toEqual({
+      "mtg-card-image-evidence": "active",
+      "mtg-card-print-reference-data": "active",
+    });
+
+    await store.deprecateProfileVersion("scryfall", "2026.06.19", { profileKey: "mtg-card-print-reference-data" });
+    expect(await lifecycles()).toEqual({
+      "mtg-card-image-evidence": "active",
+      "mtg-card-print-reference-data": "deprecated",
+    });
+  });
+
+  it("keeps an operator's edit of any profile when it seeds again, and writes the others as before", async () => {
+    const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+    await store.seedProfileVersions();
+    const registered = catalogProviderIntegrationProfileVersions.find(
+      (version) => version.profileKey === "lorcana-sealed-product-source-observation",
+    )!;
+    const edited = {
+      ...registered,
+      profile: { ...registered.profile, displayName: "Edited by an operator" },
+      authoringAudit: {
+        createdAt: "2026-12-01T00:00:00.000Z",
+        createdByUserId: "usr_test",
+        createdForAccountId: "acc_test",
+      },
+    };
+    await store.upsertProfileVersion(edited);
+    // A row without an audit is the registry's, whatever it says now.
+    const drifted = catalogProviderIntegrationProfileVersions.find(
+      (version) => version.profileKey === "mtg-card-print-reference-data",
+    )!;
+    await store.upsertProfileVersion({
+      ...drifted,
+      profile: { ...drifted.profile, displayName: "Drifted" },
+    });
+
+    const names = async () =>
+      new Map(
+        (await store.listProfileVersions()).map((row) => [
+          `${row.providerKey}/${row.profileKey}@${row.profileVersion}`,
+          { displayName: row.profile.displayName, lifecycle: row.lifecycle, active: row.active },
+        ]),
+      );
+    const expected = new Map(
+      catalogProviderIntegrationProfileVersions.map((version) => [
+        `${version.providerKey}/${version.profileKey}@${version.profileVersion}`,
+        {
+          displayName: version === registered ? "Edited by an operator" : version.profile.displayName,
+          lifecycle: version.lifecycle,
+          active: version.active,
+        },
+      ]),
+    );
+    await store.seedProfileVersions();
+    expect(await names()).toEqual(expected);
+    await store.seedProfileVersions();
+    expect(await names()).toEqual(expected);
+    expect(
+      await store.getProfileVersion("scrydex", registered.profileVersion, { profileKey: registered.profileKey }),
+    ).toMatchObject({ authoringAudit: { createdByUserId: "usr_test" } });
+  });
 });
 
 function tcgdexVersion(

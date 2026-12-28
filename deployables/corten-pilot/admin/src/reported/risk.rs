@@ -104,6 +104,10 @@ pub struct RiskAlert {
     pub last_action: Option<String>,
     #[serde(default)]
     pub last_action_at: Option<String>,
+    #[serde(default)]
+    pub last_action_note: Option<String>,
+    #[serde(default)]
+    pub last_action_by_user_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
@@ -204,7 +208,7 @@ async fn draw(
     headers: &HeaderMap,
     alert_id: &str,
     receipt: Option<Receipt>,
-    again: Again,
+    mut again: Again,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -221,12 +225,16 @@ async fn draw(
         }
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    let Again { refusal, unconfirmed, note, action_id } = again;
+    let t: Ops = req.t();
+    let me = &viewer.user_id;
+    let name = alert.last_action.as_deref().map(|a| views::risk_action(t, a));
+    let latest = name.as_deref().map(|name| (name, alert.last_action_by_user_id.as_deref()));
+    let refusal = again.refusal(t, me, latest, alert.last_action_at.as_deref());
+    let Again { unconfirmed, note, action_id, .. } = again;
     let action_id = action_id.unwrap_or_else(|| new_id(ACTION_ID));
     let screen = AlertScreen { alert, refusal, unconfirmed, note, action_id, catching_up };
-    let t: Ops = req.t();
     let title = t.risk_detail_meta_title(&views::alert_kind(t, &screen.alert.alert_kind)).to_string();
-    let view = html! { <views::AlertPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::AlertPage t={t} p={req.t()} me={me} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
@@ -266,9 +274,7 @@ async fn act(
             let name = views::risk_action(req.t(), &form.action);
             let (again, status) = match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-                Some(status) if status.is_client_error() => {
-                    (Again::refused(&req, &name, &error, form.note), refused_status(status))
-                }
+                Some(status) if status.is_client_error() => (Again::refused(&req, &name, &error, form), refused_status(status)),
                 _ => (Again::unconfirmed(&req, &name, &error, form), StatusCode::BAD_GATEWAY),
             };
             draw(&req, &staff.viewer, &config, &headers, alert_id, None, again, status).await

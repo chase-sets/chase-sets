@@ -361,7 +361,12 @@ groups! {
         signals: ShipmentSources,
         streams: &[];
     "order-reserve" => chase_sets_inventory_order_reservation_runner,
+        group: Reservation, replay: REPLAY,
         signals: OrderReservations,
+        streams: &[];
+    "order-dispatch" => chase_sets_inventory_order_reservation_runner,
+        group: Dispatch, replay: DISPATCH_REPLAY,
+        signals: OrderDispatches,
         streams: &[];
     "group-admission" => chase_sets_fulfillment_group_admission_runner,
         signals: GroupAdmissions,
