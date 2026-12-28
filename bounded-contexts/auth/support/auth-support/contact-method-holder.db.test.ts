@@ -143,11 +143,15 @@ describeDb("who holds a contact method", () => {
       for (const each of steps) await step(each);
       expect(await held()).toEqual(expected);
 
-      await pool.query("TRUNCATE auth_identity_users, auth_identity_user_emails, auth_identity_user_phones");
-      for (const who of ["first", "second"])
-        await project(who, "created", { userId: `usr_${who}`, primaryEmail: null });
-      for (const each of steps) await step(each);
-      expect(await held()).toEqual(expected);
+      // The projection rebuilds by replaying over the rows it has; an empty copy ends the same way.
+      for (const clear of [false, true]) {
+        if (clear)
+          await pool.query("TRUNCATE auth_identity_users, auth_identity_user_emails, auth_identity_user_phones");
+        for (const who of ["first", "second"])
+          await project(who, "created", { userId: `usr_${who}`, primaryEmail: null });
+        for (const each of steps) await step(each);
+        expect(await held()).toEqual(expected);
+      }
     });
 
     it("stays with its holder after every statement of the holder's own change", async () => {
@@ -166,99 +170,99 @@ describeDb("who holds a contact method", () => {
     });
 
     it("signs in only its holder after two users add it at the same moment, until the other one verifies it", async () => {
-        const [holder, loser] = ["first", "second"] as const;
-        const services = createAuthServices(pool);
-        const app = new Hono<AuthApiEnv>();
-        app.use("*", async (c, next) => {
-          c.set("actor", null);
-          c.set("context", createAuthBootstrapContext());
-          await next();
+      const [holder, loser] = ["first", "second"] as const;
+      const services = createAuthServices(pool);
+      const app = new Hono<AuthApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", null);
+        c.set("context", createAuthBootstrapContext());
+        await next();
+      });
+      for (const register of [registerPasswordRoutes, registerMagicLinkRoutes, registerPhoneCodeRoutes])
+        register(app, services);
+      let requests = 0;
+      const post = async (path: string, body: unknown) => {
+        requests += 1;
+        const response = await app.request(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": `198.51.100.${requests}` },
+          body: JSON.stringify(body),
         });
-        for (const register of [registerPasswordRoutes, registerMagicLinkRoutes, registerPhoneCodeRoutes])
-          register(app, services);
-        let requests = 0;
-        const post = async (path: string, body: unknown) => {
-          requests += 1;
-          const response = await app.request(path, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-forwarded-for": `198.51.100.${requests}` },
-            body: JSON.stringify(body),
-          });
-          return { status: response.status, body: await response.json() };
-        };
-        for (const who of [holder, loser]) {
-          await project(who, "contact-method-added", {
-            contactMethodId: `ctm_own_${who}`,
-            contactMethodType: "email",
-            value: `${who}@example.test`,
-          });
-          await buildAuthIdentityAccountProjectionHandlers(pool)["identity.account.created"]!(
-            buildTransportEvent(
-              "identity.account.created",
-              { accountId: `acc_${who}`, name: who, displayName: who, accountType: "personal" },
-              { streamId: `identity.account-acc_${who}` },
-            ),
+        return { status: response.status, body: await response.json() };
+      };
+      for (const who of [holder, loser]) {
+        await project(who, "contact-method-added", {
+          contactMethodId: `ctm_own_${who}`,
+          contactMethodType: "email",
+          value: `${who}@example.test`,
+        });
+        await buildAuthIdentityAccountProjectionHandlers(pool)["identity.account.created"]!(
+          buildTransportEvent(
+            "identity.account.created",
+            { accountId: `acc_${who}`, name: who, displayName: who, accountType: "personal" },
+            { streamId: `identity.account-acc_${who}` },
+          ),
+        );
+        await buildAuthIdentityMembershipProjectionHandlers(pool)["identity.membership.granted"]!(
+          buildTransportEvent(
+            "identity.membership.granted",
+            { membershipId: `mbr_${who}`, accountId: `acc_${who}`, userId: `usr_${who}`, roleKey: "owner" },
+            { streamId: `identity.membership-mbr_${who}` },
+          ),
+        );
+        await upsertPasswordCredential(pool, {
+          credentialId: `crd_${who}`,
+          userId: `usr_${who}`,
+          secretHash: await services.auth.hashPassword(`Synthetic-${who}-123!`),
+        });
+      }
+      const signedIn = (who: string) => ({
+        status: 200,
+        body: expect.objectContaining({
+          type: "session-started",
+          session: expect.objectContaining({ user_id: `usr_${who}`, account_id: `acc_${who}` }),
+        }),
+      });
+      const password = (email: string, who: string) =>
+        post("/password-sign-in", { email, password: `Synthetic-${who}-123!` });
+      /** Asks for a link or a code sent to the shared address or number, and returns what opening it answers. */
+      const request = async () => {
+        if (contactMethodType === "email") {
+          await post("/magic-link/request", { email: value });
+          const sent = await pool.query<{ delivery_token: string }>(
+            "SELECT delivery_token FROM identity_magic_link_tokens ORDER BY created_at DESC LIMIT 1",
           );
-          await buildAuthIdentityMembershipProjectionHandlers(pool)["identity.membership.granted"]!(
-            buildTransportEvent(
-              "identity.membership.granted",
-              { membershipId: `mbr_${who}`, accountId: `acc_${who}`, userId: `usr_${who}`, roleKey: "owner" },
-              { streamId: `identity.membership-mbr_${who}` },
-            ),
-          );
-          await upsertPasswordCredential(pool, {
-            credentialId: `crd_${who}`,
-            userId: `usr_${who}`,
-            secretHash: await services.auth.hashPassword(`Synthetic-${who}-123!`),
-          });
+          return () => post("/magic-link/consume", { token: sent.rows[0]!.delivery_token });
         }
-        const signedIn = (who: string) => ({
-          status: 200,
-          body: expect.objectContaining({
-            type: "session-started",
-            session: expect.objectContaining({ user_id: `usr_${who}`, account_id: `acc_${who}` }),
-          }),
-        });
-        const password = (email: string, who: string) =>
-          post("/password-sign-in", { email, password: `Synthetic-${who}-123!` });
-        /** Asks for a link or a code sent to the shared address or number, and returns what opening it answers. */
-        const request = async () => {
-          if (contactMethodType === "email") {
-            await post("/magic-link/request", { email: value });
-            const sent = await pool.query<{ delivery_token: string }>(
-              "SELECT delivery_token FROM identity_magic_link_tokens ORDER BY created_at DESC LIMIT 1",
-            );
-            return () => post("/magic-link/consume", { token: sent.rows[0]!.delivery_token });
-          }
-          const { tokenId } = (await post("/phone-code/request", { phone: value })).body;
-          const sent = await pool.query<{ delivery_code: string }>(
-            "SELECT delivery_code FROM identity_phone_code_tokens WHERE token_id = $1",
-            [tokenId],
-          );
-          return () => post("/phone-code/consume", { tokenId, phone: value, code: sent.rows[0]!.delivery_code });
-        };
-        const expectOnly = async (reached: string, other: string) => {
-          expect(await (await request())()).toEqual(signedIn(reached));
-          if (contactMethodType === "email") {
-            expect(await password(value, reached)).toEqual(signedIn(reached));
-            expect((await password(value, other)).status).toBe(401);
-          }
-          // What each one has alone still leads to that one.
-          for (const who of [reached, other]) {
-            expect(await password(`${who}@example.test`, who)).toEqual(signedIn(who));
-            expect((await password(`${who}@example.test`, who === reached ? other : reached)).status).toBe(401);
-          }
-        };
+        const { tokenId } = (await post("/phone-code/request", { phone: value })).body;
+        const sent = await pool.query<{ delivery_code: string }>(
+          "SELECT delivery_code FROM identity_phone_code_tokens WHERE token_id = $1",
+          [tokenId],
+        );
+        return () => post("/phone-code/consume", { tokenId, phone: value, code: sent.rows[0]!.delivery_code });
+      };
+      const expectOnly = async (reached: string, other: string) => {
+        expect(await (await request())()).toEqual(signedIn(reached));
+        if (contactMethodType === "email") {
+          expect(await password(value, reached)).toEqual(signedIn(reached));
+          expect((await password(value, other)).status).toBe(401);
+        }
+        // What each one has alone still leads to that one.
+        for (const who of [reached, other]) {
+          expect(await password(`${who}@example.test`, who)).toEqual(signedIn(who));
+          expect((await password(`${who}@example.test`, who === reached ? other : reached)).status).toBe(401);
+        }
+      };
 
-        await step(["add", holder]);
-        await step(["add", loser]);
-        await expectOnly(holder, loser);
+      await step(["add", holder]);
+      await step(["add", loser]);
+      await expectOnly(holder, loser);
 
-        const sentBefore = await request();
-        await step(["verify", loser]);
-        await expectOnly(loser, holder);
-        // One sent earlier stays with the user it was sent for.
-        expect(await sentBefore()).toEqual(signedIn(holder));
+      const sentBefore = await request();
+      await step(["verify", loser]);
+      await expectOnly(loser, holder);
+      // One sent earlier stays with the user it was sent for.
+      expect(await sentBefore()).toEqual(signedIn(holder));
     });
   });
 });

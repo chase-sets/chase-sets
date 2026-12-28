@@ -161,7 +161,12 @@ describeDb("who holds a contact method", () => {
         const add = (userId: string) =>
           send(userId, { type: "AddContactMethod", contactMethodId: `ctm_${userId}`, contactMethodType, value });
         const create = (userId: string, type: "email" | "phone", own: string) =>
-          send(userId, { type: "CreateUser", userId: userId as UserId, ...names, primaryContactMethod: { type, value: own } });
+          send(userId, {
+            type: "CreateUser",
+            userId: userId as UserId,
+            ...names,
+            primaryContactMethod: { type, value: own },
+          });
         const lookUp = () => (column === "email" ? users.getUserByEmail(value) : users.getUserByPhone(value));
         const events = async () => eventStore!.readAll({ limit: 100 });
         const replay = async () => {
@@ -177,9 +182,7 @@ describeDb("who holds a contact method", () => {
         expect(await Promise.all([lookUp(), lookUp()])).toEqual([null, null]);
         await Promise.all([
           add("usr_added"),
-          other === "another addition"
-            ? add("usr_other")
-            : create("usr_other", contactMethodType, value),
+          other === "another addition" ? add("usr_other") : create("usr_other", contactMethodType, value),
         ]);
 
         const recorded = (await events()).filter((event) => JSON.stringify(event.payload).includes(value));
