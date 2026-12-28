@@ -2009,7 +2009,8 @@ describe("source observation runtime: provider integration jobs", () => {
     );
   });
 
-  it("processes queued YGOJSON Beginner's Edition 2 imports through the durable integration worker with complete normalized evidence", async () => {
+  // Set discovery stores the set id a provider lists as the set name.
+  it.each(["setId", "setName"])("imports queued YGOJSON sets by %s with complete evidence", async (coordinate) => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ygojsonBeginnerEditionTwoFetch();
     const harness = createIntegrationJobClaimHandoffHarness({
@@ -2017,7 +2018,7 @@ describe("source observation runtime: provider integration jobs", () => {
         provider: "ygojson",
         profileKey: "yugioh-set-reference-data",
         language: "en",
-        setId: "000f0093-1847-4db7-a315-5bd07f055c7a",
+        [coordinate]: "000f0093-1847-4db7-a315-5bd07f055c7a",
       },
       acceptedScopeRecordId: "scope_yugioh_official_card_game",
       acceptedUnitKey: YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY,

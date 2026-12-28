@@ -15,8 +15,8 @@ import { durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-st
  * - `pricing_bulk_reprice_jobs` / `pricing_bulk_reprice_job_events`: the
  *   generic durable-job-store tables (enqueue/claim/progress/SSE replay).
  * - `pricing_bulk_reprice_rows`: per-row outcome tracking (applied /
- *   unchanged / failed), upserted per processing wave and read back for the
- *   downloadable results CSV.
+ *   unchanged / failed / unconfirmed), upserted per processing wave and when
+ *   the job ends, and read back for its counts and downloadable results CSV.
  * - `pricing_bulk_reprice_create_rate_limit_buckets`: the m110-resolved,
  *   Postgres-backed request counters shared by every API replica.
  */
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS pricing_bulk_reprice_rows (
   requested_price_amount numeric(12, 2) NULL,
   resolved_listing_id text NULL,
   previous_price_amount numeric(12, 2) NULL,
-  outcome text NOT NULL CHECK (outcome IN ('applied', 'unchanged', 'failed')),
+  outcome text NOT NULL CHECK (outcome IN ('applied', 'unchanged', 'failed', 'unconfirmed')),
   error_message text NULL,
   updated_at timestamptz NOT NULL,
   PRIMARY KEY (job_id, row_number)
@@ -71,6 +71,18 @@ export const pricingBulkRepriceIngestionSchemaMigrations: readonly BcSchemaMigra
       `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS pricing_bulk_reprice_jobs_one_active_per_account_idx
   ON pricing_bulk_reprice_jobs ((payload->>'accountId'))
   WHERE job_kind = 'bulk-reprice' AND status IN ('queued', 'running')`,
+    ],
+  },
+  {
+    migrationId: "20261228_pricing_bulk_reprice_unconfirmed_rows",
+    description: "Let a bulk-reprice row say that its price could not be confirmed.",
+    statements: [
+      `SET LOCAL lock_timeout = '5s';
+       ALTER TABLE pricing_bulk_reprice_rows
+         DROP CONSTRAINT IF EXISTS pricing_bulk_reprice_rows_outcome_check,
+         ADD CONSTRAINT pricing_bulk_reprice_rows_outcome_check
+           CHECK (outcome IN ('applied', 'unchanged', 'failed', 'unconfirmed')) NOT VALID`,
+      `ALTER TABLE pricing_bulk_reprice_rows VALIDATE CONSTRAINT pricing_bulk_reprice_rows_outcome_check`,
     ],
   },
 ];
