@@ -342,6 +342,14 @@ describe("render platform Helm values", () => {
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
+    // Reads wait only for the events their projections handle on staging alone.
+    expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+      "false",
+    );
+    expect(staging.components["platform-api"].envOverrides.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toBe("true");
+    expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
+      "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+    );
     for (const filename of [
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/helm/platform/runtime-values.json",
@@ -1056,7 +1064,11 @@ describe("render platform Helm values", () => {
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
-      envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true", CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" },
+      envOverrides: {
+        PROJECTION_INLINE_APPLY_ENABLED: "true",
+        CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
+      },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
         limits: { cpu: "1", memory: "1536Mi" },
