@@ -116,6 +116,15 @@ function createServices(
           : null,
       ),
       getAccountState: vi.fn(async () => null),
+      wallet: {
+        read: vi.fn(async () => ({
+          currencyCode: "usd",
+          available: "0.00",
+          pending: "0.00",
+          prepaid: "0.00",
+          unfinished: false,
+        })),
+      },
       projectors: [],
     },
     users: {
@@ -525,6 +534,7 @@ describe("Identity API mutation snapshots", () => {
       "/internal/auth/users/usr_1/sms-code",
       "/internal/auth/users/usr_1/password-credential",
       "/internal/auth/users/usr_1/passkey-credential",
+      "/internal/auth/users/usr_1/passkey-credential/disable",
     ]) {
       const credential = await requestJson(app, path, {
         method: "POST",

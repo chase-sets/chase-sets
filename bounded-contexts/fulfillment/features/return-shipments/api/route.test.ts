@@ -2,6 +2,7 @@ import { ROLE_PERMISSIONS, resolveRolePermissions } from "@chase-sets/auth-conte
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { FulfillmentApiEnv } from "../../../api";
+import { FulfillmentDomainError } from "../domain/common";
 import { createReturnIntakeRoutes } from "./route";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 
@@ -198,6 +199,90 @@ describe("return intake API authorization", () => {
         }),
       }),
     );
+  });
+
+  const record = (service: ReturnType<typeof services>, body: Record<string, unknown>) =>
+    appWithActor(service, ["return-intake.manage"]).request("/operations/return-intake/unidentified", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ facilityId: "fac_east", ...body }),
+    });
+
+  it.each([
+    ["empty", ""],
+    ["another kind of id", "rsh_01JZ6DKP7S7Z4AZ5N5E6K7M8N9"],
+    ["not a ULID", "urp_1"],
+    ["a path", "urp_/../x"],
+    ["in lower case", "urp_01jz6dkp7s7z4az5n5e6k7m8n9"],
+    ["not text", { id: "urp_01JZ6DKP7S7Z4AZ5N5E6K7M8N9" }],
+  ])("refuses an unidentified package whose id is %s", async (_name, unidentifiedPackageId) => {
+    const unidentifiedPackageCommandHandler = vi.fn();
+    const service = services({ unidentifiedPackageCommandHandler });
+    const response = await record(service, { unidentifiedPackageId });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "validation_failed", message: "The unidentified package id is not valid." },
+    });
+    expect(service.verifyEvidence).not.toHaveBeenCalled();
+    expect(unidentifiedPackageCommandHandler).not.toHaveBeenCalled();
+  });
+
+  it("keeps the id a form gives its package and makes one when there is none", async () => {
+    const service = services({ unidentifiedPackageCommandHandler: vi.fn(async () => ({ version: 1 })) });
+    const unidentifiedPackageId = "urp_01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
+    const named = await record(service, { unidentifiedPackageId });
+    expect(named.status).toBe(201);
+    await expect(named.json()).resolves.toEqual({ unidentifiedPackageId, version: 1 });
+    for (const none of [undefined, null]) {
+      const made = await record(service, { unidentifiedPackageId: none });
+      expect(made.status).toBe(201);
+      await expect(made.json()).resolves.toMatchObject({
+        unidentifiedPackageId: expect.stringMatching(/^urp_[0-9A-Z]{26}$/),
+      });
+    }
+  });
+
+  const reconcile = (service: ReturnType<typeof services>) =>
+    appWithActor(service, ["return-intake.manage"]).request("/operations/return-intake/unidentified/urp_1/reconcile", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ returnShipmentId: "rsh_1", reason: "Label found" }),
+    });
+
+  it("tells a return that cannot be matched from a package that changed meanwhile", async () => {
+    const found = { getUnidentifiedPackage: vi.fn(async () => ({ facility_id: "fac_east" })) };
+    const elsewhere = await reconcile(services(found));
+    expect(elsewhere.status).toBe(409);
+    await expect(elsewhere.json()).resolves.toEqual({
+      error: { code: "reconciliation_conflict", message: "Return shipment is not expected at this facility." },
+    });
+
+    const refusing = (error: Error) =>
+      reconcile(
+        services({
+          ...found,
+          resolveForIntake: vi.fn(async () => expected),
+          unidentifiedPackageCommandHandler: vi.fn(async () => Promise.reject(error)),
+        }),
+      );
+    const matched = await refusing(
+      new FulfillmentDomainError("Package is already reconciled to another return shipment."),
+    );
+    expect(matched.status).toBe(409);
+    await expect(matched.json()).resolves.toEqual({
+      error: {
+        code: "reconciliation_conflict",
+        message: "Package is already reconciled to another return shipment.",
+      },
+    });
+
+    const changed = await refusing(Object.assign(new Error("Expected version 1."), { code: "concurrency_conflict" }));
+    expect(changed.status).toBe(409);
+    await expect(changed.json()).resolves.toMatchObject({ error: { code: "stale_intake" } });
+
+    const failed = await refusing(new Error("connection terminated"));
+    expect(failed.status).toBe(500);
+    await expect(failed.text()).resolves.not.toContain("connection terminated");
   });
 
   it("stops serving evidence at the retention boundary", async () => {

@@ -93,6 +93,14 @@ The catalog declarations are `authenticity.seller-included`, `inventory.location
 Closing an Account does not revoke or demote its Memberships. They remain as auditable Identity facts; after closure,
 authorized operators may explicitly revoke or change them without the owner-retention invariant blocking teardown.
 
+Before it closes an Account, Identity asks Settlement through the `accountWallet` host port what the Account's Wallet
+holds. `POST /accounts/:id/close` answers 409 `account_close_wallet_not_empty` while the Wallet holds or owes money, or
+has money set aside for something unfinished, and says what is in the way. It answers 503
+`account_close_wallet_unavailable` when the Wallet can't be read. A platform operator who gives an enforcement reason
+(`policy-violation`, `fulfillment-failure`, `payment-risk` or `identity-verification`) closes the Account anyway, and
+Settlement's Money Health then lists what is left. The check and the closing are not one transaction: money that arrives
+in between, or later, shows in the same list.
+
 ## Tests
 
 Run `pnpm --filter @chase-sets/identity run test:watch` for the sub-second watch-mode inner loop. Run `pnpm --filter @chase-sets/identity run test` before opening a PR.

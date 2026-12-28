@@ -51,7 +51,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
       // Then for EasyPost's versioned API address (#13668).
       // Then for more preview database connections, which the API's native host needs.
-      "values.yaml": "093fb8336f302ea76410bdd8acf1989817e2c1f13bf6b0a40e86888754ca6811",
+      // Then for naming the setting that waits only for projections that handle a write, off (#14303).
+      "values.yaml": "fde5bdcf420c22d6fe57c6d5300b3df8c7e4e32e7af2b46cae14a33f55d50df9",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -70,7 +71,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
       // Then for telling the marketplace where the public site's policies, help and contact page are.
       // Then for opening Pokemon and Yu-Gi-Oh! single card imports in production (#9430).
-      "values.production.yaml": "28a0c2f1d358db4808fd40309aabc80f20a521699dfe854784d4d8add0c162bf",
+      // Then for naming the setting that waits only for projections that handle a write, off (#14303).
+      "values.production.yaml": "cd7c88a7acd182ff14b9d6d49a58ad6ec353abedf87e36f3873ed985cc73188a",
     })) {
       expect(
         createHash("sha256")

@@ -307,11 +307,6 @@
       "purpose": "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it."
     },
     {
-      "portName": "readyToShipCanaryOwnerUserId",
-      "providedBy": "platform-api",
-      "purpose": "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed."
-    },
-    {
       "portName": "readSoldStockCosts",
       "providedBy": "inventory",
       "purpose": "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing."
@@ -1340,22 +1335,6 @@
           "bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts",
           "bounded-contexts/channels/features/tcgplayer-orders/tests/absorption.test.ts"
         ]
-      }
-    },
-    {
-      "id": "channels.ready-to-ship-canary-arming",
-      "owner": "channels",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "api-route:bounded-contexts/channels/features/connector-feed/api/routes.ts:POST /:id/connector-pairing/ready-to-ship-canary"
-      ],
-      "visibleDestination": {
-        "description": "The founder receives an arming acknowledgement only; no page payload, optimistic sale acceptance, or follow-up read is exposed."
-      },
-      "proof": {
-        "authoritativeResponse": "204 means the one-use page is committed against the live pairing. The reservation and Inventory sale are separate outcomes; stale, foreign, or repeated requests do not get a successful arming response.",
-        "tests": ["bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"]
       }
     },
     {

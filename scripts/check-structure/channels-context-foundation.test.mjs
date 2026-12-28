@@ -154,7 +154,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
     relativeFiles.some(
       (file) =>
         file.startsWith("features/connector-client/") &&
-        !/^features\/connector-client\/(?:(?:domain|tests)\/|integrations\/(?:raw-export|connector)-indexeddb\.ts$|integrations\/order-authority-probe\/windows-run-custody(?:\.test)?\.ps1$|integrations\/order-(?:authority|detection-pagination)-probe\/(?:package\.mjs|manifest\.json|worker\.js|helper\.js|capture\.html|capture\.test\.ts)$)/.test(
+        !/^features\/connector-client\/(?:(?:domain|tests)\/|integrations\/(?:raw-export|connector)-indexeddb\.ts$)/.test(
           file,
         ),
     )
@@ -335,11 +335,6 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         providedBy: "inventory",
         purpose:
           "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
-      },
-      {
-        portName: "readyToShipCanaryOwnerUserId",
-        providedBy: "platform-api",
-        purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
       },
       {
         portName: "readSoldStockCosts",
@@ -639,11 +634,6 @@ describe("channels-context-foundation", () => {
           providedBy: "inventory",
           purpose:
             "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
-        },
-        {
-          portName: "readyToShipCanaryOwnerUserId",
-          providedBy: "platform-api",
-          purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
         },
         {
           portName: "readSoldStockCosts",
@@ -1002,18 +992,6 @@ describe("channels-foundation-surface-fence", () => {
       ]),
     ).toEqual([]);
   });
-  it.each(["package.mjs", "manifest.json", "worker.js", "helper.js", "capture.html", "capture.test.ts"])(
-    "admits the exact order-authority probe path %s",
-    (file) => {
-      expect(
-        collectChannelsSurfaceViolations(readJson(manifestPath), [
-          ...listFiles(channelsRoot),
-          `features/connector-client/integrations/order-authority-probe/${file}`,
-        ]),
-      ).toEqual([]);
-    },
-  );
-
   it.each([
     "integrations/operation-indexeddb.ts",
     "integrations/synthetic-forbidden-sibling/worker.js",
@@ -1026,22 +1004,8 @@ describe("channels-foundation-surface-fence", () => {
       `integrations/${file}-suffix`,
       `integrations/nested/${file}`,
     ]),
-    "integrations/order-authority-probe/extra.js",
-    "integrations/order-authority-probe/nested/worker.js",
-    "integrations/order-authority-probe/worker.js/extra.js",
-    "integrations/order-authority-probe/worker.js.backup",
-    "integrations/order-authority-probe/windows-run-custody.ps1.backup",
-    "integrations/order-detection-pagination-probe/windows-run-custody.ps1",
-    "integrations/order-detection-pagination-probe/extra.js",
-    "integrations/order-detection-pagination-probe/nested/worker.js",
-    "integrations/order-detection-pagination-probe/worker.js/extra.js",
-    "integrations/order-detection-pagination-probe/worker.js.backup",
-    ...["order-authority-probe", "order-detection-pagination-probe"].flatMap((probe) => [
-      `integrations/prefix-${probe}/worker.js`,
-      `integrations/${probe}-suffix/worker.js`,
-      `integrations/${probe}extra/worker.js`,
-      `integrations/${probe}/nested/${probe}/worker.js`,
-    ]),
+    "integrations/order-authority-probe/worker.js",
+    "integrations/order-detection-pagination-probe/worker.js",
     "ui/synthetic-forbidden-sibling.ts",
     "synthetic-forbidden-sibling.ts",
   ])("rejects the forbidden connector-client sibling %s", (file) => {
@@ -1052,31 +1016,6 @@ describe("channels-foundation-surface-fence", () => {
       ]),
     ).toEqual(["connector-client-buckets"]);
   });
-
-  it.each(["package.mjs", "manifest.json", "worker.js", "helper.js", "capture.html", "capture.test.ts"])(
-    "admits the exact order-detection-pagination probe path %s",
-    (file) => {
-      expect(
-        collectChannelsSurfaceViolations(readJson(manifestPath), [
-          ...listFiles(channelsRoot),
-          `features/connector-client/integrations/order-detection-pagination-probe/${file}`,
-        ]),
-      ).toEqual([]);
-    },
-  );
-
-  it.each(["order-authority-probe", "order-detection-pagination-probe"])(
-    "admits the complete six-file %s package alongside the real Channels inventory",
-    (probe) => {
-      const files = ["package.mjs", "manifest.json", "worker.js", "helper.js", "capture.html", "capture.test.ts"];
-      expect(
-        collectChannelsSurfaceViolations(readJson(manifestPath), [
-          ...listFiles(channelsRoot),
-          ...files.map((file) => `features/connector-client/integrations/${probe}/${file}`),
-        ]),
-      ).toEqual([]);
-    },
-  );
 
   it("admits the manual-sync test bucket", () => {
     expect(
