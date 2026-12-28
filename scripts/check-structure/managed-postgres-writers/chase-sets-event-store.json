@@ -2,10 +2,7 @@
   "dir": "infrastructure/event-core-postgres/native-event-store",
   "holds": "The native platform API's event store holds the pools of verified connections and the appends to streams.",
   "manifest": "8fd57d723756b7451b8bf36ee28aa7e83b9dabb7a077f13ee2fac7587820f468",
-  "through": [
-    "chase-sets-managed-postgres",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-managed-postgres", "chase-sets-projection-runner"],
   "consumers": {
     "examples/event_store_parity.rs": "2557cb05b2127907e5a763699efe4e5fb6b4816c28a10c4d3e01517f86c13666",
     "src/id.rs": "c36f060419bab83e9a77067de44b3b4478c57bfa349fde3470cdd70212a49da4",
