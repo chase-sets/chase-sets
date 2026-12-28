@@ -323,10 +323,8 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return redirectToFallback("provider_already_linked");
     }
 
-    let user: Pick<
-      NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>,
-      "user_id" | "status"
-    > | null = null;
+    let user: Pick<NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>, "user_id" | "status"> | null =
+      null;
     let created: Readonly<{ accountId: string; membershipId: string; displayName: string }> | null = null;
     const identityWrites: unknown[] = [];
     let emailForNewLink: string | undefined;

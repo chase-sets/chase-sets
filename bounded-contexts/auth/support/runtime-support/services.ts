@@ -75,7 +75,10 @@ import {
   createInvitationProjectionFreshnessWaiter,
   type InvitationProjectionFreshnessWaiter,
 } from "./invitation-projection-freshness";
-import { readIdentityProjectionPosition, type IdentityProjectionFreshnessWaiter } from "./identity-projection-freshness";
+import {
+  readIdentityProjectionPosition,
+  type IdentityProjectionFreshnessWaiter,
+} from "./identity-projection-freshness";
 import { createSocialSignInProjectionFreshnessWaiter } from "./social-sign-in-projection-freshness";
 
 type AuthIdentityReadServices = Readonly<{

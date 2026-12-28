@@ -422,9 +422,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
         providerEmail = email;
         const started = await app.request("/social/google/start?journey=registration&returnTo=/account");
         const state = new URL(started.headers.get("Location")!).searchParams.get("state")!;
-        response = await app.request(
-          `/social/google/callback?state=${encodeURIComponent(state)}&code=synthetic-code`,
-        );
+        response = await app.request(`/social/google/callback?state=${encodeURIComponent(state)}&code=synthetic-code`);
       } else {
         await insertChallenge(pool, {
           challengeId: "cmd_synthetic_passkey",
