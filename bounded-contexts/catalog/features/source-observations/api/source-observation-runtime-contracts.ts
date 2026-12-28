@@ -164,6 +164,8 @@ export type BulkSourceObservationProgress = Readonly<{
     | BulkSourceObservationReapplyOutcome["status"]
     | "imported"
     | null;
+  /** What a running Catalog Merge Candidate job's finished candidates came to; its result says so once it ends. */
+  counts?: CatalogMergeCandidateBulkJobCounts;
 }>;
 
 export type SourceObservationProgressHandler = (progress: BulkSourceObservationProgress) => void | Promise<void>;
@@ -297,6 +299,8 @@ export type CatalogMergeCandidateBulkUnitResult = Readonly<{
   /** Resolver evidence on display-identity failures only; absent on retained outcomes. */
   displayIdentity?: CatalogPromotionDisplayIdentityFailureEvidence;
 }>;
+
+export type CatalogMergeCandidateBulkJobCounts = Omit<CatalogMergeCandidateBulkJobResult, "requested" | "outcomes">;
 
 export type CatalogMergeCandidateBulkJobResult = Readonly<{
   requested: number;

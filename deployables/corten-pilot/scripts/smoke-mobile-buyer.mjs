@@ -8,6 +8,7 @@ import { looseFolds } from "./closed-folds.mjs";
 import { coveredStops } from "./covered-stops.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { menuWindowGivesFocusBack } from "./menu-windows.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -1532,6 +1533,23 @@ async function refusedAppearance() {
   await page.context().close();
 }
 
+async function appearanceGivesFocusBack() {
+  const page = await open(true, "reduce", "light");
+  await page.context().addCookies([{ name: "chase_sets_session", value: "appearance-saved", url: origin }]);
+  const menu = page.locator("details[data-shell-menu]").filter({ has: page.getByLabel("Account menu") });
+  const opener = menu.getByRole("button", { name: "Appearance", exact: true });
+  const window = page.getByRole("dialog", { name: "Appearance" });
+  await menuWindowGivesFocusBack(page, "/account/security", {
+    button: menu.locator(":scope > summary"),
+    opener,
+    link: menu.getByRole("link", { name: "Payment methods", exact: true }),
+    window,
+    choice: window.getByLabel("System", { exact: true }),
+    focused: opener,
+  });
+  await page.context().close();
+}
+
 async function reviewMatches(js, theme) {
   const page = await open(js, theme === "dark" ? "no-preference" : "reduce", theme);
   const writes = [];
@@ -2734,6 +2752,7 @@ try {
   await editAppearance(true);
   await editAppearance(false);
   await refusedAppearance();
+  await appearanceGivesFocusBack();
   for (const [js, motion, theme] of [
     [true, "no-preference", "dark"],
     [true, "reduce", "light"],
