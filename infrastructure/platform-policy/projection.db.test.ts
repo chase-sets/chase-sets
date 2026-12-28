@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/event-core-postgres/postgres-db-test-support";
 import { definePolicy } from "./define-policy";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
-import { listActivePolicyDocuments } from "./queries";
+import { listActivePolicyDocuments, listPolicyDocumentHistory } from "./queries";
 import { createPolicyRuntime, type PolicyRuntime } from "./runtime";
 import { platformPolicySchemaSql } from "./schema";
 
@@ -174,6 +174,17 @@ describeDb("policy document projection over kept rows", () => {
       expect(await activeSet()).toEqual(latestActiveSet);
     }
     expect(await historyRows()).toEqual(history);
+  });
+
+  it("tells revisions recorded at one moment newest first, also when their numbers differ in length", async () => {
+    await schema.pool.query("SELECT setval('platform_policy_document_history_history_id_seq', 97)");
+    const { current } = await createCurrentAndScheduled();
+    await revise(current, { days: 3, ...currentWindow });
+    await revise(current, { days: 4, ...currentWindow });
+
+    const history = await listPolicyDocumentHistory(schema.pool, current);
+    expect(history.map((revision) => revision.value)).toEqual([{ days: 4 }, { days: 3 }, { days: 2 }]);
+    expect(history.map((revision) => Number(revision.history_id) > 99)).toEqual([true, true, false]);
   });
 
   it("applies revisions with a tied and an earlier timestamp in stream order, and a replay undoes neither", async () => {

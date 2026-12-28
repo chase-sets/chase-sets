@@ -13,7 +13,7 @@ use platform::{
     },
 };
 
-use super::{Fold, item_detail::similar_image};
+use super::{Fold, item_detail::similar_image, printing_line::PrintingLine};
 use crate::{
     api::segment,
     app::url,
@@ -343,7 +343,14 @@ fn Options<'a>(picks: &'a [Pick]) -> impl Render {
 fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) -> impl Render {
     let item = &card.item.card;
     let image = similar_image(item);
-    let badges = card.item.display_badges.iter().filter(|badge| badge.kind == "variant" || badge.kind == "rarity");
+    let name = crate::printing::named(&item.title, item.card_variant.as_deref());
+    // The printing has its own line, or the subtitle says it.
+    let badges = card
+        .item
+        .display_badges
+        .iter()
+        .filter(|badge| badge.kind == "variant" || badge.kind == "rarity")
+        .filter(|badge| item.card_variant.as_deref() != Some(badge.label.as_str()));
     let about: Vec<&str> = item
         .subtitle
         .as_deref()
@@ -383,6 +390,7 @@ fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) 
             <div class={About}>
                 <p class={Name}>{&item.title}</p>
                 if !about.is_empty() { <p class={Muted}>{about.join(" \u{b7} ")}</p> }
+                <PrintingLine printing={item.card_variant.as_deref()} said={item.subtitle.as_deref()} lead={false} />
                 if !stock.is_empty() { <p class={Stock}>{stock.join(" \u{b7} ")}</p> }
             </div>
             if card.choices.is_empty() {
@@ -391,10 +399,10 @@ fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) 
                     href={format!("{}?catalogItemId={}", url::Inventory::default().href(), segment(&item.catalog_item_id))}
                 >
                     {p.stock_intake_alone()}
-                    <span class={Hidden}>{&item.title}</span>
+                    <span class={Hidden}>{&name}</span>
                 </a>
             } else {
-                <Count p={p} card={&item.catalog_item_id} name={&item.title} typed={typed} at={&at.to_string()} />
+                <Count p={p} card={&item.catalog_item_id} name={&name} typed={typed} at={&at.to_string()} />
             }
         </li>
     }

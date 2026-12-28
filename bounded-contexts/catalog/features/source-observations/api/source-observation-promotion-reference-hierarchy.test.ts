@@ -35,6 +35,7 @@ import {
   capturedTcgdexSet,
   context,
   grantFreeRowLease,
+  proveNoReadSide,
   lorcanaCardPrintObservation,
   pokemonObservation,
   tcgdexSetObservation,
@@ -143,8 +144,8 @@ function harness(projected: readonly ProjectedReferenceRecord[] = []) {
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
-        const lease = grantFreeRowLease<T>(sql, values);
-        if (lease) return lease;
+        const answer = grantFreeRowLease<T>(sql, values) ?? proveNoReadSide<T>(sql);
+        if (answer) return answer;
         const rows = sql.includes("attributes ->> $2")
           ? projected.filter((row) => row.type_key === values[0] && row.attributes[String(values[1])] === values[2])
           : sql.includes("WHERE type_key = $1 AND key = $2")
@@ -963,8 +964,8 @@ function seededExpansionHarness(
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
-        const lease = grantFreeRowLease<T>(sql, values);
-        if (lease) return lease;
+        const answer = grantFreeRowLease<T>(sql, values) ?? proveNoReadSide<T>(sql);
+        if (answer) return answer;
         const discoverable = [...projected.values()].filter(
           (row) => !sql.includes("status IN ('draft', 'active')") || row.status === "draft" || row.status === "active",
         );

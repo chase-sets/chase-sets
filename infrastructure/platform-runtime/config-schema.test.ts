@@ -131,6 +131,37 @@ describe("platform runtime config schema", () => {
     );
   });
 
+  const poolSettings = [
+    ["DATABASE_POOL_MAX", "max", 10],
+    ["DATABASE_POOL_IDLE_TIMEOUT_MS", "idleTimeoutMillis", 30_000],
+    ["DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS", "idleInTransactionSessionTimeoutMillis", undefined],
+    ["DATABASE_POOL_CONNECTION_TIMEOUT_MS", "connectionTimeoutMillis", 5_000],
+  ] as const;
+
+  it.each(poolSettings)("keeps the default of %s when it is unset or empty", (name, key, defaultValue) => {
+    delete process.env[name];
+    expect(loadPoolConfig()[key]).toBe(defaultValue);
+    for (const empty of ["", "  "]) {
+      process.env[name] = empty;
+      expect(loadPoolConfig()[key]).toBe(defaultValue);
+    }
+  });
+
+  it.each(poolSettings)("refuses a %s it cannot use instead of taking the default", (name, key) => {
+    for (const [value, expected] of [
+      ["1", 1],
+      [" 12 ", 12],
+      ["2147483647", 2_147_483_647],
+    ] as const) {
+      process.env[name] = value;
+      expect(loadPoolConfig()[key]).toBe(expected);
+    }
+    for (const wrong of ["abc", "10s", "0", "-5", "1.5", "NaN", "Infinity", "2147483648"]) {
+      process.env[name] = wrong;
+      expect(() => loadPoolConfig(), wrong).toThrow(`${name} must be a whole number from 1 to 2147483647.`);
+    }
+  });
+
   it("loads read consistency exact dependency mode from environment", () => {
     process.env.READ_CONSISTENCY_EXACT_DEPENDENCY_MODE = "target-context";
 

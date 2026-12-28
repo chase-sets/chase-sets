@@ -1,6 +1,11 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordCommittedEvents } from "@chase-sets/event-core";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { waitForProjectionFreshness } from "./api-mounts";
 import { bootstrapContextDatabase } from "./schema";
 import { createSubscriptionRunner } from "./subscriptions";
 import { createProjectionAwarePool } from "./projection-transactions";
@@ -74,6 +79,106 @@ describeDb("reaction application output record", () => {
       failed: true,
       requiredGlobalPosition: events[1]!.globalPosition,
     });
+  });
+
+  it("follows a write too large to list its events to what the reaction wrote, without holding up a save", async () => {
+    const context = createAccountUserTestRequestContext().context!;
+    const [accepted] = await createPostgresEventStore({ pool: pools.marketplace }).appendToStream({
+      streamId: "marketplace.offer-large",
+      expectedVersion: "no_stream",
+      context,
+      events: [{ eventType: "marketplace.offer.accepted", payload: {} }],
+    });
+    const orders = createPostgresEventStore({ pool: createProjectionAwarePool(pools.ordering) });
+    const createOrder = (id: string) =>
+      orders.appendToStream({
+        streamId: `ordering.order-${id}`,
+        expectedVersion: "no_stream",
+        context,
+        events: [{ eventType: "ordering.order.created", payload: {} }],
+      });
+    const subscribe = (projectionName: string, sourceContextName: "marketplace" | "ordering", eventType: string) =>
+      createSubscriptionRunner("ordering", pools.ordering, pools[sourceContextName], {
+        subscriptionName: projectionName,
+        projectionName,
+        sourceContextName,
+        subscriptionVersion: 1,
+        handlerKind: sourceContextName === "marketplace" ? "reaction" : "projection",
+        errorPolicy: "strict-per-stream",
+        eventTypes: [eventType],
+        handlers: {
+          [eventType]: async () => {
+            if (sourceContextName === "marketplace") recordCommittedEvents(await createOrder("large"));
+          },
+        },
+      });
+    const reaction = subscribe("ordering.accepted-offer", "marketplace", "marketplace.offer.accepted");
+    const readers = ["ordering.orders", "ordering.sales"].map((name) =>
+      subscribe(name, "ordering", "ordering.order.created"),
+    );
+    await reaction.runOnce();
+    const [created] = await orders.readStream({ streamId: "ordering.order-large" });
+    const wait = (timeoutMs: number) =>
+      waitForProjectionFreshness({
+        projectionGroups: [reaction, ...readers].map((runner) => ({
+          targetContextName: "ordering",
+          projectionName: runner.projectionName,
+          handlerKind: runner.handlerKind,
+          subscriptionRunners: [runner],
+        })),
+        targetContextNames: ["ordering"],
+        dependencies: [reaction, ...readers].map(({ projectionName }) => ({
+          targetContextName: "ordering",
+          projectionName,
+        })),
+        receipt: {
+          observedAtMs: Date.now(),
+          sources: [{ sourceContextName: "marketplace", maxGlobalPosition: accepted!.globalPosition, eventIds: [] }],
+        },
+        timeoutMs,
+        pollIntervalMs: 5,
+      });
+
+    // Someone else's save has its position and has not committed.
+    const saving = await pools.ordering.connect();
+    const asked = vi.spyOn(pools.ordering, "query");
+    try {
+      await saving.query("BEGIN");
+      await saving.query("SELECT pg_advisory_xact_lock_shared($1::bigint)", [
+        EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+      ]);
+      await saving.query("SELECT nextval('event_store_events_global_position_seq')");
+      const waited = wait(1_000).catch((error) => error);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const other = createOrder("other").then(() => "saved");
+      const outcome = await Promise.race([other, new Promise((resolve) => setTimeout(resolve, 2_000, "held up"))]);
+      await saving.query("ROLLBACK");
+      await other;
+      expect(outcome).toBe("saved");
+      expect(await waited).toMatchObject({
+        name: "ProjectionFreshnessTimeoutError",
+        details: {
+          pending: readers.map(({ projectionName }) =>
+            expect.objectContaining({ projectionName, requiredGlobalPosition: created!.globalPosition }),
+          ),
+        },
+      });
+      const texts = asked.mock.calls.map(([text]) => String(text));
+      expect(texts.filter((text) => text.includes("FROM event_store_events"))).toEqual([
+        expect.stringContaining("max(global_position)"),
+      ]);
+      expect(texts.filter((text) => text.includes("pg_advisory_xact_lock"))).toEqual([]);
+    } finally {
+      asked.mockRestore();
+      await saving.query("ROLLBACK");
+      saving.release();
+    }
+
+    for (const reader of readers) {
+      await expect(wait(0)).rejects.toMatchObject({ name: "ProjectionFreshnessTimeoutError" });
+      await reader.runOnce();
+    }
+    await expect(wait(0)).resolves.toBeDefined();
   });
 
   it.each(["one Order", "none", "throw after append", "projection"])("atomically records %s", async (control) => {

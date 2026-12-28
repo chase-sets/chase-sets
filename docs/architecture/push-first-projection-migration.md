@@ -251,7 +251,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 
 Totals: 147 `push-enabled`, 46 `push-eligible`, 0 `disabled`, 0 `opted-out`.
 
-## Read-After-Write Route Inventory (96)
+## Read-After-Write Route Inventory (97)
 
 Every route inventory entry keeps its exact durable wait or carries an owner-approved exception recorded in the owning context's `context.json` (validated by #1233). "Wave posture" describes whether commits behind the route's freshness dependencies currently emit push wakes in staging; exact waits and recovery contracts hold in every posture.
 
@@ -286,6 +286,7 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `collections.saved-list-detail-self-refresh` | collections | important | exact wait | deferred until wave 4 |
 | `collections.saved-list-list-self-refresh` | collections | important | exact wait | deferred until wave 4 |
 | `commercial-terms.account-agreement-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
+| `commercial-terms.agreement-create-to-account-options` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.agreement-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.agreement-update-to-home` | commercial-terms | important | exact wait | push-accelerated |
 | `commercial-terms.schedule-create-to-home` | commercial-terms | important | exact wait | push-accelerated |
@@ -345,6 +346,8 @@ Every route inventory entry keeps its exact durable wait or carries an owner-app
 | `payments.terms-accept-to-wallet-status` | payments | critical | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.platform-feedback-list-fresh-read` | platform-operations | important | exact wait | push-accelerated |
+| `platform-operations.reported-content-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
+| `platform-operations.risk-alert-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `platform-operations.support-request-detail-fresh-read` | platform-operations | important | exact wait | push-accelerated |
 | `pricing.seller-desk-repricing-policy-detail-self-refresh` | pricing | important | exact wait | deferred until wave 4 |
 | `pricing.seller-desk-repricing-policy-list-refresh` | pricing | important | exact wait | deferred until wave 4 |

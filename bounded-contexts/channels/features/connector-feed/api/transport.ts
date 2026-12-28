@@ -582,13 +582,16 @@ export function createConnectorTransport(
               },
               value,
               now(),
-              async (payload) => {
+              async (payloads) => {
                 await eventStore.appendToStreamInTransaction(db, {
-                  streamId: `channels.seller-market-evidence-${payload.requestId}`,
+                  streamId: `channels.seller-market-evidence-${value.requestId}`,
                   expectedVersion: "no_stream",
                   wakeSourceContextName: "channels",
                   context: sellerMarketEvidenceEventContext,
-                  events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
+                  events: payloads.map((payload) => ({
+                    eventType: "channels.seller-market-evidence.admitted",
+                    payload,
+                  })),
                 });
               },
             );

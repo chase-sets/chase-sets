@@ -407,6 +407,111 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(codes(result.report)).toContain("secret-scope-too-wide");
   });
 
+  it("refuses every secrets reference that is not the plain dot form", async () => {
+    const steps = [
+      ["single-quoted index", { env: { VALUE: "${{ secrets['SOME_SECRET'] }}" } }],
+      ["double-quoted index", { env: { VALUE: '${{ secrets["SOME_SECRET"] }}' } }],
+      ["computed index", { env: { VALUE: "${{ secrets[format('{0}_TOKEN', matrix.name)] }}" } }],
+      ["spaced index", { env: { VALUE: "${{ secrets [ 'SOME_SECRET' ] }}" } }],
+      ["spaced dot", { env: { VALUE: "${{ secrets . SOME_SECRET }}" } }],
+      ["dot on the next line", { env: { VALUE: "${{ secrets\n.SOME_SECRET }}" } }],
+      ["whole context as JSON", { run: "echo '${{ toJSON(secrets) }}'" }],
+      ["bare function argument", { with: { value: "${{ contains(secrets, 'x') }}" } }],
+      ["bare context", { env: { VALUE: "${{secrets}}" } }],
+      ["wildcard", { env: { VALUE: "${{ join(secrets.*, ',') }}" } }],
+      ["upper-case context", { env: { VALUE: "${{ SECRETS.SOME_SECRET }}" } }],
+      ["mixed-case context", { env: { VALUE: "${{ Secrets['SOME_SECRET'] }}" } }],
+      ["hyphenated name", { env: { VALUE: "${{ secrets.some-secret }}" } }],
+      ["after a string holding braces", { env: { VALUE: "${{ format('}} it''s {0}', toJSON(secrets)) }}" } }],
+      ["second expression", { run: "echo ${{ github.sha }} ${{ toJSON(secrets) }}" }],
+      ["shell comment expression", { run: "# ${{ toJSON(secrets) }}\ntrue" }],
+      ["bare condition", { if: "contains(toJSON(secrets), 'x')", run: "true" }],
+      ["wrapped condition", { if: "${{ secrets['SOME_SECRET'] != '' }}", run: "true" }],
+      ["mapping key", { env: { "${{ toJSON(secrets) }}": "x" } }],
+      ["nested excluded key", { with: { secrets: "${{ toJSON(secrets) }}" } }],
+    ].map(([name, step]) => ({ name, ...step }));
+    const workflowPath = ".github/workflows/forms/steps.yml";
+    const scopesPath = ".github/workflows/forms/scopes.yml";
+    const actionPath = "forms/action.yml";
+    const whole = "${{ toJSON(secrets) }}";
+    const root = await createFixture({
+      files: {
+        [workflowPath]: workflowSource(steps),
+        [scopesPath]: JSON.stringify({
+          on: "workflow_dispatch",
+          env: { jobs: whole },
+          jobs: {
+            condition: { if: "secrets['SOME_SECRET'] != ''", steps: [] },
+            environment: { env: { steps: whole }, steps: [] },
+            mapped: { uses: "./.github/workflows/receiver.yml", secrets: { value: whole } },
+            text: { uses: "./.github/workflows/receiver.yml", secrets: whole },
+          },
+        }),
+        ".github/workflows/receiver.yml": JSON.stringify({ on: { workflow_call: {} }, jobs: {} }),
+        [actionPath]: JSON.stringify({
+          name: "forms",
+          outputs: { value: { value: whole } },
+          runs: { using: "composite", steps: [{ name: "Dump", shell: "bash", run: `echo '${whole}'` }] },
+        }),
+      },
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    const refused = (file, jobId, stepAnchor) => `secret-reference-form-forbidden ${file} ${jobId} ${stepAnchor}`;
+    expect(exitCode).toBe(1);
+    expect(report.violations.map((entry) => Object.values(entry).join(" ")).sort()).toEqual(
+      [
+        ...steps.map(({ name }, index) => refused(workflowPath, "probe", `name:${name}#${index + 1}`)),
+        refused(scopesPath, "workflow", "workflow"),
+        refused(scopesPath, "condition", "job"),
+        refused(scopesPath, "environment", "job"),
+        refused(scopesPath, "mapped", "uses:./.github/workflows/receiver.yml"),
+        refused(scopesPath, "text", "uses:./.github/workflows/receiver.yml"),
+        refused(actionPath, "action", "action"),
+        refused(actionPath, "action", "name:Dump#1"),
+        // The manifest also reads the part of a hyphenated name before the hyphen.
+        `unmanifested-secret-ingress ${workflowPath} probe name:hyphenated name#13`,
+      ].sort(),
+    );
+  });
+
+  it("allows the plain dot form and the word secrets outside the secrets context", async () => {
+    const steps = [
+      { name: "Plain", env: { VALUE: "${{ secrets.SOME_SECRET }}" } },
+      { name: "Unspaced", env: { VALUE: "${{secrets.SOME_SECRET||''}}" } },
+      { name: "Condition", if: "secrets.SOME_SECRET != ''", run: "true" },
+      { name: "Apply runtime secrets", run: "# secrets['X'], toJSON(secrets) and secrets.*\nls /var/run/secrets/app" },
+      { name: "Strings", env: { VALUE: "${{ format('secrets[{0}] it''s secrets', github.sha) }} secrets" } },
+      { name: "String condition", if: "github.event_name == 'secrets'", run: "true" },
+      { name: "Mixed condition", if: "${{ always() }} secrets", run: "true" },
+      {
+        name: "Properties",
+        env: { VALUE: "${{ steps.runtime_secrets.outcome || inputs.secrets || env.my-secrets }}" },
+      },
+      { name: "Plain keys", with: { secrets: "none", if: "no secrets here" } },
+    ];
+    const root = await createFixture({
+      additionalSteps: steps,
+      files: {
+        "forms/action.yml": JSON.stringify({
+          name: "secrets",
+          description: "Reads secrets",
+          runs: { using: "node20" },
+        }),
+      },
+      extraGrants: steps
+        .slice(0, 3)
+        .map(({ name }, index) => grant({ stepAnchor: `name:${name}#${index + 3}`, secretName: "SOME_SECRET" })),
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    expect(report.violations).toEqual([]);
+    expect(exitCode).toBe(0);
+    expect(report.ingressCoverage).toBe("6/6");
+  });
+
   it("N12 forbids secrets inherit on reusable workflows", async () => {
     const root = await createFixture({
       files: {

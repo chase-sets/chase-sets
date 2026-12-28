@@ -60,7 +60,8 @@ const BY_REFERENCE: &str = r#"WITH candidate_listing AS (
      -- away/at-capacity messaging instead of a bare "not found" (m127
      -- #4883). Search/browse stays gated on availability via the unchanged
      -- buyerVisibleListingPredicateSql choke point elsewhere.
-     SELECT *
+     SELECT *,
+       (SELECT CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END FROM discovery_search_items AS printed WHERE printed.catalog_item_id = candidate_listing.catalog_catalog_item_id) AS card_variant
      FROM candidate_listing
      WHERE status = 'active'
        AND seller_account_status = 'active'
@@ -100,6 +101,7 @@ pub struct PublicListing {
     product_id: String,
     item_title: Option<String>,
     item_subtitle: Option<String>,
+    card_variant: Option<String>,
     selected_options: Value,
     product_summary: Option<String>,
     graded_card: Value,

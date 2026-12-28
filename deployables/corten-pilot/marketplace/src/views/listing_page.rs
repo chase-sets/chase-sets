@@ -18,7 +18,9 @@ use platform::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{item_detail::production, product_options::options, purchase_limit, set_page::long_date};
+use super::{
+    item_detail::production, printing_line::PrintingLine, product_options::options, purchase_limit, set_page::long_date,
+};
 use crate::{
     api::PublicListing,
     app::url,
@@ -287,6 +289,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
                 }
             </div>
             <p class={Subtitle}>{subtitle}</p>
+            <PrintingLine printing={listing.card_variant.as_deref()} said={Some(subtitle)} lead={true} />
             <Options t={t} chips={&s.chips} />
             <div class={(Offer, Motion { effect: Effect::Controls })}>
                 <p class={Attribution}>{&s.price}" from "{s.seller}</p>

@@ -146,6 +146,8 @@ pub struct Config {
     pub search_results_cache: PublicReadCache<SearchResults>,
     pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
     pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
+    /// How long a page waits for its cards' printings before it is drawn without them.
+    pub printings_wait: std::time::Duration,
 }
 
 impl Config {
@@ -166,6 +168,7 @@ impl Config {
             search_results_cache: PublicReadCache::default(),
             search_categories_cache: PublicReadCache::default(),
             search_category_cache: PublicReadCache::default(),
+            printings_wait: crate::printing::WAIT,
         }
     }
 

@@ -1836,6 +1836,7 @@ export type UnconfirmedRefundEffectOperation = Readonly<{
   refund_id: string;
   payment_id: string;
   amount: string;
+  currency_code: string;
   processor_payment_reference: string | null;
   completed_at: string;
 }>;
@@ -1853,6 +1854,7 @@ export async function listUnconfirmedRefundEffectOperations(
             refund.refund_id,
             refund.payment_id,
             refund.amount::text AS amount,
+            refund.currency_code,
             payment.processor_payment_reference,
             operation.completed_at,
             count(*) OVER () AS total

@@ -680,7 +680,7 @@ mod tests {
                 blueprints::ORDER,
                 "/api/catalog/blueprints/bpr_1/product-resolution-rules",
                 "{}",
-                "canonicalDimensionOrder must be a list of texts.",
+                "canonicalDimensionOrder must start with dim_.",
             ),
             (
                 "POST",

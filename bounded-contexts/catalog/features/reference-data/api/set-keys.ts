@@ -1,9 +1,11 @@
-import { localProjectionCheckpointKey } from "@chase-sets/bounded-context-runtime";
+import { localProjectionCheckpointKey, projectionGroupRowsIncompleteSql } from "@chase-sets/bounded-context-runtime";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { parseGlobalPosition, type GlobalPosition } from "@chase-sets/event-core/storage";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
-import { resolveLocalizedTextMap } from "@chase-sets/localization/core";
+import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization/core";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { CatalogDomainError, type CatalogValue } from "../../../support/runtime-support/common";
 import { withScopeCreationLease } from "../../provider-scope-discovery/api/proposal-bulk-creation";
@@ -29,7 +31,7 @@ import {
  * the same address. These are the checks that keep such a record from being
  * written. Callers that go on to write hold the scope creation lease.
  */
-type SetKeyDeps = Pick<CatalogRuntimeDeps, "db" | "eventStore" | "checkpointStore">;
+type SetKeyDeps = Pick<CatalogRuntimeDeps, "db" | "eventStore">;
 
 export type SetKeyHolder = Readonly<{
   referenceRecordId: string;
@@ -39,12 +41,36 @@ export type SetKeyHolder = Readonly<{
   productDomain: CatalogScopeProductDomain | null;
 }>;
 
+/** The first events of a record may say nothing of its attributes and relationships. */
 type RecordFacts = Readonly<{
   typeKey: string | null;
   key: string | null;
-  attributes: Readonly<Record<string, CatalogValue>>;
-  relationships: readonly ReferenceRelationship[];
+  attributes: Readonly<Record<string, CatalogValue>> | undefined;
+  relationships: readonly ReferenceRelationship[] | undefined;
 }>;
+
+const RECORDS_PROJECTION = "catalog-reference-data-projection";
+const RECORDS_CHECKPOINT = localProjectionCheckpointKey("catalog", RECORDS_PROJECTION);
+
+/**
+ * The position up to which the read model surely shows every record: what the worker's projection has applied, before
+ * the first event of a stream that waits for a repair. It is 0 while rows can be missing: before the first replay
+ * ends, during a rebuild and after a crash emptied them.
+ */
+const shownThroughSql = `SELECT CASE
+         WHEN ${projectionGroupRowsIncompleteSql({ targetContextName: 1, projectionName: 2, checkpointKeys: 3 })} THEN 0
+         ELSE COALESCE((
+           SELECT LEAST(checkpoint.last_global_position, (
+             SELECT min(blocked.first_blocked_global_position) - 1
+             FROM event_projection_blocked_streams AS blocked
+             WHERE blocked.projection_key = checkpoint.checkpoint_key
+               AND blocked.state IN ('blocked', 'retrying')
+           ))
+           FROM event_subscription_checkpoints AS checkpoint
+           WHERE checkpoint.checkpoint_key = ANY($3::text[])
+         ), 0)
+       END::text AS shown_through`;
+const shownThroughParameters = ["catalog", RECORDS_PROJECTION, [RECORDS_CHECKPOINT]] as const;
 
 type HolderRow = Readonly<{
   reference_record_id: string;
@@ -98,22 +124,24 @@ export async function findSetKeyHolders(
   if (!address) {
     return [];
   }
-  // Read before the read models, so a record they start to show meanwhile is seen twice, never missed.
-  const unprojected: ReadonlyMap<string, HolderRow> = input.projectedOnly
-    ? new Map()
-    : await readUnprojectedRecords(deps);
-  const projected = await deps.db.query<HolderRow>(
-    `SELECT records.reference_record_id, records.type_key, records.key, records.name,
-            records.attributes, records.relationships, scopes.product_domain
-     FROM catalog_reference_records records
-     LEFT JOIN catalog_scope_records scopes ON scopes.reference_record_id = records.reference_record_id
-     WHERE records.type_key = ANY($1::text[])
-       AND ${searchAddressSql} = $2
-     ORDER BY records.reference_record_id`,
-    [SET_TYPE_KEYS, address],
-  );
+  let shownThrough = input.projectedOnly ? null : await readShownThrough(deps.db);
+  let unprojected: ReadonlyMap<string, HolderRow> = new Map();
+  let projected: readonly HolderRow[];
+  for (;;) {
+    // Read before the read models, so a record they start to show meanwhile is seen twice, never missed.
+    if (shownThrough !== null) {
+      unprojected = await readRecordsAfter(deps, shownThrough);
+    }
+    const read = await readProjectedHolders(deps.db, address);
+    projected = read.holders;
+    if (shownThrough === null || BigInt(read.shownThrough) >= BigInt(shownThrough)) {
+      break;
+    }
+    // The read model lost rows since, as when a rebuild begins, so more has to come from the events.
+    shownThrough = read.shownThrough;
+  }
   const rows = [
-    ...projected.rows.filter((row) => !unprojected.has(row.reference_record_id)),
+    ...projected.filter((row) => !unprojected.has(row.reference_record_id)),
     ...[...unprojected.values()].filter((row) => isSetTypeKey(row.type_key) && searchAddress(row.key) === address),
   ].filter((row) => row.reference_record_id !== input.referenceRecordId);
   return Promise.all(
@@ -132,6 +160,36 @@ export async function findSetKeyHolders(
         })),
     })),
   );
+}
+
+async function readShownThrough(db: PgQueryable): Promise<GlobalPosition> {
+  const result = await db.query<{ shown_through: string }>(shownThroughSql, shownThroughParameters);
+  return parseGlobalPosition(result.rows[0]!.shown_through);
+}
+
+/** The holders the read model shows, and in the same statement how far it can be trusted. */
+async function readProjectedHolders(
+  db: PgQueryable,
+  address: string,
+): Promise<Readonly<{ holders: readonly HolderRow[]; shownThrough: GlobalPosition }>> {
+  const result = await db.query<Readonly<{ shown_through: string; holder: HolderRow | null }>>(
+    `SELECT shown.shown_through, to_jsonb(holders) AS holder
+     FROM (${shownThroughSql}) AS shown
+     LEFT JOIN (
+       SELECT records.reference_record_id, records.type_key, records.key, records.name,
+              records.attributes, records.relationships, scopes.product_domain
+       FROM catalog_reference_records records
+       LEFT JOIN catalog_scope_records scopes ON scopes.reference_record_id = records.reference_record_id
+       WHERE records.type_key = ANY($4::text[])
+         AND ${searchAddressSql} = $5
+     ) AS holders ON true
+     ORDER BY holders.reference_record_id`,
+    [...shownThroughParameters, SET_TYPE_KEYS, address],
+  );
+  return {
+    holders: result.rows.flatMap((row) => (row.holder ? [row.holder] : [])),
+    shownThrough: parseGlobalPosition(result.rows[0]!.shown_through),
+  };
 }
 
 /** The game each record belongs to; null for a record of no known game. */
@@ -227,12 +285,13 @@ async function claimedSetKey(
   return { key, referenceRecordId };
 }
 
-/** Records created or revised since the Reference Data projection last moved, as their latest event has them. */
-async function readUnprojectedRecords(deps: SetKeyDeps): Promise<ReadonlyMap<string, HolderRow>> {
+/** Records created or revised after a position, as their latest event has them. */
+async function readRecordsAfter(
+  deps: Pick<SetKeyDeps, "eventStore">,
+  shownThrough: GlobalPosition,
+): Promise<ReadonlyMap<string, HolderRow>> {
   const records = new Map<string, HolderRow>();
-  let afterGlobalPosition = await deps.checkpointStore.loadCheckpoint(
-    localProjectionCheckpointKey("catalog", "catalog-reference-data-projection"),
-  );
+  let afterGlobalPosition = shownThrough;
   for (;;) {
     const page = await deps.eventStore.readAll({
       afterGlobalPosition,
@@ -250,7 +309,7 @@ async function readUnprojectedRecords(deps: SetKeyDeps): Promise<ReadonlyMap<str
         reference_record_id: id,
         type_key: data.typeKey,
         key: data.key,
-        name: resolveLocalizedTextMap(data.name),
+        name: resolveLocalizedTextMap(coerceLocalizedTextMap(data.name)),
         attributes: data.attributes,
         relationships: data.relationships,
         product_domain: null,
@@ -280,12 +339,12 @@ async function productDomainOf(
   record: RecordFacts,
   seen: ReadonlySet<string> = new Set(),
 ): Promise<CatalogScopeProductDomain | null> {
-  const explicit = record.attributes["product-domain"];
+  const explicit = record.attributes?.["product-domain"];
   const own = normalizeCatalogScopeProductDomain(typeof explicit === "string" ? explicit : null);
   if (record.typeKey === "product-line") {
     return catalogScopeProductDomainForProductLineKey(record.key ?? "") ?? own;
   }
-  for (const { relationshipType, referenceId } of record.relationships) {
+  for (const { relationshipType, referenceId } of record.relationships ?? []) {
     if (relationshipType !== "part-of" || seen.has(referenceId)) {
       continue;
     }

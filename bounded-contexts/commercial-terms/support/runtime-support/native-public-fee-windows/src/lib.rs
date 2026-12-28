@@ -1,4 +1,5 @@
-//! Commercial Terms' fresh owner policy windows. Does not calculate a quote or charge.
+//! Commercial Terms' fee policies: what each says at launch, how a stored value is read, and the fresh
+//! owner windows of the published ones. Does not calculate a quote or charge.
 
 mod policy;
 

@@ -14,7 +14,7 @@ export const discovery: Subject = {
         discovery_market_supply_items, discovery_market_supply_locations, discovery_market_supply_holds,
         discovery_offer_demand_matches, discovery_buyer_offer_standing`,
       `SELECT ON discovery_google_shopping_feed_rows, discovery_search_catalog_reference_records,
-        discovery_saved_list_picker, discovery_product_alert_pages`,
+        discovery_search_items, discovery_saved_list_picker, discovery_product_alert_pages`,
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
         event_projection_recovery_markers, event_subscription_checkpoints`,
     ],
