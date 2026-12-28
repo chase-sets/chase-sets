@@ -25,7 +25,11 @@ import { buildReviewNotificationProjectionHandlers } from "../integrations/notif
 import { buildReviewProjectionHandlers } from "../read-model/projection";
 import { buildReviewHoldProjectionHandlers } from "../read-model/hold-projection";
 import { buildReviewScoringProjectionHandlers } from "../read-model/scoring-projection";
-import { createReviewRuntime } from "../api/runtime";
+import { Hono } from "hono";
+import type { ReputationApiEnv } from "../api/http";
+import { createMarketplaceReviewMcpHandlers } from "../api/mcp";
+import { createAccountReviewRoutes, createPublicReputationRoutes } from "../api/route";
+import { createReviewRuntime, type ReviewServices } from "../api/runtime";
 import {
   findPendingCounterpartReview,
   getAccountReview,
@@ -602,6 +606,182 @@ describeDb("marketplace review double-blind reveal SQL persistence boundary (m10
 
     const receivedAfterReveal = await listReceivedReviews(pool, { subjectAccountId: "acc_seller" });
     expect(receivedAfterReveal.items[0]).toMatchObject({ rating: 2, feedback: "Confidential until reveal." });
+  });
+
+  // What each reader of a review is sent, name by name: a column added to the table reaches nobody until it is added here.
+  const publicFields = [
+    "author_account_id",
+    "author_display_name",
+    "author_role",
+    "feedback",
+    "feedback_redacted_at",
+    "rating",
+    "reply_feedback",
+    "reply_status",
+    "reply_submitted_at",
+    "revealed_at",
+    "review_id",
+    "scoring_disposition",
+    "status",
+    "subject_account_id",
+    "subject_display_name",
+    "submitted_at",
+    "updated_at",
+  ];
+  const partyFields = [
+    ...publicFields,
+    "held",
+    "order_id",
+    "reply_id",
+    "withdrawn_at",
+    "withdrawn_by_actor_type",
+  ].sort();
+
+  function readerOf(pool: PgTransactionalPool, accountId: string | null, permissions = ["reputation.view"]) {
+    const services = {
+      listPublicAccountReviews: (params) => listPublicAccountReviews(pool, params),
+      listWrittenReviews: (params) => listWrittenReviews(pool, params),
+      listReceivedReviews: (params) => listReceivedReviews(pool, params),
+      getAccountReview: (reviewId, account) => getAccountReview(pool, reviewId, account),
+    } satisfies Partial<ReviewServices> as unknown as ReviewServices;
+    const actor = accountId
+      ? {
+          sessionId: "ses_test",
+          tenantId: "tnt_test",
+          userId: "usr_test",
+          accountId,
+          membershipId: "mem_test",
+          roleKey: "owner",
+          permissions,
+        }
+      : null;
+    const app = new Hono<ReputationApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", actor);
+      await next();
+    });
+    app.route("/accounts", createPublicReputationRoutes(services));
+    app.route("/reviews", createAccountReviewRoutes(services));
+    const get = async (path: string) => {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      return (await response.json()) as Record<string, unknown> & { items: Record<string, unknown>[] };
+    };
+    const tool = async (side: string, subjectAccountId?: string) =>
+      (await createMarketplaceReviewMcpHandlers(services).toolHandlers["marketplace.list-reviews"]!({
+        actor,
+        arguments: { accountId, side, ...(subjectAccountId ? { subjectAccountId } : {}) },
+      } as never)) as { items: Record<string, unknown>[] };
+    return { get, tool };
+  }
+
+  async function moderatedReview(pool: PgTransactionalPool) {
+    const handlers = buildReviewProjectionHandlers(pool);
+    await handlers["marketplace.review.submitted"]!(
+      submittedEvent({
+        reviewId: "rev_moderated",
+        orderId: "ord_moderated",
+        authorAccountId: "acc_buyer",
+        subjectAccountId: "acc_seller",
+        authorRole: "buyer",
+        rating: 4,
+        feedback: "Text an operator removed.",
+        submittedAt: "2026-04-02T00:00:00.000Z",
+        reviewWindowExpiresAt: "2026-06-01T00:00:00.000Z",
+      }),
+    );
+    await handlers["marketplace.review.revealed"]!(
+      revealedEvent("rev_moderated", "2026-04-05T00:00:00.000Z", "counterpart-submitted"),
+    );
+    await handlers["marketplace.review.feedback-redacted"]!(
+      event("marketplace.review.feedback-redacted", {
+        reviewId: "rev_moderated",
+        redactedAt: "2026-04-06T00:00:00.000Z",
+        operatorUserId: "usr_operator",
+        reason: "Operator note.",
+      }),
+    );
+    await handlers["marketplace.review.reply-submitted"]!(
+      event("marketplace.review.reply-submitted", {
+        reviewId: "rev_moderated",
+        replyId: "rpl_1",
+        feedback: "The reply's words.",
+        submittedAt: "2026-04-07T00:00:00.000Z",
+      }),
+    );
+    return handlers;
+  }
+
+  it("sends a public reader exactly the public fields, and the order only to the reviewed account", async () => {
+    const pool = pools.marketplace;
+    await moderatedReview(pool);
+
+    for (const [reader, permissions] of [
+      [null, []],
+      ["acc_other", ["reputation.view"]],
+      ["acc_buyer", ["reputation.view"]],
+      ["acc_seller", []],
+    ] as const) {
+      const { items } = await readerOf(pool, reader, [...permissions]).get("/accounts/acc_seller/reviews");
+      expect(items).toHaveLength(1);
+      expect(Object.keys(items[0]!).sort()).toEqual(publicFields);
+      expect(items[0]).toMatchObject({ review_id: "rev_moderated", rating: 4, reply_feedback: "The reply's words." });
+    }
+    const asked = await readerOf(pool, "acc_other").tool("public", "acc_seller");
+    expect(Object.keys(asked.items[0]!).sort()).toEqual(publicFields);
+
+    const own = await readerOf(pool, "acc_seller").get("/accounts/acc_seller/reviews");
+    expect(Object.keys(own.items[0]!).sort()).toEqual([...publicFields, "order_id"].sort());
+    expect(own.items[0]).toMatchObject({ order_id: "ord_moderated" });
+  });
+
+  it("sends the author and the reviewed account exactly the fields of their review pages", async () => {
+    const pool = pools.marketplace;
+    await moderatedReview(pool);
+    const author = readerOf(pool, "acc_buyer");
+    const subject = readerOf(pool, "acc_seller");
+
+    const reviews = [
+      (await author.get("/reviews/written")).items[0]!,
+      (await author.tool("written")).items[0]!,
+      await author.get("/reviews/rev_moderated"),
+      (await subject.get("/reviews/received")).items[0]!,
+      (await subject.tool("received")).items[0]!,
+      await subject.get("/reviews/rev_moderated"),
+    ];
+    for (const review of reviews) {
+      expect(Object.keys(review).sort()).toEqual(partyFields);
+      expect(review).toMatchObject({
+        order_id: "ord_moderated",
+        reply_id: "rpl_1",
+        reply_feedback: "The reply's words.",
+      });
+    }
+  });
+
+  it("sends a reply's words only while the reply is active", async () => {
+    const pool = pools.marketplace;
+    const handlers = await moderatedReview(pool);
+    await handlers["marketplace.review.reply-withdrawn"]!(
+      event("marketplace.review.reply-withdrawn", {
+        reviewId: "rev_moderated",
+        withdrawnAt: "2026-04-08T00:00:00.000Z",
+      }),
+    );
+    const author = readerOf(pool, "acc_buyer");
+    const subject = readerOf(pool, "acc_seller");
+
+    for (const review of [
+      (await readerOf(pool, null).get("/accounts/acc_seller/reviews")).items[0]!,
+      (await author.get("/reviews/written")).items[0]!,
+      await author.get("/reviews/rev_moderated"),
+      (await subject.get("/reviews/received")).items[0]!,
+      await subject.get("/reviews/rev_moderated"),
+    ]) {
+      expect(review).toMatchObject({ reply_status: "withdrawn", reply_feedback: null });
+    }
+    // The reply keeps its ID, so the reviewed account's page knows it can't reply again.
+    expect(await subject.get("/reviews/rev_moderated")).toMatchObject({ reply_id: "rpl_1" });
   });
 
   it("finds a pending counterpart review and pending counterpart pairs", async () => {
