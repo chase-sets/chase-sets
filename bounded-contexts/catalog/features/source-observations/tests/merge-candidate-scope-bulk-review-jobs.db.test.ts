@@ -1909,7 +1909,8 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
 
     async function plannedProfiles(candidateId: string) {
       const planned = (await candidateEvents(candidateId)).payloadOf("catalog.merge-candidate.promotion-planned") as
-        { plan: { profiles: unknown } } | undefined;
+        | { plan: { profiles: unknown } }
+        | undefined;
       return planned?.plan.profiles;
     }
 
