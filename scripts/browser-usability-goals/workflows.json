@@ -517,7 +517,7 @@
         },
         {
           "id": "ship-pick",
-          "task": "Get the list of cards to take off the shelf for several orders at once.",
+          "task": "Get the list of cards to take off the shelf for several orders from your other sales channels at once.",
           "pages": ["marketplace:/account/sales/shipments/pick-list"]
         },
         {
@@ -529,11 +529,6 @@
           "id": "ship-label",
           "task": "Buy a shipping label for it, and print the label and the packing slip.",
           "pages": ["marketplace:/account/sales/shipments/{id}", "marketplace:/account/sales/shipments/packing-slips"]
-        },
-        {
-          "id": "ship-own-label",
-          "task": "For another order use postage you bought elsewhere, with a tracking number.",
-          "pages": ["marketplace:/account/sales/shipments/{id}"]
         },
         {
           "id": "ship-sent",
@@ -567,7 +562,7 @@
         },
         {
           "id": "ship-many",
-          "task": "Buy labels for several orders at once, fix an address that was refused, and print all the paperwork together.",
+          "task": "Buy labels for several orders from your other sales channels at once, fix an address that was refused, and print all the paperwork together.",
           "pages": [
             "marketplace:/account/sales/shipments/postage",
             "marketplace:/account/sales/shipments/postage/address",
@@ -769,6 +764,11 @@
         {
           "id": "admin-suspend",
           "task": "Suspend an account that belongs to a test person, then allow it again.",
+          "pages": ["admin:/access/accounts/{id}"]
+        },
+        {
+          "id": "admin-shipping",
+          "task": "A seller has saved their shipping setup and still can't confirm a sale. Turn shipping on for them, and say why.",
           "pages": ["admin:/access/accounts/{id}"]
         },
         {

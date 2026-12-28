@@ -80,6 +80,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "Provider observations disagree about {field}.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.imageSourceDiffers":
     "Provider image URLs differ; keep image choice reviewable before promotion.",
+  "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference":
+    "The provider gives {providerKey} id {externalKey} to more than one card, so it is left off this candidate.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.mergeIdentityMismatch":
     "Exact external reference matched observations with different merge identities.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.repeatedExternalCatalogItemReference":
