@@ -2394,7 +2394,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Delivery is the gate. Release requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see "
+              "value": "Delivery is the gate. Release normally requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see "
             },
             {
               "type": "link",
@@ -2404,6 +2404,15 @@
             {
               "type": "text",
               "value": ". An order with no recorded delivery does not release, no matter how much time passes."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold."
             }
           ]
         },
@@ -2528,7 +2537,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Held amounts are excluded from what you can pay out, and orders under an active hold do not mature."
+              "value": "Held amounts are excluded from what you can pay out, and orders under an active hold do not mature, except to cover their own full refund as described above."
             }
           ]
         },

@@ -2719,7 +2719,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "Sale proceeds and shipping payouts stay pending until delivery is recorded and the clearance window has passed; there is no release without a recorded delivery.",
+          "Sale proceeds and shipping payouts stay pending until delivery is recorded and the clearance window has passed; the one exception is an order refunded in full at the seller's cost, whose own pending proceeds are released to cover the refund.",
         issues: ["#4287"],
         tests: [
           "bounded-contexts/settlement/features/wallets/read-model/queries.db.test.ts",
@@ -2826,7 +2826,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Delivery is the gate. Release requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see ",
+              "Delivery is the gate. Release normally requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see ",
           },
           {
             type: "link",
@@ -2836,6 +2836,16 @@ export const helpArticles = [
           {
             type: "text",
             value: ". An order with no recorded delivery does not release, no matter how much time passes.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold.",
           },
         ],
       },
@@ -2964,7 +2974,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Held amounts are excluded from what you can pay out, and orders under an active hold do not mature.",
+              "Held amounts are excluded from what you can pay out, and orders under an active hold do not mature, except to cover their own full refund as described above.",
           },
         ],
       },
