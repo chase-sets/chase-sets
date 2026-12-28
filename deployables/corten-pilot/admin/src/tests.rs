@@ -3102,8 +3102,8 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// the API answers it.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
-        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "imageUrls": ["https://refused.example/box.jpg"], "providerProductId": "pp_9",
-                "productLineName": "Lorcana", "productCategoryName": null,
+        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
+                "imageUrls": ["https://refused.example/box.jpg"], "productLineName": "Lorcana", "productCategoryName": null,
                 "skuReferences": [{ "externalKey": "sku-1" }, { "externalKey": "sku-2" }] }),
         "obs_set" => json!({ "kind": "yugioh-set-reference", "tcg": "yugioh", "languageCode": "en", "name": "Starter Deck Kaiba",
                 "setId": "000f0093-1847-4db7-a315-5bd07f055c7a", "setCode": "SDK", "setName": "Starter Deck Kaiba",
