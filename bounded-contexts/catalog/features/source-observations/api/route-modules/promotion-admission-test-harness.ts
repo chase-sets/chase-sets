@@ -53,6 +53,7 @@ export function promotionAdmissionHarness(
     bulkReviewJobStore: stores.jobStore as never,
     bulkReviewWorkUnitStore: stores.workUnitStore as never,
     bulkReviewStoresIn: bulkReviewStoresIn as never,
+    commandHandlerIn: vi.fn() as never,
     promotionReapply: { previewPromotionSelection } as never,
   });
 
