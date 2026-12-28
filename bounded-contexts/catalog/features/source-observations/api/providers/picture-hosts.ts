@@ -41,6 +41,14 @@ export function isKnownPictureUrl(providerKey: string, url: string): boolean {
   );
 }
 
+/** The record's first picture on a known host. A page shows only this one, so no browser is sent anywhere else. */
+export function knownPictureUrl(record: Readonly<{ provider_key: string; normalized: unknown }>): string | null {
+  // A stored record can lack the list, or hold something else in its place.
+  const urls: unknown = (record.normalized as Readonly<{ imageUrls?: unknown }> | null)?.imageUrls;
+  if (!Array.isArray(urls)) return null;
+  return urls.find((url) => typeof url === "string" && isKnownPictureUrl(record.provider_key, url)) ?? null;
+}
+
 /** Asks for a picture and follows its redirects itself, so that each address is checked before it is asked. */
 export async function fetchKnownPicture(input: {
   provider: ProviderSendProvider;
