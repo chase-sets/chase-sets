@@ -371,7 +371,27 @@ mod tests {
         let told = Value::Object(enriched(item, None).unwrap());
         assert_eq!(
             told.to_string(),
-            r#"{"item_id":"inv_1","selected_options":[],"graded_card":null,"ship_from_address":{"name":"","line1":"","city":"","state":"","postalCode":"","country":"US"},"language_code":null,"item_title":null,"item_subtitle":null,"product_summary":null}"#
+            r#"{"item_id":"inv_1","selected_options":[],"graded_card":null,"ship_from_address":{"name":"","line1":"","city":"","state":"","postalCode":"","country":"US"},"language_code":null,"item_title":null,"item_subtitle":null,"card_variant":null,"product_summary":null}"#
         );
+    }
+
+    #[test]
+    fn only_a_card_says_which_printing_it_is() {
+        for (blueprint, variant, told) in [
+            (json!("bpr_seed_magic_card_print"), json!(" Foil "), json!("Foil")),
+            (json!("bpr_seed_magic_card_print"), json!(" "), Value::Null),
+            (json!("bpr_seed_magic_card_print"), Value::Null, Value::Null),
+            (
+                json!("bpr_seed_magic_sealed_product"),
+                json!("booster-pack"),
+                Value::Null,
+            ),
+            (Value::Null, json!("Foil"), Value::Null),
+        ] {
+            let row = |value: Value| value.as_object().unwrap().clone();
+            let card = row(json!({ "blueprint_id": blueprint, "card_variant": variant }));
+            let item = enriched(row(json!({ "item_id": "inv_1" })), Some(&card)).unwrap();
+            assert_eq!(item["card_variant"], told, "{card:?}");
+        }
     }
 }
