@@ -52,7 +52,6 @@ describe("connector-scope-family-isolation", () => {
       ];
       expect(resolveAgentOAuthScopedPermissions([scope], [...permissions, "channels.manage"])).toEqual([]);
       expect(resolveUcpScopedPermissions([scope], permissions)).toEqual([]);
-      expect(authServer.resolveUcpScopedPermissions([scope], permissions)).toEqual([]);
       expect(agentOAuthScopesForPermissions(permissions)).not.toContain(scope);
       expect(JSON.stringify(UCP_OAUTH_SCOPE_FAMILIES)).not.toContain(scope);
     },

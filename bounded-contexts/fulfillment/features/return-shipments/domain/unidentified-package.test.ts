@@ -16,9 +16,10 @@ const evidence = {
   securityScanStatus: "clean" as const,
 };
 
-function recordedState() {
-  const events = decideUnidentifiedReturnPackage(initialUnidentifiedReturnPackageState, {
+function record(times: Readonly<{ receivedAt?: string; recordedAt?: string }> = {}) {
+  return decideUnidentifiedReturnPackage(initialUnidentifiedReturnPackageState, {
     type: "RecordUnidentifiedReturnPackage",
+    recordedAt: "2026-07-14T12:10:00.000Z",
     unidentifiedPackageId: "urp_1" as never,
     facilityId: "fac_east",
     stationId: "station-1",
@@ -32,11 +33,26 @@ function recordedState() {
     notes: "Label damaged",
     owner: "Fulfillment",
     nextAction: "Identify from carrier manifest",
+    ...times,
   });
-  return events.reduce(evolveUnidentifiedReturnPackage, initialUnidentifiedReturnPackageState);
+}
+
+function recordedState() {
+  return record().reduce(evolveUnidentifiedReturnPackage, initialUnidentifiedReturnPackageState);
 }
 
 describe("UnidentifiedReturnPackage", () => {
+  it("bounds a photo by when the package was recorded, not by when it was received", () => {
+    const receivedAt = "2026-07-12T09:30:00.000Z";
+    const [recorded] = record({ receivedAt, recordedAt: evidence.uploadedAt });
+    expect(recorded).toMatchObject({ data: { receivedAt, evidence: [evidence] } });
+    expect(recorded!.data).not.toHaveProperty("recordedAt");
+    expect(() => record({ receivedAt, recordedAt: "2026-07-14T11:58:59.999Z" })).toThrow(
+      "Evidence cannot be uploaded after intake completion.",
+    );
+    expect(() => record({ recordedAt: "soon" })).toThrow("Unidentified package record must have a timestamp.");
+  });
+
   it("requires evidence and preserves receipt history through reconciliation", () => {
     const recorded = recordedState();
     const events = decideUnidentifiedReturnPackage(recorded, {

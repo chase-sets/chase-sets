@@ -130,7 +130,7 @@ pub use cart_item::{
 pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
+    ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
     ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
@@ -365,9 +365,10 @@ pub const ADDRESSES: &[Component] = &[
     AddressPage,
 ];
 
-/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret. A key's
-/// dialogs open with `command="show-modal"`, which needs no script.
-pub const SECURITY: &[Component] = &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton];
+/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret and the passkey
+/// step's script. A key's dialogs open with `command="show-modal"`, which needs no script.
+pub const SECURITY: &[Component] =
+    &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton, platform::auth::passkey::COMPONENT];
 
 /// The account's team (`/account/team`): its people and invitations, a card each, and the folds their
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
