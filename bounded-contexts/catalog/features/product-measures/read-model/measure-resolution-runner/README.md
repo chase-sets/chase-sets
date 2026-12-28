@@ -93,8 +93,9 @@ quarantine and the row count of every table through:
 - replays, an operator's rebuild, a stream that moves under the publication, and a
   failure after the append
 - the stalling shapes, applied by the incumbent on handback
-- 120 generated Blueprints, items and profiles, again with Options that apply only
-  with certain others
+- 120 generated Blueprints, items and profiles
+- Options that apply only with certain others, set and lifted, over 60 more
+  generated Blueprints
 - throws, with retries before and after their cause is corrected
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
