@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS fulfillment_order_source_lines (
 CREATE INDEX IF NOT EXISTS fulfillment_order_source_lines_order_idx
   ON fulfillment_order_source_lines (order_id, line_index ASC, line_id ASC);
 
+ALTER TABLE fulfillment_order_source_lines
+  ADD COLUMN IF NOT EXISTS card_variant text NULL;
+
 CREATE TABLE IF NOT EXISTS fulfillment_payment_fraud_review_holds (
   provider_review_id text PRIMARY KEY,
   payment_id text NOT NULL,
