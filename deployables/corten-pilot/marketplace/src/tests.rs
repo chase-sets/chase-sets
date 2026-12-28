@@ -1575,7 +1575,8 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             let headers = [("chase-sets-commit-position", "9".to_owned()), ("chase-sets-commit-receipt", receipt)];
             // A `counting...` cart's checkout is named after the cart it was started from.
             let sent: Value = serde_json::from_str(body).unwrap_or_default();
-            let from = sent["source"]["readinessSnapshotId"].as_str().and_then(|id| id.rsplit_once('_')).map(|(_, version)| version);
+            let from =
+                sent["source"]["readinessSnapshotId"].as_str().and_then(|id| id.rsplit_once('_')).map(|(_, version)| version);
             let id = match from {
                 Some(version) if session.starts_with("counting") => format!("chk_cart_{version}"),
                 _ => "chk_1".to_owned(),
@@ -1802,7 +1803,8 @@ fn checkout_sessions(
     }
     let rest = path.strip_prefix(CHECKOUT_SESSIONS)?;
     let (id, write) = rest.split_once('/').unwrap_or((rest, ""));
-    let changed = |code: &str| refusal(StatusCode::BAD_REQUEST, code, "Cart readiness changed. Review your cart before checkout.");
+    let changed =
+        |code: &str| refusal(StatusCode::BAD_REQUEST, code, "Cart readiness changed. Review your cart before checkout.");
     match id {
         _ if id.strip_prefix("chk_cart_").is_some_and(|version| version != cart_version(stand, session)) => {
             return Some(changed("readiness_snapshot_stale"));

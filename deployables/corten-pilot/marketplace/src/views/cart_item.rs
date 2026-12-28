@@ -1,8 +1,8 @@
 //! The cart page's parts, after marketplace's design-system ones: a line (`MarketplaceCartLineItem`),
 //! the page's one notice (`CheckoutNoticeStack`), the totals (`CheckoutTotals`), the checkout bar
 //! (`StickyCtaBar`) and the empty cart (`MarketplaceEmptyState`).
-use corten::{prelude::*, view::AttrValue};
 use corten::script::ElementId;
+use corten::{prelude::*, view::AttrValue};
 use corten_ui::{Number, NumberField};
 use platform::{
     buttons::{ghost, outline},

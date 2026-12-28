@@ -80,7 +80,8 @@ export function checkOut(event, pressed, unconfirmed) {
     wrong.reportValidity();
     return;
   }
-  for (const field of fields) if (field.form && !wanted.has(field.form.id) && !drawnWith(field, Number(field.value))) send(field);
+  for (const field of fields)
+    if (field.form && !wanted.has(field.form.id) && !drawnWith(field, Number(field.value))) send(field);
   if (!out().length) return;
   event.preventDefault();
 
@@ -113,7 +114,9 @@ const quantities = () =>
 const out = () =>
   /** @type {HTMLFormElement[]} */ (
     Array.from(
-      document.querySelectorAll('main form[data-patch][aria-busy="true"], main form[data-patch]:has([aria-busy="true"])'),
+      document.querySelectorAll(
+        'main form[data-patch][aria-busy="true"], main form[data-patch]:has([aria-busy="true"])',
+      ),
     )
   );
 

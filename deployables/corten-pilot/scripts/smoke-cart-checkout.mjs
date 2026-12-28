@@ -259,7 +259,8 @@ const scenes = {
   // Such a browser opens the cart again instead of drawing it here, and the press with it is gone.
   async "a browser that opens the cart anew after a write"() {
     const { page, sent, release } = await open({
-      before: (page) => page.addInitScript(() => delete Object.getPrototypeOf(window).navigation && delete window.navigation),
+      before: (page) =>
+        page.addInitScript(() => delete Object.getPrototypeOf(window).navigation && delete window.navigation),
     });
     assert.equal(await page.evaluate(() => "navigation" in window), false);
     await quantity(page, PIKACHU).fill("3");
