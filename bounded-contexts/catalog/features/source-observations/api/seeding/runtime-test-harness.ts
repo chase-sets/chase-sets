@@ -1569,6 +1569,7 @@ export function createChangedObservationRefreshHarness(
       detach: async () => {
         throw new Error("Synthetic orchestration port only accepts commands");
       },
+      sharedReferences: async () => new Set(),
       acquire: async (request) => {
         const targetId = request.additionalTargetIds.at(-1)!;
         const current =
@@ -1594,6 +1595,7 @@ export function createChangedObservationRefreshHarness(
             histories: new Map(),
             sources: new Map(),
             keys: new Map(),
+            shared: new Map(),
             bindings: new Map(),
           },
           commandHandler: items.commandHandler,

@@ -1322,7 +1322,7 @@ pub struct EbayMatchesId;
 pub struct EbayCheckId;
 
 fn matches_url(id: &str, compact: bool) -> url::EbayMatches<'_> {
-    url::EbayMatches { id, place: crate::ebay_matches::Place { compact: compact.then(|| "yes".to_owned()) } }
+    url::EbayMatches { id, place: crate::ebay_matches::Place { compact: compact.then(|| "yes".to_owned()), added: None } }
 }
 
 #[component(css = ChannelsPage)]
@@ -1406,6 +1406,7 @@ pub fn EbayMatchesPage<'a>(
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
+    adding: crate::ebay_matches::Adding<'a>,
 ) -> impl Patch {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
@@ -1416,6 +1417,9 @@ pub fn EbayMatchesPage<'a>(
                 <h1 class={PageTitle {}}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
+            if let Some(number) = adding.added {
+                <p class={Callout::SUCCESS} role="status">{p.ebay_slab_added(number)}</p>
+            }
             if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
                 <p class={Callout::INFO} role="status">{words}</p>
             }
@@ -1470,6 +1474,7 @@ pub fn EbayMatchesPage<'a>(
                                 <div class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <LegacyFacts t={t} row={row} />
+                                    <AddSlab p={p} id={id} row={row} adding={adding} />
                                 </div>
                             }
                             <label class={Row}>
@@ -1558,7 +1563,7 @@ pub fn EbayMatchesPage<'a>(
                     }
                 </div>
                 if let Some(legacy) = &screen.legacy {
-                    <EbayLegacyPanel t={t} id={id} screen={screen} legacy={legacy} />
+                    <EbayLegacyPanel t={t} p={p} id={id} screen={screen} legacy={legacy} adding={adding} />
                 }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
                 if !screen.held && !screen.needs_access {
@@ -1868,9 +1873,11 @@ fn deferred_words(t: ChannelsMsg, reason: &str) -> &str {
 #[component(css = ChannelsPage)]
 fn EbayLegacyPanel<'a>(
     t: ChannelsMsg,
+    p: Pilot,
     id: &'a str,
     screen: &'a crate::ebay_matches::Matches,
     legacy: &'a crate::ebay_matches::Legacy,
+    adding: crate::ebay_matches::Adding<'a>,
 ) -> impl Render {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
@@ -1952,6 +1959,10 @@ fn EbayLegacyPanel<'a>(
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <LegacyFacts t={t} row={row} />
                                     <p class={Muted}>{blocker_words(t, row.blocker.as_deref().unwrap_or_default())}</p>
+                                    // One still to identify has this above, with the question about it.
+                                    if row.identity != "unknown" || !screen.can_review {
+                                        <AddSlab p={p} id={id} row={row} adding={adding} />
+                                    }
                                 </section>
                             }
                         </div>
@@ -1977,6 +1988,36 @@ fn LegacyFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::LegacyListing) 
             }
         </span>
     }
+}
+
+/// Add stock for a slab the inventory does not have, started from its listing, and back here after.
+#[component(css = ChannelsPage)]
+fn AddSlab<'a>(
+    p: Pilot,
+    id: &'a str,
+    row: &'a crate::ebay_matches::LegacyListing,
+    adding: crate::ebay_matches::Adding<'a>,
+) -> impl Render {
+    let certificate = row.missing_slab().filter(|number| adding.allowed && adding.added != Some(*number));
+    html! {
+        if let (Some(number), Some(title)) = (certificate, row.title.as_deref()) {
+            <p class={Row}>
+                <a
+                    class={outline()}
+                    href={crate::inventory_list::slab(title, number, row.price_usd.as_deref(), &slab_added(id, number))}
+                    aria-label={p.ebay_slab_add_named(title)}
+                >
+                    {p.ebay_slab_add()}
+                </a>
+            </p>
+        }
+    }
+}
+
+/// The eBay check once the slab with `certificate` is in the inventory.
+fn slab_added(id: &str, certificate: &str) -> String {
+    let place = crate::ebay_matches::Place { compact: None, added: Some(certificate.to_owned()) };
+    url::EbayMatches { id, place }.href()
 }
 
 #[component(css = ChannelsPage)]

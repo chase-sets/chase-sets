@@ -572,6 +572,20 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     {
         return unshipped_orders(account, cookie.contains("lagging"));
     }
+    if let Some(account) = uri
+        .path()
+        .strip_prefix("/api/marketplace/operations/accounts/")
+        .and_then(|rest| rest.strip_suffix("/seller-shipping-support"))
+    {
+        return seller_shipping(account, cookie.contains("lagging"));
+    }
+    if uri.path() == "/api/marketplace/operations/seller-shipping-support" && method == Method::POST {
+        // Fulfillment answers a code and no words.
+        return match body.contains("Too late") {
+            true => (StatusCode::CONFLICT, Json(json!({ "error": { "code": "conflicting-operation" } }))).into_response(),
+            false => Json(json!({ "support": {}, "revision": 2, "recordedAt": "2026-12-27T00:00:00.000Z" })).into_response(),
+        };
+    }
     if let Some(rest) = uri.path().strip_prefix("/api/identity/") {
         if rest == "access-hub/accounts/acc_1"
             && cookie.contains("lagging")
@@ -642,6 +656,28 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
         _ => json!({ "channels": [], "shipments": 0 }),
     };
     Json(orders).into_response()
+}
+
+/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
+/// saving a setup, and any other account has nothing.
+fn seller_shipping(account: &str, down: bool) -> Response {
+    if down {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": { "code": "source-unavailable" } }))).into_response();
+    }
+    let shipping = match account {
+        "acc_1" => json!({ "labelPreference": "prepaid-label", "support": null }),
+        "acc_big" => json!({
+            "labelPreference": "seller-label-later",
+            "support": { "prepaid-label": "enabled", "seller-label-later": "revoked" },
+        }),
+        "acc_closed_trusted" => json!({
+            "labelPreference": null,
+            "support": { "prepaid-label": "enabled", "seller-label-later": "enabled" },
+        }),
+        _ => json!({ "labelPreference": null, "support": null }),
+    };
+    Json(shipping).into_response()
 }
 
 /// An account with thousands of members, as Identity answers its workspace: the first page (a row
@@ -3897,6 +3933,21 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
+    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
+    // more than one read gives, so one is typed rather than some being out of reach.
+    for (kind, dialog, offered, typed) in [
+        ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
+        ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
+    ] {
+        let at = format!("/catalog/components/cmp_seed/{kind}");
+        assert!(html.contains(&format!(r#"method="get" action="{at}" data-patch"#)), "{at}: {html}");
+        for (patch, request) in [(true, opened(&at)), (false, get(&at, Some("staff")))] {
+            let (status, headers, html) = pilot.send(request).await;
+            assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
+            assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+        }
+    }
+
     let posts = [
         ("/catalog/components/cmp_seed/edit", "key=card-face&name=Card+front&description="),
         ("/catalog/components/cmp_seed/field-rules", "field_id=+fld_x+&required=on"),
@@ -3949,8 +4000,13 @@ async fn components_are_created_and_their_rules_added_and_removed() {
         .collect();
     assert_eq!(
         reads,
-        ["/api/catalog/components?hasFieldRules=true&limit=50&offset=0", "/api/catalog/components/cmp_seed"],
-        "the list and the page; the edit reads nothing"
+        [
+            "/api/catalog/components?hasFieldRules=true&limit=50&offset=0",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+        ],
+        "the list, the page, and the page with each rule's dialog open; the edit reads nothing"
     );
 }
 
@@ -4024,7 +4080,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     assert!(headers.contains_key("corten-patch"), "{headers:?}");
     assert!(html.contains(r#"value="fld_seed""#) && html.matches(r#"name="field_id""#).count() == 1, "{html}");
     assert!(html.contains(r#"name="required" value="0" checked"#), "{html}");
-    let detail_read = pilot.catalog_calls().into_iter().last().unwrap();
+    let detail_read = pilot.catalog_calls().into_iter().rfind(|c| c.path.starts_with("/api/catalog/blueprints/")).unwrap();
     assert_eq!(detail_read.path, "/api/catalog/blueprints/bpr_seed");
     assert!(detail_read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the page's write");
     let (_, _, html) = pilot.send(opened("/catalog/blueprints/bpr_seed/dimension-rules")).await;
@@ -4116,6 +4172,32 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
         assert!(html.contains("An active blueprint can only allow more options."), "{html}");
         assert!(html.contains(r#"value="chc_new""#), "{html}");
     }
+}
+
+#[tokio::test]
+async fn a_blueprints_component_and_an_items_blueprint_and_category_are_picked_by_name() {
+    let pilot = Pilot::new().await;
+    let item = "/catalog/catalog-items/cat_box";
+    for (at, option) in [
+        (
+            "/catalog/blueprints/bpr_seed/components".to_owned(),
+            r#"<option value="cmp_seed">Card face (card-face), draft</option>"#,
+        ),
+        (format!("{item}/categories"), r#"<option value="ctg_seed""#),
+        (format!("{item}/blueprint"), r#"<option value="bpr_seed""#),
+    ] {
+        let (status, headers, html) = pilot.send(opened(&at)).await;
+        assert_eq!(status, StatusCode::OK, "{at}: {html}");
+        assert!(headers.contains_key("corten-patch"), "{at}: {headers:?}");
+        assert!(html.contains(option) && html.contains(r#"<option value="">Choose a "#), "{at}: {html}");
+    }
+    // Refused, the form still offers them, and nothing is sent.
+    for patch in [true, false] {
+        let (status, _, html) = pilot.send(post(&format!("{item}/categories"), "id=", patch)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("Enter a value.") && html.contains(r#"<option value="ctg_seed""#), "{html}");
+    }
+    assert!(pilot.catalog_writes().is_empty());
 }
 
 #[tokio::test]
@@ -4887,6 +4969,31 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
         sent[0]["lines"].as_array().unwrap().iter().map(|l| l["containedCatalogItemId"].as_str().unwrap()).collect();
     assert_eq!(added, ["cat_a", "cat_b"], "the line read, then the new one");
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
+}
+
+/// The item and what contains it wait for the write. What it contains is read from the write's own
+/// stream and its names are not written here: a receipt on either would hold the page for all of
+/// Catalog's projections.
+#[tokio::test]
+async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
+    let pilot = Pilot::new().await;
+    let add = "content_type_id=pct_1&inclusion_policy_id=&contained_catalog_item_id=cat_b&contained_options=&quantity=2\
+               &expected_version=4";
+    let (_, headers, _) = pilot.send(post("/catalog/catalog-items/cat_box/contents", add, true)).await;
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let before = pilot.catalog_calls().len();
+    let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let reads = pilot.catalog_calls().split_off(before);
+    let waits = |path: &str| {
+        let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
+        read.headers.contains_key("chase-sets-read-after-write")
+    };
+    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
+    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+        assert!(!waits(path), "{path}: {reads:?}");
+    }
 }
 
 #[tokio::test]
@@ -7328,6 +7435,89 @@ async fn closing_an_account_says_what_it_still_has_to_ship() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-only"))).await;
     assert!(!html.contains(has_orders) && !html.contains(unknown), "{html}");
     assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
+}
+
+/// A platform admin sees whether an account can ship what it sells and turns it on, or one label
+/// choice on or off, always with a reason. Nobody else sees it or can send it.
+#[tokio::test]
+async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
+    const CHANGE: &str = "/api/marketplace/operations/seller-shipping-support";
+    let pilot = Pilot::new().await;
+    let card = |html: &str| {
+        let card = &html[html.find(">Shipping</h2>").expect("the shipping card")..];
+        card[..card.find("</section>").expect("the card's end")].to_owned()
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    let waiting = card(&html);
+    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    {
+        assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
+    }
+    assert!(!waiting.contains("<select"), "there is one thing to do first: {waiting}");
+    let operation = waiting.split_once(r#"name="operationId" value=""#).unwrap().1.split_once('"').unwrap().0.to_owned();
+    assert!(operation.starts_with("ssp_"), "{operation}");
+
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_big", Some("access-admin"))).await;
+    let some = card(&html);
+    for words in
+        ["can't confirm a sale until shipping is on", r#"value="enable:seller-label-later""#, r#"value="revoke:prepaid-label""#]
+    {
+        assert!(some.replace("&#39;", "'").contains(words), "{words}: {some}");
+    }
+    assert!(!some.contains(r#"value="initialize""#) && !some.contains(r#"value="enable:prepaid-label""#), "{some}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
+    let closed = card(&html);
+    assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
+    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
+    let already = card(&html);
+    assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
+    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let unread = card(&html);
+    assert!(unread.contains("read this account") && !unread.contains("<form"), "nothing is changed unseen: {unread}");
+
+    let body = format!("intent=change-shipping&shippingChange=initialize&reason=+Checked+their+address+&operationId={operation}");
+    let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/access/accounts/acc_1");
+    let body = "intent=change-shipping&shippingChange=revoke:prepaid-label&reason=Moved+away&operationId=ssp_2";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_big", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent: Vec<Value> = pilot.calls_to(CHANGE).iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    assert_eq!(
+        sent,
+        [
+            json!({ "owner": { "kind": "account", "accountId": "acc_1" }, "action": "initialize",
+                "reason": "Checked their address", "operationId": operation }),
+            json!({ "owner": { "kind": "account", "accountId": "acc_big" }, "action": "revoke",
+                "labelPreference": "prepaid-label", "reason": "Moved away", "operationId": "ssp_2" }),
+        ]
+    );
+
+    let start = "intent=change-shipping&shippingChange=initialize&operationId=ssp_3&reason=";
+    let (status, _, html) =
+        pilot.send(post_as("access-admin", "/access/accounts/acc_1", &format!("{start}Too+late"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("has already been changed") && card(&html).contains(r#"value="Too late""#), "{html}");
+    let writes = pilot.calls_to(CHANGE).len();
+    for reason in ["+", &"a".repeat(501)] {
+        let (status, _, html) =
+            pilot.send(post_as("access-admin", "/access/accounts/acc_1", &format!("{start}{reason}"), false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("Give a reason of up to 500 characters."), "{html}");
+    }
+    for change in ["", "enable", "enable:carrier", "initialize:prepaid-label"] {
+        let body = format!("intent=change-shipping&shippingChange={change}&reason=x&operationId=ssp_4");
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}");
+    }
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-staff"))).await;
+    assert!(!html.contains(">Shipping</h2>"), "{html}");
+    let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &format!("{start}x"), false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.calls_to(CHANGE).len(), writes, "nothing refused here reaches Fulfillment");
 }
 
 /// An address that names a user or a membership (as an access record's page and the access lists
