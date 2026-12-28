@@ -107,6 +107,8 @@ const expectedInventory = [
   ["bounded-contexts/fulfillment/features/seller-checkout-readiness/api/test-support.ts#readStream#1", null],
   // The Ordering test harness forwards the complete read request to a store without transactions unchanged.
   ["bounded-contexts/ordering/features/orders/api/runtime-test-harness.ts#readStream#1", null],
+  // A Shipment whose history cannot be read is still its seller's: the creation event alone names the seller.
+  ["bounded-contexts/fulfillment/features/shipments/domain/mutation-attempt.ts#readStream#1", "1"],
   // A saved pick session reads exactly the count parts its last event declares (at most 166).
   ["bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-session.ts#readStream#1", "parts"],
   ["bounded-contexts/checkout/features/command-attempts/api/sell-list-attempt.test-support.ts#readStream#1", null],
@@ -291,6 +293,17 @@ describe("bounded-stream-contracts-acceptance-control", () => {
     ).toContain("inventory-mismatch");
   });
 
+  it("limits the Shipment seller read to exactly the creation event", () => {
+    const file = "bounded-contexts/fulfillment/features/shipments/domain/mutation-attempt.ts";
+    const site = candidateInventory.find((candidate) => candidate.file === file);
+    expect(site).toBeDefined();
+    const request = "{ streamId: input.streamId, fromVersion: 1, limit: 1 }";
+    expect(site.call.arguments.map((argument) => argument.getText(site.source))).toEqual([request]);
+    expect(
+      errorCodes(mutatedInventory(file, readSource(file).replace(request, request.replace("limit: 1", "limit: 2")))),
+    ).toContain("inventory-mismatch");
+  });
+
   it("limits the Identity enrollment read to exactly the creation event", () => {
     const site = candidateInventory.find((candidate) =>
       candidate.id.endsWith("account-management/api/fences.ts#readStream#1"),
@@ -327,7 +340,9 @@ describe("bounded-stream-contracts-acceptance-control", () => {
   });
 
   it("keeps the Inventory owner-transaction adapter's complete read request unchanged", () => {
-    const site = candidateInventory.find((candidate) => candidate.id.endsWith("mutation-attempt.ts#readStream#1"));
+    const site = candidateInventory.find((candidate) =>
+      candidate.id.endsWith("inventory/support/runtime-support/mutation-attempt.ts#readStream#1"),
+    );
     expect(site).toBeDefined();
     expect(site.call.arguments.map((argument) => argument.getText(site.source))).toEqual(["input"]);
   });

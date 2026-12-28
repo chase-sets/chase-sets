@@ -229,7 +229,8 @@ export async function loadSellerShipment(
   try {
     loaded = await input.loadShipment(input.streamId);
   } catch (error) {
-    requireOwn((await input.eventStore.readStream({ streamId: input.streamId, limit: 1 }))[0]);
+    // The creation event alone names the seller, and it is there even when the rest cannot be read.
+    requireOwn((await input.eventStore.readStream({ streamId: input.streamId, fromVersion: 1, limit: 1 }))[0]);
     throw error;
   }
   requireOwn(loaded.storedEvents[0]);
