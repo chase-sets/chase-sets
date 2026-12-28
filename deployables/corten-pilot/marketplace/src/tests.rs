@@ -35241,16 +35241,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert_eq!(html.matches(r#"name="storageLocationId""#).count(), 1, "one blank pair: {html}");
     // Whatever there is only one of is chosen already; two shipping policies are the seller's to choose.
     assert!(!html.contains(r#"<option value="fp_1" selected>"#) && !html.contains(r#"<option value="wh_1" selected>"#), "{html}");
-    assert!(
-        pilot
-            .stand
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c.path == LOCATIONS),
-        "every active storage location"
-    );
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == LOCATIONS), "every active storage location");
 
     // Active: the current selection by name, and Replace with it chosen, folded.
     let (_, _, html) = pilot.send(get(&at("conn_active"), Some("channeler"))).await;

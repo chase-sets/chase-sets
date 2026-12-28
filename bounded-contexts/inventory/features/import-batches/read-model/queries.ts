@@ -20,7 +20,6 @@ import {
 import { INVENTORY_IMPORT_CREATE_JOB_KINDS } from "../domain/job-kinds";
 import { EARLIEST_ACQUISITION_AT } from "../../inventory-items/domain/acquisition-date";
 import {
-  readStoredSchema,
   summarizeSelectedOptions,
   type InventoryProductSchema,
 } from "../../inventory-items/integrations/catalog/versioning";
@@ -459,6 +458,17 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
       ? row.validation_errors.filter((value): value is string => typeof value === "string")
       : [],
   };
+}
+
+/** What a stored product schema says about a selection; null when the schema can't be read. */
+function readStoredSchema<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    // These reads only use the two stored values, so a wrong shape is the one way they raise a TypeError.
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
 }
 
 /**
