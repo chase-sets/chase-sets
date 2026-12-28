@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
@@ -6,13 +7,12 @@ import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import type { IdentityApiEnv } from "../../../api";
-import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
 import type { IdentitySecretAdapters } from "./secret-adapters";
 import { deleteApiKeySecret, upsertApiKeySecret } from "./secret-store";
 import type { ApiKeyServices } from "./runtime";
 
 function canManageApiKey(actor: IdentityApiEnv["Variables"]["actor"], apiKey: Readonly<{ user_id: string }>) {
-  return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.userId === apiKey.user_id;
+  return !actor || actsAsPlatformAdmin(actor) || actor.userId === apiKey.user_id;
 }
 
 function forbidden() {
@@ -49,7 +49,7 @@ export function apiKeyRoutes(services: ApiKeyRouteServices, accountManagement?: 
     if (attempted) return attempted;
     const actor = c.var.actor;
     const userId = parseTypedIdBoundary(body.userId, "usr", "userId");
-    if (actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY && actor.userId !== userId) {
+    if (actor && !actsAsPlatformAdmin(actor) && actor.userId !== userId) {
       return c.json(forbidden(), 403);
     }
     const user = await services.getUser(userId);
@@ -167,7 +167,7 @@ export function apiKeyRoutes(services: ApiKeyRouteServices, accountManagement?: 
     const actor = c.var.actor;
     const { search, status, limit, offset, accountId } = c.req.query();
     // Anyone but a platform admin lists exactly their own keys; search and the account filter are staff's.
-    const scoped = actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY;
+    const scoped = actor && !actsAsPlatformAdmin(actor);
     const result = await services.listApiKeys({
       ...(scoped ? { userId: actor.userId } : { search, accountId: accountId?.trim() || undefined }),
       status,

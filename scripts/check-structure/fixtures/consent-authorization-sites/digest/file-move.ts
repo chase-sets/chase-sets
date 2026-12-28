@@ -1,3 +1,0 @@
-function digestProbe() {
-  authorizeConsentForActor(context);
-}

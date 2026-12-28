@@ -2,12 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
+import { catalogProviderIntegrationProfileVersions } from "./provider-integration-profiles";
 import { createSourceObservationRuntime } from "./runtime";
 import {
   context,
   createBulkReviewJobHarness,
   createMutableProfileVersionReader,
   currentTcgdexProfileVersion,
+  lorcanaSetReferenceObservation,
+  magicSetReferenceObservation,
+  onePieceSetReferenceObservation,
   providerProfileVersionForProvider,
   sourceObservationDetailRow,
 } from "./seeding/runtime-test-harness";
@@ -214,7 +218,6 @@ describe("source observation runtime: bulk review jobs", () => {
   });
 
   it("snapshots selected reapply work units from each observation provider instead of the default provider", async () => {
-    const insertedWorkUnits: Array<Readonly<{ unitId: string; payload: Record<string, unknown> }>> = [];
     const altdexProfile = providerProfileVersionForProvider("altdex", "altdex-pokemon-tcg", "2026.06.10");
     const altdexObservation = sourceObservationDetailRow({
       observation_id: "obs_altdex",
@@ -227,68 +230,7 @@ describe("source observation runtime: bulk review jobs", () => {
       status: "promoted",
       promoted_catalog_item_id: "cat_altdex",
     });
-    const deps = {
-      db: {
-        query: async <T>(sql: string, values: readonly unknown[] = []) => {
-          if (sql.includes("FROM catalog_source_observations") && sql.includes("WHERE observation_id = $1")) {
-            return { rowCount: 1, rows: [altdexObservation] as T[] };
-          }
-
-          if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_jobs")) {
-            const payload = JSON.parse(String(values[2])) as Record<string, unknown>;
-            return {
-              rowCount: 1,
-              rows: [
-                {
-                  job_id: values[0],
-                  job_kind: values[1],
-                  payload,
-                  event_context: JSON.parse(String(values[4])),
-                  status: "queued",
-                  progress: JSON.parse(String(values[3])),
-                  result: null,
-                  error_message: null,
-                  claim_owner_id: null,
-                  claimed_until: null,
-                  created_at: "2026-05-28T00:00:00.000Z",
-                  started_at: null,
-                  completed_at: null,
-                  updated_at: "2026-05-28T00:00:00.000Z",
-                },
-              ] as T[],
-            };
-          }
-
-          if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_work_units")) {
-            const units = JSON.parse(String(values[1])) as Array<{
-              unit_id: string;
-              payload: Record<string, unknown>;
-            }>;
-            insertedWorkUnits.push(...units.map((unit) => ({ unitId: unit.unit_id, payload: unit.payload })));
-            return { rowCount: units.length, rows: [] as T[] };
-          }
-
-          if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_job_events")) {
-            return { rowCount: 1, rows: [{ sequence: 1 }] as T[] };
-          }
-
-          if (sql.includes("SELECT pg_notify")) {
-            return { rowCount: 1, rows: [] as T[] };
-          }
-
-          return { rowCount: 0, rows: [] as T[] };
-        },
-      },
-      eventStore: {
-        readStream: async () => [],
-        appendToStream: async () => [],
-        readAll: async () => [],
-      },
-      checkpointStore: {
-        loadCheckpoint: async () => "0",
-        saveCheckpoint: async () => undefined,
-      },
-    } as unknown as CatalogRuntimeDeps;
+    const { deps, insertedWorkUnits } = reapplyQueue([altdexObservation]);
     const services = createSourceObservationRuntime(
       deps,
       {} as CatalogItemServices,
@@ -312,4 +254,127 @@ describe("source observation runtime: bulk review jobs", () => {
       },
     });
   });
+
+  it("queues sets next to a card in a reapply by ids, each with its own active profile", async () => {
+    const selected = [
+      { id: "obs_card", providerKey: "tcgdex", profileKey: "pokemon-tcg", overrides: {} },
+      {
+        id: "obs_magic_set",
+        providerKey: "mtgjson",
+        profileKey: "mtg-set-reference-data",
+        overrides: { normalized: magicSetReferenceObservation() },
+      },
+      {
+        id: "obs_lorcana_set",
+        providerKey: "scrydex",
+        profileKey: "lorcana-set-reference-data",
+        overrides: { normalized: lorcanaSetReferenceObservation() },
+      },
+      {
+        id: "obs_one_piece_set",
+        providerKey: "scrydex",
+        profileKey: "one-piece-set-reference-data",
+        overrides: { normalized: onePieceSetReferenceObservation() },
+      },
+      {
+        id: "obs_yugioh_set",
+        providerKey: "ygojson",
+        profileKey: "yugioh-set-reference-data",
+        overrides: { normalized: { ...lorcanaSetReferenceObservation(), kind: "yugioh-set-reference", tcg: "yugioh" } },
+      },
+    ];
+    const { deps, insertedWorkUnits } = reapplyQueue(
+      selected.map(({ id, providerKey, overrides }) =>
+        sourceObservationDetailRow({ observation_id: id, provider_key: providerKey, ...overrides }),
+      ),
+    );
+    const services = createSourceObservationRuntime(
+      deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      createMutableProfileVersionReader(catalogProviderIntegrationProfileVersions),
+    );
+
+    await services.enqueueBulkReviewJob({
+      action: "reapply",
+      observationIds: selected.map(({ id }) => id),
+      context,
+    });
+
+    expect(
+      insertedWorkUnits.map(({ payload }) => {
+        const snapshot = payload.profileSnapshot as Record<string, unknown> | null;
+        return [payload.observationId, snapshot?.providerKey, snapshot?.profileKey];
+      }),
+    ).toEqual(selected.map(({ id, providerKey, profileKey }) => [id, providerKey, profileKey]));
+  });
 });
+
+/** A database that knows `observations` and keeps the work units a queued job writes. */
+function reapplyQueue(observations: readonly ReturnType<typeof sourceObservationDetailRow>[]) {
+  const insertedWorkUnits: Array<Readonly<{ unitId: string; payload: Record<string, unknown> }>> = [];
+  const deps = {
+    db: {
+      query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("FROM catalog_source_observations") && sql.includes("WHERE observation_id = $1")) {
+          const rows = observations.filter((observation) => observation.observation_id === values[0]);
+          return { rowCount: rows.length, rows: rows as T[] };
+        }
+
+        if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_jobs")) {
+          const payload = JSON.parse(String(values[2])) as Record<string, unknown>;
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                job_id: values[0],
+                job_kind: values[1],
+                payload,
+                event_context: JSON.parse(String(values[4])),
+                status: "queued",
+                progress: JSON.parse(String(values[3])),
+                result: null,
+                error_message: null,
+                claim_owner_id: null,
+                claimed_until: null,
+                created_at: "2026-05-28T00:00:00.000Z",
+                started_at: null,
+                completed_at: null,
+                updated_at: "2026-05-28T00:00:00.000Z",
+              },
+            ] as T[],
+          };
+        }
+
+        if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_work_units")) {
+          const units = JSON.parse(String(values[1])) as Array<{
+            unit_id: string;
+            payload: Record<string, unknown>;
+          }>;
+          insertedWorkUnits.push(...units.map((unit) => ({ unitId: unit.unit_id, payload: unit.payload })));
+          return { rowCount: units.length, rows: [] as T[] };
+        }
+
+        if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_job_events")) {
+          return { rowCount: 1, rows: [{ sequence: 1 }] as T[] };
+        }
+
+        if (sql.includes("SELECT pg_notify")) {
+          return { rowCount: 1, rows: [] as T[] };
+        }
+
+        return { rowCount: 0, rows: [] as T[] };
+      },
+    },
+    eventStore: {
+      readStream: async () => [],
+      appendToStream: async () => [],
+      readAll: async () => [],
+    },
+    checkpointStore: {
+      loadCheckpoint: async () => "0",
+      saveCheckpoint: async () => undefined,
+    },
+  } as unknown as CatalogRuntimeDeps;
+  return { deps, insertedWorkUnits };
+}

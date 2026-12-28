@@ -12,6 +12,7 @@ export type FulfillmentShipmentLineRow = Readonly<{
   item_title: string;
   item_subtitle: string | null;
   product_summary: string | null;
+  card_variant: string | null;
   quantity: number;
   packing_confirmed_quantity: number;
   packing_confirmed_at: string | null;
@@ -577,19 +578,23 @@ async function loadShipmentContents(db: PgQueryable, shipmentId: string) {
   const [linesResult, exceptionsResult] = await Promise.all([
     db.query<FulfillmentShipmentLineRow>(
       `SELECT
-         line_id,
-         order_line_id,
-         catalog_catalog_item_id,
-         product_id,
-         item_title,
-         item_subtitle,
-         product_summary,
-         quantity,
-         packing_confirmed_quantity,
-         packing_confirmed_at
-       FROM fulfillment_shipment_line_pages
-       WHERE shipment_id = $1
-       ORDER BY line_index ASC, line_id ASC`,
+         line.line_id,
+         line.order_line_id,
+         line.catalog_catalog_item_id,
+         line.product_id,
+         line.item_title,
+         line.item_subtitle,
+         line.product_summary,
+         sold.card_variant,
+         line.quantity,
+         line.packing_confirmed_quantity,
+         line.packing_confirmed_at
+       FROM fulfillment_shipment_line_pages AS line
+       JOIN fulfillment_shipment_pages AS page ON page.shipment_id = line.shipment_id
+       LEFT JOIN fulfillment_order_source_lines AS sold
+         ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
+       WHERE line.shipment_id = $1
+       ORDER BY line.line_index ASC, line.line_id ASC`,
       [shipmentId],
     ),
     db.query<FulfillmentShipmentExceptionRow>(
