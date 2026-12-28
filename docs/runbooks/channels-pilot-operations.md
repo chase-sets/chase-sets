@@ -501,8 +501,8 @@ most once. If eBay's answer is lost, the job asks eBay about the task, and then 
 
 Limits:
 
-- A seller's listings are read for labels at most 12 times in 24 hours. A batch uses usually 6 at
-  most: the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch usually uses up to 6:
+  the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
   look adds one. These reads do not use up the seller's own 24 listing checks, but count toward the
   daily limit for all sellers together.
 - A look that fails is tried again after 1, 2 and 4 hours and then once a day.
