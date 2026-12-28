@@ -34,6 +34,8 @@ const context = {
 };
 const reused =
   "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.";
+const outdated =
+  "Someone took another action on this after you opened the page. Read the latest action, then choose again if you still want this one.";
 
 const actions = [
   {
@@ -45,6 +47,8 @@ const actions = [
     otherAction: "acknowledge",
     recorded: ["platform-operations.risk-alert.action-recorded"],
     holds: 1,
+    // The hold is placed before the action is recorded, so the action is recorded all the same.
+    overtaken: 200,
   },
   {
     name: "a reported listing's removal",
@@ -58,6 +62,7 @@ const actions = [
       "platform-operations.reported-content.listing-removal-directed",
     ],
     holds: 0,
+    overtaken: 409,
   },
 ] as const;
 
@@ -131,10 +136,14 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
       createRiskAlertRoutes(createRiskAlertRuntime({ db, eventStore, payoutReviewHoldCrossContext })),
     );
     app.route("/reported-content", createReportedContentRoutes(createReportedContentRuntime({ db, eventStore })));
-    return async (id: string | null, change: Readonly<Record<string, unknown>> = {}) => {
+    return async (id: string | null, change: Readonly<Record<string, unknown>> = {}, seen?: string) => {
       const response = await app.request(action.path, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(id === null ? {} : { "Idempotency-Key": id }) },
+        headers: {
+          "Content-Type": "application/json",
+          ...(id === null ? {} : { "Idempotency-Key": id }),
+          ...(seen === undefined ? {} : { "If-Match": `"${seen}"` }),
+        },
         body: JSON.stringify({ ...action.body, ...change }),
       });
       return { status: response.status, text: await response.text() };
@@ -157,6 +166,12 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
     ).rows.length;
   }
   const types = async () => (await recorded()).map((event) => event.event_type);
+  /** When the latest action was recorded, as the queue's read returns it. */
+  async function latest() {
+    const at = (await recorded()).filter((event) => event.event_type.endsWith(".action-recorded")).at(-1)!.payload.recordedAt;
+    const read = await pools["platform-operations"].query<{ at: string }>("SELECT $1::timestamptz::text AS at", [at]);
+    return read.rows[0]!.at;
+  }
 
   it("records it once when it is sent again after its answer was lost", async () => {
     const id = createId(action.prefix);
@@ -275,6 +290,67 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
       createId(action.prefix === "raa" ? "rca" : "raa"),
     ]) {
       const answer = await desk()(wrong);
+      expect(answer.status, wrong).toBe(400);
+      expect(JSON.parse(answer.text)).toMatchObject({ error: { reason: "invalid-request" } });
+    }
+    expect(await types()).toEqual([]);
+    expect(await holdsPlaced()).toBe(0);
+  });
+
+  it("refuses it from a page that has not shown the latest action, and records it from one that has", async () => {
+    const colleague = desk({ userId: createId("usr") });
+    expect((await colleague(createId(action.prefix), { action: action.otherAction }, "none")).status).toBe(200);
+    const first = await latest();
+
+    // With the page's id, and without one: what the page had shown is checked either way.
+    for (const id of [createId(action.prefix), null]) {
+      const answer = await desk()(id, {}, "none");
+      expect(answer.status, answer.text).toBe(409);
+      expect(JSON.parse(answer.text)).toEqual({
+        error: { code: "action_outdated", reason: "action-outdated", message: outdated },
+      });
+    }
+    expect(await types()).toEqual([action.recorded[0]]);
+    expect(await holdsPlaced()).toBe(0);
+
+    const id = createId(action.prefix);
+    expect((await desk()(id, {}, first)).status).toBe(200);
+    expect(await types()).toEqual([action.recorded[0], ...action.recorded]);
+    expect(await holdsPlaced()).toBe(action.holds);
+
+    // A page that showed the first of the two is behind again, but a repeat is answered as saved.
+    expect((await colleague(createId(action.prefix), { action: action.otherAction }, first)).status).toBe(409);
+    expect((await colleague(createId(action.prefix), { action: action.otherAction }, await latest())).status).toBe(200);
+    const again = await desk()(id, {}, first);
+    expect(again.status, again.text).toBe(200);
+    expect(JSON.parse(again.text)).toMatchObject({ id });
+    expect(await types()).toHaveLength(action.recorded.length + 2);
+  });
+
+  it("looks again when another action is recorded while it is on its way", async () => {
+    const colleague = desk({ userId: createId("usr") });
+    let overtaken = false;
+    const send = desk({
+      append: (commit) => async (input) => {
+        if (!overtaken) {
+          overtaken = true;
+          const other = await colleague(createId(action.prefix), { action: action.otherAction }, "none");
+          expect(other.status, other.text).toBe(200);
+        }
+        return commit(input);
+      },
+    });
+
+    const answer = await send(createId(action.prefix), {}, "none");
+
+    expect(answer.status, answer.text).toBe(action.overtaken);
+    expect(await types()).toEqual([action.recorded[0], ...(action.overtaken === 200 ? action.recorded : [])]);
+    expect(await holdsPlaced()).toBe(action.holds);
+  });
+
+  it("refuses a page that names what it had shown in no way it can read", async () => {
+    for (const wrong of ["", "1", "yesterday", "2026-12-28", "*"]) {
+      const answer = await desk()(createId(action.prefix), {}, wrong);
       expect(answer.status, wrong).toBe(400);
       expect(JSON.parse(answer.text)).toMatchObject({ error: { reason: "invalid-request" } });
     }

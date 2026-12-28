@@ -66,6 +66,11 @@ fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
 }
 
+/// The refusal of a moderation or risk alert action whose page had not shown the latest one.
+fn outdated() -> Response {
+    refusal(StatusCode::CONFLICT, "action_outdated", "Someone took another action on this after you opened the page.")
+}
+
 /// An integration job the API queued (`202` with its `jobId`) and the write's receipt.
 fn queued(id: &str) -> Response {
     let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -876,6 +881,8 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
             "report_count": 2, "reasons": [{ "reason": "counterfeit", "count": 2 }],
             "first_reported_at": "2026-10-28T12:00:00.000Z", "last_reported_at": "2026-10-29T12:00:00.000Z",
             "auto_unlisted_at": null, "last_action": "contact-seller", "last_action_at": "2026-10-29T13:00:00.000Z",
+            "last_action_note": if listing { json!("Asked for <b>proof</b>.") } else { Value::Null },
+            "last_action_by_user_id": if listing { json!("usr_colleague") } else { Value::Null },
         })
     };
     let detail = |kind: &str, id: &str| {
@@ -902,6 +909,7 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         // Nothing about this one answers.
         (_, "/listing/lst_down" | "/listing/lst_down/actions") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         (Method::POST, "/listing/lst_1/actions") if body.contains("No answer") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Overtaken") => outdated(),
         // An answer cut short: the action was saved, and nothing says so.
         (Method::POST, "/listing/lst_1/actions") if body.contains("Cut short") => (StatusCode::OK, "{").into_response(),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
@@ -1350,16 +1358,18 @@ fn support_lookup(reference: &str) -> Response {
 }
 
 /// Platform Operations' risk alerts: a candidate with evidence and a threshold, and an
-/// acknowledged one that is not a candidate, whose payout review is refused. Other actions answer
-/// their receipt.
+/// acknowledged one that is not a candidate, whose payout review is refused. The person signed in
+/// acknowledged it. Other actions answer their receipt.
 fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
     let alert = |id: &str, status: &str, candidate: bool| {
+        let acted = |value: &str| if candidate { Value::Null } else { json!(value) };
         json!({
             "alert_id": id, "account_id": "acc_seller", "alert_kind": "chargeback-velocity", "status": status,
             "severity": "high", "manual_payout_review_candidate": candidate,
             "evidence": { "chargebackCount": 3, "windowDays": "30" }, "threshold": { "minChargebacks": 3 },
             "first_triggered_at": "2026-10-28T12:00:00.000Z", "last_triggered_at": "2026-10-29T12:00:00.000Z",
-            "last_action": null, "last_action_at": null, "last_action_note": null, "last_action_by_user_id": null,
+            "last_action": acted("acknowledge"), "last_action_at": acted("2026-10-29 13:00:00.5+00"),
+            "last_action_note": acted("Known seller."), "last_action_by_user_id": acted("usr_1"),
             "updated_at": "2026-10-29T12:00:00.000Z",
         })
     };
@@ -1383,6 +1393,7 @@ fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
         (Method::POST, "/ral_1/actions") if body.contains("No answer") => {
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
         }
+        (Method::POST, "/ral_2/actions") if body.contains("Overtaken") => outdated(),
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -8350,6 +8361,95 @@ async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() 
         }
         assert_eq!(sent().len(), before + 1);
     }
+}
+
+#[tokio::test]
+async fn an_action_from_a_page_that_has_not_shown_the_latest_one_is_refused_with_who_did_what_and_when() {
+    let pilot = Pilot::new().await;
+    // What the API was told each action's page had shown, `None` where it was told nothing.
+    let shown = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("if-match").map(|at| at.to_str().unwrap().to_owned())).collect()
+    };
+    let field = |seen: &str| format!(r#"<input type="hidden" name="seen" value="{seen}">"#);
+    for (at, action, name, seen, latest, note) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "dismiss",
+            "Dismiss",
+            "2026-10-29T13:00:00.000Z",
+            "usr_colleague chose Contact seller at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.",
+        ),
+        (
+            "/support/risk-alerts/ral_2",
+            "acknowledge",
+            "Acknowledge",
+            "2026-10-29 13:00:00.5+00",
+            "You chose Acknowledge at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Known seller.",
+        ),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        assert!(html.contains(&field(seen)), "{html}");
+        let id = action_id(&html);
+        let send = |seen: &str| {
+            let seen = percent_encoding::utf8_percent_encode(seen, percent_encoding::NON_ALPHANUMERIC);
+            post_as("moderator", at, &format!("action_id={id}&seen={seen}&action={action}&note=Overtaken"), false)
+        };
+
+        // The page had shown no action: the one it is drawn with now is the one it had not.
+        let (status, _, html) = pilot.send(send("none")).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!(
+            "{name} was refused. {latest}, after you opened this page. Read the latest action, then choose again if you still want this one."
+        );
+        assert!(html.contains(&refused), "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+        assert!(html.contains(&note_field(at, "Overtaken")) && html.contains(note), "both notes: {html}");
+        assert!(html.contains(&field(seen)) && action_id(&html) != id, "the next action has seen it: {html}");
+
+        // The latest action is not readable yet, so the page does not name the one before it.
+        let (status, _, html) = pilot.send(send(seen)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!("{name} was refused. Someone took another action on this after you opened the page.");
+        assert!(html.contains(&refused) && !html.contains(latest), "{html}");
+        assert_eq!(shown().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(), [
+            Some(r#""none""#.to_owned()),
+            Some(format!(r#""{seen}""#)),
+        ]);
+
+        // A page from before this sends nothing, and what no page made is not sent on.
+        let before = shown().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fine"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(shown()[before..], [None]);
+        for wrong in ["yesterday", "\"", "2026-10-29T13:00:00.000Z\r\nx: y"] {
+            assert_eq!(pilot.send(send(wrong)).await.0, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(shown().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_target_and_an_alert_show_their_latest_action_with_its_note_and_person() {
+    let pilot = Pilot::new().await;
+    for (at, words) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            ["Latest moderation action: contact seller", "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.", "Chosen by: usr_colleague"],
+        ),
+        ("/support/reported-content/review/rev_1", ["contact seller at", "No note was added.", "Chosen by: Unknown person"]),
+        ("/support/risk-alerts/ral_2", ["Latest action: Acknowledge at", "Note: Known seller.", "Chosen by: You"]),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        for text in words {
+            assert!(html.contains(text), "{text}: {html}");
+        }
+    }
+    let (_, _, html) = pilot.send(get("/support/risk-alerts/ral_1", Some("moderator"))).await;
+    assert!(!html.contains("Chosen by") && !html.contains("No note"), "nothing was done yet: {html}");
+    assert!(html.contains(r#"<input type="hidden" name="seen" value="none">"#), "{html}");
 }
 
 #[tokio::test]
