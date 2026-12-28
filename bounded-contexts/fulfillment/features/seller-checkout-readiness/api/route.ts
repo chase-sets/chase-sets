@@ -21,6 +21,7 @@ export function createSellerShippingSetupRoutes(services: SellerShippingSetupSer
     "/account/seller-shipping-setup",
     "/guest/seller-shipping-setup",
     "/operations/seller-shipping-support",
+    "/operations/accounts/:accountId/seller-shipping-support",
   ])
     app.use(path, noStore);
   app.onError((error, c) => {
@@ -68,6 +69,9 @@ export function createSellerShippingSetupRoutes(services: SellerShippingSetupSer
   app.put("/account/seller-shipping-setup", save("account"));
   app.put("/guest/seller-shipping-setup", save("guest"));
 
+  app.get("/operations/accounts/:accountId/seller-shipping-support", async (c) =>
+    c.json(await services.readSupport(c.get("actor"), c.req.param("accountId"))),
+  );
   app.post("/operations/seller-shipping-support", async (c) => {
     const context = c.get("context");
     if (!context || !c.get("actor")) throw new SellerShippingError("forbidden");

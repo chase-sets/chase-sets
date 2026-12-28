@@ -22,6 +22,8 @@ import {
 } from "@chase-sets/event-core-postgres";
 import {
   discoverPromotionTargets,
+  findSharedPromotionReferences,
+  foldPromotionTargetBinding,
   locatedPromotionSourceTargets,
   type PromotionTargetDiscovery,
   type PromotionTargetBinding,
@@ -31,6 +33,7 @@ import {
   promotionTargetKeyIdentity,
   canonicalPromotionTargetKey,
   promotionTargetKeySchema,
+  type PromotionReferenceKey,
   type PromotionTargetKey,
 } from "./promotion-target-identity";
 import { locatePromotionReferenceStreams, requirePromotionTargetIndexes } from "./promotion-reference-locator";
@@ -123,6 +126,8 @@ export type PromotionTargetExclusion = Readonly<{
     }>,
   ): Promise<PromotionTargetSession>;
   detach(input: DetachPromotionTargetReferencesInput): Promise<DetachPromotionTargetReferencesResult>;
+  /** The identities of the item references that one provider gives to different cards. */
+  sharedReferences(references: readonly PromotionReferenceKey[]): Promise<ReadonlySet<string>>;
 }>;
 
 export function createPostgresPromotionTargetExclusion(input: {
@@ -203,17 +208,27 @@ export function createPromotionTargetExclusion(ports: {
     });
     for (const key of unique) {
       const identity = promotionTargetKeyIdentity(key);
-      const binding = evidence.bindings.get(identity) ?? null;
+      const binding = evidence.bindings.get(identity) ?? evidence.shared.get(identity)?.binding ?? null;
       if (binding && binding.targetId !== input.itemId) throw new Error("promotion-target-detach-bound-elsewhere");
       if (binding) {
         assertPromotionTargetExecutionComplete(binding, itemHistory);
         const streamId = promotionTargetBindingStream(key);
         const history = evidence.histories.get(streamId) ?? [];
+        // A release must follow a claim on its own stream, and an older claim can be on another one.
+        const claim = foldPromotionTargetBinding(streamId, history)
+          ? []
+          : [
+              {
+                eventType: "catalog.promotion-target.bound",
+                payload: { version: 2, key, targetId: input.itemId, operationId, generation: history.length + 1 },
+              },
+            ];
         bindingInputs.push({
           streamId,
           expectedVersion: versions.get(streamId) ?? 0,
           context: input.context,
           events: [
+            ...claim,
             {
               eventType: "catalog.promotion-target.released",
               payload: {
@@ -221,7 +236,7 @@ export function createPromotionTargetExclusion(ports: {
                 key,
                 previousTargetId: input.itemId,
                 operationId,
-                generation: history.length + 1,
+                generation: history.length + claim.length + 1,
                 reason: "operator-detach-promotion-target-reference",
               },
             },
@@ -265,8 +280,14 @@ export function createPromotionTargetExclusion(ports: {
     return { itemId: input.itemId, detached, unlinked };
   };
 
+  const sharedReferences: PromotionTargetExclusion["sharedReferences"] = async (references) => {
+    await ports.ready();
+    return findSharedPromotionReferences({ eventStore: ports.eventStore, references, locate: ports.locate });
+  };
+
   const boundary: PromotionTargetExclusion = {
     detach,
+    sharedReferences,
     async acquire(input) {
       await ports.ready();
       const evidence = await discoverPromotionTargets({
@@ -487,6 +508,7 @@ export function createPromotionTargetExclusion(ports: {
   };
   return {
     detach,
+    sharedReferences,
     async acquire(input) {
       for (let attempt = 0; ; attempt++) {
         try {

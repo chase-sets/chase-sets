@@ -239,6 +239,11 @@ export type CheckoutSellListOfferReview = Readonly<{
   comparison: CheckoutSellListOfferTermsComparison | null;
   message: string | null;
   evidence: MarketplaceListingEvidenceCoverage | null;
+  /**
+   * For an unavailable line, the seller's Listing the Offer can be sold from now, when that Listing or
+   * the Offer's terms are not the ones the line was added with. Adding the Offer again takes them.
+   */
+  currentListingId?: string | null;
 }>;
 
 export type CheckoutSellListOfferTermsComparisonField =
@@ -614,7 +619,12 @@ function selectedOfferMatchesLine(offer: ReturnType<typeof mapSellOfferRow>, lin
   );
 }
 
-function selectedOfferUnavailableMessage(offer: ReturnType<typeof mapSellOfferRow> | null | undefined, error: unknown) {
+function selectedOfferUnavailableMessage(
+  offer: ReturnType<typeof mapSellOfferRow> | null | undefined,
+  error: unknown,
+  match: CheckoutSellOfferMatch | null,
+  otherListing: boolean,
+) {
   if (offer === null) {
     return error instanceof Error ? error.message : "Offer not found.";
   }
@@ -629,7 +639,16 @@ function selectedOfferUnavailableMessage(offer: ReturnType<typeof mapSellOfferRo
 
   const message = error instanceof Error ? error.message : "";
   if (message === "Offer not found.") {
-    return "Create a matching listing before accepting this offer.";
+    if (match && !match.can_fulfill) {
+      return "None of your listings on sale has enough available for this offer. Add stock to one, then accept the offer.";
+    }
+    if (match && !otherListing) {
+      // The line's own Listing still matches here, so what Marketplace refused is not known.
+      return "This offer can't be accepted right now. Try again in a few minutes.";
+    }
+    return otherListing
+      ? "The listing you added this offer with can't be used right now. You have another one on sale for this item."
+      : "None of your listings on sale fits this offer. Put yours back on sale, or create one, then accept the offer.";
   }
 
   return message || "Offer terms are unavailable.";
@@ -916,6 +935,10 @@ const offerMatchSelectSql = `
   END AS offer_to_listing_price_bps,
   'available' AS seller_listing_availability_status`;
 
+/**
+ * The seller's Listing for an Offer: one with enough stock for it when there is one, the cheapest of
+ * those. Marketplace accepts the Offer with the Listing the line names.
+ */
 function offerMatchListingJoinSql(sellerAccountSql: string) {
   return `
   INNER JOIN LATERAL (
@@ -925,14 +948,18 @@ function offerMatchListingJoinSql(sellerAccountSql: string) {
       option.price_currency_code AS listing_price_currency_code,
       option.listing_stream_version AS listing_stream_version,
       option.listing_quantity_cap,
-      LEAST(
-        option.listing_quantity_cap,
-        GREATEST(
-          COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
-          0
-        )
-      )::integer AS listing_visible_quantity
+      stock.visible_quantity AS listing_visible_quantity
     FROM checkout_marketplace_seller_options AS option
+    CROSS JOIN LATERAL (
+      SELECT
+        LEAST(
+          option.listing_quantity_cap,
+          GREATEST(
+            COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
+            0
+          )
+        )::integer AS visible_quantity
+    ) AS stock
     WHERE option.seller_account_id = ${sellerAccountSql}
       AND option.status = 'active'
       AND option.product_id = offer.product_id
@@ -940,6 +967,7 @@ function offerMatchListingJoinSql(sellerAccountSql: string) {
       AND offer.price_currency_code IS NOT NULL
       AND option.price_currency_code = offer.price_currency_code
     ORDER BY
+      (stock.visible_quantity >= offer.quantity_requested) DESC,
       CASE
         WHEN option.price_amount > 0 THEN offer.price_amount / option.price_amount
         ELSE 0
@@ -1110,7 +1138,7 @@ export async function loadCheckoutSellListRawReview(
           throw new Error("Offer is unavailable.");
         }
         if (!selectedOfferMatchesLine(offer, line)) {
-          throw new Error("Selected offer no longer matches this Sell List line.");
+          throw new Error("This offer changed after you added it.");
         }
         if (offer.status !== "submitted") {
           throw new Error("Offer is no longer submitted.");
@@ -1135,6 +1163,10 @@ export async function loadCheckoutSellListRawReview(
         };
       } catch (error) {
         const standardPreview = await standardPreviewPromise;
+        // The match is picked by price, so it can be a Listing without the stock this Offer needs.
+        const usable = match?.can_fulfill ? match : null;
+        const otherListing = usable !== null && usable.listing_id !== line.listing_id;
+        const changed = offer !== null && !selectedOfferMatchesLine(offer, line);
         return {
           lineId: line.line_id,
           status: "unavailable",
@@ -1142,8 +1174,9 @@ export async function loadCheckoutSellListRawReview(
           comparison: params.includeStandardComparison
             ? { status: "final-unavailable", standardPreview, changedFields: [] }
             : null,
-          message: selectedOfferUnavailableMessage(offer, error),
+          message: selectedOfferUnavailableMessage(offer, error, match, otherListing),
           evidence,
+          currentListingId: usable && (otherListing || changed) ? usable.listing_id : null,
         };
       }
     }),

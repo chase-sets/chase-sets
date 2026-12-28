@@ -3,7 +3,7 @@
 //! are compiled once, here, instead of once per projection and verb in the
 //! host that serves them all; only a projection's own handler and the thin entry
 //! points are compiled per projection.
-use super::{Error, Handler, Projection, Terminals};
+use super::{Error, Handler, Projection, Terminals, steps::Steps};
 use crate::{Fact, Replay, recovery::Reset};
 use std::{future::Future, pin::Pin};
 
@@ -11,15 +11,19 @@ use std::{future::Future, pin::Pin};
 /// every crate that awaits it, so each entry point's body is boxed here.
 pub(super) type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + 'a>>;
 
-/// A projection's two handlers behind a vtable.
+/// A projection's handlers behind a vtable.
 trait Handles {
     fn apply<'a>(&'a self, handler: &'a mut Handler<'_>, event: &'a Fact) -> Boxed<'a, ()>;
+    fn after_rollback<'a>(&'a self, steps: &'a mut Steps<'_>, event: &'a Fact) -> Boxed<'a, ()>;
     fn reset<'a>(&'a self, handler: &'a mut Handler<'_>) -> Boxed<'a, ()>;
 }
 
 impl<P: Projection> Handles for P {
     fn apply<'a>(&'a self, handler: &'a mut Handler<'_>, event: &'a Fact) -> Boxed<'a, ()> {
         Box::pin(Projection::apply(self, handler, event))
+    }
+    fn after_rollback<'a>(&'a self, steps: &'a mut Steps<'_>, event: &'a Fact) -> Boxed<'a, ()> {
+        Box::pin(Projection::after_rollback(self, steps, event))
     }
     fn reset<'a>(&'a self, handler: &'a mut Handler<'_>) -> Boxed<'a, ()> {
         Box::pin(Projection::reset(self, handler))
@@ -55,6 +59,15 @@ impl<'a> Member<'a> {
 
     pub(super) async fn apply(&self, handler: &mut Handler<'_>, event: &Fact) -> Result<(), Error> {
         self.handlers.apply(handler, event).await
+    }
+
+    /// What the event's handler deferred (`Projection::after_rollback`).
+    pub(super) async fn after_rollback(
+        &self,
+        steps: &mut Steps<'_>,
+        event: &Fact,
+    ) -> Result<(), Error> {
+        self.handlers.after_rollback(steps, event).await
     }
 
     /// The group's own reset of its read model (`Projection::reset`).

@@ -137,18 +137,34 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
     }
 }
 
+/// The account pages that send a seller to verify their email (`auth::unable_to_sell`), each with the
+/// pages under it.
+const SELLING: [&str; 7] = [
+    "/account/bulk-reprice",
+    "/account/desk/pricing-health",
+    "/account/desk/repricing",
+    "/account/inventory/unlisted",
+    "/account/listings",
+    "/account/offers/matches",
+    "/account/repricing",
+];
+
 /// What the member verifies their email to do on `return_to`: its marker, on the page it is for.
 fn purpose(return_to: &str) -> Option<Purpose> {
     let (path, query) = return_to.split_once('?')?;
     let is = |purpose: Purpose| query.split('&').any(|pair| pair.split_once('=') == Some((RETURN_PARAMETER, purpose.key())));
     let on = |pages: &str| path.strip_prefix(pages).is_some_and(|id| !id.is_empty() && !id.contains('/'));
     let (purchase, checkout) = (on("/account/purchases/"), on("/checkout/buy/session/"));
+    let under = |page: &str| path.strip_prefix(page).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let selling = on("/items/") || SELLING.into_iter().any(under);
     if purchase && is(Purpose::CancelPurchase) {
         Some(Purpose::CancelPurchase)
     } else if purchase && is(Purpose::PayPurchase) {
         Some(Purpose::PayPurchase)
     } else if checkout && is(Purpose::PayCheckout) {
         Some(Purpose::PayCheckout)
+    } else if selling && is(Purpose::Sell) {
+        Some(Purpose::Sell)
     } else {
         None
     }
@@ -176,6 +192,7 @@ pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)
         Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_context_purchase_about()),
         Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_context_purchase_about()),
         Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_context_checkout_about()),
+        Purpose::Sell => (p.sign_in_context_sell(), p.sign_in_context_sell_about()),
     })
 }
 

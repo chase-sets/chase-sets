@@ -572,6 +572,20 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     {
         return unshipped_orders(account, cookie.contains("lagging"));
     }
+    if let Some(account) = uri
+        .path()
+        .strip_prefix("/api/marketplace/operations/accounts/")
+        .and_then(|rest| rest.strip_suffix("/seller-shipping-support"))
+    {
+        return seller_shipping(account, cookie.contains("lagging"));
+    }
+    if uri.path() == "/api/marketplace/operations/seller-shipping-support" && method == Method::POST {
+        // Fulfillment answers a code and no words.
+        return match body.contains("Too late") {
+            true => (StatusCode::CONFLICT, Json(json!({ "error": { "code": "conflicting-operation" } }))).into_response(),
+            false => Json(json!({ "support": {}, "revision": 2, "recordedAt": "2026-12-27T00:00:00.000Z" })).into_response(),
+        };
+    }
     if let Some(rest) = uri.path().strip_prefix("/api/identity/") {
         if rest == "access-hub/accounts/acc_1"
             && cookie.contains("lagging")
@@ -642,6 +656,28 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
         _ => json!({ "channels": [], "shipments": 0 }),
     };
     Json(orders).into_response()
+}
+
+/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
+/// saving a setup, and any other account has nothing.
+fn seller_shipping(account: &str, down: bool) -> Response {
+    if down {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": { "code": "source-unavailable" } }))).into_response();
+    }
+    let shipping = match account {
+        "acc_1" => json!({ "labelPreference": "prepaid-label", "support": null }),
+        "acc_big" => json!({
+            "labelPreference": "seller-label-later",
+            "support": { "prepaid-label": "enabled", "seller-label-later": "revoked" },
+        }),
+        "acc_closed_trusted" => json!({
+            "labelPreference": null,
+            "support": { "prepaid-label": "enabled", "seller-label-later": "enabled" },
+        }),
+        _ => json!({ "labelPreference": null, "support": null }),
+    };
+    Json(shipping).into_response()
 }
 
 /// An account with thousands of members, as Identity answers its workspace: the first page (a row
@@ -7330,6 +7366,89 @@ async fn closing_an_account_says_what_it_still_has_to_ship() {
     assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
 }
 
+/// A platform admin sees whether an account can ship what it sells and turns it on, or one label
+/// choice on or off, always with a reason. Nobody else sees it or can send it.
+#[tokio::test]
+async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
+    const CHANGE: &str = "/api/marketplace/operations/seller-shipping-support";
+    let pilot = Pilot::new().await;
+    let card = |html: &str| {
+        let card = &html[html.find(">Shipping</h2>").expect("the shipping card")..];
+        card[..card.find("</section>").expect("the card's end")].to_owned()
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    let waiting = card(&html);
+    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    {
+        assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
+    }
+    assert!(!waiting.contains("<select"), "there is one thing to do first: {waiting}");
+    let operation = waiting.split_once(r#"name="operationId" value=""#).unwrap().1.split_once('"').unwrap().0.to_owned();
+    assert!(operation.starts_with("ssp_"), "{operation}");
+
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_big", Some("access-admin"))).await;
+    let some = card(&html);
+    for words in
+        ["can't confirm a sale until shipping is on", r#"value="enable:seller-label-later""#, r#"value="revoke:prepaid-label""#]
+    {
+        assert!(some.replace("&#39;", "'").contains(words), "{words}: {some}");
+    }
+    assert!(!some.contains(r#"value="initialize""#) && !some.contains(r#"value="enable:prepaid-label""#), "{some}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
+    let closed = card(&html);
+    assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
+    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
+    let already = card(&html);
+    assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
+    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let unread = card(&html);
+    assert!(unread.contains("read this account") && !unread.contains("<form"), "nothing is changed unseen: {unread}");
+
+    let body = format!("intent=change-shipping&shippingChange=initialize&reason=+Checked+their+address+&operationId={operation}");
+    let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/access/accounts/acc_1");
+    let body = "intent=change-shipping&shippingChange=revoke:prepaid-label&reason=Moved+away&operationId=ssp_2";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_big", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let sent: Vec<Value> = pilot.calls_to(CHANGE).iter().map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    assert_eq!(
+        sent,
+        [
+            json!({ "owner": { "kind": "account", "accountId": "acc_1" }, "action": "initialize",
+                "reason": "Checked their address", "operationId": operation }),
+            json!({ "owner": { "kind": "account", "accountId": "acc_big" }, "action": "revoke",
+                "labelPreference": "prepaid-label", "reason": "Moved away", "operationId": "ssp_2" }),
+        ]
+    );
+
+    let start = "intent=change-shipping&shippingChange=initialize&operationId=ssp_3&reason=";
+    let (status, _, html) =
+        pilot.send(post_as("access-admin", "/access/accounts/acc_1", &format!("{start}Too+late"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("has already been changed") && card(&html).contains(r#"value="Too late""#), "{html}");
+    let writes = pilot.calls_to(CHANGE).len();
+    for reason in ["+", &"a".repeat(501)] {
+        let (status, _, html) =
+            pilot.send(post_as("access-admin", "/access/accounts/acc_1", &format!("{start}{reason}"), false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("Give a reason of up to 500 characters."), "{html}");
+    }
+    for change in ["", "enable", "enable:carrier", "initialize:prepaid-label"] {
+        let body = format!("intent=change-shipping&shippingChange={change}&reason=x&operationId=ssp_4");
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}");
+    }
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-staff"))).await;
+    assert!(!html.contains(">Shipping</h2>"), "{html}");
+    let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &format!("{start}x"), false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.calls_to(CHANGE).len(), writes, "nothing refused here reaches Fulfillment");
+}
+
 /// An address that names a user or a membership (as an access record's page and the access lists
 /// link it) opens the team tab, read for that record so it is drawn with its forms wherever it
 /// falls in the account's lists.
@@ -9663,7 +9782,9 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(says_saved(&html) && !page_body(&html).contains("<dialog"), "{html}");
 
-    // Review on the save form re-opens the sheet on the account chosen, writing nothing.
+    // The button that starts over re-opens the sheet on the account chosen, writing nothing.
+    let (_, _, html) = pilot.send(get("/commerce/terms?create=agreement", Some("terms-viewer"))).await;
+    assert!(html.contains("Start over from this account&#39;s fees") && html.contains("100 is 1%."), "{html}");
     let posts = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).count();
     let body = terms_body("create-agreement", &[("accountId", "acc_personal"), ("review", "account")], "");
     let (status, headers, _) =
@@ -9680,6 +9801,23 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!(sent["accountType"], "enterprise");
     assert_eq!(sent["shippingAllowancePercentageBps"], 0, "a schedule always states one: blank is 0, as admin-web's Number('')");
+    assert_eq!(sent["effectiveFrom"], "2026-11-01T00:00:00.000Z", "an instant goes as it was sent");
+
+    // The times are picked in UTC, and sent as instants.
+    let times = [("accountId", "acc_1"), ("effectiveUntil", "2026-12-01T09:30")];
+    let body = terms_body("create-agreement", &times, "Times").replacen("effectiveUntil=&", "", 1).replacen(
+        "2026%2D11%2D01T00%3A00%3A00%2E000Z",
+        "2026%2D11%2D01T08%3A15%3A00%2E5",
+        1,
+    );
+    let (status, _, html) = pilot.send(post_as("terms-viewer", "/commerce/terms?create=agreement", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let call = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).last().expect("the override");
+    let sent: Value = serde_json::from_str(&call.body).unwrap();
+    assert_eq!(
+        (&sent["effectiveFrom"], &sent["effectiveUntil"]),
+        (&json!("2026-11-01T08:15:00.500Z"), &json!("2026-12-01T09:30:00.000Z"))
+    );
 }
 
 #[tokio::test]
@@ -9733,6 +9871,11 @@ async fn a_refused_terms_write_keeps_its_sheet_and_what_was_sent() {
         page_body(&html).contains("<dialog") && html.contains(r#"value="Refused""#) && html.contains(r#"value="725""#),
         "the sheet keeps what was sent: {html}"
     );
+    // The sheet covers the page, so the refusal is in it, and once.
+    let sheet = page_body(&html).split_once("<dialog").unwrap().1.split_once("</dialog>").unwrap().0;
+    assert!(sheet.contains("Effective until must be after effective from."), "{html}");
+    assert_eq!(html.matches(r#"role="alert" tabindex="-1" autofocus>"#).count(), 1, "{html}");
+    assert!(sheet.contains(r#"name="effectiveFrom" value="2026-11-01T00:00:00.000""#), "{html}");
     let call = pilot.calls_to(TERMS_API).into_iter().find(|c| c.method == Method::PUT).expect("the revision");
     assert_eq!(call.path, "/api/commercial-terms/schedules/cts_next");
 
@@ -10093,6 +10236,9 @@ fn promo_api(method: &Method, rest: &str, body: &str) -> Response {
     if body.contains(r#""title":"refuse""#) {
         return refusal(StatusCode::UNPROCESSABLE_ENTITY, "invalid_promo_bar_message", "Title must be shorter.");
     }
+    if method == Method::DELETE && !rest.ends_with("/pbm_off") {
+        return refusal(StatusCode::CONFLICT, "promo_bar_message_changed", "This message just changed.");
+    }
     Json(json!({})).into_response()
 }
 
@@ -10178,6 +10324,25 @@ async fn promo_bar_writes_send_admin_webs_bodies_and_a_refusal_keeps_what_was_ty
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("Title must be shorter.") && html.contains(r#"value="refuse""#), "{html}");
+    // A refused edit keeps its sheet, which says why itself: it covers the page.
+    let edit = "intent=update&id=pbm_live&title=refuse&tone=info&displayOrder=10";
+    let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", edit, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let (page, sheet) = page_body(&html).split_once("<dialog").expect("the edit sheet");
+    assert!(!page.contains(r#"role="alert""#), "{page}");
+    let sheet = sheet.split_once("</dialog>").unwrap().0;
+    assert!(sheet.contains(r#"role="alert" tabindex="-1" autofocus"#) && sheet.contains("Title must be shorter."), "{sheet}");
+    assert!(sheet.contains(r#"value="refuse""#), "{sheet}");
+    // So does a refused deletion, unless its message is gone: then the page says it.
+    for (id, asks_again) in [("pbm_live", true), ("pbm_gone", false)] {
+        let delete = format!("intent=delete&id={id}");
+        let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", &delete, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let body = page_body(&html);
+        let (page, sheet) = body.split_once("<dialog").unwrap_or((body, ""));
+        assert_eq!(sheet.contains("This message just changed."), asks_again, "{id}: {body}");
+        assert_eq!(page.contains("This message just changed."), !asks_again, "{id}: {body}");
+    }
     let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", "intent=update", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("No promo bar change was applied."), "{html}");

@@ -34,6 +34,12 @@
     "zone": "This form did not say which time zone its times are in. Reload the page and send it again.",
     "evidence_too_large": "The photos are too large together. Send up to 10 photos of 10 MB each."
   },
+  "terms": {
+    "bps_hint": "In hundredths of a percent: 100 is 1%.",
+    "utc_hint": "In UTC, like the other dates on this page.",
+    "until_hint": "In UTC. Leave blank for no end.",
+    "start_from_account": "Start over from this account's fees"
+  },
   "error": {
     "brand": "Chase Sets Admin",
     "forbidden_title": "You don't have access",
@@ -100,7 +106,27 @@
     "to_ship_addresses": "After it closes, the buyers' addresses for TCGplayer and eBay orders are no longer available here. The seller has to finish those orders on TCGplayer or eBay.",
     "to_ship_tell_seller": "Tell the seller before you close it.",
     "to_ship_none": "We found no orders waiting to ship.",
-    "to_ship_unknown": "We couldn't count the orders this account still has to ship. Check with the seller before you close it."
+    "to_ship_unknown": "We couldn't count the orders this account still has to ship. Check with the seller before you close it.",
+    "shipping": "Shipping",
+    "shipping_about": "A seller can confirm a sale from their Sell List only when shipping is on for the label choice they saved.",
+    "shipping_waiting": "This seller has saved their shipping setup and can't confirm a sale until shipping is on for it.",
+    "shipping_no_setup": "This seller hasn't saved a shipping setup yet.",
+    "shipping_no_setup_start": "You can turn shipping on before they do.",
+    "shipping_unread": "We couldn't read this account's shipping. Reload to try again.",
+    "shipping_choice": "Seller's label choice",
+    "shipping_choice_none": "Not saved yet",
+    "shipping_prepaid": "Use prepaid labels",
+    "shipping_later": "Decide later",
+    "shipping_on": "On",
+    "shipping_off": "Off",
+    "shipping_change": "Change",
+    "shipping_turn_on": "Turn on: {choice}",
+    "shipping_turn_off": "Turn off: {choice}",
+    "shipping_reason": "Reason, kept with the change",
+    "shipping_start": "Turn shipping on",
+    "shipping_save": "Change shipping",
+    "shipping_reason_needed": "Give a reason of up to 500 characters. Shipping was not changed.",
+    "shipping_changed": "Shipping for this account has already been changed. Check it below before you try again."
   },
   "attention": {
     "reason_failed": "It could not be read. Reload to try again.",

@@ -7,6 +7,7 @@ import { CheckoutDomainError, type SellListLineId } from "../../../support/runti
 import {
   decideCheckoutSellList,
   evolveCheckoutSellList,
+  type CheckoutSellListLine,
   type CheckoutSellListState,
   type CheckoutSellListEvent,
   type CheckoutSellListCommand,
@@ -41,13 +42,32 @@ export type SellListLineCommand =
 export type SellListAttemptRequest = SellListAttemptQuery &
   Readonly<{ commands: readonly SellListLineCommand[]; newLineLimit?: number }>;
 
+type NormalizedLine = Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash"> & Readonly<{ quantity: number }>;
+
+/**
+ * Whether a line already holds the Offer's terms and the Listing that adding it again would take. An add
+ * that names no Listing reads no terms, so it has nothing to give the line.
+ */
+function sameSelectedOffer(line: CheckoutSellListLine, added: NormalizedLine) {
+  if (!added.listingId) return true;
+  const pairs: readonly [unknown, unknown][] = [
+    [line.listingId, added.listingId],
+    [line.quantity, added.quantity],
+    [line.offerPriceAmount, added.offerPriceAmount],
+    [line.offerPriceCurrencyCode, added.offerPriceCurrencyCode?.toUpperCase()],
+    [line.offerStreamVersion, added.offerStreamVersion],
+    [line.listingPriceAmount, added.listingPriceAmount],
+    [line.listingPriceCurrencyCode, added.listingPriceCurrencyCode?.toUpperCase()],
+    [line.listingStreamVersion, added.listingStreamVersion],
+  ];
+  return pairs.every(([held, current]) => (held ?? null) === (current ?? null));
+}
+
 export function createCheckoutSellListAttemptExecutor(
   deps: Readonly<{
     eventStore: EventStore;
     load: (streamId: string) => Promise<{ state: CheckoutSellListState; version: number }>;
-    normalize: (
-      line: Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash">,
-    ) => Promise<Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash"> & Readonly<{ quantity: number }>>;
+    normalize: (line: Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash">) => Promise<NormalizedLine>;
   }>,
 ) {
   const codec = createPassthroughDomainEventCodec<CheckoutSellListEvent>();
@@ -145,8 +165,10 @@ export function createCheckoutSellListAttemptExecutor(
             status = existing ? "merged" : "added";
             if (existing?.lineType === "product")
               apply({ type: "SetSellListLineQuantity", lineId, quantity: existing.quantity + normalized.quantity });
-            else if (!existing) {
-              if (request.newLineLimit !== undefined && state.lines.length >= request.newLineLimit)
+            else if (!existing || !sameSelectedOffer(existing, normalized)) {
+              // Adding an Offer again takes its terms and Listing as they are now, in the line it has.
+              if (existing) apply({ type: "RemoveSellListLine", lineId });
+              else if (request.newLineLimit !== undefined && state.lines.length >= request.newLineLimit)
                 throw new CheckoutDomainError(
                   "Anonymous Sell List line limit exceeded.",
                   "anonymous_sell_list_limit_exceeded",

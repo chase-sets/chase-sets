@@ -21,9 +21,9 @@ pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 
 /// attests that it is one, and is served only with the worker's decision whether
 /// its appends notify the wake relay (`wakes_variable`); so is a projection that
 /// signals, which appends too but attests nothing more. A group whose runner
-/// opens further databases, to settle requests (`Terminals::Context`) or to read
-/// (`Projection::READS`), is served only with those contexts' bindings, which it
-/// attests after its target's in that order.
+/// opens further databases, to settle requests (`Terminals::Context`) or for its
+/// handlers (`Projection::READS`), is served only with those contexts' bindings,
+/// which it attests after its target's in that order.
 pub struct Group {
     pub name: &'static str,
     pub replay: &'static Replay,
@@ -383,6 +383,9 @@ groups! {
     "instrument-check" => chase_sets_marketplace_payment_instrument_runner,
         group: Check, replay: CHECK_REPLAY,
         reaction: InstrumentCheck,
+        streams: &[];
+    "account-closure" => chase_sets_channel_account_closure_runner,
+        reaction: AccountClosure,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
