@@ -1100,9 +1100,13 @@ mod tests {
         life.does(create(json!({ "key": "a", "name": "A" })))
             .unwrap();
         let clause = |dimension: &str, options: &[&str]| json!({ "dimensionId": dimension, "optionIds": options });
-        let clauses = json!([clause("dim_3", &["chc_1"]), clause("dim_2", &["chc_9", "chc_8"])]);
+        let clauses = json!([
+            clause("dim_3", &["chc_1"]),
+            clause("dim_2", &["chc_9", "chc_8"])
+        ]);
         let label = json!({ "values": { "en": "Ten", "ja": "J" } });
-        let about = json!({ "code": "10", "label": label, "numericValue": 10, "appliesWhen": clauses });
+        let about =
+            json!({ "code": "10", "label": label, "numericValue": 10, "appliesWhen": clauses });
         life.does(add("chc_a", about.clone())).unwrap();
         life.does(add("chc_b", json!({ "code": "b" }))).unwrap();
         let is = |id: &str, expected: &Value| {
@@ -1135,11 +1139,22 @@ mod tests {
             assert!(!but(name, other), "{name}");
         }
         assert!(is("chc_b", &json!({ "code": "b", "label": "Label" })));
-        assert!(!is("chc_b", &json!({ "code": "b", "label": "Label", "numericValue": 0 })));
+        assert!(!is(
+            "chc_b",
+            &json!({ "code": "b", "label": "Label", "numericValue": 0 })
+        ));
         // One that is not there is refused as it always was, and so is one nobody expects anything of.
         assert!(is("chc_none", &about));
-        assert!(change("chc_a", json!({})).is_expected(life.0.as_ref()).unwrap());
-        assert!(change("chc_a", json!({ "expected": about })).is_expected(None).unwrap());
+        assert!(
+            change("chc_a", json!({}))
+                .is_expected(life.0.as_ref())
+                .unwrap()
+        );
+        assert!(
+            change("chc_a", json!({ "expected": about }))
+                .is_expected(None)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -1154,7 +1169,9 @@ mod tests {
             let revise = change("chc_a", json!({ "expected": expected }));
             revise.is_expected(life.0.as_ref()).unwrap()
         };
-        assert!(is(json!({ "code": "a", "label": "Any", "numericValue": null })));
+        assert!(is(
+            json!({ "code": "a", "label": "Any", "numericValue": null })
+        ));
         assert!(!is(json!({ "code": "b", "label": "Any" })));
     }
 
@@ -1166,7 +1183,12 @@ mod tests {
         };
         let list = "expected.appliesWhen must be a list of applicability clauses.";
         assert_eq!(told(json!({ "appliesWhen": null })), list);
-        for none in [json!(null), json!("a"), json!([]), json!({ "code": 1, "numericValue": "1" })] {
+        for none in [
+            json!(null),
+            json!("a"),
+            json!([]),
+            json!({ "code": 1, "numericValue": "1" }),
+        ] {
             assert_eq!(told(none), "expected.code must be text.");
         }
         assert_eq!(

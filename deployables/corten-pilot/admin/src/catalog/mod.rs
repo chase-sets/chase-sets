@@ -737,7 +737,8 @@ fn to_dimension(req: &Req, id: &str, written: &Written, done: Done) -> HtmlResul
     req.redirect(&url::Dimension { id, after_write: receipt(written), done: Some(done) })
 }
 
-/// A form of dimension `id` that came back: the form as a patch (422), or the page with it.
+/// A form of dimension `id` that came back: the form as a patch, or the page with it. It is a refusal
+/// (422), or without `errors` only drawn again (a label row added or removed, a rule to look at).
 #[expect(
     clippy::too_many_arguments,
     reason = "a page's inputs and who is asking (the handler's `Caller`), which its layout shows"
@@ -753,7 +754,13 @@ async fn dimension_invalid(
     forms: DimensionForms,
 ) -> HtmlResult {
     let after = url::After::default();
-    req.invalid(errors, form, || dimension_page(req, viewer, config, headers, id, &after, forms)).await
+    if !errors.is_empty() {
+        return req.invalid(errors, form, || dimension_page(req, viewer, config, headers, id, &after, forms)).await;
+    }
+    match req.action() {
+        Some(script) => script.patch(form),
+        None => dimension_page(req, viewer, config, headers, id, &after, forms).await,
+    }
 }
 
 async fn edit_dimension(
@@ -852,25 +859,21 @@ async fn option_back(
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
     let names = rule_names(&caller, req.t(), id, draft.input.rule_dimension.iter().cloned().collect()).await;
-    let (form_id, action, forms) = match option_id {
-        Some(option_id) => (
-            views::id_with(&ids::option_form(option_id), ""),
-            url::OptionEdit { id, option_id }.href(),
-            DimensionForms { option: Some((option_id.to_owned(), draft.clone())), ..Default::default() },
-        ),
-        None => (
-            views::id_with(&ids::ADD_OPTION, ""),
-            url::Dimension { id, after_write: None, done: None }.href(),
-            DimensionForms { add: Some(draft.clone()), ..Default::default() },
-        ),
-    };
-    let add = option_id.is_none();
-    let form =
-        views::OptionForm { t: req.t(), p: req.t(), id: &form_id, action: &action, add, form: &draft, names: &names };
-    if draft.errors.is_empty() {
-        return redraw(req, viewer, config, headers, id, form, forms).await;
+    let (t, p): (Cat, Pilot) = (req.t(), req.t());
+    match option_id {
+        Some(option_id) => {
+            let (form_id, action) = (ids::option_form(option_id), url::OptionEdit { id, option_id }.href());
+            let form = views::OptionForm { t, p, id: &form_id, action: &action, add: false, form: &draft, names: &names };
+            let forms = DimensionForms { option: Some((option_id.to_owned(), draft.clone())), ..Default::default() };
+            dimension_invalid(req, viewer, config, headers, id, &draft.errors, form, forms).await
+        }
+        None => {
+            let action = url::Dimension { id, after_write: None, done: None }.href();
+            let form = views::OptionForm { t, p, id: ids::ADD_OPTION, action: &action, add: true, form: &draft, names: &names };
+            let forms = DimensionForms { add: Some(draft.clone()), ..Default::default() };
+            dimension_invalid(req, viewer, config, headers, id, &draft.errors, form, forms).await
+        }
     }
-    dimension_invalid(req, viewer, config, headers, id, &draft.errors, form, forms).await
 }
 
 /// An option's edit dialog, open on the dimension's page with the option's stored values (one
@@ -931,24 +934,6 @@ fn option_changed(p: Pilot, detail: &DimensionDetail, option_id: &str, sent: Opt
     errors.refuse(corten::Refusal::Conflict, p.catalog_option_changed());
     let now = detail.options.iter().find(|option| option.option_id == option_id);
     Draft { input: now.map_or(sent, OptionInput::of), errors }
-}
-
-/// A form drawn again without writing (a label row added or removed, a rule to look at): the form as a patch, or
-/// the page with it open.
-async fn redraw(
-    req: &Req,
-    viewer: &Viewer,
-    config: &Shared,
-    headers: &HeaderMap,
-    id: &str,
-    form: impl Patch,
-    forms: DimensionForms,
-) -> HtmlResult {
-    if let Some(script) = req.action() {
-        return script.patch(form);
-    }
-    let after = url::After::default();
-    dimension_page(req, viewer, config, headers, id, &after, forms).await
 }
 
 async fn option_lifecycle(

@@ -3894,9 +3894,8 @@ async fn a_dimension_says_when_each_option_applies() {
 async fn a_rule_is_set_changed_and_lifted_and_told_of_before_it_takes_combinations_away() {
     let pilot = Pilot::new().await;
     let (ten, at) = (grade_ten("10"), "/catalog/dimensions/dim_grade/options/chc_ten");
-    let bodies = || -> Vec<Value> {
-        pilot.catalog_writes().iter().map(|write| serde_json::from_str(&write.body).unwrap()).collect()
-    };
+    let bodies =
+        || -> Vec<Value> { pilot.catalog_writes().iter().map(|write| serde_json::from_str(&write.body).unwrap()).collect() };
     // One more dimension, by its button or with Save, comes back with its options to check.
     for button in ["&rerule=add", ""] {
         let add = format!("option_id=chc_x&code=8&label_locale=en&label_value=8&rule_add=dim_grader{button}");

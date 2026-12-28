@@ -923,8 +923,7 @@ pub fn applies(p: Pilot, names: &RuleNames, rule: &[AppliesIds]) -> String {
         let dimension = names.dimension(&clause.dimension_id);
         p.catalog_applies_is(CatalogAppliesIs { dimension, options: &options }).to_string()
     });
-    let clauses =
-        listed(clauses.collect(), |first, last| p.catalog_applies_and(CatalogAppliesAnd { first, last }).to_string());
+    let clauses = listed(clauses.collect(), |first, last| p.catalog_applies_and(CatalogAppliesAnd { first, last }).to_string());
     p.catalog_applies_only(&clauses).to_string()
 }
 

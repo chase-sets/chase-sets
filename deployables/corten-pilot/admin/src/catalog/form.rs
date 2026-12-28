@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::api::{
-    AppliesIds, BlueprintDetail, Category, ComponentDetail, ContentLine, Dimension, DimensionOption, DimensionRuleIds, DisplayTemplate,
-    Field, FieldRuleIds, ItemDetail, ReferenceRecord, ReferenceType, SelectedOption,
+    AppliesIds, BlueprintDetail, Category, ComponentDetail, ContentLine, Dimension, DimensionOption, DimensionRuleIds,
+    DisplayTemplate, Field, FieldRuleIds, ItemDetail, ReferenceRecord, ReferenceType, SelectedOption,
 };
 use crate::text::Pilot;
 

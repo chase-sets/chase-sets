@@ -114,13 +114,13 @@ fn the_typescript_is_the_one_this_follows() {
             DIMENSIONS,
             "export const decideDimension:",
             "",
-            0xb788_0766_548f_7ef4,
+            0x78ac_25f5_e40f_d00b,
         ),
         (
             DIMENSION_ROUTES,
             "export function dimensionRoutes(",
             "",
-            0xaf70_f98e_f285_cc92,
+            0xe314_6c20_8c01_681b,
         ),
         (
             DIMENSION_RUNTIME,
