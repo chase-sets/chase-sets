@@ -3,12 +3,13 @@
 //! Every statement is sent unnamed with its parameter types, in one exchange, so a pooler that
 //! gives each transaction another server connection serves it too. A connection goes back only when
 //! it holds nothing of its last use: one given up in the middle of a statement or a transaction is
-//! closed, which rolls the transaction back.
+//! closed, which rolls the transaction back. The server first works on a statement it was sent to its
+//! end, so such a connection counts among the pool's until it has ended.
 
 use chase_sets_managed_postgres::{ManagedClient, connect};
 use std::{
     fmt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -71,12 +72,40 @@ fn failure(code: Option<&str>) -> DbError {
     }
 }
 
+struct Connection {
+    client: ManagedClient,
+    /// Also held by the task that drives the connection. A slot put here comes free when the
+    /// connection has ended.
+    until_ended: Arc<OnceLock<OwnedSemaphorePermit>>,
+}
+
+impl Connection {
+    async fn open(target: &str) -> Result<Self, DbError> {
+        let (client, driver) = connect(target).await.map_err(|_| DbError::Unavailable)?;
+        let until_ended = Arc::new(OnceLock::new());
+        let held = until_ended.clone();
+        // It ends with the client once the last statement is answered, or with the connection.
+        tokio::spawn(async move {
+            let _ = driver.await;
+            drop(held);
+        });
+        Ok(Self {
+            client,
+            until_ended,
+        })
+    }
+
+    fn is_closed(&self) -> bool {
+        self.client.client().is_closed()
+    }
+}
+
 struct Shared {
     target: String,
     limits: Limits,
     slots: Arc<Semaphore>,
     /// Most recently used last.
-    spare: Mutex<Vec<(ManagedClient, Instant)>>,
+    spare: Mutex<Vec<(Connection, Instant)>>,
 }
 
 /// Connections are made when first needed, so a pool can exist before its database answers.
@@ -126,23 +155,15 @@ impl Pool {
                 .acquire_owned()
                 .await
                 .map_err(|_| DbError::Unavailable)?;
-            let client = match shared.spare() {
-                Some(client) => client,
-                None => {
-                    let (client, driver) = connect(&shared.target)
-                        .await
-                        .map_err(|_| DbError::Unavailable)?;
-                    // It ends with the client, or with the connection.
-                    tokio::spawn(driver);
-                    client
-                }
+            let connection = match shared.spare() {
+                Some(connection) => connection,
+                None => Connection::open(&shared.target).await?,
             };
             Ok(Session {
-                client: Some(client),
+                held: Some((connection, slot)),
                 shared: shared.clone(),
                 wakes: self.wakes,
                 state: State::Clear,
-                _slot: slot,
             })
         };
         tokio::time::timeout(shared.limits.wait, open)
@@ -160,12 +181,12 @@ impl Pool {
 }
 
 impl Shared {
-    fn spare(&self) -> Option<ManagedClient> {
+    fn spare(&self) -> Option<Connection> {
         let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
-        spare.retain(|(client, since)| {
-            !client.client().is_closed() && since.elapsed() < self.limits.idle
+        spare.retain(|(connection, since)| {
+            !connection.is_closed() && since.elapsed() < self.limits.idle
         });
-        spare.pop().map(|(client, _)| client)
+        spare.pop().map(|(connection, _)| connection)
     }
 }
 
@@ -190,19 +211,19 @@ pub fn column<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, DbError>
 }
 
 pub struct Session {
-    client: Option<ManagedClient>,
+    held: Option<(Connection, OwnedSemaphorePermit)>,
     shared: Arc<Shared>,
     pub(crate) wakes: Option<&'static str>,
     state: State,
-    _slot: OwnedSemaphorePermit,
 }
 
 impl Session {
     fn client(&self) -> &tokio_postgres::Client {
-        self.client
+        let (connection, _) = self
+            .held
             .as_ref()
-            .expect("held until the session is dropped")
-            .client()
+            .expect("held until the session is dropped");
+        connection.client.client()
     }
 
     /// Runs one exchange, leaving the session `Busy` if its caller gives up before the answer.
@@ -313,15 +334,18 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Some(client) = self.client.take()
-            && self.state == State::Clear
-            && !client.client().is_closed()
-        {
+        let Some((connection, slot)) = self.held.take() else {
+            return;
+        };
+        if self.state == State::Clear && !connection.is_closed() {
             self.shared
                 .spare
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push((client, Instant::now()));
+                .push((connection, Instant::now()));
+        } else {
+            // Nothing else puts one here, and a connection that is given up is never used again.
+            let _ = connection.until_ended.set(slot);
         }
     }
 }

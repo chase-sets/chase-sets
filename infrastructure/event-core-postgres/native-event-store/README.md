@@ -13,6 +13,9 @@ What a caller has to know:
    caller may try again only if its command recognizes its own events.
 2. A refusal carries the SQLSTATE and never the server's text, which can quote a value.
 3. A gap in a stream's versions fails the read, as `readCompleteStream` does.
+4. A session may be dropped in the middle of a statement. PostgreSQL works on that statement to its
+   end, and until then the connection counts among the pool's, as a query does in the TypeScript
+   pool. Nothing is cancelled and the pool sets no limit on a statement.
 
 Not here, because no native API route needs it yet: event ids chosen by the caller, a time of
 occurrence other than now, owner predicates, configuration grants, request terminals, snapshots and
