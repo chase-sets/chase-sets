@@ -1,49 +1,37 @@
-# Backlog Model — how work is structured, prioritized, and rolled up
+# Backlog Model
 
-For current work follow [Direct delivery](../../AGENTS.md#direct-delivery).
-Start with the outcome, check existing issues and PRs, and record only what
-another person needs to understand the change or unblock it. Preserve accepted
-scope, dependencies, operator approvals and existing holds.
+What milestones, epics, issue types and labels mean in this repository. To
+ship a change, follow [Direct delivery](../../AGENTS.md#direct-delivery): start
+with the outcome, check existing issues and PRs, and record only what another
+person needs to understand the change or unblock it. Preserve accepted scope,
+dependencies, operator approvals and existing holds. An issue lives in the
+repository its change merges into. The board is a snapshot, not a live queue;
+consult current issues, PRs and checks instead.
 
-The model below explains existing GitHub records and the retired controller's
-data formats. Ranking, readiness, dispatch and reporting rules are historical,
-not prerequisites for delivery. The board and roadmap are snapshots, not
-live queues. Consult current issues, PRs and checks instead.
+## Issue types
 
-## The ladder
+| Level | Lives in | Answers |
+|---|---|---|
+| **Outcome** | GitHub **milestone** | what outcome is usable next and which exit gates close it |
+| **Epic** | GitHub issue, type **Epic** | what capability this completes |
+| **Slice** | GitHub issue, type **Slice**, normally a sub-issue of its epic | what one change delivers |
+| **Bug** | GitHub issue, type **Bug** | what is broken now |
+| **Decision** | GitHub issue, type **Decision** | what must be decided before work can start |
+| **Probe** | GitHub issue, type **Probe** | time-boxed evidence gathering, before a change or after it has landed |
 
-Five levels. Only three are GitHub objects.
+The **native GitHub issue type is the form of the work and is authoritative.**
+The native Epic issue type is the only Epic signal. `kind:*` is the *nature* of
+the work: a Slice can be tech-debt; an Epic cannot be a Bug.
 
-| Level | Lives in | Answers | Changes |
-|---|---|---|---|
-| **Strategy pillar** | this file (below) | why we build anything | ~yearly |
-| **Outcome wave** | GitHub **milestone** | what outcome set is usable next and which exit gates close it | when gate evidence changes |
-| **Epic** | GitHub issue, type **Epic** | what capability this completes | per capability |
-| **Slice** | GitHub issue, type **Slice**, normally a sub-issue of its epic | what one lane delivers | daily |
-| **Bug** | GitHub issue, type **Bug** | what is broken now | as found |
-| **Decision** | GitHub issue, type **Decision** | what blocks a slice from starting | as surfaced |
-| **Probe** | GitHub issue, type **Probe** | time-boxed evidence gathering: either what a slice needs before dispatch, or evidence available only after its prerequisite has landed, at the exact lifecycle boundary where the observed state exists | as surfaced |
-
-The **native GitHub issue type is the form of the work and is authoritative.** A
-Probe's type and no-pull-request closure pattern do not authorize an
-implementation result, staging/deploy verification, a provider or operator
-claim, or an ongoing-monitoring result. Each Probe acceptance criterion names
-its exact authority, captured artifact, lifecycle moment, and bounded
+A Probe can close without a pull request once its own acceptance criteria are
+met and an independent reviewer accepts the evidence. Its type does not
+authorize an implementation result, staging/deploy verification, a provider or
+operator claim, or an ongoing-monitoring result. Each Probe criterion names its
+exact authority, captured artifact, lifecycle moment, and bounded
 unknown/failure behavior; post-landing evidence is not collected before the
-landed/deployed state it observes exists. A marked evidence comment plus
-independent acceptance by the authorized host/reviewer may close a Probe without
-a pull request only after that Probe's own acceptance criteria are met;
-acceptance is a closure control, not evidence authority. It does not require
-Todd to perform or accept an agent-owned Probe. Agents own preparation,
-execution, monitoring, evidence, cleanup, and reporting under the
+state it observes exists. Agents own preparation, execution, monitoring,
+evidence, cleanup, and reporting under the
 [operator boundary](../runbooks/operator-boundary.md#operator-boundary).
-Preserve external approvals at their ruled lifecycle and unrelated reserved
-authority. Explicit performer-specific acceptance needs prospective repair and
-independent validation before agent execution; never relabel agent evidence as
-human evidence. This grants no provider or production authorization.
-`kind:*` remains the *nature* of the work (`product`, `tech-debt`, `security`,
-`test`, `ops`) — a Slice can be tech-debt; an Epic cannot be a Bug. The native
-Epic issue type is the only Epic signal.
 
 Headless registration uses `gh api --method POST repos/chase-sets/chase-sets/issues -f type=<Slice|Bug|Decision|Probe> ... --jq .type.name`.
 Replace the type placeholder with the accepted work form and `...` with the
@@ -53,49 +41,26 @@ matches the requested name and `is_enabled` is true; never repair by PATCH.
 Machine alerts use native `Bug`, including incidents in Operations.
 Guard: `scripts/check-structure/issue-creation-type-contract.test.mjs`.
 
-Deliberately **not** adopted: *story*, *story points*, *velocity*, *sprints*.
-A slice already carries scope fence, acceptance criteria with evidence methods,
-a verification plan, and a predicted file footprint — strictly more information
-than a user story. Lane cost is measured in dollars and wall-clock by the
-orchestrator's cost ledger, which is a real unit; story points would be a fake
-one layered on top.
+## Milestones
 
-### Strategy pillars
+A milestone states one independently usable user- or operator-visible outcome.
+Its description names the acceptance boundary and, in an `Exit gates:` clause
+ending at `Canonical sequencing:`, the evidence issues that close it.
 
-Every epic names the pillar it serves in its Outcome section
-(`Serves: <pillar> — <wave>`). Pillars exist so capability spend can be
-attributed; they are not a work container and never appear as labels.
-
-- **Marketplace liquidity** — buyers find it, sellers list it, it sells.
-- **Seller margin & efficiency** — sellers keep more and work less per item.
-- **Catalog truth** — the catalog says what is actually true about a card.
-- **Trust & safety** — money, identity, and reputation are safe to rely on.
-- **Delivery velocity** — the platform can be changed quickly and safely.
-
-## What each GitHub primitive means
-
-### Milestone = finite outcome membership and exit-gate closure
-
-A committed milestone states one independently usable user- or operator-visible
-outcome. Its description names the acceptance boundary and terminal evidence
-issues that authorize closure. An improvement theme or an indefinitely growing
-pool is candidate work, not a completion commitment.
-
-- Every executable slice belongs to exactly one committed outcome milestone.
-- Epics are **unmilestoned**; their children can contribute to different outcomes.
-- Candidate milestones hold triaged future capabilities. They remain visible,
-  but are not refined, dispatched, forecast as committed delivery, or included
-  in the controller's completion condition. Candidate does not mean canceled.
-- `Deferred / Incubation` means deliberately parked with an activation trigger.
+- A slice belongs to at most one milestone. Epics are **unmilestoned**; their
+  children can contribute to different outcomes.
+- Candidate milestones hold triaged future capabilities. Candidate does not
+  mean canceled.
+- `Deferred / Incubation` means deliberately parked, only on Todd's explicit
+  deferral, with an activation trigger.
 - `Operations` holds machine-generated incidents and delivery-health signals;
-  these close when the condition clears, outside the product queue.
-- An unmilestoned non-Epic needs triage. An agent must place it; Todd is not the
-  default triage owner.
+  these close when the condition clears.
 
 Open milestones have `due_on: null`. A genuine external commitment belongs on
-its owning gate issue. Forecasts are derived evidence, never ordering keys.
+its owning gate issue.
 
-A milestone description carries one machine-readable ordering comment:
+A milestone description can carry one machine-readable comment, which the board
+sync reads:
 
 ```html
 <!-- outcome: {"version":1,"track":"commerce","order":100,"status":"committed"} -->
@@ -103,143 +68,47 @@ A milestone description carries one machine-readable ordering comment:
 
 The four keys are exactly `version`, `track`, `order`, and `status`. Version is
 `1`; track is a lowercase slug; order is a non-negative safe integer; status is
-`committed` or `candidate`. Agents own these values. Sparse orders allow
-insertion without renaming outcomes. The stable GitHub milestone identity owns
-membership; titles, due dates and creation numbers do not determine priority.
-The shared parser and comparator in `scripts/milestone-policy.mjs` own this
-contract. Malformed or duplicate metadata is an explicit error, never a
-fallback to title interpretation. A milestone without outcome metadata is not
-an outcome, regardless of its title.
+`committed` or `candidate`. The parser and comparator in
+`scripts/milestone-policy.mjs` own this contract. Malformed or duplicate metadata
+is an error, never a fallback to the title. A milestone without this metadata is
+not an outcome, regardless of its title. Older descriptions can also carry a
+`steering` comment; nothing reads it.
 
-Todd's active priority override is recorded separately beside the outcome
-marker:
+## Epics and dependencies
 
-```html
-<!-- steering: {"version":1,"source":"https://github.com/chase-sets/chase-sets/issues/9943#issuecomment-123","until":"until the priority question is answered"} -->
-```
+An epic is a capability and the parent of its slices. Its children are **native
+GitHub sub-issues**; where a list in the body disagrees, the sub-issue links are
+authoritative. One parent per slice: the epic that owns its *acceptance*. An
+epic closes when its required children are closed and its closure condition is
+met.
 
-The steering marker has exactly `version`, `source` and `until` keys. Version is
-`1`; `source` is the GitHub issue-comment URL holding Todd's ruling; and `until`
-is non-empty prose of at most 500 characters. The retired controller used
-this marker to prioritize a committed outcome. It no longer ranks issues.
+A blocker is a **native GitHub issue dependency**, never a scheduling opinion.
+`Blocked by #N` in a body is documentation; the relationship wins.
 
-Terminal gate references remain in the description's `Exit gates:` clause,
-ending at `Canonical sequencing:`. List current terminal evidence issues there;
-put history, predecessor links, and decision references outside that clause.
-Native dependencies carry each gate's prerequisites and native sub-issues carry
-capability structure. Neither milestone order nor a prose chain is a correctness
-edge.
+Older epics name the strategy pillar they serve (`Serves: <pillar>`):
 
-### Repository routing
+- **Marketplace liquidity** — buyers find it, sellers list it, it sells.
+- **Seller margin & efficiency** — sellers keep more and work less per item.
+- **Catalog truth** — the catalog says what is actually true about a card.
+- **Trust & safety** — money, identity, and reputation are safe to rely on.
+- **Delivery velocity** — the platform can be changed quickly and safely.
 
-An issue lives in the repository its change merges into.
-
-- `chase-sets/chase-sets` holds every change to tracked Chase Sets files:
-  product code, `scripts/`, `docs/`, `.github/`, the repository's own
-  `AGENTS.md`, and the delivery and planning skills. This holds even when the
-  reason for the change is orchestration.
-- `chase-sets/chase-sets-controller` holds every change to tracked controller
-  files: the `.orchestrator/` runtime, contracts, fixtures and released
-  controller skills, the container scripts and instructions, and the
-  controller-orchestrator skill.
-- Route by the tracked files an issue changes. Callers, evidence and logs in the
-  other repository never move an issue.
-- An issue that changes no tracked file lives with the loop whose work it
-  serves. Machine-local output, such as `.orchestrator/logs/`, belongs to
-  neither tree.
-- A change that needs both repositories is one issue per repository. Link them
-  with a native dependency in landing order. An edit the brief marks as
-  conditional stays a note in the primary issue's scope fence, not its
-  footprint, until it is needed.
-- An outcome whose acceptance needs both repositories gets a milestone in each
-  repository, with the same title. Each milestone holds only its own
-  repository's issues.
-- An unplanned candidate that spans both repositories stays where most of its
-  change lands, and is split when it is promoted.
-- An issue filed in the wrong repository is moved, not copied. Use a transfer,
-  or reopen the original and close the copy, so exactly one open issue remains,
-  and keep its dependency and parent links.
-
-### Agents own placement and priority
-
-This section describes how the retired controller placed and ranked work.
-For current work, follow [Direct delivery](../../AGENTS.md#direct-delivery).
-Todd sets product priorities and scope; agents decide how to sequence the
-work within them. Historical rankings do not override current decisions.
-
-Apply this placement test at intake:
-
-1. Identify the repository the change merges into (Repository routing). File
-   the issue there.
-2. Identify the issue's observable acceptance and the capability that owns it.
-3. If a committed outcome requires that acceptance, place the issue there and
-   wire its genuine gate/prerequisite relationship.
-4. If it independently delivers another approved outcome, create or select a
-   bounded outcome with its own acceptance, gate, and agent-chosen order.
-5. Otherwise keep the triaged capability in a candidate milestone. Promote only
-   a bounded, usable subset when the delivery frontier can consume it.
-
-Choose routine outcome order from existing steering, correctness and external
-obligations, gate-unblocking value, complete-outcome benefit relative to evidenced
-remaining effort, readiness, and aging. Count a benefit once and compare effort
-for the same complete outcome. Missing effort/adoption evidence is uncertainty,
-not an invented score. The experimental impact rubric is not dispatch authority.
-Favor finishing the current usable outcome over starting adjacent improvements.
-Do not starve product work with general delivery-tooling improvements.
-
-Honor Todd's explicit priorities, scope, holds and end conditions. If no end
-condition was stated, preserve the decision until the outcome is achieved or
-Todd supersedes it. Record material changes with the affected work. The
-retired controller's ranking, escalation and capacity rules below explain
-historical records; they do not set today's staffing or approval process.
+## Priority
 
 Todd owns product prioritization
 ([#4388 ruling](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-5838628573)).
 Todd decides which product outcome or pilot is the current priority, and whether
 accepted product scope is added or dropped. Agents propose such a change as one
 short question and keep delivering on the current priority meanwhile. Every other
-planning and delivery decision stays with agents. That includes ordering inside
-the priority, and ops, tooling and test-infrastructure placement.
+planning and delivery decision stays with agents.
 
-Do not interrupt running work to start another task.
-Heavy-slot admission order is unchanged; nothing preempts a live heavy owner.
+Do not interrupt running work to start another task. Nothing preempts a live
+heavy-slot owner.
 
-A new issue changes an active commitment only when it is required for its
-acceptance or directly covered by steering. Record the gate it serves and the
-scope/sequence tradeoff. Useful unrelated work competes for the next outcome.
-Never use candidate placement to hide failed implementation, unresolved recovery,
-or an active lane; preserve its existing acceptance and recovery disposition.
-Candidate controls implementation selection only: query `status:needs-replan`
-across every milestone for planning recovery. A candidate recovery record stays
-in that planning queue until repaired or explicitly dispositioned; promotion of
-its implementation still requires a selected finite outcome.
-
-### Epic = a capability, and the parent of its slices
-
-An epic's children are **native GitHub sub-issues**. That is the hierarchy —
-not a markdown list.
-
-The prose "Child index" section is now a human-readable convenience that
-mirrors the sub-issue links; where the two disagree, **the sub-issue links are
-authoritative**. This matters because GitHub computes epic progress, roll-up,
-and completion from the links and cannot see the prose.
-
-- One parent per slice (GitHub allows exactly one). A slice serving two epics
-  belongs to the one that owns its *acceptance*; the other references it.
-- Priorities belong to slices, not epics.
-- An epic closes when its required children are closed and its closure
-  condition is met — not when the list looks done.
-
-### Slice = a lane-ready unit
-
-Authored with the `slice` issue form, meeting the definition of ready in
-`.claude/skills/planning/references/issue-standard.md`.
-
-### Dependencies are native, not prose
-
-`Blocked by #N` in a body is documentation. The **GitHub issue-dependency
-relationship** is the machine-readable fact, and it is what makes a slice
-runnable or not. Both may exist; the relationship wins.
+`priority:*` labels express operational urgency: p0 is an evidenced emergency;
+p1 wins an otherwise equal choice; p2 is ordinary work; p3 is opportunistic. A
+future acceptance requirement is not p0 merely because the future outcome needs
+it.
 
 ## Label charter
 
@@ -249,10 +118,10 @@ battery can fail when the documentation, issue forms, or labeler drift.
 
 | Family | Purpose | Rule |
 |---|---|---|
-| **Control** | drives workflow, issue routing, or orchestrator behavior | `ci-circuit-repair`, `decision`, `dispatch:flush-window`, `dispatch:platform`, `dispatch:platform-return`, `full-ci`, `preview`. Load-bearing; never prune without changing the consumer. |
+| **Control** | drives workflow or issue routing | `ci-circuit-repair`, `decision`, `dispatch:flush-window`, `dispatch:platform`, `dispatch:platform-return`, `full-ci`, `preview`. Load-bearing; never prune without changing the consumer. |
 | `area:*` | owning bounded context | `area:auth`, `area:catalog`, `area:checkout`, `area:channels`, `area:collections`, `area:commercial-terms`, `area:design-system`, `area:discovery`, `area:fulfillment`, `area:identity`, `area:infrastructure`, `area:inventory`, `area:marketplace`, `area:marketplace-web`, `area:notifications`, `area:ops`, `area:ordering`, `area:payments`, `area:platform-runtime`, `area:pricing`, `area:public-presence`, `area:settlement`, `area:support`, `area:tax`. Operational ownership is advisory coverage, not a 1:1 context-directory map. |
 | `kind:*` | nature of the work | `kind:ops`, `kind:product`, `kind:security`, `kind:tech-debt`, `kind:test`. Epics use the native **Epic** type. |
-| `priority:*` | dispatch rank | `priority:p0`, `priority:p1`, `priority:p2`, `priority:p3`. On slices only. |
+| `priority:*` | operational urgency | `priority:p0`, `priority:p1`, `priority:p2`, `priority:p3`. On slices only. |
 | `risk:*` | a named risk to call out | `risk:data-quality`, `risk:policy`, `risk:provider`, `risk:semantic-authority`. |
 | `status:*` | lifecycle exceptions | `status:follow-up-after-first-slice`, `status:needs-operator`, `status:needs-replan`, `status:tracking-only`. |
 | `program:*` | work of one named program | `program:corten-migration`. |
@@ -260,8 +129,8 @@ battery can fail when the documentation, issue forms, or labeler drift.
 
 **Banned:** per-workstream `phase:*`, `stage:*`, `series:*`, `tier:*` families.
 Every one of these was created for a single workstream and outlived it — 55 of
-them accumulated across finished June milestones and had to be swept. Sequencing
-inside a workstream is what an epic's chain DAG is for.
+them accumulated across finished June milestones and had to be swept. Sequence
+work inside a workstream with native issue dependencies.
 
 `full-pr-battery` is not a live or registered label. Its existing
 `platform-pr.yml` condition is therefore inactive rather than an alternate
@@ -272,38 +141,30 @@ prompted it ships? If no, it belongs in the epic body.
 
 ## Refined vs. backlog
 
-**Refined ≡ classified.** The offline draft checker and manual board sync
-use `classified` in `scripts/backlog-classify.mjs`. An issue is classified
-only when all of these hold:
+**Refined ≡ classified.** The manual board sync uses `classified` in
+`scripts/backlog-classify.mjs`. It is a board label, not a condition for starting
+work. An issue is classified only when all of these hold:
 
 - state is open;
 - native issue type is not `Epic`;
-- it has none of `status:tracking-only`;
-- it has an executable committed outcome milestone (not a candidate,
+- it does not carry `status:tracking-only`;
+- it has a committed outcome milestone (not a candidate,
   `Deferred / Incubation`, or `Operations`); and
 - it has at least one label from each of `priority:*`, `area:*`, and `kind:*`.
 
 Unknown or malformed inputs fail closed. `status:tracking-only` issues are
-continuity records, not backlog. The board sync projects them to the
-non-executable `Tracking` status.
-
-- **Refined / classified** — passes the current classification gate.
-- **Backlog** — captured but not classified. Normal for far-horizon work.
+continuity records, not backlog. A missing parent does not change
+classification.
 
 ## Delivery-board Status is derived, never hand-written
 
 The board's **Status** field is a projection of facts that already live on the
-issue. `scripts/project-status-sync.mjs` recomputes it; agents and operators
-create the *inputs* (native issue type, `status:tracking-only`, milestone,
-labels, dependencies, closure reason) and never hand-write a derived Status.
-Hand-setting one is not durable: the next sync overwrites it. In particular, a
-native **Epic** projects to `Epic` and a non-Epic carrying `status:tracking-only`
-projects to `Tracking`.
+issue. Project Status Sync (`scripts/project-status-sync.mjs`) is manual only and
+is not required to start or finish work. It overwrites a hand-set Status. In
+particular, a native **Epic** projects to `Epic` and a non-Epic carrying
+`status:tracking-only` projects to `Tracking`.
 
-The derivation is total — every issue on the board resolves to exactly one
-status. Project Status Sync is manual only. A refresh recomputes the board
-from current GitHub data; it is not required to start or finish work.
-Precedence, first match wins:
+Every issue on the board resolves to exactly one status. First match wins:
 
 | # | Fact | Status |
 |---|---|---|
@@ -316,111 +177,27 @@ Precedence, first match wins:
 | 7 | otherwise | `Backlog` |
 
 Any other closure reason fails closed rather than guessing. Row 3 outranks row
-4: the *form* of the work is authoritative. Labels never make an issue an
-Epic, so a native **Slice** takes rows 4–7 like any other non-Epic.
+4: the *form* of the work is authoritative. Labels never make an issue an Epic.
 
-`Epic` and `Tracking` are **non-executable** statuses. They are never dispatch
-candidates, and a normal slice wrongly placed in either is corrected back to
-`Backlog`, `Refined`, or `Blocked`.
-
-`In lane`, `In review`, and `Landed` are **controller-owned** while present on
-an open executable issue: the sync preserves them rather than seizing an active
-lane. Open Epics and tracking-only records always return to `Epic` and `Tracking`
-until closed. An explicitly reopened terminal item also returns to derived
-ownership. Preservation is not a claim that the lane state is still live —
-[#6560](https://github.com/chase-sets/chase-sets/issues/6560) owns proving and
-clearing stale lane ownership.
+The sync preserves `In lane`, `In review`, and `Landed` on an open issue that is
+neither an Epic nor tracking-only, unless the issue was explicitly reopened from
+a closed status. `In lane` and `In review` are leftovers of a retired process,
+not a claim that someone is working on the issue.
 
 The board's option IDs live in the `DELIVERY_STATUS_OPTION_IDS` repository
-variable, never in code or in a skill. The sync requires a non-empty option ID
-for every derived and terminal status and fails before it reads or writes
-anything when one is missing.
+variable, never in code. The sync requires a non-empty option ID for every
+derived and terminal status and fails before it reads or writes anything when
+one is missing.
 
-Parent attachment is **reported, not gating**: the roadmap shows classified
-issues with no native parent per wave and in total, but `hasParent` does not
-change classification. Attach a slice to its capability epic whenever one owns
-its acceptance. A future parent-or-standalone gate, including any possible
-`status:standalone` vocabulary, would require a new fixed-scope decision and
-implementation; [#6174](https://github.com/chase-sets/chase-sets/issues/6174)
-explicitly records that this flip is not current behavior or part of its
-controller-alignment work.
+The board's `Outcome order` Number field (`DELIVERY_OUTCOME_ORDER_FIELD_ID`) is
+also written by the sync. It ranks committed outcomes in `chase-sets/chase-sets`
+by `order` alone, across tracks, then by milestone number
+(`compareOutcomeOrder`). Edit the milestone description, never this field.
 
-Refinement is pulled forward wave by wave, not applied to the whole corpus
-(anti-ratchet). Do not mass-refine; refine the next wave's worth.
+## Closing a replaced issue
 
-### Closure and supersession
-
-Judge a replacement over the whole successor set. When it is `full`, the
-planner closes the predecessor in the same registration pass as `duplicate`
-when scope is identical or `not planned` otherwise, with one comment naming the
-successor set; each successor names the predecessor in its `### Supersedes`
-section, and the planner never waits for a successor to land. When it is
-`partial`, the planner removes only the dropped criteria in place and records
-the successor set; partial supersession never adds `status:needs-replan`. A
-closed `not planned` or `duplicate` predecessor is orphaned when at least one
-issue names it `full` and every such issue is itself closed `not planned`; the
-planner who closes the last such successor reopens the predecessor or files a
-new issue naming it `full`.
-
-Every new non-Epic, including host and review follow-ups, gets a home after a
-duplicate search: a committed milestone, Candidate capabilities, or Operations
-for machine-generated incidents. `Deferred / Incubation` is used only on
-Todd's explicit deferral; Epics stay unmilestoned and write-once, and
-superseding an Epic takes a superseding comment, plus closure when it is
-`full`.
-
-## Rollup and progress
-
-Two numbers per wave, both generated:
-
-1. **Epic contribution completion** — share of the outcome's contributing
-   epics whose children in that outcome are closed. Full capability completion
-   remains on the Epic; later-outcome children do not hold this contribution open.
-2. **Slice burn-up** — closed vs. total *including newly added*. This makes
-   scope growth visible; a raw "issues remaining" count hides it, which is how
-   one wave grew 29% unnoticed.
-
-Issue counts alone are not progress: slices vary by an order of magnitude in
-size.
-
-### Derived completion forecast
-
-Completion forecasting is owned by #7465.
-
-## Scheduling mechanisms
-
-- **Milestone** owns finite acceptance, membership, terminal evidence and scope.
-- **Outcome order** is agent-owned order across all committed outcomes, with
-  Todd steering taking precedence. Committed outcomes compare by their outcome
-  `order` alone, across tracks, then by milestone number; track names never
-  decide rank. Track remains a label for the per-track pull window. Two ranked
-  committed outcomes with the same `order` are an `OUTCOME_ORDER_TIE` defect: the
-  tie is broken by milestone number and never fails the ranking. Outcome order
-  is independent of title, creation order and dates. The board's `Outcome order`
-  Number field is a sync-owned display projection of the same comparison
-  (`compareOutcomeOrder`); configure its field ID in
-  `DELIVERY_OUTCOME_ORDER_FIELD_ID`. The projection ranks committed outcomes in
-  `chase-sets/chase-sets` only and clears Outcome order on other-repository rows.
-  Agents edit the milestone authority, never this projection. Sort the execution
-  view by Outcome order, then Dispatch rank.
-- **Blocker** is a native correctness edge, never a scheduling opinion.
-- **Dispatch rank** is agent-maintained issue order inside the selected outcome.
-  Agents refresh it when steering, blockers, or gate progress materially changes.
-  Closed and tracking-only records are not ranking candidates. The proposed
-  derived scorer remains owned by #7450; it must preserve current steering
-  before becoming the writer of this field.
-- **Priority** expresses operational urgency: p0 interrupts an active lane only
-  for an evidenced emergency; p1 wins an otherwise equal next-lane choice; p2
-  is ordinary work; p3 is opportunistic. A future acceptance requirement is not
-  p0 merely because the future outcome needs it.
-
-`dispatch:flush-window` requires a drained merge queue with no sibling pull
-request against the file being split.
-
-## Replanning
-
-Agents handle intake and genuine new blockers immediately. Re-rank the whole
-portfolio at most weekly, and make each review finish, promote, defer or
-re-sequence something concrete. No new ceremony is required for ordinary
-placement. Record material scope changes, preserve native links and steering,
-and refine only the near-term work the delivery frontier can consume.
+When other issues replace an issue completely, close it as `duplicate` if the
+scope is identical or `not planned` otherwise, with one comment naming the
+replacements. When they replace only part of it, remove the dropped criteria and
+name the replacements in a comment. If either would drop accepted product scope,
+leave the issue unchanged and ask Todd one product question.

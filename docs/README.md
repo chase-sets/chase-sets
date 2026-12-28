@@ -46,7 +46,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 
 - [Goal-Based Browser Probes](./contributing/browser-usability.md): advisory goal-only Luna probes, independent outcome checks, bounded browser recording, and correctness-conditioned timing comparisons.
 
-- [Direct delivery](../AGENTS.md#direct-delivery): how to ship a change. The [Backlog Model](./contributing/backlog-model.md) explains existing GitHub records and historical controller terminology.
+- [Direct delivery](../AGENTS.md#direct-delivery): how to ship a change. The [Backlog Model](./contributing/backlog-model.md) explains what milestones, epics, issue types and labels mean.
 - [Public Knowledge Base Change Convention](./contributing/public-knowledge-base.md): the `KB:` pull-request/issue marker, warning-only feature-slice ratchet, and documented post-launch block-mode transition.
 - [Workflow Authority Grants](./contributing/workflow-authority-grants.md): owner fragments and generation rules for managed Postgres workflow grants.
 
