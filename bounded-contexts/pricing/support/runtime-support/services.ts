@@ -291,7 +291,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     ...createRepricingPolicyActivationServices({ eventStore, pool, configuration }),
   };
   const publicMarketPages = createPublicMarketPagesRuntime({ db, policies });
-  const bulkRepriceIngestion = createBulkRepriceIngestionRuntime({ db });
+  const bulkRepriceIngestion = createBulkRepriceIngestionRuntime({ db: pool });
 
   return {
     priceSignals,

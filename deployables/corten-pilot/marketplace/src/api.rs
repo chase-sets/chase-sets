@@ -9024,6 +9024,8 @@ pub struct BulkRepriceResult {
     pub applied: u64,
     pub unchanged: u64,
     pub failed: u64,
+    /// Rows the job ended without a known result for.
+    pub unconfirmed: u64,
 }
 
 /// Bulk reprice's calls (Pricing's `bulk-reprice` routes). While Pricing has bulk reprice switched

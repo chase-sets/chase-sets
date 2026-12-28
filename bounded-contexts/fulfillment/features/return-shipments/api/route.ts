@@ -149,6 +149,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         context,
         command: {
           type: "CompleteReturnShipmentFacilityIntake",
+          completedAt: new Date().toISOString(),
           intake: {
             facilityId,
             stationId: String(body.stationId ?? ""),
@@ -259,6 +260,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
           stationId: String(body.stationId ?? ""),
           operatorUserId: access.actor.userId,
           receivedAt: String(body.receivedAt ?? new Date().toISOString()),
+          recordedAt: new Date().toISOString(),
           packageCondition: String(body.packageCondition ?? ""),
           sealCondition: String(body.sealCondition ?? ""),
           measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
