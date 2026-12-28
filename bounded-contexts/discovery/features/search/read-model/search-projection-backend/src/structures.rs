@@ -123,6 +123,7 @@ fn option(data: &Value) -> Decoded<Write> {
         display_order,
         numeric_value,
         status: defaulted(data, "status", "active")?,
+        applies_when: Some(&data["appliesWhen"]).filter(|v| !v.is_null()).cloned(),
     })
 }
 
