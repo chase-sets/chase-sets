@@ -155,6 +155,38 @@ describe("marketplace offer routes", () => {
     });
   });
 
+  it.each([
+    ["submitted", "limit=ten"],
+    ["submitted", "offset=1.5"],
+    ["submitted", "limit=250.5"],
+    ["submitted", "offset=Infinity"],
+    ["matches", "limit=ten"],
+    ["matches", "offset=1.5"],
+    ["matches", "limit=250.5"],
+    ["matches", "offset=Infinity"],
+  ])("refuses a page of %s asked for with %s", async (list, query) => {
+    const services = createServices();
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_one",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.view", "listings.view"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(new Request(`http://marketplace.test/account/offers/${list}?${query}`));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_query" } });
+    expect(services.listSubmittedOffers).not.toHaveBeenCalled();
+    expect(services.listOfferMatches).not.toHaveBeenCalled();
+  });
+
   it("submits an offer for any signed-in account", async () => {
     const services = createServices();
     const app = buildApp({

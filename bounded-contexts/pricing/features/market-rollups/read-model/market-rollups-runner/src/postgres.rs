@@ -241,7 +241,7 @@ pub(crate) const WINDOW: &str = "WITH included_trades AS (
      GROUP BY trade.currency_code, bounds.lower_price_amount, bounds.upper_price_amount";
 
 pub(crate) const ON_SALE: &str =
-    "SELECT COALESCE(SUM(quantity_cap), 0)::integer AS active_listing_quantity
+    "SELECT LEAST(COALESCE(SUM(quantity_cap), 0), 2147483647)::integer AS active_listing_quantity
        FROM pricing_market_listing_inputs
        WHERE catalog_catalog_item_id = $1 AND product_id = $2 AND status = 'active'";
 
