@@ -765,7 +765,7 @@ export async function giveBackUnchargedChannelLabel(
     request: ChannelLabelVoidRequest;
     now: string;
   }>,
-) {
+): Promise<PostageOperationAuthority | null> {
   const purchase = await transitionPostageOperation(db, {
     claim: input.claim,
     from: input.from,
