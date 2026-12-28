@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  isPgRetryableTransientError,
+  withPgTransaction,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
@@ -12,6 +16,7 @@ import type { RepricingPolicyListingTrace } from "../domain/fact";
 import {
   listCandidateRepricingProducts,
   loadRepricingRoundInputsPage,
+  RepricingEconomicsResolveError,
   type RepricingCandidate,
   type RepricingProductKey,
 } from "../read-model/queries";
@@ -238,7 +243,17 @@ export function createRepricingDryRunServices(
         AND job.status = 'running' AND job.claim_owner_id = $4 AND job.attempt_count = $5
         AND job.claimed_until > clock_timestamp())`;
     const initial = await getDryRun(sellerAccountId, dryRunId);
-    if (!initial) throw new Error("Repricing dry run not found.");
+    if (!initial) {
+      // Nothing can bring the run back, so its job must not come up again.
+      const message = "Repricing dry run not found.";
+      await store.fail({
+        jobId: claimed.jobId,
+        claimOwnerId: input.claimOwnerId,
+        progress: { phase: "failed" },
+        errorMessage: message,
+      });
+      throw new Error(message);
+    }
     let run: RepricingDryRun = initial;
     try {
       checkLease();
@@ -472,9 +487,12 @@ export function createRepricingDryRunServices(
                (SELECT flag.key, count(*) AS n FROM items CROSS JOIN LATERAL unnest(items.flags) AS flag(key)
                  GROUP BY flag.key) AS counts), '{}'::jsonb),
              'deltaBuckets', COALESCE((SELECT jsonb_object_agg(counts.key, counts.n) FROM
-               (SELECT width_bucket(items.delta_cents::numeric /
-                   NULLIF(items.current_price_amount::numeric, 0),
-                   ARRAY[-20,-10,-5,-1,1,5,10,20]::numeric[]) AS key, count(*) AS n
+               (SELECT CASE
+                   -- A rise from zero has no percentage; it counts with the largest rises.
+                   WHEN items.current_price_amount::numeric = 0 THEN 8
+                   ELSE width_bucket(items.delta_cents::numeric / items.current_price_amount::numeric,
+                     ARRAY[-20,-10,-5,-1,1,5,10,20]::numeric[])
+                 END AS key, count(*) AS n
                  FROM items WHERE items.outcome = 'changed' GROUP BY key) AS counts), '{}'::jsonb)
            ) AS value)
            UPDATE pricing_repricing_dry_runs AS run
@@ -508,20 +526,36 @@ export function createRepricingDryRunServices(
     } catch (error) {
       try {
         checkLease();
-        const failed = await db.query(
-          `UPDATE pricing_repricing_dry_runs AS run SET status = 'failed', updated_at = clock_timestamp()
-           WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
-             AND run.status = $6 AND run.status IN ('queued', 'running') AND ${claimSql}
-           RETURNING run.dry_run_id`,
-          [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount, run.status],
-        );
-        if (failed.rows.length)
-          await store.fail({
-            jobId: dryRunId,
-            claimOwnerId: input.claimOwnerId,
-            progress: { phase: "failed" },
-            errorMessage: "Repricing dry run failed.",
-          });
+        if (isPassingError(error)) {
+          // The run keeps its cursor, so the next attempt goes on from its last page. The store counts the attempts.
+          const owned = await db.query(
+            `SELECT run.dry_run_id FROM pricing_repricing_dry_runs AS run
+             WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
+               AND ${claimSql}`,
+            [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount],
+          );
+          if (owned.rows.length)
+            await store.releaseClaim({
+              jobId: dryRunId,
+              claimOwnerId: input.claimOwnerId,
+              progress: { phase: "queued" },
+            });
+        } else {
+          const failed = await db.query(
+            `UPDATE pricing_repricing_dry_runs AS run SET status = 'failed', updated_at = clock_timestamp()
+             WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
+               AND run.status = $6 AND run.status IN ('queued', 'running') AND ${claimSql}
+             RETURNING run.dry_run_id`,
+            [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount, run.status],
+          );
+          if (failed.rows.length)
+            await store.fail({
+              jobId: dryRunId,
+              claimOwnerId: input.claimOwnerId,
+              progress: { phase: "failed" },
+              errorMessage: "Repricing dry run failed.",
+            });
+        }
       } catch {
         // Preserve the operation error if the claim or failure persistence is unavailable.
       }
@@ -540,6 +574,11 @@ export function createRepricingDryRunServices(
       if (await getDryRun(sellerAccountId, dryRunId)) await store.waitForEvents({ jobId: dryRunId, signal });
     },
   };
+}
+
+/** A database error that says nothing about the dry run itself, so the same work can succeed later. */
+function isPassingError(error: unknown): boolean {
+  return isPgRetryableTransientError(error instanceof RepricingEconomicsResolveError ? error.cause : error);
 }
 
 function boundedLimit(limit: number): number {
