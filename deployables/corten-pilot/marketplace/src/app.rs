@@ -2161,9 +2161,13 @@ pub mod url {
 /// The pilot's sign-in, coming back to the screen the request was for: the path's first three
 /// segments (`/account/inventory/restock-decisions` for a write to one decision).
 pub fn sign_in_at(path: &str) -> Option<Uri> {
+    sign_in_back_to(&screen_of(path))
+}
+
+/// The screen a write's address belongs to: its first three segments.
+pub fn screen_of(path: &str) -> String {
     let page: String = path.split('/').filter(|s| !s.is_empty()).take(3).map(|s| format!("/{s}")).collect();
-    let page = if page.is_empty() { "/".to_owned() } else { page };
-    sign_in_back_to(&page)
+    if page.is_empty() { "/".to_owned() } else { page }
 }
 
 /// The pilot's sign-in, coming back to `page` (a path and its query).

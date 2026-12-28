@@ -557,13 +557,13 @@ pub(crate) async fn create(
     headers: HeaderMap,
     upload: corten::Upload<crate::items::Raw>,
 ) -> HtmlResult {
-    let t: ImportsMsg = req.t();
+    let (t, p): (ImportsMsg, crate::text::Pilot) = (req.t(), req.t());
     let f = ImportFields::FIELDS;
     let caller = config.platform.caller(&headers, config.proto, None);
     let posted = match uploads::read(upload, LIMITS).await {
         Ok(posted) => posted,
         Err(corten::UploadError::TooLarge { .. }) => {
-            let upload = Upload { error: Some(t.api_import_source_not_accepted().to_owned()), ..Upload::default() };
+            let upload = Upload { error: Some(p.imports_too_large().to_owned()), ..Upload::default() };
             return refuse(&req, &viewer, &caller, upload, StatusCode::PAYLOAD_TOO_LARGE).await;
         }
         Err(other) => return Err(other.into()),
@@ -589,8 +589,15 @@ pub(crate) async fn create(
         (Some(file), None) => (std::str::from_utf8(&file.bytes).ok().map(str::to_owned), Some(file.filename.clone())),
         (None, None) => (Some(sent.csv_text.clone()), None),
     };
+    let (too_large, garbled) =
+        (matches!(posted.over, Some(Over::FileTooLarge)), file.is_some() && posted.over.is_none() && csv_text.is_none());
     let Some(csv_text) = csv_text.filter(|_| valid_attempt(&attempt)) else {
-        sent.error = Some(t.api_import_source_not_accepted().to_owned());
+        let why = match (too_large, garbled) {
+            (true, _) => p.imports_too_large(),
+            (_, true) => t.api_csv_encoding(),
+            _ => t.api_import_source_not_accepted(),
+        };
+        sent.error = Some(why.to_owned());
         return refuse(&req, &viewer, &caller, sent, StatusCode::UNPROCESSABLE_ENTITY).await;
     };
     let body = NewImport {
