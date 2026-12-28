@@ -51,13 +51,13 @@ mod validation;
 pub use crate::views::Pager;
 pub use attention_panel::{AttentionBanner, AttentionPanel, AttentionSheet, park_form};
 pub use blueprints::{
-    BlueprintForms, DimensionRulesDialog, FieldRulesDialog, OrderDialog, Set, SetRules, blueprint_actions, blueprint_list,
-    blueprint_page, blueprint_rows, blueprint_transitions,
+    AttachDialog, BlueprintForms, DimensionRulesDialog, FieldRulesDialog, OrderDialog, Set, SetRules, blueprint_actions,
+    blueprint_list, blueprint_page, blueprint_rows, blueprint_transitions,
 };
 pub use bulk_dialogs::{Candidates, JobDialog, PreviewDialog, Previewed, job_status};
 pub use bulk_rows::{Bar, BulkRows, Create, PickRow, SelectAll, SelectRow};
 pub use categories::{CategoryForms, category_actions, category_list, category_page, category_rows, category_transitions};
-pub use components::{ComponentForms, component_list, component_page, component_rows};
+pub use components::{ComponentForms, DimensionRuleDialog, FieldRuleDialog, component_list, component_page, component_rows};
 pub use coverage::{coverage_inbox, coverage_page};
 pub use daily_page::{DailyPage, DailyRefusal, DailyRefusalId, EvidenceSheet, ImportPreflight, Signals, Stages};
 pub use detail_page::{
@@ -65,8 +65,8 @@ pub use detail_page::{
 };
 pub use dialog::{
     AttachForm, BlueprintForm, CatalogDialog, CategoryForm, ComponentForm, DimensionForm, DimensionRuleForm, DimensionRulesForm,
-    FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, RefRecordForm, RefTypeForm, ReorderForm,
-    TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
+    FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, Records, RefRecordForm, RefTypeForm,
+    ReorderForm, TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
 };
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
 pub use import_context::ImportContext;
@@ -77,9 +77,9 @@ pub use item_list::{
     item_list, item_live, item_operations, item_rows,
 };
 pub use item_page::{
-    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, IdForm,
-    ItemBack, ItemFold, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
-    item_page, item_transitions,
+    Assign, AssignDialog, AssignForm, ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices,
+    FieldDialog, FieldValueForm, ItemBack, ItemFold, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm,
+    ReferenceForm, RowForm, choice_label, item_page, item_transitions,
 };
 pub use job_status_filter::JobStatusFilter;
 pub use list_page::{
@@ -240,12 +240,12 @@ pub mod ids {
         #[derive(Id, Clone, Copy)]
         pub struct ItemPublishDialogId;
         pub const PUBLISH_DIALOG: ItemPublishDialogId = ItemPublishDialogId;
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemBlueprintId;
-        pub const BLUEPRINT: ItemBlueprintId = ItemBlueprintId; // item-blueprint
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemBlueprintDialogId;
-        pub const BLUEPRINT_DIALOG: ItemBlueprintDialogId = ItemBlueprintDialogId;
+        /// Assign Blueprint and Assign Category (one type, since one form draws either): drawn by
+        /// the server when they are opened.
+        pub const BLUEPRINT: ItemId<'static> = ItemId("blueprint");
+        pub const BLUEPRINT_DIALOG: ItemId<'static> = ItemId("blueprint-dialog");
+        pub const CATEGORY: ItemId<'static> = ItemId("category");
+        pub const CATEGORY_DIALOG: ItemId<'static> = ItemId("category-dialog");
         /// Set Field Value: drawn by the server when it is opened (its lists are long).
         #[derive(Id, Clone, Copy)]
         pub struct ItemFieldId;
@@ -253,12 +253,6 @@ pub mod ids {
         #[derive(Id, Clone, Copy)]
         pub struct ItemFieldDialogId;
         pub const FIELD_DIALOG: ItemFieldDialogId = ItemFieldDialogId;
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemCategoryId;
-        pub const CATEGORY: ItemCategoryId = ItemCategoryId; // item-category
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemCategoryDialogId;
-        pub const CATEGORY_DIALOG: ItemCategoryDialogId = ItemCategoryDialogId;
         #[derive(Id, Clone, Copy)]
         pub struct ItemMetadataId;
         pub const METADATA: ItemMetadataId = ItemMetadataId; // item-metadata

@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/read-model/wallet-runner",
+  "holds": "The Settlement wallet runner holds Settlement's wallet, ledger entry, spend hold, prepaid item and Wallet Adjustment writes and the notification outbox's enqueue, reads the address of an adjusted account, and reads the shared Fact.",
+  "manifest": "ec9a813bc37eb43ce8a15f989197b963c0b127daab20596f1cfde4f80b4d35a7",
+  "consumers": {
+    "examples/settlement_wallet_runner_parity.rs": "4eafaa9b44a0a3f80881b08086cc951ab97af3b608b4c17cdaf701536459fad9",
+    "src/lib.rs": "8cf117d90f0791e08b58402437045ed27c39acd0056126771949413e2c16dca4",
+    "src/notice.rs": "c1a373a115064dad9fb7ed554f56c47af94c704eaefb02ad7257aae1bed5f13d",
+    "src/postgres.rs": "81bd9f0f79b80619418ef9281a4b923815cdc535aceda687965c127e0abf8f69",
+    "src/sql.rs": "a14d8291768c7445a058ee47c4f372093e8f2c40a75aa45379b52144ac0b0088",
+    "src/tests.rs": "85b6524e5fec0f120e77778c3c46f8797174eebe05aa81962efb6280d0faffe0"
+  }
+}
