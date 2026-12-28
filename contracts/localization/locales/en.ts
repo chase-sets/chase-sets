@@ -3976,7 +3976,7 @@ export const englishTranslations = {
   "channels.ebay.sales.order": "Order {number}",
   "channels.ebay.sales.problem": "We couldn’t read your latest eBay orders. We’ll keep trying.",
   "channels.ebay.sales.quantity": "Quantity: {count}",
-  "channels.ebay.sales.quantityChanged": "eBay changed the quantity after the sale was counted. Check that your stock is right.",
+  "channels.ebay.sales.quantityChanged": "eBay changed this order after the sale was counted. Check the quantity and any refund on eBay, and that your stock is right.",
   "channels.ebay.sales.readThrough": "Orders checked up to",
   "channels.ebay.sales.record": "Take it out of stock",
   "channels.ebay.sales.refunded": "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
