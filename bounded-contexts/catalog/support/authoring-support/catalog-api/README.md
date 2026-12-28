@@ -6,6 +6,10 @@ display templates, reference data and what a sealed product holds with, under `/
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
+**Before the host may name `catalog`:** the TypeScript routes refuse a `set` or `expansion` key that gives
+another such record's page address (`features/reference-data/api/set-keys.ts`), under the lease set creations
+share. `POST` and `PUT /reference-records` here do not check that yet.
+
 | Route | Handler |
 | --- | --- |
 | `GET` and `POST /dimensions` | `dimensions.rs` |
