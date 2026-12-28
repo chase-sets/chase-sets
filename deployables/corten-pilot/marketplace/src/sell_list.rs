@@ -42,7 +42,8 @@ use crate::{
     api::{
         ApiError, CartWrite, CommandError, CompositeReview, InventoryOption, LineSelection, ListingCommand, ListingSelection,
         OfferMatchCalls as _, OfferReview, OfferSelection, Photo, ProductOfferReview, ReviewSelections, SellList as _,
-        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListings as _,
+        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListingList as _,
+        SellerListings as _,
     },
     app::{Config, Shared, read_failed, sign_in_back_to, url},
     auth::{DeskSeller, Session},
