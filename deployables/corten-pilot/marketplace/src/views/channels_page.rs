@@ -1895,7 +1895,9 @@ pub fn EbayLabelsPage<'a>(
                                 match stage {
                                     "reading" => { <h2 class={PartTitle {}}>{p.ebay_labels_reading()}</h2> }
                                     // Nothing goes to eBay before the ticked listings were read again.
-                                    "confirmed" => { <h2 class={PartTitle {}}>{p.ebay_labels_checking()}</h2> }
+                                    "confirmed" => {
+                                        <h2 class={PartTitle {}}>{p.ebay_labels_checking()}</h2>
+                                    }
                                     _ => { <h2 class={PartTitle {}}>{p.ebay_labels_sending(labels.chosen)}</h2> }
                                 }
                             </div>
