@@ -11,6 +11,7 @@
   "error.photo_multipart_required": "Upload listing photos using the photo form.",
   "error.photo_replacement_required": "Choose a replacement photo.",
   "error.id_invalid": "Check the ID and try again.",
+  "error.query_invalid": "Use whole numbers for the page, and a full date and time with its time zone.",
   "error.inventory_snapshot_invalid": "Check the inventory details and try again.",
   "error.listing_not_found": "Listing not found.",
   "error.inventory_item_not_found": "Inventory item not found.",
