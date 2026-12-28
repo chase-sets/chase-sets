@@ -51,10 +51,6 @@ impl<'a> ListQuery<'a> {
     }
 }
 
-pub(crate) fn failed_scope(raw: &str) -> Option<Cow<'_, str>> {
-    // Hono looks one key up as it reads the whole map: the first that decodes to it counts.
-    ListQuery::parse(raw).scope
-}
 fn query_component(value: &str) -> Cow<'_, str> {
     if value.contains('+') {
         Cow::Owned(decode_runs(&value.replace('+', " "), false).into_owned())
@@ -146,7 +142,7 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListQuery, failed_scope, matched_segment, segment_id};
+    use super::{ListQuery, matched_segment, segment_id};
 
     // The answers in both tests are those of Hono 4.13.28, the version the incumbent routes run on.
     #[test]
@@ -158,7 +154,7 @@ mod tests {
             ("scopeRecordIdx=1&scopeRecordId=b%2B+c", Some("b+ c")),
             ("kind=a", None),
         ] {
-            assert_eq!(failed_scope(raw).as_deref(), scope, "{raw}");
+            assert_eq!(ListQuery::parse(raw).filter().scope_record_id, scope, "{raw}");
         }
     }
 
