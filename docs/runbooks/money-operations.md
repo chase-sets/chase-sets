@@ -85,6 +85,21 @@ Turning the setting off after it has been on hides nothing: existing lots still 
 - For Connect risk, use [Radar with Connect](https://docs.stripe.com/connect/radar) and enable [Radar for Platforms](https://docs.stripe.com/radar/radar-for-platforms) when available. Use connected-account rules and reviews to pause payouts, request identity document/selfie verification, set reserves, or reject accounts that show card-cashing, no-intent-to-fulfill, or related-account fraud patterns.
 - Stripe Radar checks external charges and can block or review payments, but it does not prove possession, carrier handoff, delivery, or buyer satisfaction. Settlement release gates remain mandatory even when Stripe reports normal payment risk.
 
+## Closed Accounts With Money
+
+An account can't be closed while its Wallet holds or owes money, or while a purchase, a refund to a card or a lost dispute still has money set aside. The refusal (409 `account_close_wallet_not_empty`) says what is in the way. A 503 `account_close_wallet_unavailable` means that the Wallet couldn't be read and nothing was closed: try again. A platform operator can still close an account for `policy-violation`, `fulfillment-failure`, `payment-risk` or `identity-verification`, whatever its Wallet holds.
+
+Closing can't be undone, and nobody can sign in to a closed account, so an operator settles what is left. Money Health lists those accounts: `closed_account_balances` in `GET /api/settlement/money-health`, at most 25, the longest unchanged first, with the full count in `closed_account_balances_total`. A `closed_account_balances_status` of `unavailable` or `unbound` means that the list couldn't be read, not that it is empty. An account can also appear here after it closed with an empty Wallet, for example when a payout that was on its way fails.
+
+Settle each one on a support case, with a Wallet Adjustment as the record ([Wallet Adjustment Operations](#wallet-adjustment-operations)):
+
+1. From sales: agree with the owner and Finance how it is paid. After it is paid, post a debit Wallet Adjustment for the amount.
+2. Not available yet: wait until it is available, then settle it as sales money.
+3. Added by card: refund it to the card at the processor, then post a debit Wallet Adjustment for the same amount. The added funds keep showing, with the adjustment against them. The card fee is not returned.
+4. Owed: when the owner has paid, post a credit Wallet Adjustment for what they paid.
+
+An account leaves the list when its three amounts add up to zero.
+
 ## Launch Readiness
 
 - Required environment: `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_CONNECT_WEBHOOK_SECRET`, and `STRIPE_CONNECT_ACCOUNTS_API`.

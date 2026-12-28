@@ -298,6 +298,8 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             actor(&["accounts.view", "security.manage", "memberships.view"])
         } else if cookie.contains("chase_sets_session=accounts-only") {
             actor(&["accounts.view"])
+        } else if cookie.contains("chase_sets_session=accounts-manager") {
+            actor(&["accounts.view", "accounts.manage"])
         } else if cookie.contains("chase_sets_session=staff") {
             actor(&["postage-policies.view", "catalog.view", "catalog.manage"])
         } else if cookie.contains("chase_sets_session=catalog-reader")
@@ -755,6 +757,11 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
     let page = |item: Value| Json(json!({ "items": [item], "total": 120 })).into_response();
     if *method != Method::GET {
         return match rest {
+            "accounts/acc_1/close" if body.contains("seller-requested") => refusal(
+                StatusCode::CONFLICT,
+                "account_close_wallet_not_empty",
+                "This account can't be closed yet. The wallet has $12.50 from sales.",
+            ),
             "invitations" if body.contains("taken@example.test") => {
                 refusal(StatusCode::CONFLICT, "invitation_exists", "That email already has a pending invitation.")
             }
@@ -7491,6 +7498,49 @@ async fn closing_an_account_says_what_it_still_has_to_ship() {
     assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
 }
 
+/// A platform admin says why an account closes, and Identity gets that reason: only an enforcement one
+/// closes an account whose wallet is not empty. Identity's refusal is shown in its own words.
+#[tokio::test]
+async fn closing_an_account_sends_the_reason_and_shows_why_identity_refuses() {
+    let pilot = Pilot::new().await;
+    let dialog = |html: &str| {
+        let dialog = &html[html.find(r#"id="account-hub-close-"#).expect("the close dialog")..];
+        dialog[..dialog.find("</dialog>").expect("the dialog's end")].replace("&#39;", "'")
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    let asked = dialog(&html);
+    for words in [
+        r#"name="closeReason" required"#,
+        r#"<option value="">Choose a reason</option>"#,
+        r#"<option value="policy-violation">They broke our policies</option>"#,
+        r#"<option value="seller-requested">The seller asked us to</option>"#,
+        "only the first four reasons close the account",
+    ] {
+        assert!(asked.contains(words), "{words}: {asked}");
+    }
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-manager"))).await;
+    assert!(!dialog(&html).contains("closeReason"), "Identity takes a reason that matters from an admin only: {html}");
+
+    let send = async |reason: &str| {
+        let body = format!("intent=close&closeReason={reason}");
+        pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await
+    };
+    assert_eq!(send("policy-violation").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send("because").await.0, StatusCode::BAD_REQUEST);
+    let (status, _, html) = send("seller-requested").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("The wallet has $12.50 from sales."), "{html}");
+    let sent: Vec<Value> = pilot
+        .calls_to("/api/identity/accounts/acc_1/close")
+        .iter()
+        .map(|call| serde_json::from_str(&call.body).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [json!({ "reason": "policy-violation", "reference": null }), json!({ "reason": "seller-requested", "reference": null })]
+    );
+}
+
 /// A platform admin sees whether an account can ship what it sells and turns it on, or one label
 /// choice on or off, always with a reason. Nobody else sees it or can send it.
 #[tokio::test]
@@ -10169,6 +10219,12 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
                 "available_balance_amount": "-12.50", "currency_code": "usd", "negative_balance_started_at": "2026-10-01T00:00:00.000Z",
                 "collections_escalated_at": null }],
             "negative_balance_total": 1,
+            "closed_account_balances_status": if cookie.contains("payouts-readiness") { "unavailable" } else { "ok" },
+            "closed_account_balances": if cookie.contains("payouts-readiness") { Value::Null } else {
+                json!([{ "account_id": "acc_gone", "currency_code": "usd", "available_balance_amount": "7.10",
+                    "pending_balance_amount": "3.20", "prepaid_balance_amount": "41.30", "updated_at": "2026-12-01T00:00:00.000Z" }])
+            },
+            "closed_account_balances_total": 26,
             "reconciliation_runs": [{ "reconciliation_run_id": "rec_1", "kind": "payouts", "checked_count": 2, "reconciled_count": 0,
                 "ignored_count": 0, "skipped_count": 0, "error_count": 2, "status": "completed-with-errors",
                 "started_at": "2026-10-30T11:00:00.000Z", "completed_at": "2026-10-30T11:00:01.000Z" }],
@@ -10263,6 +10319,28 @@ async fn money_health_shows_its_one_read() {
     assert!(html.contains("pyo_failed") && html.contains("$19.75"), "{html}");
     assert!(html.contains("Checked 2; reconciled 0; errors 2"), "{html}");
     assert!(!html.contains("/account/desk/payouts/"), "no Marketplace origin, no links: {html}");
+}
+
+/// A closed account whose wallet still has or owes money is listed for an operator to settle. When
+/// they could not be read the page says so, which is not the same as none.
+#[tokio::test]
+async fn money_health_lists_closed_accounts_with_money_to_settle() {
+    let pilot = Pilot::new().await;
+    let closed = |html: &str| {
+        let section = &html[html.find(r#"id="mh-closed""#).expect("the closed accounts")..];
+        section[..section.find("</section>").expect("the section's end")].replace("&#39;", "'")
+    };
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-viewer"))).await;
+    let listed = closed(&html);
+    for words in ["acc_gone", ">$7.10<", ">$3.20<", ">$41.30<", "Showing 1 of 26.", "Nobody can sign in to a closed account."] {
+        assert!(listed.contains(words), "{words}: {listed}");
+    }
+    assert!(!listed.contains("<a "), "a viewer who cannot open wallets gets no link: {listed}");
+
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-readiness"))).await;
+    let unread = closed(&html);
+    assert!(unread.contains("We couldn't read which closed accounts still have money."), "{unread}");
+    assert!(!unread.contains("No closed account has money left"), "{unread}");
 }
 
 #[tokio::test]
