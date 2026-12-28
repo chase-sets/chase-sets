@@ -1,6 +1,6 @@
 # Discovery API
 
-Ten reads of items, listings, sellers and categories, and of an account's own lists, under
+Fifteen reads of items, sets, listings, sellers and categories, and of an account's own lists, under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `discovery`. Both read the same
@@ -14,6 +14,11 @@ tables, so requests may be split between them. Nothing here writes or asks anoth
 | `GET /sitemap-entities/{kind}/{page}` | `market.rs`     |
 | `GET /categories`                     | `categories.rs` |
 | `GET /categories/{slug}`              | `categories.rs` |
+| `GET /sets/{slug}`                    | `search.rs`     |
+| `GET /items/suggest`                  | `search.rs`     |
+| `GET /items/bulk-cart-preview`        | `search.rs`     |
+| `GET /items/card-variants`            | `printings.rs`  |
+| `GET /items/{id}/similar`             | `similar.rs`    |
 | `GET /items/{id}`                     | `items.rs`      |
 | `GET /items/{id}/seller-overlay`      | `items.rs`      |
 | `GET /account/saved-lists/recent`     | `account.rs`    |
@@ -23,14 +28,14 @@ The read models are crates of their own, beside the TypeScript they follow. This
 statements and gives them their rows. The host relays every other request under `/api/marketplace`:
 all writes, the seven other contexts that share the prefix, and these reads of Discovery.
 
-1. `/items`, `/items/{id}/similar` and `/sets/{slug}` search, and may ask the retrieval provider.
-2. `/items/suggest`, `/items/bulk-cart-preview` and `/items/card-variants` are relayed by name,
-   because `/items/{id}` would take them.
-3. Everything under `/google-shopping` is for operators and goes with its sync jobs.
+1. `/items` records each search, and may ask the retrieval provider what its words mean.
+2. Everything under `/google-shopping` is for operators and goes with its sync jobs.
+3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
+   the reader at that address.
 
 ## Who may read what
 
-1. The first seven are open. No credential is looked at.
+1. All but seller details and the two lists are open. No credential is looked at.
 2. Seller details are about the signed-in caller's own account. They need `listings.view`, with
    `offers.view` for the offers and `listings.manage` for the stock, and are 403 without either.
    Anyone signed in is told 404 of a missing item before that.
@@ -49,11 +54,14 @@ The host reads `DATABASE_URL_DISCOVERY`, besides what every context needs. In it
    `discovery_buyer_offer_standing`.
 3. `discovery_google_shopping_feed_rows`, `discovery_search_catalog_reference_records`,
    `discovery_search_items`, `discovery_saved_list_picker` and `discovery_product_alert_pages`.
-4. `event_projection_blocked_streams`, `event_projection_poison_events`,
+4. `discovery_search_catalog_blueprint_dimensions`, `discovery_search_catalog_dimensions`,
+   `discovery_search_catalog_dimension_options` and `platform_policy_documents`.
+5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
 The item page's statements name five reader views that no environment has. `item_page_relations.sql`
 gives each statement what those views stand for, and a test holds it to the views' own text.
+`similar_items_relation.sql` does the same for the statements behind items like another.
 
 ## What it refuses and what it keeps
 
@@ -66,6 +74,18 @@ gives each statement what those views stand for, and a test holds it to the view
 5. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
    Discovery's. The TypeScript API waits for the same ones, unless
    `Chase-Sets-Read-Target-Context` names another context: then it waits for that context's.
+6. The words that stand for others are the policy `discovery.query-vocabulary`, read for each request
+   that needs them. One in force that cannot be read is 500. The TypeScript API may keep the policy
+   for a second, and keeps its last one while the database cannot be asked.
+7. Items like another are compared by the meaning stored of them, unless
+   `DISCOVERY_SEARCH_EMBEDDINGS` turns that off, and by their category where that finds none. No
+   provider is asked. The TypeScript API compares by meaning only where it has a provider's key, so
+   set this to `off` for an environment without one. A failure to read the item or its category is
+   500, and only a found answer may be kept.
+8. What a search would put in a cart is told without reading prices, so a price nobody can read does
+   not fail it. A condition nobody can read is 500.
+9. Items like another and printings are `public, max-age=60, stale-while-revalidate=300` when they are
+   200. Every other answer has the host's own `Cache-Control`.
 
 ## Proof
 

@@ -118,7 +118,14 @@ WHERE policy_key = $1
 ORDER BY effective_from DESC, updated_at DESC, document_id DESC
 LIMIT 1";
 const POLICY: &str = "query-vocabulary";
-const LAUNCH: &str = include_str!("../../../../search/domain/query-vocabulary-default.json");
+/// Before there is a policy. An image is built from the crates alone, without the file this repeats.
+const LAUNCH: &str = r#"{"expansions": {
+    "etb": "elite trainer box",
+    "bb": "booster box",
+    "pkmn": "pokemon",
+    "zard": "charizard",
+    "ygo": "yu-gi-oh"
+}}"#;
 
 /// What is searched for besides a word somebody types, by the policy in force.
 async fn vocabulary(db: &Pool) -> Result<Vocabulary, Failed> {
@@ -353,8 +360,12 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_vocabulary_can_be_read() {
+    fn the_launch_vocabulary_is_the_incumbent_one() {
+        const INCUMBENT: &str =
+            include_str!("../../../../search/domain/query-vocabulary-default.json");
         let value: Value = serde_json::from_str(LAUNCH).unwrap();
+        let incumbent: Value = serde_json::from_str(INCUMBENT).unwrap();
+        assert_eq!(value, incumbent);
         assert!(!decode_stored_vocabulary(&value).unwrap().is_empty());
     }
 }

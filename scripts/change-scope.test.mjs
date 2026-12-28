@@ -5171,10 +5171,10 @@ describe("change-scope", () => {
   });
 
   it.each([
-    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", false, false],
-    // The platform image also builds its native hosts from these two crates.
+    // The platform image also builds its native hosts from these crates.
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", true, true],
     ["infrastructure/event-core-postgres/native/src/lib.rs", true, true],
-    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, false],
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, true],
     ["infrastructure/event-core-postgres/native/Cargo.toml", true, true],
     ["infrastructure/observability/native/src/lib.rs", true, true],
     ["infrastructure/observability/native/Cargo.toml", true, true],
