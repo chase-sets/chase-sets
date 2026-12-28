@@ -32,7 +32,7 @@ export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices)
   });
 
   app.get("/card-variants", async (c) => {
-    const ids = (c.req.query("catalogItemIds") ?? "").split(",").map((id) => id.trim());
+    const ids = (preferredQueryValue(c.req.url, "catalogItemIds") ?? "").split(",").map((id) => id.trim());
     const catalogItemIds = [...new Set(ids.filter(Boolean))];
     if (catalogItemIds.length === 0 || catalogItemIds.length > MAX_CARD_VARIANT_ITEMS) {
       const message = t("discovery.features.search.api.route.card.variants.count");
