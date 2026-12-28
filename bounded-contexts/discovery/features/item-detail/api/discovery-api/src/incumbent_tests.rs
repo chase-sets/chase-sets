@@ -35,6 +35,8 @@ const REFERENCES: &str = include_str!("../../../../../support/item-support/refer
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const SHOPPING_ROUTES: &str = include_str!("../../../../google-shopping-operations/api/route.ts");
 const SHOPPING: &str = include_str!("../../../../google-shopping-operations/api/sync-job.ts");
+const LIST_QUERY: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
 const JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
 const CATEGORY_ROUTES: &str = include_str!("../../../../categories/api/route.ts");
@@ -351,8 +353,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SHOPPING_ROUTES,
             "app.get(\"/maintenance/preview\"",
+            "\n  app.get(\"/feed-rows\"",
+            0x4b48_64fe_0a5a_8663,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "app.get(\"/feed-rows\"",
             "\n  app.post(\"/maintenance/sync-jobs\"",
-            0xcb74_c114_5e85_e7c4,
+            0xbf1b_47e0_085e_5c86,
         ),
         (
             SHOPPING_ROUTES,
@@ -405,8 +413,20 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SHOPPING,
             "async function getGoogleShoppingDiagnosticsSnapshot(",
+            "\nasync function listGoogleShoppingFeedRows(",
+            0x3350_fa2e_b888_fc97,
+        ),
+        (
+            SHOPPING,
+            "async function listGoogleShoppingFeedRows(",
             "\nasync function countGoogleShoppingFeedRows(",
-            0x0ff0_914b_aae7_abf5,
+            0x6bf5_f826_c3c2_08cf,
+        ),
+        (
+            LIST_QUERY,
+            "export function escapeLikePattern(",
+            "\n}\n",
+            0x98c7_f3e3_e71a_a15c,
         ),
         (
             SHOPPING,
