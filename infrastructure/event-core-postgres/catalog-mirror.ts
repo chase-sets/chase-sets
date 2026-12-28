@@ -77,11 +77,13 @@ export function catalogMirrorTables(tablePrefix: string): CatalogMirrorTables {
   };
 }
 
+type ApplicabilityClause = Readonly<{ dimensionId: string; optionIds?: string[] }>;
+
 type DimensionRule = Readonly<{
   dimensionId: string;
   required: boolean;
   allowedOptionIds?: string[];
-  appliesWhen?: Array<{ dimensionId: string; optionIds?: string[] }>;
+  appliesWhen?: ApplicabilityClause[];
 }>;
 
 type CatalogMirrorItemRow = Readonly<{
@@ -106,6 +108,7 @@ type CatalogMirrorChoiceRow = Readonly<{
   code: string;
   label_i18n: unknown;
   label: string;
+  applies_when: unknown;
 }>;
 
 type CatalogItemDisplayIdentityResolvedEventData = Readonly<{
@@ -114,6 +117,10 @@ type CatalogItemDisplayIdentityResolvedEventData = Readonly<{
   title: string;
   subtitle?: string | null;
 }>;
+
+function toApplicability(clauses: readonly ApplicabilityClause[]) {
+  return clauses.map((clause) => ({ dimensionId: clause.dimensionId, optionIds: clause.optionIds ?? [] }));
+}
 
 export async function buildVersionSchema(
   db: PgQueryable,
@@ -149,7 +156,7 @@ export async function buildVersionSchema(
     optionIds.length > 0
       ? (
           await db.query<CatalogMirrorChoiceRow>(
-            `SELECT option_id, code, label_i18n, label
+            `SELECT option_id, code, label_i18n, label, applies_when
            FROM ${tables.dimensionOptions}
            WHERE option_id = ANY($1)`,
             [optionIds],
@@ -168,18 +175,17 @@ export async function buildVersionSchema(
       dimensionId: rule.dimensionId,
       dimensionName: dimensionNames.get(rule.dimensionId) ?? rule.dimensionId,
       required: rule.required,
-      appliesWhen: (rule.appliesWhen ?? []).map((clause) => ({
-        dimensionId: clause.dimensionId,
-        optionIds: clause.optionIds ?? [],
-      })),
+      appliesWhen: toApplicability(rule.appliesWhen ?? []),
       allowedOptions: (rule.allowedOptionIds ?? []).map((optionId) => {
         const detail = choiceMap.get(optionId);
+        const appliesWhen = toApplicability(asArray<ApplicabilityClause>(detail?.applies_when));
 
         return {
           optionId,
           code: detail?.code ?? optionId,
           label_i18n: detail?.label_i18n ?? coerceLocalizedTextMap(detail?.label ?? optionId),
           label: detail?.label ?? detail?.code ?? optionId,
+          ...(appliesWhen.length > 0 ? { appliesWhen } : {}),
         };
       }),
     })),
@@ -376,11 +382,12 @@ export function buildCatalogMirrorProjectionHandlers(db: PgQueryable, spec: Cata
     event: Readonly<{ streamId: string; data: unknown; timing: Readonly<{ recordedAt: string }> }>,
   ): Promise<void> {
     const dimensionId = extractIdFromStreamId(event.streamId, CATALOG_DIMENSION_STREAM_PREFIX);
-    const { optionId, code, label, labels } = event.data as {
+    const { optionId, code, label, labels, appliesWhen } = event.data as {
       optionId: string;
       code: string;
       label?: unknown;
       labels?: unknown;
+      appliesWhen?: unknown;
     };
     const labelI18n = coerceDimensionOptionLabel(label ?? labels);
 
@@ -391,14 +398,16 @@ export function buildCatalogMirrorProjectionHandlers(db: PgQueryable, spec: Cata
          code,
          label_i18n,
          label,
-         updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6)
+         updated_at,
+         applies_when
+       ) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::jsonb, '[]'::jsonb))
        ON CONFLICT (option_id) DO UPDATE SET
          dimension_id = EXCLUDED.dimension_id,
          code = EXCLUDED.code,
          label_i18n = EXCLUDED.label_i18n,
          label = EXCLUDED.label,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at,
+         applies_when = COALESCE($7::jsonb, ${tables.dimensionOptions}.applies_when)`,
       [
         optionId,
         dimensionId,
@@ -406,6 +415,8 @@ export function buildCatalogMirrorProjectionHandlers(db: PgQueryable, spec: Cata
         JSON.stringify(labelI18n),
         resolveLocalizedTextMap(labelI18n),
         event.timing.recordedAt,
+        // An event without applicability keeps what is stored, and a new option without it always applies.
+        appliesWhen == null ? null : JSON.stringify(appliesWhen),
       ],
     );
 

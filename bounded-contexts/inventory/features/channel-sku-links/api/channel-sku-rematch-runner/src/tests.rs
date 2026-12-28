@@ -286,6 +286,66 @@ fn it_maps_the_facts_onto_the_items_options() {
     assert_eq!(short_of(&near, &sealed, &none), "condition-not-in-catalog");
 }
 
+/// `of` with one option applying only with one of another dimension.
+fn only(mut of: Value, option: &str, (dimension, wanted): (&str, &str)) -> Value {
+    let options = of["allowedOptions"].as_array_mut().expect("options");
+    let option = options
+        .iter_mut()
+        .find(|of| of["code"] == option)
+        .expect("option");
+    option["appliesWhen"] = json!([
+        { "dimensionId": format!("dim_{dimension}"), "optionIds": [format!("opt_{wanted}")] }
+    ]);
+    of
+}
+
+#[test]
+fn an_option_is_asked_for_or_matched_only_where_it_applies() {
+    let near = facts("Near Mint", "Holofoil", "English");
+    let edition = || dimension("dim_edition", "Edition", &["first", "unlimited"]);
+    let first = |when| only(edition(), "first", when);
+    let holofoil = |when| only(printing(), "holofoil", when);
+    for (dimensions, expected) in [
+        (
+            vec![condition(), printing(), first(("printing", "normal"))],
+            "choose-details dim_edition opt_unlimited",
+        ),
+        (
+            vec![condition(), printing(), first(("printing", "holofoil"))],
+            "choose-details dim_edition opt_first,opt_unlimited",
+        ),
+        (
+            vec![condition(), holofoil(("condition", "near-mint"))],
+            "cat_eevee::dim_condition:opt_near-mint|dim_printing:opt_holofoil",
+        ),
+        (
+            vec![condition(), holofoil(("condition", "good"))],
+            "printing-not-in-catalog",
+        ),
+        // The dimension it waits on is still to be chosen.
+        (
+            vec![condition(), holofoil(("edition", "first")), edition()],
+            "choose-details dim_edition opt_first,opt_unlimited",
+        ),
+        // The item has no such dimension, and nothing else to choose.
+        (
+            vec![
+                condition(),
+                printing(),
+                only(
+                    dimension("dim_edition", "Edition", &["first"]),
+                    "first",
+                    ("gone", "x"),
+                ),
+            ],
+            "not-in-catalog",
+        ),
+    ] {
+        let item = target(schema(&dimensions));
+        assert_eq!(short_of(&near, &item, &Form::default()), expected);
+    }
+}
+
 #[test]
 fn an_exact_reference_stands_only_where_the_facts_agree() {
     let near = facts("Near Mint", "Holofoil", "English");

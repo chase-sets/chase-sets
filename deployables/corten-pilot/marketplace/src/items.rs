@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::{
-        AccountOfferMatch, ApiError, Caller, Dimension, DimensionOption, Discovery, Item, Listing, MarketHistory as _,
+        AccountOfferMatch, ApiError, Caller, Clause, Dimension, DimensionOption, Discovery, Item, Listing, MarketHistory as _,
         MarketStats, Marketplace as _, Money, Offer, RollupPoint, Schema, Selected, SellerOverlay, SeriesWindow, SimilarItem,
         StandardTerms,
     },
@@ -415,24 +415,34 @@ pub fn ordered_dimensions(schema: &Schema) -> impl Iterator<Item = &Dimension> {
         .filter_map(|order| schema.dimensions.iter().find(|d| d.dimension_id == order.dimension_id))
 }
 
-/// Whether a dimension applies to `picks` (a grade only once the form is graded).
-fn is_active(dimension: &Dimension, picks: &Picks) -> bool {
-    dimension.applies_when.iter().all(|clause| picks.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)))
+/// Whether what a dimension or an option depends on is chosen (a grade only once the form is
+/// graded).
+pub fn applies(clauses: &[Clause], picks: &Picks) -> bool {
+    clauses.iter().all(|clause| picks.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)))
+}
+
+/// A dimension's options that apply to `picks`, as the schema lists them
+/// (`getApplicableProductSelectionOptions`).
+pub fn applicable_options<'a>(dimension: &'a Dimension, picks: &Picks) -> impl Iterator<Item = &'a DimensionOption> {
+    dimension.allowed_options.iter().filter(|o| applies(&o.applies_when, picks))
+}
+
+/// Whether `picks` names one of the dimension's options that apply.
+pub fn has_option(dimension: &Dimension, picks: &Picks) -> bool {
+    picks.get(&dimension.dimension_id).is_some_and(|o| applicable_options(dimension, picks).any(|a| &a.option_id == o))
 }
 
 /// The dimensions that apply to `picks`, in order (`getOrderedActiveDimensions`).
 pub fn active_dimensions<'a>(schema: &'a Schema, picks: &Picks) -> Vec<&'a Dimension> {
-    ordered_dimensions(schema).filter(|d| is_active(d, picks)).collect()
+    ordered_dimensions(schema).filter(|d| applies(&d.applies_when, picks)).collect()
 }
 
-/// `picks` without the options of dimensions that do not apply or do not have them
+/// `picks` without the options that do not apply, or whose dimension does not apply or have them
 /// (`normalizeProductSearchOptionsForSchema`), dropped in order so a dropped form drops its grade.
 pub fn normalize(schema: &Schema, picks: &Picks) -> Picks {
     let mut next = picks.clone();
     for dimension in ordered_dimensions(schema) {
-        let keep = is_active(dimension, &next)
-            && next.get(&dimension.dimension_id).is_some_and(|o| dimension.allowed_options.iter().any(|a| &a.option_id == o));
-        if !keep {
+        if !(applies(&dimension.applies_when, &next) && has_option(dimension, &next)) {
             next.remove(&dimension.dimension_id);
         }
     }
@@ -467,10 +477,11 @@ pub fn option_label(option: &DimensionOption) -> &str {
     option.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&option.code)
 }
 
-/// A dimension's options in the order the selector shows them (`getOrderedDimensionOptions`):
+/// A dimension's options that apply to `picks`, in the order the selector shows them
+/// (`getOrderedDimensionOptions`):
 /// ordered by their order, numeric highest first, unordered as the schema lists them.
-pub fn ordered_options(dimension: &Dimension) -> Vec<&DimensionOption> {
-    let mut options: Vec<&DimensionOption> = dimension.allowed_options.iter().collect();
+pub fn ordered_options<'a>(dimension: &'a Dimension, picks: &Picks) -> Vec<&'a DimensionOption> {
+    let mut options: Vec<&DimensionOption> = applicable_options(dimension, picks).collect();
     let by_order = |a: &&DimensionOption, b: &&DimensionOption| {
         a.display_order
             .cmp(&b.display_order)

@@ -1281,7 +1281,7 @@ fn the_statements_and_derivation_are_the_incumbent_text() {
             pin(&lf(include_str!("../../../api/acknowledgement.ts"))),
         ],
         [
-            (13434, 0xc935_1844_9e5a_8b59),
+            (14216, 0x490b_e2ae_1fc0_7a20),
             (5731, 0xd6d6_0ceb_666e_76e5),
             (8576, 0xc1ca_2971_0949_01cc),
             (1100, 0xfd67_e0e3_10b6_6f8c),
@@ -1482,6 +1482,14 @@ fn the_replays_match_the_worker_graph_contract() {
         types.sort_unstable();
         assert_eq!(handlers, types);
     }
+}
+
+/// The group runner stops after an order that leaves a stream blocked, so one
+/// order for all keeps a blocked report from holding back the operators' facts.
+#[test]
+fn a_blocked_report_halts_no_other_member() {
+    let orders = MEMBERS.map(|(_, order, ..)| order);
+    assert!(orders.iter().all(|order| *order == orders[0]), "{orders:?}");
 }
 
 /// Platform Operations declares a replay-only group over the one table,

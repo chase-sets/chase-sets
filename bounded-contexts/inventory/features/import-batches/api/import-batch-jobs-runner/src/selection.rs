@@ -32,11 +32,15 @@ pub fn read_choices(stored: &Value) -> Vec<Choice> {
     stored.iter().map(choice).collect()
 }
 
+/// The options of other dimensions that something depends on, one of each needed.
+type Clauses = Vec<(String, Vec<String>)>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Opt {
     id: String,
     code: String,
     label: String,
+    applies: Option<Clauses>,
 }
 
 /// None in a dimension is what its schema left out, and refuses the schema.
@@ -45,8 +49,7 @@ struct Dimension {
     id: String,
     name: String,
     required: Option<bool>,
-    /// The options of other dimensions that put this one in play, each needed.
-    applies: Option<Vec<(String, Vec<String>)>>,
+    applies: Option<Clauses>,
     allowed: Option<Vec<Opt>>,
 }
 
@@ -116,23 +119,34 @@ fn distinct<'a>(mut ids: impl Iterator<Item = &'a String>) -> bool {
     ids.all(|id| seen.insert(id))
 }
 
+fn clauses(stored: &Value) -> Option<Clauses> {
+    list(stored, "appliesWhen", |clause| {
+        let options = list(clause, "optionIds", |id| id.as_str().map(str::to_owned));
+        let options = options.unwrap_or_default().into_iter().flatten().collect();
+        (text(clause, "dimensionId"), options)
+    })
+}
+
+fn hold(clauses: Option<&Clauses>, choices: &[Choice]) -> bool {
+    let mut clauses = clauses.into_iter().flatten();
+    clauses.all(|(dimension, options)| {
+        chosen(choices, dimension).is_some_and(|option| options.iter().any(|of| of == option))
+    })
+}
+
 impl Dimension {
     fn read(stored: &Value) -> Self {
-        let clause = |clause: &Value| {
-            let options = list(clause, "optionIds", |id| id.as_str().map(str::to_owned));
-            let options = options.unwrap_or_default().into_iter().flatten().collect();
-            (text(clause, "dimensionId"), options)
-        };
         let option = |option: &Value| Opt {
             id: text(option, "optionId"),
             code: text(option, "code"),
             label: text(option, "label"),
+            applies: clauses(option),
         };
         Self {
             id: text(stored, "dimensionId"),
             name: text(stored, "dimensionName"),
             required: stored.get("required").and_then(Value::as_bool),
-            applies: list(stored, "appliesWhen", clause),
+            applies: clauses(stored),
             allowed: list(stored, "allowedOptions", option),
         }
     }
@@ -166,22 +180,17 @@ impl Dimension {
 
     /// `isProductSelectionDimensionActive`.
     fn active(&self, choices: &[Choice]) -> bool {
-        let mut applies = self.applies.iter().flatten();
-        applies.all(|(dimension, options)| {
-            chosen(choices, dimension).is_some_and(|option| options.iter().any(|of| of == option))
-        })
+        hold(self.applies.as_ref(), choices)
     }
 
-    fn allows(&self, option: &str) -> bool {
+    fn allowed(&self, option: &str) -> Option<&Opt> {
         let mut allowed = self.allowed.iter().flatten();
-        allowed.any(|allowed| allowed.id == option)
+        allowed.find(|allowed| allowed.id == option)
     }
 
     /// `getProductSelectionOptionLabel` of the option that is chosen here.
     fn label(&self, choices: &[Choice]) -> Option<&str> {
-        let option = chosen(choices, &self.id)?;
-        let mut allowed = self.allowed.iter().flatten();
-        let option = allowed.find(|allowed| allowed.id == option)?;
+        let option = self.allowed(chosen(choices, &self.id)?)?;
         let mut texts = [&option.label, &option.code, &option.id].into_iter();
         Some(texts.find(|text| !text.is_empty()).map_or("", |text| text))
     }
@@ -343,11 +352,19 @@ pub fn product(item: &str, schema: Option<&Schema>, choices: &[Choice]) -> Resul
             (true, None) if dimension.required == Some(true) => {
                 return Err(format!("Selected options must include {name}."));
             }
-            (true, Some(option)) if !dimension.allows(option) => {
-                return Err(format!(
-                    "Selected options must use an allowed option for {name}."
-                ));
-            }
+            (true, Some(option)) => match dimension.allowed(option) {
+                None => {
+                    return Err(format!(
+                        "Selected options must use an allowed option for {name}."
+                    ));
+                }
+                Some(option) if !hold(option.applies.as_ref(), choices) => {
+                    return Err(format!(
+                        "Selected options must use an option for {name} that applies to the other options."
+                    ));
+                }
+                Some(_) => {}
+            },
             _ => {}
         }
     }

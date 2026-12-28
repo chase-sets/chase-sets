@@ -1,5 +1,8 @@
 import { checkoutCatalogPictureSchemaSql } from "../../features/cart/integrations/catalog/catalog-picture";
-import { checkoutCatalogProjectionSchemaSql } from "../../features/cart/integrations/catalog/catalog-schema";
+import {
+  checkoutCatalogProjectionSchemaMigrations,
+  checkoutCatalogProjectionSchemaSql,
+} from "../../features/cart/integrations/catalog/catalog-schema";
 import {
   checkoutSellerAccountsSchemaMigrations,
   checkoutSellerAccountsSchemaSql,
@@ -54,4 +57,5 @@ export const checkoutSchemaMigrations = [
   ...checkoutSellerAccountReviewsSchemaMigrations,
   ...checkoutPaymentSummarySchemaMigrations,
   ...checkoutSellListSchemaMigrations,
+  ...checkoutCatalogProjectionSchemaMigrations,
 ] as const;

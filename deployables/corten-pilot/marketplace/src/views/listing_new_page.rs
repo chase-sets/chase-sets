@@ -455,7 +455,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                                     if !picks.contains_key(&dimension.dimension_id) {
                                         <option value="" selected>{t.page_choose_product_option()}</option>
                                     }
-                                    for option in items::ordered_options(dimension) {
+                                    for option in items::ordered_options(dimension, picks) {
                                         <option
                                             value={&option.option_id}
                                             selected={picks.get(&dimension.dimension_id) == Some(&option.option_id)}

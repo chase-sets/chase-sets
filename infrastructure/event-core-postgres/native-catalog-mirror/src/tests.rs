@@ -1,5 +1,5 @@
 use super::*;
-use crate::schema::{Choice, build, rules};
+use crate::schema::{Choice, build, clauses, rules};
 use crate::text::{coerce, coerce_option_label, normalize_locale, resolve};
 use std::collections::HashMap;
 
@@ -396,7 +396,31 @@ fn an_option_binds_its_label_map_and_its_resolved_label() {
         json!({"defaultLocale": "en", "values": {"en": "C", "ja": "B"}})
     );
     assert_eq!(binds[4], s("C"));
+    assert_eq!(binds[5..], [s(AT), None]);
     assert_eq!(written[1], Op::RefreshByOption(s("opt_1")));
+}
+
+/// Null and absent keep what is stored; anything else is written, an empty list included.
+#[test]
+fn an_option_binds_the_clauses_its_event_carries() {
+    for (clauses, bound) in [
+        (Value::Null, None),
+        (json!([]), s("[]")),
+        (
+            json!([{"dimensionId": "d2", "optionIds": ["o1"]}]),
+            s(r#"[{"dimensionId":"d2","optionIds":["o1"]}]"#),
+        ),
+    ] {
+        let written = ops(
+            OPTION_ADDED_EVENT,
+            "catalog.dimension-dim_1",
+            json!({"optionId": "opt_1", "code": "holo", "label": "Holo", "appliesWhen": clauses}),
+        );
+        let Op::Write(_, binds) = &written[0] else {
+            panic!("{written:?}")
+        };
+        assert_eq!(binds[6], bound, "{clauses}");
+    }
 }
 
 #[test]
@@ -541,6 +565,7 @@ fn a_schema_rebuilds_from_regular_rules() {
                 code: s("holo"),
                 label_i18n: json!({"defaultLocale": "en", "values": {"en": "Holo"}}),
                 label: s("Holo"),
+                applies_when: Vec::new(),
             },
         ),
         (
@@ -549,6 +574,11 @@ fn a_schema_rebuilds_from_regular_rules() {
                 code: s("rev"),
                 label_i18n: Value::Null,
                 label: s(" Reverse "),
+                applies_when: clauses(Some(&json!([
+                    {"dimensionId": "d2", "optionIds": ["o3"]},
+                    {"dimensionId": "d4"},
+                ])))
+                .unwrap(),
             },
         ),
     ]);
@@ -563,7 +593,10 @@ fn a_schema_rebuilds_from_regular_rules() {
             "dimensions": [
                 {"dimensionId": "d1", "dimensionName": "Finish", "required": true, "appliesWhen": [], "allowedOptions": [
                     {"optionId": "o1", "code": "holo", "label_i18n": {"defaultLocale": "en", "values": {"en": "Holo"}}, "label": "Holo"},
-                    {"optionId": "o2", "code": "rev", "label_i18n": {"defaultLocale": "en", "values": {"en": "Reverse"}}, "label": " Reverse "},
+                    {"optionId": "o2", "code": "rev", "label_i18n": {"defaultLocale": "en", "values": {"en": "Reverse"}}, "label": " Reverse ", "appliesWhen": [
+                        {"dimensionId": "d2", "optionIds": ["o3"]},
+                        {"dimensionId": "d4", "optionIds": []},
+                    ]},
                 ]},
                 {"dimensionId": "d2", "dimensionName": "d2", "appliesWhen": [
                     {"dimensionId": "d1", "optionIds": ["o1"]},
