@@ -241,6 +241,14 @@ still be used as a shared fallback:
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres
 ```
 
+CI splits the workspace tests over its jobs by the durations in
+`scripts/workspace-test-duration-hints-v1.json`. When the jobs become uneven,
+refresh them from a finished merge group run that tested every workspace:
+
+```bash
+node scripts/refresh-workspace-test-duration-hints.mjs <Platform PR run id>
+```
+
 ## Development Workflow
 
 Committed agent guidance lives in [AGENTS.md](AGENTS.md). The parent
