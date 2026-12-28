@@ -162,14 +162,14 @@ const ids = [];
 
   // Remove drafts needs a row checked (the API decides which are drafts); the edit's value shows
   // for the operations that take it.
-  const drafts = page.getByRole("button", { name: "Remove drafts from selected" });
+  const drafts = page.getByRole("button", { name: "Remove drafts from 1 selected", exact: true });
   check(await drafts.isEnabled(), "Remove drafts is enabled while a row is checked");
   const tags = page.locator("#catalog-bulk").getByLabel("Tags", { exact: true });
   check(await tags.isHidden(), "the tags input is hidden for a publish");
   await page.locator("#catalog-bulk select").selectOption("mergeTags");
   check(await tags.isVisible(), "and shown for Merge Tags");
   await tags.fill(`${tag}, ${tag}`);
-  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.getByRole("button", { name: "Preview 1 selected", exact: true }).click();
   const preview = page.locator("#catalog-bulk-preview");
   await preview.getByText("Bulk Merge Tags Preview").waitFor();
   check(await preview.getByText("1 ready, 0 need attention.").isVisible(), "the edit's preview");
@@ -185,7 +185,7 @@ const ids = [];
   await navigated(page);
   check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the tag filter finds the tagged item");
   await page.getByRole("checkbox", { name: "Select all rows" }).check();
-  await page.getByRole("button", { name: "Remove drafts from selected" }).click();
+  await page.getByRole("button", { name: "Remove drafts from 1 selected", exact: true }).click();
   await preview.getByText("1 ready, 0 blocked.").waitFor();
   await preview.getByRole("button", { name: "Remove Drafts", exact: true }).click();
   await page.waitForURL((u) => u.searchParams.has("job"));
@@ -207,12 +207,12 @@ const ids = [];
   check(new URL(page.url()).searchParams.get("language") === "en", "the folded filter is applied");
   check((await filters(page).getAttribute("open")) !== null, "and opens the fold");
   await page.locator("#catalog-bulk select").selectOption("publish");
-  await page.getByRole("button", { name: "Preview matching items" }).click();
+  await page.getByRole("button", { name: /^Preview (all \d[\d,]*|1) matching$/ }).click();
   await navigated(page);
   const preview = page.locator("#catalog-bulk-preview");
   check(await preview.getByText("Bulk Publish Preview").isVisible(), "a publish preview by filter, as a page");
   check(
-    await preview.getByText(/^Matching drafts: \d+ ready, \d+ need attention\.$/).isVisible(),
+    await preview.getByText(/^Matching items: \d+ ready, \d+ need attention\./).isVisible(),
     "with the API's counts",
   );
   // Remove the second draft without the script: the API previews it and runs the job.
