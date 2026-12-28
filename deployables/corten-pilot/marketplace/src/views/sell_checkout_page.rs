@@ -416,26 +416,28 @@ fn review_address(screen: &Screen) -> String {
 /// support has to turn shipping on for, or one to read again.
 #[component(css = SellCheckoutPage)]
 fn ShippingFirst<'a>(t: SellCheckoutMsg, p: Pilot, shipping: &'a Shipping, again: &'a str) -> impl Render {
-    let contact = on_public("/contact");
     let (title, words, href, step) = match shipping {
         Shipping::Missing => (
             p.sale_review_shipping_missing_title(),
             p.sale_review_shipping_missing(),
-            url::ShippingSetup::PATH,
+            url::ShippingSetup::PATH.to_owned(),
             t.shipping_setup(),
         ),
-        Shipping::Unknown => {
-            (p.sale_review_shipping_unread_title(), p.sale_review_shipping_unread(), again, p.sale_review_shipping_unread_retry())
-        }
+        Shipping::Unknown => (
+            p.sale_review_shipping_unread_title(),
+            p.sale_review_shipping_unread(),
+            again.to_owned(),
+            p.sale_review_shipping_unread_retry(),
+        ),
         Shipping::Off(_) | Shipping::Ready(_) => {
-            (p.sale_review_shipping_off_title(), p.sale_review_shipping_off(), contact.as_str(), p.sale_review_contact())
+            (p.sale_review_shipping_off_title(), p.sale_review_shipping_off(), on_public("/contact"), p.sale_review_contact())
         }
     };
     html! {
         <div class={(Callout::WARNING, CalloutApart {})} role="status">
             <p class={Strong}>{title}</p>
             <p>{words}</p>
-            <p><a class={primary()} href={href}>{step}</a></p>
+            <p><a class={primary()} href={&href}>{step}</a></p>
         </div>
     }
 }
