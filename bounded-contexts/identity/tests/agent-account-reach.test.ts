@@ -153,18 +153,19 @@ const expiresAt = "2099-01-01T00:00:00.000Z";
 const enforcement = { reason: "operator-other", reference: null };
 const address = { name: "Sam", line1: "1 Main St", city: "Austin", state: "TX", postalCode: "78701", country: "US" };
 
-type RouteCase = readonly [method: string, path: string, body?: (side: Side) => unknown];
+type RouteCase = readonly [method: string, path: string, body: (side: Side) => unknown];
+const noBody = () => undefined;
 
 /** Reach decided by whose account or person the record is. */
 const memberRoutes: readonly RouteCase[] = [
-  ["GET", "/access-hub/accounts/:accountId"],
-  ["GET", "/access-hub/users/:userId/account"],
+  ["GET", "/access-hub/accounts/:accountId", noBody],
+  ["GET", "/access-hub/users/:userId/account", noBody],
   ["PUT", "/accounts/:id", () => ({ name: "Name", displayName: "Name" })],
   ["POST", "/accounts/:id/suspend", () => enforcement],
   ["POST", "/accounts/:id/reactivate", () => enforcement],
   ["POST", "/accounts/:id/close", () => enforcement],
-  ["GET", "/accounts/:id"],
-  ["GET", "/accounts/:accountId/shipping-addresses"],
+  ["GET", "/accounts/:id", noBody],
+  ["GET", "/accounts/:accountId/shipping-addresses", noBody],
   ["POST", "/accounts/:accountId/shipping-addresses", () => address],
   ["PUT", "/accounts/:accountId/shipping-addresses/:shippingAddressId", () => address],
   ["POST", "/accounts/:accountId/shipping-addresses/:shippingAddressId/default", () => ({})],
@@ -177,10 +178,10 @@ const memberRoutes: readonly RouteCase[] = [
   ],
   ["POST", "/users/:id/contact-methods/:contactMethodId/verify", () => ({})],
   ["POST", "/users/:id/auth-methods", () => ({ authMethod: "passkey" })],
-  ["DELETE", "/users/:id/auth-methods/:authMethod"],
+  ["DELETE", "/users/:id/auth-methods/:authMethod", noBody],
   ["POST", "/users/:id/suspend", () => ({})],
   ["POST", "/users/:id/reactivate", () => ({})],
-  ["GET", "/users/:id"],
+  ["GET", "/users/:id", noBody],
   [
     "POST",
     "/memberships",
@@ -189,7 +190,7 @@ const memberRoutes: readonly RouteCase[] = [
   ["PUT", "/memberships/:id/role", () => ({ roleKey: "viewer" })],
   ["POST", "/memberships/:id/revoke", () => ({})],
   ["POST", "/memberships/:id/reinstate", () => ({})],
-  ["GET", "/memberships/:id"],
+  ["GET", "/memberships/:id", noBody],
   [
     "POST",
     "/invitations",
@@ -198,18 +199,18 @@ const memberRoutes: readonly RouteCase[] = [
   ["POST", "/invitations/:id/resend", () => ({ expiresAt })],
   ["POST", "/invitations/:id/cancel", () => ({})],
   ["POST", "/invitations/:id/decline", () => ({})],
-  ["GET", "/invitations/:id"],
+  ["GET", "/invitations/:id", noBody],
   ["POST", "/api-keys", (side) => ({ userId: `usr_${side}`, name: "Key" })],
   ["POST", "/api-keys/:id/rotate", () => ({})],
   ["POST", "/api-keys/:id/revoke", () => ({})],
-  ["GET", "/api-keys/:id"],
+  ["GET", "/api-keys/:id", noBody],
 ];
 
 /** Only a platform admin, whoever the record belongs to. */
 const adminRoutes: readonly RouteCase[] = [
   ["POST", "/accounts", (side) => ({ accountId: `acc_${side}`, name: "Name", accountType: "personal" })],
   ["POST", "/accounts/:id/badges", () => ({ badgeKey: "founding-account" })],
-  ["DELETE", "/accounts/:id/badges/:badgeKey"],
+  ["DELETE", "/accounts/:id/badges/:badgeKey", noBody],
 ];
 
 const lists = [
@@ -270,24 +271,24 @@ describe("who an Identity route reaches", () => {
 
   describe.each(memberRoutes)("%s %s", (method, pattern, body) => {
     it("lets a signed-in platform admin reach anyone", async () => {
-      expect((await send(signedInAdmin, method, pathFor(pattern, "other"), body?.("other"))).ok).toBe(true);
+      expect((await send(signedInAdmin, method, pathFor(pattern, "other"), body("other"))).ok).toBe(true);
     });
 
     it.each(agents)("keeps %s to its own account and person", async (_who, agent) => {
-      expect((await send(agent, method, pathFor(pattern, "other"), body?.("other"))).status).toBe(403);
+      expect((await send(agent, method, pathFor(pattern, "other"), body("other"))).status).toBe(403);
       expect(services.commandHandler).not.toHaveBeenCalled();
-      expect((await send(agent, method, pathFor(pattern, "own"), body?.("own"))).ok).toBe(true);
+      expect((await send(agent, method, pathFor(pattern, "own"), body("own"))).ok).toBe(true);
     });
   });
 
   describe.each(adminRoutes)("%s %s", (method, pattern, body) => {
     it("lets a signed-in platform admin reach anyone", async () => {
-      expect((await send(signedInAdmin, method, pathFor(pattern, "other"), body?.("other"))).ok).toBe(true);
+      expect((await send(signedInAdmin, method, pathFor(pattern, "other"), body("other"))).ok).toBe(true);
     });
 
     it.each(agents)("refuses %s", async (_who, agent) => {
       for (const side of ["own", "other"] as const) {
-        expect((await send(agent, method, pathFor(pattern, side), body?.(side))).status).toBe(403);
+        expect((await send(agent, method, pathFor(pattern, side), body(side))).status).toBe(403);
       }
       expect(services.commandHandler).not.toHaveBeenCalled();
     });

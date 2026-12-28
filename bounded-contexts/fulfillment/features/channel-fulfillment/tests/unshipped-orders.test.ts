@@ -95,7 +95,7 @@ describe("unshipped order route", () => {
         agentGrant: {
           grantId: "agr_1",
           platformProfileUrl: "https://agent.example/profile",
-          scopes: ["account:manage"],
+          scopes: ["account:manage"] as const,
           rolePermissions: [],
         },
       },

@@ -45,7 +45,7 @@ describe("checkout support lookup routes", () => {
       platformProfileUrl: "https://agent.example/profile",
       scopes: ["support:write"],
       rolePermissions: [],
-    };
+    } as const;
     for (const roleKey of ["platform-admin", "owner"]) {
       const app = buildApp({ actor: { ...supportActor(["support.manage"], roleKey), agentGrant }, services });
       expect((await app.request("/support/checkout-references/CS-READY")).status).toBe(403);
