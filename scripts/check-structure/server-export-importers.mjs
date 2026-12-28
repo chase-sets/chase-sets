@@ -74,6 +74,7 @@ export const checkedServerExports = new Map([
       "reserveReadyToShipCanary",
     ]),
   ],
+  ["bounded-contexts/checkout", new Set(["checkoutSeedIds", "createCheckoutUcpHandlers"])],
   ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
   [
     "bounded-contexts/commercial-terms",
