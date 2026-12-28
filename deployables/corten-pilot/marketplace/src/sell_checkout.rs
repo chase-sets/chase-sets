@@ -2,8 +2,8 @@
 //! `sell-checkout-confirmation`): the review the Sell List's Continue starts from a readiness snapshot,
 //! and the saved confirmation after it.
 //!
-//! An account's page reads the Sell List, the saved ship-from addresses and the payout readiness,
-//! and the review Checkout kept with the snapshot in its address (its readiness, review plan and
+//! An account's page reads the Sell List, the saved ship-from addresses, the shipping setup and the
+//! payout readiness, and the review Checkout kept with the snapshot in its address (its readiness, review plan and
 //! decisions, `POST /sell-list/readiness` with the snapshot): a list changed since, or one that is
 //! not ready, is a recovery that sends the seller back to the Sell List. Confirming (one form)
 //! checks the fields, then does what marketplace's route does: the seller's ship-from and label
@@ -39,7 +39,8 @@ use crate::{
     api::{
         ApiError, CheckoutSessions as _, ConfirmError, LabelChoice, ReadinessDecisions, ReadinessEntry, ReadinessError,
         SaleEstimate, SaleEstimateLine, SavedAddress, SellList as _, SellListConfirmation, SellListReview, SellListRow,
-        SellListSnapshot, SellPayoutReadiness, SellerChoices, ShipFromChoice,
+        SellListSnapshot, SellPayoutReadiness, SellerChoices, ShipFromChoice, ShippingOrigin, ShippingSetup,
+        ShippingSetupCalls as _, ShippingSetupRead,
     },
     app::{Shared, read_failed, sign_in_back_to, url},
     auth::Session,
@@ -49,7 +50,7 @@ use crate::{
     listing_new::first,
     sell_list::{self, guest_id},
     selling::account_sell_list,
-    text::SellCheckoutMsg,
+    text::{Pilot, SellCheckoutMsg},
     views::{self, Layout},
 };
 
@@ -112,6 +113,46 @@ impl Payout {
     }
 }
 
+/// The account's shipping setup. Checkout takes a sale only from its address and label choice, and
+/// only while the platform has shipping turned on for it.
+#[derive(Clone, Debug)]
+pub enum Shipping {
+    Ready(ShippingSetup),
+    /// Saved, but shipping is not turned on for it.
+    Off(ShippingSetup),
+    Missing,
+    /// It could not be read. Checkout's confirm reads the same record, so it could not pass either.
+    Unknown,
+}
+
+impl Shipping {
+    fn of(read: Result<ShippingSetupRead, ApiError>) -> Self {
+        match read {
+            Ok(ShippingSetupRead { setup: Some(setup), support_status, .. }) if support_status == "enabled" => {
+                Shipping::Ready(setup)
+            }
+            Ok(ShippingSetupRead { setup: Some(setup), .. }) => Shipping::Off(setup),
+            Ok(_) => Shipping::Missing,
+            Err(error) => {
+                tracing::warn!("seller checkout's shipping setup: {error}");
+                Shipping::Unknown
+            }
+        }
+    }
+
+    fn setup(&self) -> Option<&ShippingSetup> {
+        match self {
+            Shipping::Ready(setup) | Shipping::Off(setup) => Some(setup),
+            Shipping::Missing | Shipping::Unknown => None,
+        }
+    }
+
+    /// No confirm can succeed until this changes, or until it can be read.
+    pub fn stops(&self) -> bool {
+        !matches!(self, Shipping::Ready(_))
+    }
+}
+
 /// What the seller entered (`SignedInSellCheckoutFormValues`, `GuestSellCheckoutFormValues`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Values {
@@ -138,6 +179,8 @@ pub struct Values {
 }
 
 pub const MANUAL: &str = "__manual";
+/// The field that says which saved address the form's ship-from fields were drawn with.
+pub const DRAWN_ADDRESS: &str = "shipFromDrawnAddressId";
 
 impl Default for Values {
     fn default() -> Self {
@@ -188,8 +231,9 @@ impl Values {
         }
     }
 
-    /// An account's defaults: the default saved address (else the first), its contact too.
-    fn account_defaults(addresses: &[SavedAddress]) -> Self {
+    /// An account's defaults: the default saved address (else the first) and its contact, with the
+    /// address and label choice of the shipping setup when there is one.
+    fn account_defaults(addresses: &[SavedAddress], setup: Option<&ShippingSetup>) -> Self {
         let mut values = Values::default();
         if let Some(a) = addresses.iter().find(|a| a.is_default).or(addresses.first()) {
             values.seller_name = a.recipient_name.clone();
@@ -198,7 +242,46 @@ impl Values {
             values.ship_from_address_id = a.shipping_address_id.clone();
             values.use_address(a);
         }
+        if let Some(ShippingSetup { origin, label_preference, .. }) = setup {
+            values.label_preference = label_preference.clone();
+            if !values.ships_from(origin) {
+                values.ship_from_address_id = MANUAL.into();
+                values.ship_from_name = origin.name.clone();
+                values.company = String::new();
+                values.line1 = origin.line1.clone();
+                values.line2 = origin.line2.clone().unwrap_or_default();
+                values.city = origin.city.clone();
+                values.state = origin.state.clone();
+                values.postal_code = origin.postal_code.clone();
+                values.country = origin.country.clone();
+                // The same place under one of the saved addresses is that address.
+                let same = addresses.iter().find(|a| {
+                    let mut saved = Values::default();
+                    saved.use_address(a);
+                    saved.ships_from(origin)
+                });
+                if let Some(a) = same {
+                    values.ship_from_address_id = a.shipping_address_id.clone();
+                    values.use_address(a);
+                }
+            }
+        }
         values
+    }
+
+    /// Whether the ship-from is `origin`, whatever the capitals and the spaces around it.
+    fn ships_from(&self, origin: &ShippingOrigin) -> bool {
+        [
+            (&self.ship_from_name, &origin.name),
+            (&self.line1, &origin.line1),
+            (&self.line2, origin.line2.as_ref().unwrap_or(&String::new())),
+            (&self.city, &origin.city),
+            (&self.state, &origin.state),
+            (&self.postal_code, &origin.postal_code),
+            (&self.country, &origin.country),
+        ]
+        .iter()
+        .all(|(a, b)| a.trim().to_lowercase() == b.trim().to_lowercase())
     }
 
     fn use_address(&mut self, a: &SavedAddress) {
@@ -212,12 +295,32 @@ impl Values {
         self.country = if a.country.is_empty() { "US".into() } else { a.country.clone() };
     }
 
-    /// A chosen saved address's fields replace the typed ones (`applySelectedSavedShipFromAddress`).
-    fn with_saved(mut self, addresses: &[SavedAddress]) -> Self {
+    /// A saved address chosen in the form replaces the fields (`applySelectedSavedShipFromAddress`).
+    /// One the form was already drawn with (`drawn`) whose fields were then changed is a new address:
+    /// the seller typed over it.
+    fn with_saved(mut self, addresses: &[SavedAddress], drawn: &str) -> Self {
         if let Some(a) = addresses.iter().find(|a| a.shipping_address_id == self.ship_from_address_id) {
-            self.use_address(a);
+            let mut saved = Values::default();
+            saved.use_address(a);
+            if self.ship_from_address_id == drawn && !self.ships_from(&saved.origin()) {
+                self.ship_from_address_id = MANUAL.into();
+            } else {
+                self.use_address(a);
+            }
         }
         self
+    }
+
+    fn origin(&self) -> ShippingOrigin {
+        ShippingOrigin {
+            name: self.ship_from_name.clone(),
+            line1: self.line1.clone(),
+            line2: Some(self.line2.clone()),
+            city: self.city.clone(),
+            state: self.state.clone(),
+            postal_code: self.postal_code.clone(),
+            country: self.country.clone(),
+        }
     }
 
     pub fn contact_ready(&self) -> bool {
@@ -310,6 +413,8 @@ pub struct Screen {
     pub errors: Errors,
     pub addresses: Vec<SavedAddress>,
     pub payout: Option<Payout>,
+    /// The account's shipping setup; `None` for a guest, or while something else stops the sale.
+    pub shipping: Option<Shipping>,
     /// The readiness decisions Checkout kept with an account's snapshot (with its review plan,
     /// which Checkout's confirm runs).
     pub decisions: Option<ReadinessDecisions>,
@@ -398,8 +503,20 @@ pub fn confirmation_id(session: &str) -> String {
 
 /// What the seller chose, as marketplace's action sends it for readiness and confirm: a saved
 /// address by its id, else the address typed (an empty line 2 as none), and the label preference.
-pub fn choices(values: &Values) -> SellerChoices {
-    let ship_from = if values.ship_from_address_id == MANUAL {
+/// The shipping setup's own address goes as it was saved there, since Checkout compares the two
+/// letter by letter and this form changes the capitals.
+pub fn choices(values: &Values, setup: Option<&ShippingSetup>) -> SellerChoices {
+    let ship_from = if let Some(origin) = setup.map(|s| &s.origin).filter(|origin| values.ships_from(origin)) {
+        ShipFromChoice::Typed {
+            name: origin.name.clone(),
+            line1: origin.line1.clone(),
+            line2: origin.line2.clone(),
+            city: origin.city.clone(),
+            state: origin.state.clone(),
+            postal_code: origin.postal_code.clone(),
+            country: origin.country.clone(),
+        }
+    } else if values.ship_from_address_id == MANUAL {
         ShipFromChoice::Typed {
             name: values.ship_from_name.clone(),
             line1: values.line1.clone(),
@@ -417,10 +534,10 @@ pub fn choices(values: &Values) -> SellerChoices {
 }
 
 /// Where Checkout's reasons for a seller it found not ready fall (marketplace's
-/// `sellerReadinessFieldErrors`): payout setup on the payout method, a label not ready (from a
-/// ship-from that is) on the label, risk on the whole form, and anything else as seller readiness
-/// to review there.
-fn not_ready(t: SellCheckoutMsg, reasons: &[String]) -> Errors {
+/// `sellerReadinessFieldErrors`): payout setup on the payout method, shipping that is not turned on
+/// (from a ship-from that is the shipping setup's) on the label, and on the whole form a ship-from
+/// or label that is not the shipping setup's (as `shipping`), risk, and anything else.
+fn not_ready(t: SellCheckoutMsg, p: Pilot, reasons: &[String]) -> Errors {
     let has = |reason: &str| reasons.iter().any(|r| r == reason);
     let mut e = Errors::new();
     if has("payout-setup-required") {
@@ -428,15 +545,17 @@ fn not_ready(t: SellCheckoutMsg, reasons: &[String]) -> Errors {
     } else if has("payout-unavailable") {
         e.insert("payoutMethod", t.route_validation_payout_failed().to_owned());
     }
-    if has("label-not-ready") && !has("ship-from-not-ready") {
-        e.insert("labelPreference", t.route_validation_label_failed().to_owned());
+    if has("ship-from-not-ready") {
+        e.insert("shipping", p.sale_review_shipping_differs().to_owned());
+    } else if has("label-not-ready") || has("provider-not-ready") {
+        e.insert("labelPreference", p.sale_review_shipping_off_choice().to_owned());
     }
     if has("risk-block") {
-        e.insert("form", t.route_validation_risk_block().to_owned());
+        e.insert("form", p.sale_review_risk_block().to_owned());
     } else if has("risk-hold") {
-        e.insert("form", t.route_validation_risk_hold().to_owned());
+        e.insert("form", p.sale_review_risk_hold().to_owned());
     } else if e.is_empty() {
-        e.insert("form", t.route_validation_seller_readiness_failed().to_owned());
+        e.insert("form", p.sale_review_not_checked().to_owned());
     }
     e
 }
@@ -444,7 +563,7 @@ fn not_ready(t: SellCheckoutMsg, reasons: &[String]) -> Errors {
 /// The form's fields as posted, which a page waiting for the same form again holds (marketplace's
 /// retained fields): only the ones the form has.
 fn retained(raw: &Raw) -> Vec<(String, String)> {
-    const FIELDS: [&str; 19] = [
+    const FIELDS: [&str; 20] = [
         "sessionId",
         "readinessSnapshotId",
         "readinessSourceRevision",
@@ -452,6 +571,7 @@ fn retained(raw: &Raw) -> Vec<(String, String)> {
         "email",
         "phone",
         "shipFromAddressId",
+        DRAWN_ADDRESS,
         "shipFromName",
         "company",
         "shipFromLine1",
@@ -490,6 +610,7 @@ async fn load(
         errors: Errors::new(),
         addresses: Vec::new(),
         payout: None,
+        shipping: None,
         decisions: None,
         attempt: None,
     };
@@ -501,8 +622,11 @@ async fn load(
             screen.addresses =
                 caller.checkout_addresses().await.inspect_err(|e| tracing::warn!("ship-from addresses: {e}")).unwrap_or_default();
         }
-        screen.payout = Some(Payout::of(caller.sell_payout_readiness().await));
-        screen.values = Values::account_defaults(&screen.addresses);
+        let (payout, shipping) = tokio::join!(caller.sell_payout_readiness(), caller.shipping_setup(None));
+        screen.payout = Some(Payout::of(payout));
+        let shipping = Shipping::of(shipping);
+        screen.values = Values::account_defaults(&screen.addresses, shipping.setup());
+        screen.shipping = Some(shipping);
     } else if guest.is_none() {
         screen.recovery = Some(Recovery::MissingSellList);
         return Ok(screen);
@@ -631,7 +755,7 @@ pub(crate) async fn write(
         Ok(screen) => screen,
         Err(error) => return read_failed(&req, session.and_then(Session::viewer), error, None),
     };
-    screen.values = Values::read(&raw).with_saved(&screen.addresses);
+    screen.values = Values::read(&raw).with_saved(&screen.addresses, &first(&raw, DRAWN_ADDRESS));
     if unknown {
         screen.attempt = Some(Attempt { state: Attempted::Ambiguous, lines: Vec::new(), resend: retained(&raw) });
         return render(&req, session, screen, StatusCode::CONFLICT);
@@ -680,7 +804,7 @@ async fn confirm(
     let Some(decisions) = screen.decisions.clone() else {
         return refuse(req, session, screen, t.route_validation_review_plan_required());
     };
-    let choices = choices(&screen.values);
+    let choices = choices(&screen.values, screen.shipping.as_ref().and_then(Shipping::setup));
     let entry = ReadinessEntry {
         confirmation_id: &confirmation,
         entry_readiness_snapshot_id: &readiness.snapshot_id,
@@ -728,7 +852,7 @@ async fn confirm(
         }
         // Checkout found the seller not ready: on the fields its reasons fall on (422).
         Err(ReadinessError::NotReady(reasons)) => {
-            screen.errors = not_ready(t, &reasons);
+            screen.errors = not_ready(t, req.t(), &reasons);
             render(req, session, screen, StatusCode::UNPROCESSABLE_ENTITY)
         }
         Ok(_) => refuse(req, session, screen, t.route_validation_readiness_recovery()),
@@ -886,7 +1010,7 @@ mod tests {
             ..Values::default()
         };
         assert_eq!(
-            serde_json::to_value(choices(&values)).unwrap(),
+            serde_json::to_value(choices(&values, None)).unwrap(),
             json!({ "shipFrom": { "name": "Demo", "line1": "1 Main", "line2": null, "city": "Evanston", "state": "IL",
                 "postalCode": "60201", "country": "US" }, "label": { "preference": "seller-label-later" } })
         );
@@ -894,7 +1018,7 @@ mod tests {
         values.line2 = "Unit 2".into();
         values.label_preference = "anything".into();
         assert_eq!(
-            serde_json::to_value(choices(&values)).unwrap(),
+            serde_json::to_value(choices(&values, None)).unwrap(),
             json!({ "shipFrom": { "addressId": "adr_home" }, "label": { "preference": "prepaid-label" } })
         );
     }

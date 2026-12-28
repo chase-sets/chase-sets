@@ -197,13 +197,19 @@ let id = "";
   await publish.getByRole("button", { name: "Close" }).click();
 
   // A blueprint: an unknown id is refused, then the model's.
-  const bp = await dialog(page, "item-blueprint-dialog", "Assign Blueprint", [["Blueprint ID", "bpt_nope"]], "Assign");
+  // The choice names only real ones, so the unknown one is put there first.
+  await page.getByRole("button", { name: "Assign Blueprint", exact: true }).first().click();
+  const bp = page.locator("#item-blueprint-dialog");
+  await bp.waitFor({ state: "visible" });
+  await labelled(bp, "Blueprint").evaluate((select) => select.append(new Option("Unknown", "bpt_nope")));
+  await labelled(bp, "Blueprint").selectOption("bpt_nope");
+  await bp.getByRole("button", { name: "Assign", exact: true }).click();
   await bp.locator(".form-error").waitFor();
   check(
     await bp.isVisible(),
     `an unknown blueprint is refused in the dialog (${await bp.locator(".form-error").textContent()})`,
   );
-  await labelled(bp, "Blueprint ID").fill(blueprint.blueprintId);
+  await labelled(bp, "Blueprint").selectOption(blueprint.blueprintId);
   await bp.getByRole("button", { name: "Assign", exact: true }).click();
   await done(page, "blueprint_assigned");
   check(await page.getByText("Blueprint assigned").isVisible(), "the blueprint's toast");
@@ -332,7 +338,7 @@ let id = "";
   }
 
   // A category.
-  await dialog(page, "item-category-dialog", "Assign Category", [["Category ID", category.categoryId]], "Assign");
+  await dialog(page, "item-category-dialog", "Assign Category", [["Category", category.categoryId]], "Assign");
   await done(page, "category_assigned");
   if (
     await landed(page, "the category", () => page.getByRole("cell", { name: category.name, exact: true }).isVisible())

@@ -40,6 +40,52 @@ describe("audited platform shipping support", () => {
     expect(await h.services.readSetup(accountOwner)).toMatchObject({ setup: null, supportStatus: "missing" });
   });
 
+  it("tells a platform admin an account's saved label choice and what is on, and never its address", async () => {
+    const h = createShippingTestHarness();
+    const read = () => h.app.request("/api/marketplace/operations/accounts/acc_seller/seller-shipping-support");
+    const status = async () => (await read()).json();
+    expect(await status()).toEqual({ labelPreference: null, support: null });
+    await h.services.saveSetup(accountOwner, setup, context);
+    expect(await status()).toEqual({ labelPreference: "prepaid-label", support: null });
+    await h.services.changeSupport(actor, initialize, context);
+    await h.services.changeSupport(
+      actor,
+      { ...initialize, action: "revoke", labelPreference: "seller-label-later", operationId: "revoke_later" },
+      context,
+    );
+    const response = await read();
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      labelPreference: "prepaid-label",
+      support: { "prepaid-label": "enabled", "seller-label-later": "revoked" },
+    });
+    expect(h.events).toHaveLength(3);
+  });
+
+  it.each([
+    ["denied", 403],
+    ["offline", 503],
+    ["signed-out", 403],
+  ])("reads nothing for a %s caller", async (kind, expected) => {
+    const h = createShippingTestHarness(async () => {
+      if (kind === "offline") throw new Error("offline");
+      return { kind: "denied", reason: "not-platform-admin" };
+    });
+    await h.services.saveSetup(accountOwner, setup, context);
+    if (kind === "signed-out") h.setActor(null);
+    h.query.mockClear();
+    const response = await h.app.request("/api/marketplace/operations/accounts/acc_seller/seller-shipping-support");
+    expect(response.status).toBe(expected);
+    expect(await response.text()).not.toContain("prepaid-label");
+    expect(h.query).not.toHaveBeenCalled();
+  });
+
+  it("refuses to read support for anything but an account", async () => {
+    const h = createShippingTestHarness();
+    const response = await h.app.request("/api/marketplace/operations/accounts/anon_x/seller-shipping-support");
+    expect(response.status).toBe(400);
+  });
+
   it("retries once, refuses conflicting payload/target, and never initializes over revoked support", async () => {
     const h = createShippingTestHarness();
     const initial = await h.services.changeSupport(actor, initialize, context);
