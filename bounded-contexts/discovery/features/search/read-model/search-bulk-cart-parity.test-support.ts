@@ -139,7 +139,7 @@ async function incumbent(input: Fixture) {
         [kind, rows] = ["schema", input.schemaRows];
       } else {
         assert(
-          (sql.startsWith("SELECT catalog_item_id,") || sql.startsWith("SELECT * FROM (")) && sql.includes("ORDER BY "),
+          (sql.startsWith("SELECT catalog_item_id,") || sql.startsWith("SELECT *, (")) && sql.includes("ORDER BY "),
           input.name,
         );
         [kind, rows] = ["list", input.rows];

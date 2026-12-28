@@ -32,10 +32,11 @@ macro_rules! served_set_codes_sql {
 }
 
 macro_rules! suggestions_sql {
-    ($relation:literal) => {
+    ($relation:literal, $printing:literal) => {
         concat!("
     SELECT catalog_item_id, title, subtitle, slug,
-           CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
+           CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category,
+           (SELECT ", $printing, " FROM ", $relation, " AS printed WHERE printed.catalog_item_id = ", $relation, ".catalog_item_id) AS card_variant
     FROM ", $relation, "
     WHERE status = $1
       AND (search_text @@ to_tsquery('english', $2) OR search_text_simple @@ to_tsquery('simple', $3))
@@ -46,7 +47,10 @@ macro_rules! suggestions_sql {
 }
 
 pub const SERVED_SET_CODES: &str = served_set_codes_sql!("discovery_search_items");
-pub const SUGGESTIONS: &str = suggestions_sql!("discovery_search_items");
+pub const SUGGESTIONS: &str = suggestions_sql!(
+    "discovery_search_items",
+    r#"CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END"#
+);
 // A semi-join can scan and deduplicate the entire restricted UNION view.
 // The lateral limit keeps this an indexable existence probe per candidate.
 #[cfg(feature = "native-postgres")]
@@ -57,7 +61,10 @@ const NATIVE_SERVED_SET_CODES: &str = "
         WHERE item.set_code = candidate.set_code LIMIT 1
     ) AS present ON true";
 #[cfg(feature = "native-postgres")]
-const NATIVE_SUGGESTIONS: &str = suggestions_sql!("public.discovery_suggestion_items");
+const NATIVE_SUGGESTIONS: &str = suggestions_sql!(
+    "public.discovery_suggestion_items",
+    "printed.card_variant"
+);
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +74,7 @@ pub struct Suggestion {
     pub subtitle: Option<String>,
     pub slug: String,
     pub category: Option<String>,
+    pub card_variant: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -82,6 +90,7 @@ pub struct SuggestionRow {
     pub subtitle: Option<String>,
     pub slug: String,
     pub category: Option<String>,
+    pub card_variant: Option<String>,
 }
 
 /// The adapter owns statement selection; callers supply only the bindings.
@@ -157,6 +166,7 @@ where
             subtitle: row.subtitle,
             slug: row.slug,
             category: row.category,
+            card_variant: row.card_variant,
         })
         .collect();
     Ok(Suggestions {

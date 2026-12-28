@@ -23,6 +23,7 @@ import {
   buyerVisibleListingQuantitySql,
   buyerVisibleOfferPredicateSql,
 } from "../../../support/market-support/listing-visibility";
+import { cardVariantColumnSql } from "./card-variant";
 import { dimensionFacetValueOrderSql, facetGroupDecisionPriority, fieldFacetValueOrderSql } from "./facet-ordering";
 
 const FACET_VALUE_LIMIT = 50;
@@ -146,6 +147,7 @@ export type DiscoverySearchItemRow = Readonly<{
   subtitle_i18n: unknown;
   subtitle: string | null;
   display_badges: readonly DiscoveryDisplayBadge[];
+  card_variant: string | null;
   description_i18n: unknown;
   description: string;
   blueprint_id: string | null;
@@ -840,7 +842,7 @@ export async function searchDiscoveryItems(
           baseFilter.values,
         )
       : Promise.resolve({ rows: [] });
-  const listSql = `${candidateSql ? `SELECT * FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)} FROM ${baseFilter.from}`}
+  const listSql = `${candidateSql ? `SELECT *, ${cardVariantColumnSql("candidate.catalog_item_id")} FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)}, ${cardVariantColumnSql("discovery_search_items.catalog_item_id")} FROM ${baseFilter.from}`}
     ${listWhere}
     ORDER BY ${orderBy}
     ${listLimitSql}`;
@@ -1047,7 +1049,7 @@ export async function searchDiscoveryItemsByNaturalKey(
   const limit = clampLimit(params.limit);
   const listValues = [...values, limit];
 
-  const listSql = `SELECT catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, updated_at
+  const listSql = `SELECT catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, updated_at, ${cardVariantColumnSql("discovery_search_items.catalog_item_id")}
     FROM ${filter.from}
     WHERE ${conditions.join(" AND ")}
     ORDER BY title ASC, catalog_item_id ASC
@@ -1154,7 +1156,8 @@ export async function searchDiscoverySemanticItems(
             item.display_badges,
             item.blueprint_id, item.blueprint_name, item.status, item.category_names,
             item.category_slugs, item.tags, item.image_urls, item.product_asset_sets,
-            item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity
+            item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity,
+            ${cardVariantColumnSql("item.catalog_item_id")}
      FROM ${filter.from}
      WHERE ${conditions.join(" AND ")}
      ORDER BY ${distanceExpression} ASC, item.title ASC, item.catalog_item_id ASC

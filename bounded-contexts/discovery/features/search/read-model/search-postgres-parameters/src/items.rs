@@ -94,6 +94,7 @@ const LIST_MARKET: &[Column] = &[
 ];
 const UPDATED_AT: &[Column] = &[("updated_at", Type::TIMESTAMPTZ, false)];
 const SEMANTIC: &[Column] = &[("semantic_similarity", Type::FLOAT8, false)];
+const CARD_VARIANT: &[Column] = &[("card_variant", Type::TEXT, true)];
 
 const RANKED: &[Column] = &[
     ("search_rank", Type::TEXT, true),
@@ -126,6 +127,7 @@ impl ItemListShape {
             .chain(market)
             .chain(UPDATED_AT)
             .chain(trailing)
+            .chain(CARD_VARIANT)
     }
 }
 
@@ -240,7 +242,7 @@ fn normalize_json_numbers(value: &mut Value) {
 mod tests {
     use super::*;
     use chase_sets_discovery_search_paging::lexical::{
-        LexicalRequest, compile_structured_lookup, semantic,
+        LexicalRequest, card_variant_column, compile_structured_lookup, semantic,
     };
     use serde_json::json;
 
@@ -296,10 +298,20 @@ mod tests {
             serde_json::from_value(json!({"search": "SV 0007/198"})).unwrap();
         let point = compile_structured_lookup(&request).unwrap().unwrap();
         let rescue = semantic::compile(&request, &[0.25; 1024], 2).unwrap();
-        for (shape, sql) in [
-            (ItemListShape::Structured, point.sql()),
-            (ItemListShape::Semantic, rescue.sql()),
+        for (shape, sql, id) in [
+            (
+                ItemListShape::Structured,
+                point.sql(),
+                "discovery_search_items.catalog_item_id",
+            ),
+            (
+                ItemListShape::Semantic,
+                rescue.sql(),
+                "item.catalog_item_id",
+            ),
         ] {
+            // The printing is a nested select with its own commas and FROM.
+            let sql = sql.replacen(&card_variant_column(id), "card_variant", 1);
             let source_projection = sql
                 .strip_prefix("SELECT ")
                 .unwrap()
@@ -334,7 +346,10 @@ mod tests {
                 .is_null()
         );
         let mut columns = description(ItemListShape::Semantic);
-        let index = columns.len() - 1;
+        let index = columns
+            .iter()
+            .position(|(name, _)| *name == "semantic_similarity")
+            .unwrap();
         columns[index].1 = &Type::TEXT;
         assert_eq!(
             decode_item::<()>(ItemListShape::Semantic, columns, |_| panic!(
@@ -389,6 +404,7 @@ mod tests {
                     "search_exact_tier" => &[0, 0, 0, 1],
                     "search_base_match" => &[1],
                     "updated_at" => &stamp,
+                    "card_variant" => b"Reverse Foil",
                     "subtitle" | "subtitle_i18n" | "visible_quantity" => return Ok(None),
                     _ if ty == &Type::JSONB => b"\x01[]",
                     _ => b"",
@@ -405,6 +421,7 @@ mod tests {
         assert_eq!(item["search_rank"], json!("0.1"));
         assert_eq!(item["search_base_match"], json!(true));
         assert_eq!(item["search_exact_tier"], json!(1));
+        assert_eq!(item["card_variant"], json!("Reverse Foil"));
         assert_eq!(item["updated_at"], json!("2000-01-01T00:00:00.123Z"));
         assert_eq!(
             decode_item::<()>(
