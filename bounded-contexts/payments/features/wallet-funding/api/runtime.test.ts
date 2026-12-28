@@ -9,6 +9,7 @@ import type {
   PaymentProcessorGateway,
   PaymentProcessorWebhookEvent,
   ProcessorPaymentReconciliationResult,
+  ProcessorRefundLookup,
 } from "@chase-sets/payment-processing";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
@@ -1890,13 +1891,26 @@ describe("wallet-funding-returned-money-check", () => {
     expect(await recorded(h)).toEqual([["dp_synthetic", "lost", "10.61", "15.00"]]);
   });
 
-  it("names a dispute it cannot record and still records the others", async () => {
-    const h = await heldBy(
-      disputed({ providerDisputeId: "dp_unpriced", feeAmount: null }),
-      disputed({ providerDisputeId: "dp_foreign", currencyCode: null }),
-      disputed({ providerDisputeId: "dp_turned", lifecycleState: "won" }),
-      disputed(),
-    );
+  it.each([
+    ["amount", { amount: null }],
+    ["amount above zero", { amount: "0.00" }],
+    ["fee", { feeAmount: null }],
+    ["currency it can read", { currencyCode: null }],
+    ["status it knows", { lifecycleState: null }],
+  ] as const)("says that it could not tell for a dispute with no %s, and records the others", async (_case, patch) => {
+    const h = await heldBy(disputed({ providerDisputeId: "dp_unclear", ...patch }), disputed());
+    const pass = await h.runtime.reconcile(context);
+    expect(pass.returnedMoney).toEqual({
+      checked: 1,
+      unanswered: 1,
+      found: [{ fundingId, report: "dispute-lost" }],
+    });
+    expect(pass.attention.at(-1)).toEqual({ fundingId, classification: "funding-returned-money-unknown" });
+    expect((await recorded(h)).map(([id]) => id)).toEqual(["dp_synthetic"]);
+  });
+
+  it("names a dispute whose recorded outcome changed, which asking again does not settle", async () => {
+    const h = await heldBy(disputed({ providerDisputeId: "dp_turned", lifecycleState: "won" }), disputed());
     await h.runtime.command(
       fundingId,
       { type: "RecordDispute", disputeId: "dp_turned", lifecycle: "lost", amount: "10.61", feeAmount: "15.00", at },
@@ -1908,11 +1922,7 @@ describe("wallet-funding-returned-money-check", () => {
       unanswered: 0,
       found: [{ fundingId, report: "dispute-lost" }],
     });
-    expect(pass.attention).toEqual([
-      { fundingId, classification: "funding_dispute_evidence_incomplete" },
-      { fundingId, classification: "funding_dispute_evidence_incomplete" },
-      { fundingId, classification: "funding_dispute_outcome_conflict" },
-    ]);
+    expect(pass.attention).toEqual([{ fundingId, classification: "funding_dispute_outcome_conflict" }]);
     expect((await recorded(h)).map(([id]) => id)).toEqual(["dp_turned", "dp_synthetic"]);
   });
 
@@ -1999,6 +2009,119 @@ describe("wallet-funding-returned-money-check", () => {
     expect(returnedMoney).toEqual({ checked: 1, unanswered: status === "succeeded" ? 0 : 1, found: [] });
     expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId]?.status).toBe("committed");
     expect(h.authority.credit).not.toHaveBeenCalled();
+  });
+
+  /** A funding with one paid refund, what the processor's list holds of it, and what it says of that refund alone. */
+  async function paidRefund(
+    listed: Readonly<{ amount?: string; processorStatus: string }> | null,
+    alone: Partial<Extract<ProcessorRefundLookup, { outcome: "found" }>["refund"]>,
+  ) {
+    const h = await heldBy();
+    await h.runtime.refund(identity, context);
+    h.gateway.retrievePaymentRefunds = vi.fn(async () => ({
+      refunds: listed
+        ? [
+            {
+              refundId: identity.refundId,
+              processorRefundReference: "re_synthetic",
+              amount: identity.amount,
+              ...listed,
+            },
+          ]
+        : [],
+    }));
+    const lookup = vi.fn<NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>>(async (input) => ({
+      outcome: "found",
+      refund: {
+        ...input,
+        processorRefundReference: "re_synthetic",
+        amount: identity.amount,
+        currencyCode: "usd",
+        status: "succeeded",
+        ...alone,
+      },
+    }));
+    h.gateway.retrieveWalletFundingRefund = lookup;
+    return { ...h, lookup };
+  }
+
+  it.each(["succeeded", "pending", "requires_action"])(
+    "leaves a paid refund alone while the processor lists it as %s",
+    async (processorStatus) => {
+      const h = await paidRefund({ processorStatus }, {});
+      expect((await h.runtime.reconcile(context)).returnedMoney).toEqual({ checked: 1, unanswered: 0, found: [] });
+      expect(h.lookup).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["lists it with one", { processorStatus: "synthetic_new_status" }],
+    ["does not list it", null],
+  ] as const)(
+    "says that it could not tell for a refund whose status it does not know when the processor %s",
+    async (_case, listed) => {
+      const h = await paidRefund(listed, { status: "unknown" });
+      const pass = await h.runtime.reconcile(context);
+      expect(pass.returnedMoney).toEqual({ checked: 1, unanswered: 1, found: [] });
+      expect(pass.attention).toEqual([
+        { fundingId, refundId: identity.refundId, classification: "refund-provider-outcome-unknown" },
+        { fundingId, classification: "funding-returned-money-unknown" },
+      ]);
+      expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId]?.status).toBe("committed");
+      expect(h.authority.credit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["failed", null, "failed"],
+    ["still stands", { amount: "1.23", processorStatus: "succeeded" }, "succeeded"],
+  ] as const)(
+    "credits nothing for a refund of another amount that %s, and keeps asking",
+    async (_case, listed, status) => {
+      const h = await paidRefund(listed, { status, amount: "1.23" });
+      for (let pass = 0; pass < 2; pass += 1) {
+        expect((await h.runtime.reconcile(context)).returnedMoney).toEqual({ checked: 1, unanswered: 1, found: [] });
+      }
+      const state = await h.runtime.stateFor(fundingId);
+      expect(state.refunds[identity.refundId]?.status).toBe("committed");
+      // It is on record for an operator, once however often the processor is asked.
+      expect(state.refundAttention.map((entry) => entry.reason)).toEqual(["refund_observation_conflict"]);
+      expect(h.authority.credit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("credits a failed refund although the processor does not say what became of another", async () => {
+    const h = await heldBy();
+    const other = { ...identity, refundId: "wfr_synthetic_other", amount: "1.00" };
+    vi.mocked(h.gateway.createRefund).mockImplementation(async ({ refundId }) => ({
+      processorName: "stripe",
+      processorRefundReference: `re_${refundId}`,
+      processorStatus: "succeeded",
+    }));
+    await h.runtime.refund(identity, context);
+    await h.runtime.refund(other, context);
+    h.gateway.retrievePaymentRefunds = vi.fn(async () => ({ refunds: [] }));
+    h.gateway.retrieveWalletFundingRefund = vi.fn<NonNullable<PaymentProcessorGateway["retrieveWalletFundingRefund"]>>(
+      async (input) =>
+        input.refundId === identity.refundId
+          ? { outcome: "indeterminate", reason: "error" }
+          : {
+              outcome: "found",
+              refund: {
+                ...input,
+                processorRefundReference: `re_${input.refundId}`,
+                amount: other.amount,
+                currencyCode: "usd",
+                status: "failed",
+              },
+            },
+    );
+    expect((await h.runtime.reconcile(context)).returnedMoney).toEqual({
+      checked: 1,
+      unanswered: 1,
+      found: [{ fundingId, refundId: other.refundId, report: "refund-failed" }],
+    });
+    expect(h.authority.credit).toHaveBeenCalledOnce();
   });
 
   it("asks nothing of a processor that cannot list disputes", async () => {

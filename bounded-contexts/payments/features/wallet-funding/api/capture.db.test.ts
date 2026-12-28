@@ -774,6 +774,74 @@ describe("wallet-funding-capture-once", () => {
       expect(await waits()).toEqual([1, 1, 1, 1, 24]);
     });
 
+    it.each([
+      ["the answer comes last", "answered", 1],
+      ["the answer comes first", "unanswered", 24],
+    ] as const)("keeps the first word of two passes that overlap when %s", async (_case, held, hours) => {
+      const asking = { count: 0, release: () => {} };
+      const wait = new Promise<void>((resolve) => (asking.release = resolve));
+      const { runtime } = await capturedFundings(1, async () => {
+        asking.count += 1;
+        const outcome = asking.count === 1 ? held : held === "answered" ? "unanswered" : "answered";
+        if (asking.count === 1) await wait;
+        if (outcome === "unanswered") throw new Error("synthetic outage");
+        return [];
+      });
+      const slow = runtime.walletFunding.reconcile(context);
+      await vi.waitFor(() => expect(asking.count).toBe(1));
+      await runtime.walletFunding.reconcile(context);
+      expect(asking.count).toBe(2);
+      asking.release();
+      expect((await slow).returnedMoney.checked).toBe(1);
+      expect(await waits()).toEqual([hours]);
+    });
+
+    it("shows an operator a payment the processor does not answer for in six hours, until it does", async () => {
+      const answer: { disputes: Disputes } = { disputes: null };
+      const { runtime } = await capturedFundings(1, async () => answer.disputes);
+      const shift = (hours: number) =>
+        pools.payments.query(
+          `UPDATE payments_wallet_funding_creation_reservations SET returned_money_check_at = now(),
+             returned_money_unanswered_since = returned_money_unanswered_since - make_interval(hours => $1)`,
+          [hours],
+        );
+      expect((await runtime.walletFunding.reconcile(context)).operatorAttentionCount).toBe(0);
+      await shift(5);
+      expect((await runtime.walletFunding.reconcile(context)).operatorAttentionCount).toBe(0);
+      await shift(1);
+      // Asking goes on for it however long ago anything was recorded about it.
+      await pools.payments.query("UPDATE payments_wallet_funding_pages SET updated_at = now() - interval '541 days'");
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        returnedMoney: { checked: 1, unanswered: 1 },
+        operatorAttentionCount: 1,
+        recordedAttentionCount: 0,
+        operatorAttention: [{ kind: "waiting", fundingId: id(0), reason: "funding-returned-money-unknown" }],
+      });
+      expect((await runtime.walletFunding.listRefundAttention()).items).toEqual([
+        {
+          kind: "waiting",
+          fundingId: id(0),
+          accountId: "acc_synthetic",
+          refundId: null,
+          reason: "funding-returned-money-unknown",
+          processorRefundReference: null,
+          status: null,
+          operationStatus: null,
+          at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+          attentionIndex: null,
+          acknowledgement: null,
+          foreignRefunds: null,
+          liveRefundTotal: null,
+        },
+      ]);
+      answer.disputes = [];
+      await shift(0);
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        returnedMoney: { checked: 1, unanswered: 0 },
+        operatorAttentionCount: 0,
+      });
+    });
+
     it.each(["before", "after"] as const)(
       "records a lost dispute once when its signed report comes %s the processor is asked",
       async (order) => {

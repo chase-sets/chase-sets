@@ -386,15 +386,16 @@ export type ProcessorRefundUpdate = Readonly<{
 
 /**
  * One dispute of a payment as the processor holds it now, in the terms its own reports of it use.
- * The amount and the currency are null when they cannot be read as a payment of this kind, and the
- * fee is null when the processor does not say what it took for the dispute.
+ * The amount and the currency are null when they cannot be read as a payment of this kind, the fee is
+ * null when the processor does not say what it took for the dispute, and the state is null when it
+ * uses a status that is not known here.
  */
 export type ProcessorPaymentDispute = Readonly<{
   providerDisputeId: string;
   amount: string | null;
   currencyCode: PaymentCurrencyCode | null;
   feeAmount: string | null;
-  lifecycleState: ProcessorPaymentDisputeLifecycleState;
+  lifecycleState: ProcessorPaymentDisputeLifecycleState | null;
 }>;
 
 export type ProcessorDisputeEvidence = Readonly<{

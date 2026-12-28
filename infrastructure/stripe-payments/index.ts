@@ -736,6 +736,19 @@ function disputeLifecycleState(eventType: string, status: string | null): Proces
   return eventType === "charge.dispute.created" ? "created" : "updated";
 }
 
+/** Every status Stripe documents for a dispute. One it adds later says nothing here about the money. */
+const disputeStatuses: ReadonlySet<string> = new Set([
+  "warning_needs_response",
+  "warning_under_review",
+  "warning_closed",
+  "needs_response",
+  "under_review",
+  "won",
+  "lost",
+  "prevented",
+  "charge_refunded",
+]);
+
 /** A dispute's amount and what Stripe took for it. Null for what cannot be read in US dollars. */
 function disputeTerms(dispute: StripeDisputeTerms) {
   const taken = dispute.balance_transactions;
@@ -2653,10 +2666,14 @@ export function createStripePaymentProcessorGateway(
           providerDisputeId,
           ...disputeTerms(dispute),
           // Stripe reports these two ends as a closed dispute that was not won.
-          lifecycleState: disputeLifecycleState(
-            status === "prevented" || status === "charge_refunded" ? "charge.dispute.closed" : "charge.dispute.updated",
-            status,
-          ),
+          lifecycleState: disputeStatuses.has(status)
+            ? disputeLifecycleState(
+                status === "prevented" || status === "charge_refunded"
+                  ? "charge.dispute.closed"
+                  : "charge.dispute.updated",
+                status,
+              )
+            : null,
         });
       }
       return disputes;

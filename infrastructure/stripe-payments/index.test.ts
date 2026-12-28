@@ -2851,6 +2851,20 @@ describe("Stripe payment processor gateway", () => {
         vi.unstubAllGlobals();
       }
     });
+    it("does not guess where a dispute stands whose status it does not know", async () => {
+      const { gateway } = gatewayAnswering(
+        Response.json({
+          has_more: false,
+          data: [dispute("dp_review", "under_review"), dispute("dp_new", "synthetic_new_status")],
+        }),
+      );
+      try {
+        const listed = await gateway.retrievePaymentDisputes!({ processorPaymentReference: "pi_synthetic" });
+        expect(listed?.map(({ lifecycleState }) => lifecycleState)).toEqual(["updated", null]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
     it("leaves out of a listed dispute what the processor did not say", async () => {
       const { gateway } = gatewayAnswering(
         Response.json({

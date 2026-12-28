@@ -48,10 +48,12 @@ export const walletFundingSchemaMigrations: readonly BcSchemaMigration[] = [
   },
   {
     migrationId: "20261228_payments_wallet_funding_returned_money_check",
-    description: "Remember when the processor is next asked whether it took a captured wallet funding back.",
+    description:
+      "Remember when the processor is next asked whether it took a captured wallet funding back, and since when it has not said.",
     statements: [
       `ALTER TABLE payments_wallet_funding_creation_reservations
-         ADD COLUMN IF NOT EXISTS returned_money_check_at timestamptz NULL`,
+         ADD COLUMN IF NOT EXISTS returned_money_check_at timestamptz NULL,
+         ADD COLUMN IF NOT EXISTS returned_money_unanswered_since timestamptz NULL`,
     ],
   },
 ];
