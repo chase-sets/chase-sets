@@ -2630,6 +2630,13 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         }
         (Method::DELETE, "/cat_used") => refusal(StatusCode::CONFLICT, "invalid_transition", "Only draft items can be removed."),
         (Method::GET, "/cat_box" | "/cat_race") => Json(item(&rest[1..], "active")).into_response(),
+        // One just created: a draft with its id as its title and no blueprint.
+        (Method::GET, "/cat_new") => {
+            let mut new = item("cat_new", "draft");
+            new["title"] = json!("cat_new");
+            new["blueprint"] = Value::Null;
+            Json(new).into_response()
+        }
         // Drafts whose name is not ready to publish, each for its own reason (the id's last word).
         (Method::GET, path) if path.starts_with("/cat_named_") => {
             let (status, missing) = match &path["/cat_named_".len()..] {
@@ -5388,8 +5395,8 @@ async fn an_item_is_created_with_its_drawn_id_as_its_english_title() {
         json!({ "itemId": "cat_new", "languageCode": "ja", "title": { "defaultLocale": "en", "values": { "en": "cat_new" } },
                 "subtitle": null, "description": { "defaultLocale": "en", "values": {} } })
     );
-    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box?done=created", Some("staff"))).await;
-    assert!(html.contains("Catalog item created"), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_new?done=created", Some("staff"))).await;
+    assert!(html.contains("Catalog item created") && html.contains(">Untitled item</h1>"), "{html}");
 }
 
 #[tokio::test]
