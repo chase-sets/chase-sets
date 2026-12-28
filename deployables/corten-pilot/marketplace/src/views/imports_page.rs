@@ -30,6 +30,7 @@ use crate::{
         CheckState, CommitFields, FixFields, Fixing, ImportFields, ImportsScreen, JobNotice, MODES, SOURCES, batch_href,
         check_state, commit_ready, listings_href, resolve_href, unresolved,
     },
+    printing,
     text::{ImportsMsg, InventoryMsg, Pilot},
 };
 use platform::{
@@ -681,9 +682,7 @@ fn item_name(row: &ImportRow) -> Option<&str> {
 #[component(css = ImportsPage)]
 fn RowItem<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, check: bool) -> impl Render {
     let subtitle = row.item_subtitle.as_deref();
-    // Some subtitles already say the printing.
-    let said = subtitle.unwrap_or_default().to_lowercase();
-    let printing = row.card_variant.as_deref().filter(|printing| !said.contains(&printing.trim().to_lowercase()));
+    let printing = printing::unsaid(row.card_variant.as_deref(), subtitle);
     let options = options_text(row.product_summary.as_deref());
     let which = line(&[subtitle, printing, options.as_deref()]);
     let source = row.external_reference.as_ref();
