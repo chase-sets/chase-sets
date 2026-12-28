@@ -1,8 +1,8 @@
 use crate::{
     ADMITTED, ASK, ASKS, CAPTURE, CHANNELS, CHANNELS_ORDER, CLOSED, ERASE, FORGET_ACCOUNT,
-    FORGET_SUBJECT, IDENTITY, IDENTITY_ORDER, IS_ERASED, IS_WITHDRAWN, READS, SALE, SALES, SELLER,
-    Seller, Stop, WITHDRAW, WITHDRAWN, account, capture, columns, expired, products, resolvable,
-    subject,
+    FORGET_SUBJECT, IDENTITY, IDENTITY_ORDER, IS_ERASED, IS_WITHDRAWN, OUTDATE, READS, SALE, SALES,
+    SELLER, Seller, Stop, WITHDRAW, WITHDRAWN, account, capture, columns, expired, products,
+    resolvable, subject,
 };
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
@@ -151,7 +151,20 @@ async fn admitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
         if run(handler, CAPTURE, &params).await? == 0 {
             continue;
         }
-        let [request, listed, account, _, _, item, ..] = &values;
+        let [
+            request,
+            listed,
+            account,
+            _,
+            _,
+            item,
+            currency,
+            captured,
+            _,
+            _,
+            listings,
+            ..,
+        ] = &values;
         let key: [&(dyn ToSql + Sync); 4] = [request, listed, account, item];
         if let Some(sales) = columns(product, "sales", &SALE).map_err(stopped)? {
             let columns = sales.iter().map(|column| column as &(dyn ToSql + Sync));
@@ -170,6 +183,9 @@ async fn admitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
                 &Vec::from_iter(key.into_iter().chain(columns)),
             )
             .await?;
+        }
+        if listings.as_deref() == Some("observed") {
+            run(handler, OUTDATE, &[account, item, currency, captured]).await?;
         }
     }
     Ok(())
