@@ -366,6 +366,88 @@ describeDb("repricing durable dry runs", () => {
     });
   });
 
+  const FAILED = "This preview failed. Run it again before you activate the policy.";
+  const stored = async () =>
+    (
+      await pools.pricing.query(
+        `SELECT run.status AS run, job.status AS job, job.error_message AS reason, job.progress->>'phase' AS phase
+         FROM pricing_repricing_dry_runs AS run
+         JOIN pricing_repricing_dry_run_jobs AS job ON job.job_id = run.dry_run_id`,
+      )
+    ).rows;
+  /** A pool that fails at every statement that matches, also inside a transaction. */
+  function poolFailingAt(statement: RegExp, error: Error): PgTransactionalPool {
+    const wrap = (target: Pick<PgTransactionalPool, "query">) =>
+      (async (sql: string, values?: readonly unknown[]) => {
+        if (statement.test(sql)) throw error;
+        return target.query(sql, values);
+      }) as PgTransactionalPool["query"];
+    return {
+      query: wrap(pools.pricing),
+      connect: async () => {
+        const client = await pools.pricing.connect();
+        return { query: wrap(client), release: (reason) => client.release(reason) };
+      },
+    };
+  }
+
+  it("ends the run with its job when a passing error keeps coming back", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const lockTimeout = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+    const services = runtime(poolFailingAt(/INSERT INTO pricing_repricing_dry_run_traces/, lockTimeout));
+    const run = await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      await expect(services.processNextDryRunJob(claim("worker"))).rejects.toThrow("lock timeout");
+      await pools.pricing.query("UPDATE pricing_repricing_dry_run_jobs SET next_eligible_at = now()");
+    }
+    expect(await stored()).toMatchObject([{ run: "running", job: "queued" }]);
+
+    // The run and its job end together or not at all.
+    const connectionLost = new Error("Connection terminated unexpectedly");
+    const interrupted = runtime(poolFailingAt(/UPDATE pricing_repricing_dry_runs/, connectionLost));
+    await expect(interrupted.processNextDryRunJob(claim("worker"))).rejects.toThrow("Connection terminated");
+    expect(await stored()).toMatchObject([{ run: "running", job: "queued" }]);
+
+    expect(await services.processNextDryRunJob(claim("worker"))).toBe(0);
+    expect(await stored()).toEqual([{ run: "failed", job: "failed", reason: FAILED, phase: "failed" }]);
+    expect(await services.getDryRun("acc_7910", run!.dryRunId)).toMatchObject({ status: "failed" });
+    expect((await services.listDryRunEvents("acc_7910", run!.dryRunId)).at(-1)?.data.status).toBe("failed");
+  });
+
+  it("ends the run when its workers keep dying", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const services = runtime();
+    await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await pools.pricing.query("UPDATE pricing_repricing_dry_runs SET status = 'running'");
+    await pools.pricing.query(
+      `UPDATE pricing_repricing_dry_run_jobs SET status = 'running', attempt_count = 10, claim_owner_id = 'dead',
+         claimed_until = now() - interval '1 minute', next_eligible_at = now() - interval '1 minute'`,
+    );
+    expect(await services.processNextDryRunJob(claim("worker"))).toBe(0);
+    expect(await stored()).toEqual([{ run: "failed", job: "failed", reason: FAILED, phase: "failed" }]);
+  });
+
+  it("ends the run and its job together after an error that does not pass", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const pageError = new Error("Synthetic page failure");
+    const page = /SELECT DISTINCT listing\.catalog_catalog_item_id/;
+    const db = poolFailingAt(
+      /SELECT DISTINCT listing\.catalog_catalog_item_id|UPDATE pricing_repricing_dry_run_jobs\s+SET status = 'failed'/,
+      pageError,
+    );
+    await runtime().enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await expect(runtime(db).processNextDryRunJob(claim("worker"))).rejects.toThrow("Synthetic page failure");
+    expect(await stored()).toMatchObject([{ run: "running", job: "running" }]);
+
+    await pools.pricing.query(
+      "UPDATE pricing_repricing_dry_run_jobs SET claimed_until = now() - interval '1 second', next_eligible_at = now()",
+    );
+    await expect(runtime(poolFailingAt(page, pageError)).processNextDryRunJob(claim("next"))).rejects.toThrow(
+      "Synthetic page failure",
+    );
+    expect(await stored()).toEqual([{ run: "failed", job: "failed", reason: FAILED, phase: "failed" }]);
+  });
+
   it("does not give back a claim that was taken over", async () => {
     await seedDryRunListings(pools.pricing, 1, 1);
     const services = runtime({

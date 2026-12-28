@@ -70,6 +70,8 @@ function publicDryRun({ jobStatus, ...run }: ReadRow): RepricingDryRun {
 }
 const tables = { jobsTable: "pricing_repricing_dry_run_jobs", eventsTable: "pricing_repricing_dry_run_job_events" };
 const jobKind = "repricing-dry-run";
+/** What the seller can do about a failed run, in the words of the page. The error behind it is only logged. */
+const DRY_RUN_FAILED = "This preview failed. Run it again before you activate the policy.";
 const columns = `run.dry_run_id AS "dryRunId", run.body, run.body_hash AS "bodyHash",
   run.replacing_policy_id AS "replacingPolicyId", run.status, run.requested_at::text AS "requestedAt",
   run.completed_at::text AS "completedAt", run.consumed_at::text AS "consumedAt",
@@ -125,7 +127,21 @@ export function createRepricingDryRunServices(
   sellerMarketNames?: OwnMarketNamesReader,
 ) {
   const sellerPolicyResolver = createPolicyResolver({ db });
-  const store = createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(db, tables);
+  const store = createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(db, tables, {
+    // No attempts are left, so nobody else ends the run. The store calls this in the transaction that ends the job.
+    onClaimExhausted: async (writer, job) => {
+      await writer.query(
+        `UPDATE pricing_repricing_dry_runs SET status = 'failed', updated_at = clock_timestamp()
+         WHERE seller_account_id = $1 AND dry_run_id = $2 AND status <> 'failed' AND consumed_at IS NULL`,
+        [job.payload.sellerAccountId, job.payload.dryRunId],
+      );
+      await writer.query(
+        `UPDATE pricing_repricing_dry_run_jobs SET error_message = $2, progress = $3::jsonb
+         WHERE job_id = $1 AND status = 'failed'`,
+        [job.jobId, DRY_RUN_FAILED, JSON.stringify({ phase: "failed" } satisfies Progress)],
+      );
+    },
+  });
   const getDryRun = async (sellerAccountId: string, dryRunId: string): Promise<RepricingDryRun | null> => {
     const row = (
       await db.query<ReadRow>(
@@ -541,20 +557,29 @@ export function createRepricingDryRunServices(
               progress: { phase: "queued" },
             });
         } else {
-          const failed = await db.query(
-            `UPDATE pricing_repricing_dry_runs AS run SET status = 'failed', updated_at = clock_timestamp()
-             WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
-               AND run.status = $6 AND run.status IN ('queued', 'running') AND ${claimSql}
-             RETURNING run.dry_run_id`,
-            [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount, run.status],
-          );
-          if (failed.rows.length)
-            await store.fail({
-              jobId: dryRunId,
-              claimOwnerId: input.claimOwnerId,
-              progress: { phase: "failed" },
-              errorMessage: "Repricing dry run failed.",
-            });
+          await withPgTransaction(db, async (client) => {
+            const writer = { query: client.query.bind(client) };
+            // The job is locked before the run, in the order the store uses when attempts run out.
+            await writer.query("SELECT job_id FROM pricing_repricing_dry_run_jobs WHERE job_id = $1 FOR UPDATE", [
+              dryRunId,
+            ]);
+            const failed = await writer.query(
+              `UPDATE pricing_repricing_dry_runs AS run SET status = 'failed', updated_at = clock_timestamp()
+               WHERE run.seller_account_id = $1 AND run.dry_run_id = $2 AND run.updated_at = $3::timestamptz
+                 AND run.status = $6 AND run.status IN ('queued', 'running') AND ${claimSql}
+               RETURNING run.dry_run_id`,
+              [sellerAccountId, dryRunId, run.updatedAt, input.claimOwnerId, claimed.attemptCount, run.status],
+            );
+            if (!failed.rows.length) return;
+            requireOwned(
+              await createPostgresDurableJobStore<Payload, Progress, RepricingDryRunSummary>(writer, tables).fail({
+                jobId: dryRunId,
+                claimOwnerId: input.claimOwnerId,
+                progress: { phase: "failed" },
+                errorMessage: DRY_RUN_FAILED,
+              }),
+            );
+          });
         }
       } catch {
         // Preserve the operation error if the claim or failure persistence is unavailable.
