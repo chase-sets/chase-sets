@@ -1052,7 +1052,8 @@ it.skipIf(!config)(
         await sources();
         await both("c-unpaged");
         expect(await stored("list", "m_0001")).toBeUndefined();
-        expect(await stored("work", "m_0001")).toBeUndefined();
+        // Queued by its template's own facts; a refresh would say "blueprint-changed".
+        expect(await stored("work", "m_0001")).toMatchObject({ reason: "display-template-changed" });
         await paged();
         await blueprint("bp_many", "revised");
         await sources();
