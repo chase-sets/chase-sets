@@ -316,6 +316,22 @@ describe("Auth session read freshness (receipt-bound /api/auth/session)", () => 
     },
   );
 
+  it("GET /passkeys waits only for the projection its answer reads", async () => {
+    const fixture = createFixture();
+
+    const response = await fixture.app.request("/api/auth/passkeys", { headers: receiptHeaders({ cookie: "" }) });
+
+    expect(response.status).toBe(401);
+    expect(fixture.audits[0]).toMatchObject({
+      outcome: "fresh",
+      routePaths: ["/passkeys"],
+      waitMode: "exact-dependency",
+    });
+    expect(projectionNames(fixture.audits[0])).toEqual([USER_PROJECTION_NAME]);
+    expect(fixture.refreshAuthSession).not.toHaveBeenCalled();
+    expect(fixture.refreshAuthMembership).not.toHaveBeenCalled();
+  });
+
   it("returns the verified read-model permissions only from the post-wait resolution", async () => {
     const fixture = createFixture();
 

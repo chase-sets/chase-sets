@@ -261,7 +261,7 @@ const foundersReaction =
   "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts";
 const foundersReactionCall = `${foundersReaction}:22-35`;
 const commercialTermsResolver = "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts";
-const resolverAllowanceFallback = `${commercialTermsResolver}:349-352`;
+const resolverAllowanceFallback = `${commercialTermsResolver}:367-370`;
 type Citation = readonly [ref: string, ...patterns: RegExp[]];
 const quoteChain: Citation[] = [
   [
@@ -370,7 +370,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /effectiveUntil: data.foundersWindowEndsAt/,
       ],
       [
-        "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:304-354",
+        "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:322-372",
         /getActiveSchedule\(db, effectiveAt\)/,
         /getActiveAgreement\(db, params.accountId, effectiveAt\)/,
         /instantOf\(account\.founders_window_started_at, params\.accountId\) <= instantOf\(effectiveAt, params\.accountId\)/,

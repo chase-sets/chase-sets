@@ -1406,7 +1406,7 @@
     },
     "attention-queue": {
       "classification": "slice",
-      "purpose": "Own the unified needs-you attention queue for the catalog control plane: a composite read model over unmapped provider-scope-mapping records, source-observations merge candidates and import jobs, provider health, pending alias-equivalence candidates, and stale scope-record syncs, plus the dismiss/defer aggregate that parks and ages items back in.",
+      "purpose": "Own the unified needs-you attention queue for the catalog control plane: a composite read model over unmapped provider-scope-mapping records, source-observations merge candidates and import jobs, provider health, pending alias-equivalence candidates, stale scope-record syncs, and provider drafts that lack a required field, plus the dismiss/defer aggregate that parks and ages items back in.",
       "expectedConsumers": [
         "source-observations",
         "Internal catalog module composition"

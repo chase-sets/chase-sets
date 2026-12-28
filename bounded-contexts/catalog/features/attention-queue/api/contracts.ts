@@ -2,10 +2,11 @@
 // Catalog attention queue — read-model contract + assembler
 //
 // The serializable read model the Catalog home surfaces render, plus the pure
-// assembler that folds the six sources into one severity-ordered window.
+// assembler that folds the seven sources into one severity-ordered window.
 // Counts are each source's eligible, unparked cohort, never the length of the
 // returned window: database sources arrive with exact totals beside one window,
-// provider readiness is a finite set counted in full, and import jobs count the
+// provider readiness and the drafts' missing fields are finite sets counted in
+// full, and import jobs count the
 // active snapshot the job store observed, so an incomplete snapshot is a lower
 // bound rather than a total.
 // ---------------------------------------------------------------------------
@@ -20,10 +21,12 @@ import {
   collectAliasCandidateItems,
   collectImportJobItems,
   collectMergeConflictItems,
+  collectMissingRequiredFieldItems,
   collectProviderHealthItems,
   collectStaleScopeSyncItems,
   collectUnmappedScopeItems,
 } from "../read-model/collectors";
+import type { CatalogMissingFieldAttentionRow } from "../read-model/missing-field-queries";
 import {
   CATALOG_ATTENTION_DEFAULT_WINDOW_LIMIT,
   CATALOG_ATTENTION_ITEM_KINDS,
@@ -60,11 +63,13 @@ export type CatalogAttentionQueueSources = Readonly<{
   }>;
   pendingAliasCandidates: CatalogAttentionSourcePage<CatalogAliasCandidateAttentionRow>;
   staleScopeRecords: CatalogAttentionSourcePage<CatalogScopeRecordAttentionRow>;
+  // Every set, blueprint and field with drafts that lack it, parked or not.
+  missingFields: readonly CatalogMissingFieldAttentionRow[];
 }>;
 
 export type CatalogAttentionQueueAssembleOptions = Readonly<{
   generatedAt: string;
-  // Parked keys among the observed readiness and import-job items, judged at
+  // Parked keys among the observed readiness, import-job and missing-field items, judged at
   // `generatedAt` (dismissed, or deferred with a future re-surface time). Deferred
   // items whose window has elapsed are absent here and age back in.
   parkedObservedItemKeys: ReadonlySet<string>;
@@ -300,6 +305,11 @@ export function assembleCatalogAttentionQueue(
           stalenessThresholdMs: 0,
         }),
         { warning: sources.staleScopeRecords.total },
+      ),
+      "missing-required-field": observedSlice(
+        unparked(collectMissingRequiredFieldItems(sources.missingFields)),
+        "exact",
+        catalogAttentionKindWindow(options.window, "missing-required-field"),
       ),
     },
   });

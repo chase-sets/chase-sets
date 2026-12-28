@@ -6,6 +6,7 @@ import {
   manualAttentionQuerySql,
   readManualAttentionContributions,
 } from "../../manual-sync/read-model/attention-query";
+import { openEbayListingChangesSql } from "../../ebay-publication/read-model/outside-changes";
 import { openDifferenceMemberSql } from "../../reconciliation/read-model/differences";
 import { ChannelAttentionError, type ChannelConnectionAttention } from "../domain/contracts";
 import { readConnectorAttentionContributions } from "./connector-contribution";
@@ -38,6 +39,9 @@ const openListingDriftSql = `SELECT run.connection_id, run.updated_at AS opened_
     AND EXISTS (SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
       WHERE ${openDifferenceMemberSql})`;
 
+/** eBay's listings are compared one by one, so what is open there comes from those looks. */
+const openEbayListingChanges = openEbayListingChangesSql("$1");
+
 export async function readConnectionAttention(
   db: PgQueryable,
   input: Readonly<{ accountId: string; connectionId?: string; orderCursor?: string }>,
@@ -48,7 +52,7 @@ export async function readConnectionAttention(
     connectionId === null
       ? `
     WITH manual AS (${manualAttentionQuerySql}), health AS (${openHealthSql}),
-    drift AS (${openListingDriftSql}),
+    drift AS (${openListingDriftSql} UNION ALL ${openEbayListingChanges}),
     eligible AS (SELECT connection_id, observed_at::timestamptz AS opened_at,
       CASE WHEN clamp_state='recovery' OR run_state='application-unknown' THEN $3::int ELSE $4::int END AS severity_rank FROM manual
       UNION ALL SELECT connection_id, opened_at,
@@ -104,20 +108,23 @@ export async function readConnectionAttention(
         }>(
           `
       SELECT connection.connection_id,attention.reason_code,attention.reason_generation::text,attention.fingerprint,
-        CASE WHEN run.drift_generation IS NULL THEN NULL ELSE (
+        CASE WHEN ebay.total IS NOT NULL THEN ebay.total WHEN run.drift_generation IS NULL THEN NULL ELSE (
           SELECT count(*)::int FROM jsonb_array_elements(run.drift_generation->'members') AS member
           WHERE ${openDifferenceMemberSql}
         ) END AS affected_count,
         CASE WHEN run.drift_generation IS NULL OR connection.provider_key='tcgplayer' THEN NULL ELSE EXISTS (
           SELECT 1 FROM jsonb_array_elements(run.drift_generation->'members') AS member
           WHERE member->>'kind' IN ('foreign-edit','structural')) END AS drift_visible,
-        CASE WHEN connection.provider_key='tcgplayer' AND connection.status<>'disconnected'
+        CASE WHEN ebay.total IS NOT NULL THEN ebay.opened_at
+          WHEN connection.provider_key='tcgplayer' AND connection.status<>'disconnected'
           THEN run.updated_at END AS drift_observed_at
       FROM channel_connections AS connection
       LEFT JOIN channel_connection_health AS health ON health.connection_id=connection.connection_id AND health.account_id=connection.account_id
       LEFT JOIN channel_reconciliation_state AS run ON run.connection_id=connection.connection_id AND run.account_id=connection.account_id
         AND (connection.provider_key='tcgplayer'
           OR health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode','drift','fingerprint',run.drift_generation->>'fingerprint')))
+      LEFT JOIN (SELECT connection_id,count(*)::int AS total,max(opened_at) AS opened_at
+        FROM (${openEbayListingChanges}) AS open GROUP BY connection_id) AS ebay ON ebay.connection_id=connection.connection_id
       LEFT JOIN channel_connection_attention AS attention ON attention.connection_id=connection.connection_id
         AND attention.account_id=connection.account_id AND attention.resolved_at IS NOT NULL
         AND health.reasons @> jsonb_build_array(jsonb_build_object('reasonCode',attention.reason_code,'generation',attention.reason_generation,'fingerprint',attention.fingerprint))

@@ -38,6 +38,17 @@ const leaseMs = 90_000;
 // often, and their details are read first, so a sale never waits for a long import or the next pass.
 const rescanMs = 3_600_000;
 const newOrdersMs = 300_000;
+// TCGplayer lists three months of orders. One that sold here and has not ended is asked for by number
+// once it leaves that list: once a day, a few in each pass, for about a month longer.
+const followedAgainMs = 86_400_000;
+const followedForMs = 120 * 86_400_000;
+const followedPerPass = 25;
+/** The roster row `m` is of an order whose sale is recorded here ($3 is the account, $4 the oldest sale). */
+const followed = `EXISTS (
+  SELECT 1 FROM channel_order_history AS h WHERE h.account_id=$3 AND h.order_number=m.order_number AND h.sold_at>$4
+    AND h.facts->>'status' NOT IN ('cancelled','delivered','completed')
+    AND EXISTS (SELECT 1 FROM channel_order_observations AS o
+      WHERE o.account_id=$3 AND o.connection_id=$1 AND o.order_reference=h.order_number))`;
 /** A finished pass: its roster is read and nothing is being listed until the next one. */
 function idle(scan: Scan) {
   return !scan.listing && scan.total === null;
@@ -233,6 +244,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     result = { kind: "wrong-seller" };
   let status: string = result.kind;
   const key = [connectionId, scan.scan_id];
+  const followedKey = [...key, accountId, new Date(now.getTime() - followedForMs)];
   let advanced = false;
   // TCGplayer answered the paired browser: the seller's last order read. Another signed-in seller
   // was refused above and is never a read of this seller's orders.
@@ -317,18 +329,18 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     }
     await db.query(
       `UPDATE channel_order_history_members SET checked=$4,missing=NOT $4,
-        recorded_signature=CASE WHEN $4 THEN signature ELSE NULL END,shipping_read=shipping_read OR $5
+        recorded_signature=CASE WHEN $4 THEN signature ELSE NULL END,shipping_read=shipping_read OR $5,read_at=$6
        WHERE connection_id=$1 AND scan_id=$2 AND order_number=$3`,
-      [...key, requested, result.kind === "detail", result.kind === "detail" && scan.asks_shipping],
+      [...key, requested, result.kind === "detail", result.kind === "detail" && scan.asks_shipping, now],
     );
   } else if (result.kind === "unavailable" && scan.requested_order) {
     // Keep transient failures due, but let the remaining references go first.
     const [member] = (
       await db.query<{ missing: boolean }>(
-        `UPDATE channel_order_history_members SET failures=failures+1,missing=failures>=2,
+        `UPDATE channel_order_history_members SET failures=failures+1,missing=failures>=2,read_at=$4,
        recorded_signature=CASE WHEN failures>=2 THEN NULL ELSE recorded_signature END
       WHERE connection_id=$1 AND scan_id=$2 AND order_number=$3 RETURNING missing`,
-        [...key, scan.requested_order],
+        [...key, scan.requested_order, now],
       )
     ).rows;
     advanced = member?.missing === true;
@@ -341,6 +353,16 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     status = "importing";
     dueAt = now;
     if (!listing) {
+      // The list of this pass just ended without these orders. A pass with a gap keeps every older row.
+      if (scan.listing && !pageGap)
+        await db.query(
+          `UPDATE channel_order_history_members SET scan_id=$2,checked=false,missing=false,failures=0,new_order=false
+           WHERE connection_id=$1 AND order_number IN (
+             SELECT m.order_number FROM channel_order_history_members AS m
+             WHERE m.connection_id=$1 AND m.scan_id<>$2 AND (m.read_at IS NULL OR m.read_at<=$5) AND ${followed}
+             ORDER BY m.read_at NULLS FIRST,m.order_number LIMIT $6)`,
+          [...followedKey, new Date(now.getTime() - followedAgainMs), followedPerPass],
+        );
       const [counts] = (
         await db.query<{ total: number; checked: number; missing: number }>(
           `SELECT count(*)::integer total,(count(*) FILTER(WHERE checked))::integer checked,
@@ -360,7 +382,10 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
         if (!finished || rescanAt === null) rescanAt = new Date(now.getTime() + rescanMs);
         if (!waiting) dueAt = rescanAt;
         if (!finished && !pageGap)
-          await db.query("DELETE FROM channel_order_history_members WHERE connection_id=$1 AND scan_id<>$2", key);
+          await db.query(
+            `DELETE FROM channel_order_history_members AS m WHERE m.connection_id=$1 AND m.scan_id<>$2 AND NOT ${followed}`,
+            followedKey,
+          );
       }
     }
   }

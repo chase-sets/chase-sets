@@ -7,8 +7,8 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import type { IdentityAuthMutationClient } from "../../../support/api-support/support";
 import {
-  hasAnotherWayToSignIn,
   listPasskeyCredentials,
+  otherWaysToSignIn,
   removePasskeyCredential,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
@@ -28,8 +28,9 @@ type PasskeyIdentity = Pick<
 
 /**
  * The person's passkeys, newest first, each by Auth's own id: never the
- * authenticator's credential id, its key or its counter. `canRemove` is false
- * while the one listed is their only way to sign in.
+ * authenticator's credential id, its key or its counter. `otherWays` is how
+ * they can sign in without any one of them (with "passkey", another one);
+ * `canRemove` is false while there is none.
  */
 export async function listOwnPasskeys(
   services: Pick<AuthServices, "db" | "identity" | "socialLoginProviders">,
@@ -44,11 +45,12 @@ export async function listOwnPasskeys(
       lastUsedAt: writtenAt > addedAt ? writtenAt.toISOString() : null,
     };
   });
-  const canRemove =
-    items.length > 0 &&
-    ((await hasAnotherWayToSignIn(services.db, { userId, credentialId: items[0]!.id })) ||
-      (await listLinkedLogins(services, userId)).length > 0);
-  return { items, canRemove };
+  const otherWays = new Set<string>();
+  if (items[0]) {
+    for (const way of await otherWaysToSignIn(services.db, { userId, credentialId: items[0].id })) otherWays.add(way);
+    for (const { providerName } of await listLinkedLogins(services, userId)) otherWays.add(providerName);
+  }
+  return { items, otherWays: [...otherWays], canRemove: otherWays.size > 0 };
 }
 
 /**

@@ -130,9 +130,14 @@ describeDb("the progress of a bulk review of source observations (db)", () => {
       bulkReviewJobStore: jobStore,
       bulkReviewWorkUnitStore: workUnitStore,
       bulkReviewStoresIn: (client) => storesOn({ query: client.query.bind(client) }),
+      commandHandlerIn: () => (async () => undefined) as never,
       promotionReapply: {
-        deferObservationIds: async ({ observationIds }: { observationIds: readonly string[] }) =>
-          summarizePromotionOutcomes(1, [await defer(observationIds[0]!)]),
+        // With a command, a unit ends in the transaction that would store its event.
+        planObservationReview: async ({ observationId }: { observationId: string }) => ({
+          name: null,
+          outcome: await defer(observationId),
+          command: {},
+        }),
         promoteObservationIds: async ({ observationIds }: { observationIds: readonly string[] }) =>
           summarizePromotionOutcomes(1, [promoted(observationIds[0]!)]),
         reapplyObservationIds: async ({ observationIds }: { observationIds: readonly string[] }) =>
@@ -366,7 +371,7 @@ describeDb("the progress of a bulk review of source observations (db)", () => {
     });
     expect(completed.result?.outcomes).toEqual([
       ...ids(2).map(deferred),
-      { observationId: ids(3)[2], status: "failed", catalogItemId: null, reason: "Synthetic failure." },
+      { observationId: ids(3)[2], status: "failed", catalogItemId: null, reason: "Deferral failed." },
     ]);
   });
 
