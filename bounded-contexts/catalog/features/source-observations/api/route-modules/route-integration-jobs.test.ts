@@ -416,7 +416,8 @@ describe("source observation routes: integration and bulk review jobs", () => {
   it("starts a sync that imports a settled set again only when the caller asks for it", async () => {
     const enqueueCatalogSyncRun = vi.fn(async () => ({ syncRunId: "job_run" }));
     const app = buildApp({ enqueueCatalogSyncRun } as unknown as SourceObservationRouteServices);
-    const start = (importAgain?: unknown) =>
+    const previewedAt = "2026-12-28T10:00:00.000Z";
+    const start = (importAgain?: unknown, at: unknown = importAgain ? previewedAt : undefined) =>
       app.request("/source-observations/catalog-sync-scope/runs", {
         method: "POST",
         body: JSON.stringify({
@@ -425,10 +426,10 @@ describe("source observation routes: integration and bulk review jobs", () => {
             reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" },
           },
           importAgain,
+          previewedAt: at,
         }),
         headers: { "content-type": "application/json" },
       });
-    const before = Date.now();
 
     expect((await start()).status).toBe(202);
     expect((await start(false)).status).toBe(202);
@@ -436,8 +437,14 @@ describe("source observation routes: integration and bulk review jobs", () => {
     const inputs = (enqueueCatalogSyncRun.mock.calls as unknown as [{ importAgainSince?: string }][]).map(
       ([input]) => input.importAgainSince,
     );
-    expect(inputs.slice(0, 2)).toEqual([undefined, undefined]);
-    expect(Date.parse(inputs[2]!)).toBeGreaterThanOrEqual(before);
+    expect(inputs).toEqual([undefined, undefined, previewedAt]);
+
+    // Without the time its page was read, a repeated request could not be told from a new choice.
+    for (const at of [null, "yesterday"]) {
+      const unnamed = await start(true, at);
+      expect(unnamed.status).toBe(400);
+      await expect(unnamed.json()).resolves.toMatchObject({ error: { code: "invalid_previewed_at" } });
+    }
 
     const refused = await start("true");
     expect(refused.status).toBe(400);

@@ -632,6 +632,7 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let selected_text = t.wb_sync_selected(selected).to_string();
     let action = at(&daily::url::Sync.href(), context);
     let f = SyncInput::FIELDS;
+    let read_at = jiff::Timestamp::now().to_string();
     let status = state_label(&sync.status);
     html! {
         <Module
@@ -749,6 +750,7 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                             </table>
                         </Table>
                     </div>
+                    <input type="hidden" name={f.previewed_at} value={&read_at}>
                     <Checkbox label={p.integrations_sync_import_again()}>
                         <input type="checkbox" name={f.import_again} value="true" disabled={!start}>
                     </Checkbox>

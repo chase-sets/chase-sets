@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { scopeSyncBatchRoutes } from "./route";
+import { parseConfirmRequest, scopeSyncBatchRoutes } from "./route";
 import { createScopeSyncCountRuntime } from "./count-runtime";
 import { ScopeSyncBatchStalePreviewError } from "../domain/batch";
 import { heldSetExportContract } from "../domain/held-set-export";
@@ -667,9 +667,12 @@ describe("Scope Sync Batch routes", () => {
       ["/confirm", confirm],
     ] as const) {
       await post(path, body);
-      await post(path, { ...body, importAgain: true });
+      await post(path, { ...body, importAgain: true, previewedAt: "2026-12-28T10:00:00.000Z" });
       expect(service.mock.calls.map(([input]) => input.importAgain)).toEqual([false, true]);
     }
+    expect(confirm.mock.calls.map(([input]) => input.previewedAt)).toEqual([undefined, "2026-12-28T10:00:00.000Z"]);
+    expect(() => parseConfirmRequest({ ...body, importAgain: true })).toThrow("previewedAt");
+    expect(() => parseConfirmRequest({ ...body, importAgain: true, previewedAt: "yesterday" })).toThrow("previewedAt");
   });
 
   it("fails confirm closed with the current preview when evidence is stale", async () => {

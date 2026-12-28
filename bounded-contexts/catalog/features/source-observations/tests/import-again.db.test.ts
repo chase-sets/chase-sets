@@ -1,9 +1,13 @@
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProjectionAwarePool, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { ResolvedActor } from "@chase-sets/auth-context";
+import { createScopeSyncBatchMcpHandlers } from "../../scope-sync-batches/api/mcp";
+import { scopeSyncBatchRoutes } from "../../scope-sync-batches/api/route";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
 import { catalogFixtureTransports } from "../api/providers/catalog-fixture-transports";
 import { catalogMergeCandidateTargetId } from "../api/promotion/catalog-merge-candidate-application";
@@ -20,6 +24,15 @@ const context = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: "usr_catalog_operator", forAccountId: "acc_identity_system" },
 } as EventStoreContext;
+const operator = {
+  sessionId: "sess_catalog_operator",
+  tenantId: "tnt_identity",
+  userId: "usr_catalog_operator",
+  accountId: "acc_identity_system",
+  membershipId: "mbr_catalog_operator",
+  roleKey: "platform-admin",
+  permissions: ["catalog.manage"],
+} satisfies ResolvedActor;
 const secondSliver = {
   uuid: "13fd9d47-9aa7-5f7c-8f47-second-sliver",
   scryfallId: "0000579f-7b35-4ed3-b44c-db2a538066ff",
@@ -143,9 +156,18 @@ const secondSliver = {
 
   async function sync(input: { importAgain?: boolean; maxScopesPerTurn?: number } = {}) {
     asked.length = 0;
-    const { planFingerprint, blockers } = await preview(input);
+    const { planFingerprint, resolvedAt, blockers } = await preview(input);
     expect(blockers).toEqual([]);
-    const { batchId } = await services.scopeSyncBatches.confirm({ ...request(input), planFingerprint, context });
+    const { batchId } = await services.scopeSyncBatches.confirm({
+      ...request(input),
+      planFingerprint,
+      previewedAt: input.importAgain ? resolvedAt : undefined,
+      context,
+    });
+    return finish(batchId);
+  }
+
+  function finish(batchId: string) {
     return work(
       () => services.scopeSyncBatches.get({ batchId, context }),
       () =>
@@ -252,14 +274,110 @@ const secondSliver = {
     expect(asked).toEqual([]);
   }, 120_000);
 
-  it("answers a repeated confirm with the batch that is under way", async () => {
-    await sync();
-    const input = request({ importAgain: true });
-    const { planFingerprint } = await preview({ importAgain: true });
-    const confirm = () => services.scopeSyncBatches.confirm({ ...input, planFingerprint, context });
-    const batch = await confirm();
-    expect((await confirm()).batchId).toBe(batch.batchId);
-  }, 60_000);
+  // The admin page sends both requests to the API.
+  const surfaces = {
+    API: (command: "preview" | "confirm", body: Record<string, unknown>) => {
+      const app = new Hono<{ Variables: { context: EventStoreContext; actor: ResolvedActor | null } }>();
+      app.use("*", async (c, next) => {
+        c.set("context", context);
+        c.set("actor", operator);
+        await next();
+      });
+      app.route("/", scopeSyncBatchRoutes(services.scopeSyncBatches));
+      return Promise.resolve(app.request(`/${command}`, { method: "POST", body: JSON.stringify(body) })).then(
+        (response) => response.json() as Promise<Answer>,
+      );
+    },
+    "agent tools": (command: "preview" | "confirm", body: Record<string, unknown>) =>
+      createScopeSyncBatchMcpHandlers(services.scopeSyncBatches).toolHandlers[`catalog.${command}-scope-sync-batch`]!({
+        actor: operator,
+        arguments: body,
+      } as never) as Promise<Answer>,
+  };
+  type Answer = { batchId: string; planFingerprint: string; resolvedAt: string };
+
+  async function previewed(surface: keyof typeof surfaces) {
+    const body = { ...request({ importAgain: true }), importAgain: true };
+    const { planFingerprint, resolvedAt } = await surfaces[surface]("preview", body);
+    return () => surfaces[surface]("confirm", { ...body, planFingerprint, previewedAt: resolvedAt });
+  }
+  const batchesImportingAgain = async () =>
+    (await pool.query("SELECT batch_id FROM catalog_scope_sync_batches WHERE preview->>'importAgain' = 'true'")).rows
+      .length;
+
+  it.each(["API", "agent tools"] as const)(
+    "starts one batch when a second confirm arrives between the first one's lookup and its insert (%s)",
+    async (surface) => {
+      await sync();
+      const confirm = await previewed(surface);
+      const waiting = async () =>
+        (
+          await pool.query(
+            "SELECT 1 FROM pg_locks WHERE NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())",
+          )
+        ).rows.length;
+      // Batches can be read but not inserted, so the first confirm stops between its lookup and its insert.
+      const holder = await pool.connect();
+      let first: Promise<Answer>;
+      let second: Promise<Answer>;
+      try {
+        await holder.query("BEGIN");
+        await holder.query("LOCK TABLE catalog_scope_sync_batches IN SHARE MODE");
+        first = confirm();
+        await expect.poll(waiting, { timeout: 10_000 }).toBe(1);
+        second = confirm();
+        await expect.poll(waiting, { timeout: 10_000 }).toBe(2);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      const { batchId } = await first;
+      expect(batchId).toMatch(/^job_/);
+      expect((await second).batchId).toBe(batchId);
+      expect(await batchesImportingAgain()).toBe(1);
+    },
+    60_000,
+  );
+
+  it.each(["API", "agent tools"] as const)(
+    "answers a confirm repeated after its batch finished with that batch, and a new preview with a new one (%s)",
+    async (surface) => {
+      await sync();
+      const confirm = await previewed(surface);
+      const first = await confirm();
+      // Previewed while the first batch is under way, so that batch answers it, also once it has finished.
+      const meanwhile = await previewed(surface);
+      await finish(first.batchId);
+      asked.length = 0;
+
+      expect((await confirm()).batchId).toBe(first.batchId);
+      expect((await meanwhile()).batchId).toBe(first.batchId);
+      expect(await batchesImportingAgain()).toBe(1);
+      expect(asked).toEqual([]);
+
+      const next = await (await previewed(surface))();
+      expect(next.batchId).toMatch(/^job_/);
+      expect(next.batchId).not.toBe(first.batchId);
+    },
+    60_000,
+  );
+
+  it.each(["API", "agent tools"] as const)(
+    "answers a repeated confirm with its running batch when the plan changed in between (%s)",
+    async (surface) => {
+      await sync();
+      const confirm = await previewed(surface);
+      const first = await confirm();
+      await pool.query("UPDATE catalog_provider_scope_mappings SET updated_at = now() WHERE scope_record_id = $1", [
+        scopeRecordId,
+      ]);
+      expect((await preview({ importAgain: true })).planFingerprint).not.toBe(first.planFingerprint);
+
+      expect((await confirm()).batchId).toBe(first.batchId);
+      expect(await batchesImportingAgain()).toBe(1);
+    },
+    60_000,
+  );
 
   it("starts a run of its own on one set, also while an ordinary run that skips is under way", async () => {
     await sync();
@@ -297,8 +415,11 @@ const secondSliver = {
     );
     const ordinary = await start();
     expect(links(ordinary).filter((link) => link === "reused-settled-child-job")).toHaveLength(2);
-    const again = await start(new Date().toISOString());
+    const previewedAt = new Date().toISOString();
+    const [again, twice] = await Promise.all([start(previewedAt), start(previewedAt)]);
     expect(again.syncRunId).not.toBe(ordinary.syncRunId);
-    expect(links(again)).not.toContain("reused-settled-child-job");
+    expect(twice.syncRunId).toBe(again.syncRunId);
+    const linked = await services.sourceObservations.getCatalogSyncRun({ syncRunId: again.syncRunId, context });
+    expect(links(linked!)).not.toContain("reused-settled-child-job");
   }, 60_000);
 });

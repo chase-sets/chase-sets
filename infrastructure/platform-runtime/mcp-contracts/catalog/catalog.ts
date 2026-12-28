@@ -925,6 +925,9 @@ const tools: readonly McpToolDescriptor[] = [
         budget: unknownObject("Scope Sync budget."),
         importAgain: importAgainProperty,
         planFingerprint: stringProperty("Exact preview plan fingerprint."),
+        previewedAt: stringProperty(
+          "The preview's resolvedAt, unchanged. Required with importAgain: one preview starts at most one batch, so a repeated confirm returns that batch. To import again once more, preview again.",
+        ),
         ...writeFields,
         confirmationText: stringProperty("Must equal planFingerprint."),
       },

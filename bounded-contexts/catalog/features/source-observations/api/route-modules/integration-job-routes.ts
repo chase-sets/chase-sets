@@ -207,6 +207,7 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
     const body = (await c.req.json().catch(() => ({}))) as {
       scope?: unknown;
       importAgain?: unknown;
+      previewedAt?: unknown;
     };
     if (body.importAgain !== undefined && typeof body.importAgain !== "boolean") {
       return c.json(
@@ -219,12 +220,25 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
         400,
       );
     }
+    // What was imported since the operator read the set answers a repeated request.
+    const previewedAt = typeof body.previewedAt === "string" ? Date.parse(body.previewedAt) : Number.NaN;
+    if (body.importAgain && Number.isNaN(previewedAt)) {
+      return c.json(
+        {
+          error: {
+            code: "invalid_previewed_at",
+            message: t("catalog.features.sourceObservations.api.route.previewed.at.required"),
+          },
+        },
+        400,
+      );
+    }
 
     try {
       const run = await services.enqueueCatalogSyncRun({
         scope: parseCatalogSyncScope(body.scope),
         context: c.get("context"),
-        ...(body.importAgain ? { importAgainSince: new Date().toISOString() } : {}),
+        ...(body.importAgain ? { importAgainSince: new Date(previewedAt).toISOString() } : {}),
       });
       return c.json(run, 202);
     } catch (error) {

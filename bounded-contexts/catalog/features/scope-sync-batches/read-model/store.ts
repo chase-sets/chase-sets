@@ -154,20 +154,31 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     return row ? hydrateBatch({ ...row, fast_no_op: true }) : null;
   }
 
-  async function findActiveByFingerprint(
-    fingerprint: string,
-    context: EventStoreContext,
-  ): Promise<ScopeSyncBatchSnapshot | null> {
+  // One preview to import sets again starts at most one batch. Its answer is the batch it started, or one of the same
+  // plan that was under way when the preview was made: that batch already asked the providers for this operator.
+  async function findImportingAgain(input: {
+    planFingerprint: string;
+    previewedAt: string;
+    context: EventStoreContext;
+  }): Promise<ScopeSyncBatchSnapshot | null> {
     const result = await db.query<BatchRow>(
       `SELECT *
        FROM catalog_scope_sync_batches
        WHERE plan_fingerprint = $1
-         AND status IN ('queued', 'running')
+         AND preview->>'importAgain' = 'true'
          AND event_context->'audit'->>'forAccountId' = $2
          AND event_context->'audit'->>'performedByUserId' = $3
-       ORDER BY created_at DESC
+         AND (preview->>'confirmedPreviewAt' = $4::text
+              OR status IN ('queued', 'running')
+              OR completed_at >= $4::text::timestamptz)
+       ORDER BY (preview->>'confirmedPreviewAt' = $4::text) DESC NULLS LAST, created_at DESC
        LIMIT 1`,
-      [fingerprint, context.audit.forAccountId, context.audit.performedByUserId],
+      [
+        input.planFingerprint,
+        input.context.audit.forAccountId,
+        input.context.audit.performedByUserId,
+        input.previewedAt,
+      ],
     );
     const row = result.rows[0];
     return row ? hydrateBatch(row) : null;
@@ -397,7 +408,7 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     create,
     get,
     findCompletedByFingerprint,
-    findActiveByFingerprint,
+    findImportingAgain,
     listUnits,
     cancel,
     resume,

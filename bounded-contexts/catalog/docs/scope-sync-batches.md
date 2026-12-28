@@ -43,6 +43,8 @@ An operator can choose to import sets again. The choice is `importAgain: true` o
 - The choice is part of the plan fingerprint, so a preview without it cannot confirm a batch with it.
 - Every provider the set selects is asked again, including Scrydex. Scrydex requests spend credits, so the credit limit and the credit evidence apply as they do for a first import.
 - The import runs as a Scope Sync Run, so merge candidates are built from what the providers answer. A card that is new since the last import gets a candidate. A candidate that was promoted or rejected keeps its decision, and the Catalog Item it made is not created again or changed.
-- Confirming the same choice again while its batch is queued or running returns that batch. Once it has finished, the choice starts a new import.
+- One confirmed preview starts at most one batch. The confirm request names its preview with `previewedAt`, the preview's `resolvedAt`, which is required with `importAgain`. Repeating the confirm returns the batch it started, also when both arrive at the same moment or the batch has finished. A batch of the same plan that was still under way when the preview was made answers it too. To import once more, preview again after the batch has finished.
+- This holds for each operator. A batch is readable only by the operator who confirmed it, so two operators who each confirm their own preview start two batches.
+- A sync of one set takes `previewedAt` as well: the time the operator read the set. Provider units imported since then are skipped, so a repeated request does not ask those providers again.
 
 Batch summaries expose ids, state, counts, profile/mapping versions, bounded samples, estimates, and redacted diagnostics. They do not expose provider payloads, URLs, credentials, account identifiers, or paid-provider usage bodies.

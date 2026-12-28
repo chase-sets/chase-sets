@@ -212,7 +212,11 @@ describe("Scope Sync Batch MCP handlers", () => {
   ] as const)("%s imports a set again only when it is asked to", async (name, serviceKey) => {
     const runtime = services();
     const handler = createScopeSyncBatchMcpHandlers(runtime).toolHandlers[name]!;
-    const args = { selection: { mode: "ids", scopeRecordIds: ["scope_1"] }, planFingerprint: "a".repeat(64) };
+    const args = {
+      selection: { mode: "ids", scopeRecordIds: ["scope_1"] },
+      planFingerprint: "a".repeat(64),
+      previewedAt: "2026-12-28T10:00:00.000Z",
+    };
     const call = (importAgain?: unknown) =>
       handler({ actor: operator, arguments: { ...args, importAgain } } as never) as Promise<unknown>;
 
@@ -227,6 +231,16 @@ describe("Scope Sync Batch MCP handlers", () => {
     expect(flattenAvailableMcpTools().find((tool) => tool.name === name)?.inputSchema.properties).toHaveProperty(
       "importAgain",
     );
+  });
+
+  it("needs the time of the preview to confirm importing a set again, and says so in its contract", async () => {
+    const handler = createScopeSyncBatchMcpHandlers(services()).toolHandlers["catalog.confirm-scope-sync-batch"]!;
+    const args = { selection: { mode: "ids", scopeRecordIds: ["scope_1"] }, planFingerprint: "a".repeat(64) };
+    await expect(handler({ actor: operator, arguments: { ...args, importAgain: true } } as never)).rejects.toThrow(
+      "previewedAt",
+    );
+    const tool = flattenAvailableMcpTools().find(({ name }) => name === "catalog.confirm-scope-sync-batch");
+    expect(tool?.inputSchema.properties).toHaveProperty("previewedAt");
   });
 
   it("does not expose batch actions to an owner actor", async () => {

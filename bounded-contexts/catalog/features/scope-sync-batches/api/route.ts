@@ -340,7 +340,16 @@ export function parseConfirmRequest(input: unknown) {
     body.planFingerprint,
     t("catalog.features.scopeSyncBatches.api.route.plan.fingerprint.required"),
   );
-  return { ...request, planFingerprint };
+  // The plan fingerprint is the same for every preview of an unchanged plan, so the preview's time tells a repeated
+  // confirm from a new choice to import again.
+  const previewedAt = request.importAgain ? Date.parse(optionalString(body.previewedAt) ?? "") : undefined;
+  if (Number.isNaN(previewedAt))
+    throw new Error(t("catalog.features.scopeSyncBatches.api.route.previewed.at.required"));
+  return {
+    ...request,
+    planFingerprint,
+    previewedAt: previewedAt === undefined ? undefined : new Date(previewedAt).toISOString(),
+  };
 }
 
 export function parseSelection(input: unknown): ScopeSyncBatchSelection {

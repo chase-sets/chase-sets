@@ -76,16 +76,22 @@ export function createScopeSyncBatchRuntime(deps: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
     importAgain?: boolean;
+    /** When the confirmed preview was made (its `resolvedAt`). Needed to import again. */
+    previewedAt?: string;
     planFingerprint: string;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchSnapshot> {
-    const current = await confirmation.resolveConfirmation(input);
     if (input.importAgain) {
-      // A finished batch does not answer a choice to import again. One still under way does, so a repeated confirm
-      // does not ask the providers, or spend credits, twice.
-      const active = await store.findActiveByFingerprint(current.preview.planFingerprint, input.context);
-      return active ?? create(current, input.context);
+      const { planFingerprint, previewedAt, context } = input;
+      if (!previewedAt || !deps.counts) throw new Error("Importing again needs its preview's time and a reservation.");
+      // Before planning, so a repeated confirm is answered even when the plan has changed since. The reservation
+      // looks again under its lock, which is what stops two confirms at the same moment.
+      const started = await store.findImportingAgain({ planFingerprint, previewedAt, context });
+      if (started) return started;
+      const current = await confirmation.resolveConfirmation(input);
+      return create({ ...current, preview: { ...current.preview, confirmedPreviewAt: previewedAt } }, context);
     }
+    const current = await confirmation.resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
         (unit) =>

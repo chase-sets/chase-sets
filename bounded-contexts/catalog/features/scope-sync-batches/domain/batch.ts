@@ -87,6 +87,8 @@ export type ScopeSyncBatchPreview = Readonly<{
   budget: ScopeSyncBatchBudget;
   /** Present only when the operator chose to import sets again that are already imported. */
   importAgain?: true;
+  /** On a batch that imports sets again: when the preview its operator confirmed was made. Names that preview. */
+  confirmedPreviewAt?: string;
   /** Scopes whose every provider unit is already imported. Current state, so it is not part of the fingerprint. */
   alreadyImportedScopes?: number;
   planFingerprint: string;

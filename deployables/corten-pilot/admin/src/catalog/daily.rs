@@ -1801,6 +1801,8 @@ pub struct SyncInput {
     pub selected: Vec<String>,
     /// `true` to import again the units that are already imported.
     pub import_again: String,
+    /// When the page was drawn, so a form sent twice imports again once.
+    pub previewed_at: String,
 }
 
 impl SyncInput {
@@ -1830,6 +1832,7 @@ impl SyncInput {
         } });
         if self.import_again.trim() == "true" {
             body["importAgain"] = json!(true);
+            body["previewedAt"] = json!(self.previewed_at);
         }
         body
     }
@@ -2632,7 +2635,9 @@ mod tests {
         assert_eq!(body["scope"]["providerParticipation"]["excludedUnitKeys"], json!(["b", "c"]));
         assert_eq!(body["scope"]["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_1" }));
         assert!(body.get("importAgain").is_none(), "an ordinary sync skips what is already imported");
-        assert_eq!(SyncInput { import_again: "true".into(), ..input }.body()["importAgain"], json!(true));
+        assert!(body.get("previewedAt").is_none(), "{body}");
+        let body = SyncInput { import_again: "true".into(), previewed_at: "2026-12-28T10:00:00Z".into(), ..input }.body();
+        assert_eq!((&body["importAgain"], &body["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
     }
 
     #[test]

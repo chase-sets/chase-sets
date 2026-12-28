@@ -173,6 +173,7 @@ pub(super) fn Carried<'a>(input: &'a BatchInput) -> impl Render {
         }
         if input.imports_again() {
             <input type="hidden" name={f.import_again} value="true">
+            <input type="hidden" name={f.previewed_at} value={&input.previewed_at}>
         }
         if ids {
             <input type="hidden" name={f.scope_record_ids} value={&input.scope_record_ids}>

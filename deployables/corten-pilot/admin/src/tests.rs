@@ -9271,11 +9271,14 @@ async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chose
     assert!(html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true" checked"#), "{html}");
     assert!(html.contains(r#"type="hidden" name="importAgain" value="true""#), "{html}");
-    let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc");
+    // The time of the preview goes along, so a second press of Confirm is not a second import.
+    assert!(html.contains(r#"type="hidden" name="previewedAt" value="2026-10-31T12:00:00.000Z""#), "{html}");
+    let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc&previewedAt=2026-10-31T12:00:00.000Z");
     let (status, _, _) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &confirm, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
     assert_eq!((&body["importAgain"], &body["planFingerprint"]), (&json!(true), &json!("plan_abc")));
+    assert_eq!(body["previewedAt"], "2026-10-31T12:00:00.000Z");
 }
 
 #[tokio::test]
@@ -13561,11 +13564,11 @@ async fn each_command_sends_the_apis_body_and_lands_on_the_working_set() {
     assert_eq!(scope["providerParticipation"]["excludedUnitKeys"], json!(["lorcast:pokemon:card"]));
     assert_eq!(scope["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_sv1" }));
     assert!(sent.get("importAgain").is_none(), "{sent}");
-    let again = format!("{body}&importAgain=true");
+    let again = format!("{body}&importAgain=true&previewedAt=2026-12-28T10:00:00Z");
     let other = Pilot::new().await;
     other.send(post(&format!("/catalog/integrations/catalog-sync?{at}"), &again, false)).await;
     let sent: Value = serde_json::from_str(&daily_writes(&other)[0].body).unwrap();
-    assert_eq!(sent["importAgain"], json!(true));
+    assert_eq!((&sent["importAgain"], &sent["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
 
     // The page it lands on says so, and reads after the write.
     let before = pilot.calls.lock().unwrap().len();
@@ -13625,6 +13628,8 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
     assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+    assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
     // The scope's state, read with the scope the surface names; Retry provider only for the failed unit.
     let state = pilot.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/catalog-sync-scope/state")).cloned().unwrap();
     let sent: Value = serde_json::from_str(&state.body).unwrap();

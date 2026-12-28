@@ -105,6 +105,8 @@ pub struct BatchInput {
     pub count_cap: String,
     /// `true` to import again the scopes that are already imported.
     pub import_again: String,
+    /// When the confirmed preview was made, so a confirm sent twice imports again once.
+    pub previewed_at: String,
     pub plan_fingerprint: String,
     pub quote_id: String,
     pub count_fingerprint: String,
@@ -346,6 +348,7 @@ impl Preview {
             scrydex_request_limit: of(&b.credited_provider_request_limits, "scrydex", 0),
             provider_failure_threshold: b.provider_failure_threshold.to_string(),
             import_again: if self.import_again { "true".into() } else { String::new() },
+            previewed_at: self.resolved_at.clone(),
             ..Default::default()
         };
         match &self.selection {
@@ -714,6 +717,9 @@ pub(crate) async fn act(
             };
             let mut body = input.request();
             body["planFingerprint"] = json!(plan);
+            if input.imports_again() {
+                body["previewedAt"] = json!(input.previewed_at);
+            }
             match post::<Batch>(&caller, &headers, "/confirm", Some(body)).await {
                 Ok(batch) => req.redirect(&url::SyncBatches::batch(&batch.batch_id)),
                 Err(error) => refused(&req, viewer, form(), error),

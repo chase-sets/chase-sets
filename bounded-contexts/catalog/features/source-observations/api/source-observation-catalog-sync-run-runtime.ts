@@ -626,7 +626,8 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     // An ordinary run under way may have skipped units, so it does not answer a choice to import again.
     const fingerprint = input.importAgainSince ? `${planKey}:import-again:${input.importAgainSince}` : planKey;
     const idempotencyKey = browser && input.dispatchKey ? `${fingerprint}:${input.dispatchKey}` : fingerprint;
-    if (browser && browserFanout) {
+    // Importing again asks, and may pay, providers, so two starts of one choice take turns too.
+    if ((browser || input.importAgainSince) && browserFanout) {
       // Keep parent, children and state independently durable for recovery. A
       // waiting request must not occupy a connection needed by the holder.
       const key = `catalog-fanout:${idempotencyKey}`;
@@ -642,9 +643,9 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
         },
         async (lease) => {
           const fenced = lease.fencedPool(browserFanout.pool);
-          if (!(await isActiveExtensionScope(fenced, preview.scope)))
+          if (browser && !(await isActiveExtensionScope(fenced, preview.scope)))
             throw new Error("Set-name discovery requires an active Catalog scope.");
-          return fanout(browserFanout.bind(fenced), input, preview, selectedUnits, idempotencyKey, true);
+          return fanout(browserFanout.bind(fenced), input, preview, selectedUnits, idempotencyKey, browser);
         },
       );
     }

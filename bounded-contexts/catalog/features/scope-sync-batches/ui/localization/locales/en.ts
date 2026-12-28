@@ -19,6 +19,8 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.api.route.scope.kind.invalid": "selection.query.scopeKind is invalid.",
   "catalog.features.scopeSyncBatches.api.route.selection.mode.invalid": "selection.mode must be ids or matching-scope.",
   "catalog.features.scopeSyncBatches.api.route.import.again.invalid": "importAgain must be true or false.",
+  "catalog.features.scopeSyncBatches.api.route.previewed.at.required":
+    "previewedAt is required to import again. Send the preview's resolvedAt.",
   "catalog.features.scopeSyncBatches.routes.admin.meta.title": "Scope Sync Batches | Catalog admin",
   "catalog.features.scopeSyncBatches.ui.page.catalog.operations": "Catalog operations",
   "catalog.features.scopeSyncBatches.ui.page.title": "Scope Sync Batches",
