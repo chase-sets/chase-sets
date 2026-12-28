@@ -85,7 +85,7 @@ export async function createLabelTask(transport: typeof fetch, grant: EbayGrant)
 /** Hands the file to its task, which starts eBay's work. Must never be repeated for the same task. */
 export async function uploadLabelFile(transport: typeof fetch, grant: EbayGrant, taskId: string, file: string) {
   const body = new FormData();
-  body.append("file", new Blob([file], { type: "application/xml" }), "chase-sets-labels.xml");
+  body.set("file", new Blob([file], { type: "application/xml" }), "chase-sets-labels.xml");
   await discard(
     await call(transport, grant, "upload", `/${encodeURIComponent(taskId)}/upload_file`, {
       method: "POST",

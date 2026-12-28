@@ -1046,7 +1046,7 @@
       "surfaces": [
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-labels",
         "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST Hee98978c1102#1",
-        "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST H523ac3dee714#1"
+        "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST H2131e562d4de#1"
       ],
       "visibleDestination": { "description": "The page presents the listings that can get a label, the ones the seller confirmed and what became of each, read back in the same transaction as the request." },
       "proof": {
