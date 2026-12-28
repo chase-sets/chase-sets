@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, items, printings, search};
+use crate::{CONTEXT, items, printings, search, shopping};
 use chase_sets_api_mounts::{Access, Refusals, Waits};
 use chase_sets_discovery_category_list::detail::category_detail_response;
 use http::Method;
@@ -34,6 +34,9 @@ const SET_WORDS: &str = include_str!("../../../../browse/api/localization/locale
 const REFERENCES: &str = include_str!("../../../../../support/item-support/reference-records.ts");
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const SHOPPING_ROUTES: &str = include_str!("../../../../google-shopping-operations/api/route.ts");
+const SHOPPING: &str = include_str!("../../../../google-shopping-operations/api/sync-job.ts");
+const JOBS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
 const CATEGORY_ROUTES: &str = include_str!("../../../../categories/api/route.ts");
 const CATEGORY_QUERIES: &str = include_str!("../../../../categories/read-model/queries.ts");
 const ALERT_ROUTES: &str = include_str!("../../../../product-alerts/api/route.ts");
@@ -345,6 +348,103 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x3a7c_d45b_02c2_a1a7,
         ),
+        (
+            SHOPPING_ROUTES,
+            "app.get(\"/maintenance/preview\"",
+            "\n  app.post(\"/maintenance/sync-jobs\"",
+            0xcb74_c114_5e85_e7c4,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "app.get(\"/diagnostics/snapshot\"",
+            "\n  app.post(",
+            0x3c67_86ce_82bc_1518,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "app.get(\"/sync-jobs/:jobId\", ",
+            "\n  app.get(\"/sync-jobs/:jobId/events\"",
+            0xc8a8_bdfa_29d2_719b,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "function requireGoogleShoppingSyncAccess(",
+            "",
+            0xba40_d309_4145_d946,
+        ),
+        (
+            SHOPPING,
+            "const DEFAULT_BATCH_SIZE = 100;",
+            "\n\nconst GOOGLE_SHOPPING_SYSTEM_CONTEXT",
+            0x5800_5432_6ddd_be13,
+        ),
+        (
+            SHOPPING,
+            "previewMaintenanceSync: async (params = {}) =>",
+            "\n    enqueueMaintenanceSyncJob:",
+            0x0ea7_94c2_685b_0363,
+        ),
+        (
+            SHOPPING,
+            "getDiagnosticsSnapshot: (input = {}) =>",
+            "\n    listFullSyncJobEvents:",
+            0xa855_4c4a_4ad8_cf2f,
+        ),
+        (
+            SHOPPING,
+            "export async function previewGoogleShoppingMaintenanceSync(",
+            "\nasync function enqueueIncrementalSyncJob(",
+            0xd4ee_dfed_a893_1345,
+        ),
+        (
+            SHOPPING,
+            "async function listGoogleShoppingCleanupCandidates(",
+            "\nasync function listGoogleShoppingDiagnosticsRowsAfter(",
+            0xcdda_afc0_558e_6135,
+        ),
+        (
+            SHOPPING,
+            "async function getGoogleShoppingDiagnosticsSnapshot(",
+            "\nasync function countGoogleShoppingFeedRows(",
+            0x0ff0_914b_aae7_abf5,
+        ),
+        (
+            SHOPPING,
+            "function toGoogleShoppingMaintenanceCandidate(",
+            "\nexport function normalizeGoogleShoppingDiagnostics(",
+            0xe53c_b330_4f80_f180,
+        ),
+        (
+            SHOPPING,
+            "function readGoogleShoppingDiagnosticStatus(",
+            "\nfunction emptyGoogleShoppingDiagnosticsRefreshResult(",
+            0x6c1b_7289_7e85_a936,
+        ),
+        (
+            SHOPPING,
+            "function diagnosticIssueSnapshots(",
+            "\nfunction* diagnosticIssueSnapshotChunks(",
+            0xe1b4_186a_f07d_fdee,
+        ),
+        (
+            SHOPPING,
+            "function diagnosticIssueSnapshot(",
+            "\nfunction createJobId(",
+            0x1562_3e4a_4c3a_b43d,
+        ),
+        (
+            SHOPPING,
+            "function readJsonValue<T>(",
+            "\nfunction retentionCutoff(",
+            0xf3d5_9c15_8a37_4515,
+        ),
+        (
+            JOBS,
+            "function mapJobRow<",
+            "\nfunction readJobSnapshot<",
+            0x96aa_9963_47ff_7fdb,
+        ),
+        (JOBS, "function readJson<T>(", "", 0x0089_db66_618d_81f6),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -393,14 +493,7 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 6] = [
-    "/google-shopping/diagnostics/snapshot",
-    "/google-shopping/feed-rows",
-    "/google-shopping/maintenance/preview",
-    "/google-shopping/sync-jobs/{jobId}",
-    "/google-shopping/sync-jobs/{jobId}/events",
-    "/items",
-];
+const LEFT: [&str; 2] = ["/google-shopping/sync-jobs/{jobId}/events", "/items"];
 
 /// The paths a function registers a `GET` for, with its parameters as a rule writes them.
 fn reads(code: &str, mount: &str) -> Vec<String> {
@@ -584,6 +677,11 @@ fn a_caller_reads_the_same_words() {
                 "discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts",
                 "discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts",
             ),
+            path if path.starts_with("/google-shopping/") => (
+                WORDS,
+                "discovery.googleShoppingOperations.api.authRequired",
+                "discovery.googleShoppingOperations.api.accessRequired",
+            ),
             path => {
                 assert!(
                     matches!(rule.access, Access::Open | Access::Optional),
@@ -603,6 +701,8 @@ fn a_caller_reads_the_same_words() {
     said(SET_WORDS, missing, search::NO_SUCH_SET);
     let count = "discovery.features.search.api.route.card.variants.count";
     said(WORDS, count, printings::HOW_MANY);
+    let missing = "discovery.googleShoppingOperations.api.syncJob.notFound";
+    said(WORDS, missing, shopping::NO_SUCH_JOB);
     let (_, missing) = category_detail_response(None).into_parts();
     said(
         WORDS,

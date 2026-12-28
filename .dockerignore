@@ -1166,6 +1166,12 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/Cargo.lock
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-rows-backend/**/*.rs
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-rows-backend/**/Cargo.toml
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-rows-backend/**/Cargo.lock
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/sync-job-status-backend/**/*.rs
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/sync-job-status-backend/**/Cargo.toml
+!bounded-contexts/discovery/features/google-shopping-operations/read-model/sync-job-status-backend/**/Cargo.lock
 !bounded-contexts/discovery/features/item-detail/api/discovery-api/**/*.rs
 !bounded-contexts/discovery/features/item-detail/api/discovery-api/**/Cargo.toml
 !bounded-contexts/discovery/features/item-detail/api/discovery-api/**/Cargo.lock
@@ -1236,6 +1242,8 @@ bounded-contexts/commercial-terms/features/home/api/commercial-terms-api/**/targ
 bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/target
 bounded-contexts/discovery/features/browse/read-model/set-browse-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/target
+bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-rows-backend/**/target
+bounded-contexts/discovery/features/google-shopping-operations/read-model/sync-job-status-backend/**/target
 bounded-contexts/discovery/features/item-detail/api/discovery-api/**/target
 bounded-contexts/discovery/features/item-detail/api/seller-overlay-backend/**/target
 bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/**/target

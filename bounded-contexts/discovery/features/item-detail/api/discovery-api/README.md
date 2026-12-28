@@ -1,13 +1,13 @@
 # Discovery API
 
-Fifteen reads of items, sets, listings, sellers and categories, and of an account's own lists, under
-`/api/marketplace`, for the
+Nineteen reads of items, sets, listings, sellers and categories, of an account's own lists, and of
+what goes to Google Shopping, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `discovery`. Both read the same
 tables, so requests may be split between them. Nothing here writes or asks another service.
 
-| Route                                 | Handler         |
-| ------------------------------------- | --------------- |
+| Route                                       | Handler         |
+| ------------------------------------------- | --------------- |
 | `GET /listings/{slug}`                | `market.rs`     |
 | `GET /accounts/{slug}`                | `market.rs`     |
 | `GET /sitemap-entity-counts`          | `market.rs`     |
@@ -23,13 +23,17 @@ tables, so requests may be split between them. Nothing here writes or asks anoth
 | `GET /items/{id}/seller-overlay`      | `items.rs`      |
 | `GET /account/saved-lists/recent`     | `account.rs`    |
 | `GET /account/product-alerts`         | `account.rs`    |
+| `GET /google-shopping/feed-rows` | `shopping.rs` |
+| `GET /google-shopping/maintenance/preview` | `shopping.rs` |
+| `GET /google-shopping/diagnostics/snapshot` | `shopping.rs` |
+| `GET /google-shopping/sync-jobs/{jobId}` | `shopping.rs` |
 
 The read models are crates of their own, beside the TypeScript they follow. This one runs their
 statements and gives them their rows. The host relays every other request under `/api/marketplace`:
 all writes, the seven other contexts that share the prefix, and these reads of Discovery.
 
 1. `/items` records each search, and may ask the retrieval provider what its words mean.
-2. Everything under `/google-shopping` is for operators and goes with its sync jobs.
+2. `/google-shopping/sync-jobs/{jobId}/events` is a stream.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
 
@@ -40,6 +44,7 @@ all writes, the seven other contexts that share the prefix, and these reads of D
    `offers.view` for the offers and `listings.manage` for the stock, and are 403 without either.
    Anyone signed in is told 404 of a missing item before that.
 3. The two lists need `accounts.view` and are the session's account's.
+4. The four reads under `/google-shopping` need `google-shopping.manage` and are of every seller.
 
 ## Database access
 
@@ -52,8 +57,9 @@ The host reads `DATABASE_URL_DISCOVERY`, besides what every context needs. In it
    `discovery_market_supply_items`, `discovery_market_supply_locations`,
    `discovery_market_supply_holds`, `discovery_offer_demand_matches` and
    `discovery_buyer_offer_standing`.
-3. `discovery_google_shopping_feed_rows`, `discovery_search_catalog_reference_records`,
-   `discovery_search_items`, `discovery_saved_list_picker` and `discovery_product_alert_pages`.
+3. `discovery_google_shopping_feed_rows`, `discovery_google_shopping_sync_jobs`,
+   `discovery_search_catalog_reference_records`, `discovery_search_items`,
+   `discovery_saved_list_picker` and `discovery_product_alert_pages`.
 4. `discovery_search_catalog_blueprint_dimensions`, `discovery_search_catalog_dimensions`,
    `discovery_search_catalog_dimension_options` and `platform_policy_documents`.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
@@ -86,6 +92,9 @@ gives each statement what those views stand for, and a test holds it to the view
    not fail it. A condition nobody can read is 500.
 9. Items like another and printings are `public, max-age=60, stale-while-revalidate=300` when they are
    200. Every other answer has the host's own `Cache-Control`.
+10. A window of days that ends before the year 1, and a search with a NUL, are 400
+    `validation_failed`. The first says "Invalid time value", as the TypeScript API does of a window
+    past every date.
 
 ## Proof
 

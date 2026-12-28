@@ -2,6 +2,7 @@ import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import type { Answers } from "./compare";
 import { alike, pikachu, preview, printings, suggest } from "./discovery-search";
+import { diagnostics, feedRows, maintenance, syncJob } from "./discovery-shopping";
 import {
   items as known,
   listings as listed,
@@ -403,6 +404,14 @@ export async function callers(bench: Bench) {
   await everyCaller(bench, "accounts.view", [
     ["GET", recent, 200],
     ["GET", alerts, 200],
+  ]);
+  await everyCaller(bench, "google-shopping.manage", [
+    // One row, which says nothing of a time that has passed.
+    ["GET", diagnostics("limit=1"), 200],
+    ["GET", syncJob("completed"), 200],
+    ["GET", syncJob("nothing"), 404],
+    ["GET", feedRows("refreshWindowDays=1e9"), 400],
+    ["GET", maintenance("refreshWindowDays=1e9"), 400],
   ]);
   // The most a seller may see needs two permissions, and either second one is enough.
   const { compare, fixture, at } = bench;
