@@ -337,9 +337,9 @@ describe("new set over MCP journey", () => {
     const asked: string[] = [];
     // Scryfall dates the first card later than its set; the second card came out with the set.
     globalThis.fetch = async (input) => {
-      const url = String(input);
-      asked.push(new URL(url).hostname);
-      if (url.startsWith("https://mtgjson.com")) {
+      const { hostname } = new URL(String(input));
+      asked.push(hostname);
+      if (hostname === "mtgjson.com") {
         const body = await (await catalogFixtureTransports.mtgjson(input)).json();
         const card = { ...body.data.cards[0], finishes: ["nonfoil"] };
         body.data.cards = [
