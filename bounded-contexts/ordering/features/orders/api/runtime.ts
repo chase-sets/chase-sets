@@ -95,6 +95,7 @@ import {
   buildOrderingTransactionalEmailProjectionHandlers,
   ORDERING_TRANSACTIONAL_EMAIL_PROJECTION,
 } from "../integrations/transactional-email/transactional-email-projector";
+import { getCardVariants } from "../integrations/catalog/card-variant";
 import { listOrderingSupplyCandidates } from "../integrations/supply/supply-queries";
 import {
   explainUnavailableCommittedListing,
@@ -1968,6 +1969,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       }
     }
 
+    const cardVariants = await getCardVariants(
+      deps.db,
+      plan.orderDrafts.flatMap((draft) => draft.lines.map((line) => line.catalogItemId)),
+    );
+
     // Order Capacity enforcement (m127): order ids are generated up
     // front (instead of inline per draft below) so the plan-stage claim can
     // insert one row per Open Order -- keyed by the same id CreateOrder
@@ -2097,7 +2103,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           },
           shippingDestinationSnapshot,
           shippingOriginSnapshot: draft.shippingOriginSnapshot,
-          lines: [...draft.lines],
+          lines: draft.lines.map((line) => {
+            const cardVariant = cardVariants.get(line.catalogItemId);
+            return cardVariant ? { ...line, cardVariant } : line;
+          }),
           reservationRequests: draft.reservations.map((reservation) => ({
             reservationRequestId: reservation.reservationRequestId,
             inventoryItemId: reservation.inventoryItemId,

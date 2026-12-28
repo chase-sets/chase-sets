@@ -32,6 +32,7 @@ import {
   buildOrderingInventorySupplyProjectionHandlers,
   buildOrderingMarketplaceSupplyProjectionHandlers,
 } from "./features/orders/integrations/supply/supply-projection";
+import { buildOrderingCatalogCardVariantProjectionHandlers } from "./features/orders/integrations/catalog/card-variant";
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "./features/orders/integrations/fulfillment/fulfillment-projection";
 import {
   acceptedOfferBatchSize,
@@ -249,6 +250,8 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
           "identity.ordering-account-projection": () => buildOrderingAccountProjectionHandlers(services.db),
           "marketplace.ordering-marketplace-supply-input-projection": () => marketplaceSupplyHandlers,
           "catalog.ordering-marketplace-supply-input-projection": () => marketplaceSupplyHandlers,
+          "catalog.ordering-catalog-card-variant-projection": () =>
+            buildOrderingCatalogCardVariantProjectionHandlers(services.db),
           "inventory.ordering-inventory-supply-input-projection": () =>
             buildOrderingInventorySupplyProjectionHandlers(services.db),
           "fulfillment.ordering-fulfillment-cancellation-inputs": () =>

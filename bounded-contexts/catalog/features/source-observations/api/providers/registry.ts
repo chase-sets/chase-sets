@@ -1001,6 +1001,32 @@ function catalogProviderProfileVersionMatchesSelector(
   );
 }
 
+/** Several profiles of the provider carry the version, and the request does not say which one it means. */
+export class CatalogProviderProfileVersionAmbiguousError extends Error {
+  readonly code = "profile_version_ambiguous";
+
+  constructor(
+    providerKey: string,
+    profileVersion: string,
+    candidates: readonly CatalogProviderIntegrationProfileVersionRecord[],
+  ) {
+    const options = candidates
+      .map(
+        (version) =>
+          `${version.providerKey}/${version.profileKey}@${version.profileVersion} (${catalogProviderProfileVersionIngestionUnitKey(
+            version,
+          )})`,
+      )
+      .join(", ");
+    super(
+      `Catalog provider '${normalizeProviderKey(
+        providerKey,
+      )}' has multiple profile units for version '${profileVersion}'. Select a profileKey or ingestionUnitKey. Versions: ${options}.`,
+    );
+    this.name = "CatalogProviderProfileVersionAmbiguousError";
+  }
+}
+
 function selectCatalogProviderProfileVersion(
   providerKey: string,
   versions: readonly CatalogProviderIntegrationProfileVersionRecord[],
@@ -1023,19 +1049,7 @@ function selectCatalogProviderProfileVersion(
     return selected[0] ?? null;
   }
 
-  const options = selected
-    .map(
-      (version) =>
-        `${version.providerKey}/${version.profileKey}@${version.profileVersion} (${catalogProviderProfileVersionIngestionUnitKey(
-          version,
-        )})`,
-    )
-    .join(", ");
-  throw new Error(
-    `Catalog provider '${normalizeProviderKey(
-      providerKey,
-    )}' has multiple profile units for version '${profileVersion}'. Select a profileKey or ingestionUnitKey. Versions: ${options}.`,
-  );
+  throw new CatalogProviderProfileVersionAmbiguousError(providerKey, profileVersion, selected);
 }
 
 function sameCatalogProviderProfileVersionIdentity(

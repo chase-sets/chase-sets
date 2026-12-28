@@ -42,6 +42,12 @@ fn untracked(over: Value) -> Value {
     )
 }
 
+/// A letter that can have a message for its buyer.
+fn messaged(over: Value) -> Value {
+    let second = json!({ "version": 2, "publicUrl": PAGE, "shippedMessage": format!("Track: {PAGE}") });
+    untracked(with(second, over))
+}
+
 fn with(mut base: Value, over: Value) -> Value {
     let members = base.as_object_mut().unwrap();
     members.extend(over.as_object().unwrap().clone());
@@ -73,6 +79,9 @@ fn an_ended_write_back_is_reported_once_to_its_own_stream() {
     assert_eq!(told["kind"], "shipped-no-tracking");
     assert_eq!(told["state"], "rejected");
     assert_eq!(told["reason"], "not-connected");
+    // Its message is no part of that.
+    let second = read(UNTRACKED, messaged(json!({}))).unwrap();
+    assert_eq!(second.reported(Ended::NotConnected, AT), told);
 }
 
 #[test]
@@ -104,6 +113,56 @@ fn a_row_the_codec_does_not_admit_is_refused() {
     assert!(read(UNTRACKED, untracked(json!({ "carrier": "USPS" }))).is_none());
     assert!(read(UNTRACKED, tracked(json!({}))).is_none());
     assert!(read("order-pull", untracked(json!({}))).is_none());
+}
+
+#[test]
+fn a_letter_has_a_message_only_in_its_second_version() {
+    let long = |units: usize| format!("{PAGE}{}", "a".repeat(units - PAGE.len()));
+    let cards = (512 - PAGE.len()) / 2;
+    let carded = |cards: usize| format!("{PAGE}{}", "\u{1f0cf}".repeat(cards));
+    for over in [
+        json!({}),
+        json!({ "shippedMessage": null }),
+        json!({ "publicUrl": null, "shippedMessage": null }),
+        json!({ "shippedMessage": PAGE }),
+        json!({ "shippedMessage": long(512) }),
+        // A character of two halves counts twice.
+        json!({ "shippedMessage": carded(cards) }),
+        json!({ "publicUrl": "https://track.easypost.com:443/abc", "shippedMessage": null }),
+    ] {
+        assert!(read(UNTRACKED, messaged(over.clone())).is_some(), "{over}");
+    }
+    for over in [
+        json!({ "version": 1 }),
+        json!({ "version": 3 }),
+        json!({ "version": "2" }),
+        json!({ "version": null }),
+        json!({ "publicUrl": null }),
+        json!({ "publicUrl": "https://evil.example/abc", "shippedMessage": null }),
+        json!({ "publicUrl": "https://track.easypost.com:8443/abc", "shippedMessage": null }),
+        json!({ "publicUrl": "https://me@track.easypost.com/abc", "shippedMessage": null }),
+        json!({ "publicUrl": "", "shippedMessage": null }),
+        json!({ "publicUrl": 1, "shippedMessage": null }),
+        json!({ "shippedMessage": "" }),
+        json!({ "shippedMessage": "Your letter is on its way" }),
+        json!({ "shippedMessage": format!("<b>{PAGE}") }),
+        json!({ "shippedMessage": format!("{PAGE}>") }),
+        json!({ "shippedMessage": long(513) }),
+        json!({ "shippedMessage": carded(cards + 1) }),
+        json!({ "shippedMessage": true }),
+        json!({ "labelReference": "" }),
+        json!({ "carrier": "USPS" }),
+    ] {
+        assert!(read(UNTRACKED, messaged(over.clone())).is_none(), "{over}");
+    }
+    for missing in ["publicUrl", "shippedMessage"] {
+        let mut letter = messaged(json!({ "shippedMessage": null }));
+        letter.as_object_mut().unwrap().remove(missing);
+        assert!(read(UNTRACKED, letter).is_none(), "{missing}");
+    }
+    let first = untracked(json!({ "publicUrl": null }));
+    assert!(read(UNTRACKED, first).is_none());
+    assert!(read(TRACKING, messaged(json!({}))).is_none());
 }
 
 #[test]
@@ -141,7 +200,19 @@ fn the_reports_are_the_incumbent_text() {
         ),
         (
             codec,
-            "    row.kind !== \"ship-without-tracking\" ||\n    row.version !== 1 ||\n    row.providerKey !== \"tcgplayer\" ||\n    row.shippedMessage !== null\n",
+            "    ...(row.version === 2 ? [\"publicUrl\"] : []),\n",
+        ),
+        (
+            codec,
+            "  if (row.kind !== \"ship-without-tracking\" || row.providerKey !== \"tcgplayer\") invalid();\n  if (row.version === 2) assertShippedMessage(row);\n  else if (row.version !== 1 || row.shippedMessage !== null) invalid();\n",
+        ),
+        (
+            codec,
+            "  if (row.kind !== \"tracking-writeback\" || row.version !== 1 || row.providerKey !== \"tcgplayer\") invalid();\n",
+        ),
+        (
+            codec,
+            "    (row.publicUrl !== null && !publicTrackingUrl(row.publicUrl)) ||\n    (row.shippedMessage !== null &&\n",
         ),
         (
             codec,

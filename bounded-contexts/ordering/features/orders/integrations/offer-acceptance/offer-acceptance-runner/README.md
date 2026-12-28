@@ -63,6 +63,11 @@ offer in dollars then becomes the orders the incumbent's
   with the fact's tenant, audit and trace. A claim that reaches a seller's cap
   appends their `ordering.seller-capacity.reached`, and one beyond it no more.
 
+For single-card blueprints, the plan reads the optional Catalog printing label
+once before claiming stock. A nonblank label is copied unchanged as
+`cardVariant`; missing, unknown, non-text or other-blueprint values leave that
+field out and do not hold the reaction.
+
 The row, the claims, every event and head, the ledger row and the checkpoint
 commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
 `src/address.rs`, `src/rates.rs` and `src/money.rs`; the package plan is the
@@ -163,5 +168,6 @@ Beside the grants every group needs, the target role of either needs:
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,
-  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages` and
+  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages`,
+  `ordering_catalog_card_variants` and
   `platform_policy_documents`

@@ -12,6 +12,7 @@ import type {
   SourceObservationIntegrationJob,
 } from "../../source-observations/api/runtime";
 import type { CatalogIntegrationUnitActivity } from "../../source-observations/api/admin-control-plane-overview";
+import type { CatalogMissingFieldAttentionRow } from "../read-model/missing-field-queries";
 import { CATALOG_ATTENTION_SUMMARY_WINDOW, type CatalogAttentionQueueWindow } from "../read-model/attention-item";
 import {
   assembleCatalogAttentionQueue,
@@ -128,6 +129,20 @@ function staleScopeRow(scopeRecordId: string): CatalogScopeRecordAttentionRow {
   };
 }
 
+function missingFieldRow(fieldId: string): CatalogMissingFieldAttentionRow {
+  return {
+    blueprint_id: "bp",
+    blueprint_name: "Trading Card",
+    set_id: "set-1",
+    set_name: "SV",
+    field_id: fieldId,
+    field_name: fieldId,
+    item_count: 12_000,
+    set_name_finds_items: true,
+    observed_at: "2026-07-05T00:00:00.000Z",
+  };
+}
+
 function emptySources(completeness: "complete" | "incomplete" = "complete"): CatalogAttentionQueueSources {
   return {
     proposedScopeMappings: { total: 0, rows: [] },
@@ -136,10 +151,11 @@ function emptySources(completeness: "complete" | "incomplete" = "complete"): Cat
     importJobs: { unitActivity: [], completeness },
     pendingAliasCandidates: { total: 0, rows: [] },
     staleScopeRecords: { total: 0, rows: [] },
+    missingFields: [],
   };
 }
 
-// One item of every kind so the assembler exercises all six collectors at once.
+// One item of every kind so the assembler exercises all seven collectors at once.
 function sourcesWithOneOfEachKind(): CatalogAttentionQueueSources {
   return {
     proposedScopeMappings: { total: 1, rows: [scopeMappingRow("m1")] },
@@ -151,6 +167,7 @@ function sourcesWithOneOfEachKind(): CatalogAttentionQueueSources {
     },
     pendingAliasCandidates: { total: 1, rows: [aliasRow("h1")] },
     staleScopeRecords: { total: 1, rows: [staleScopeRow("s-stale")] },
+    missingFields: [missingFieldRow("rarity")],
   };
 }
 
@@ -170,7 +187,7 @@ describe("assembleCatalogAttentionQueue", () => {
     const queue = assemble(sourcesWithOneOfEachKind());
 
     expect(queue.empty).toBe(false);
-    expect(queue.counts.total).toBe(6);
+    expect(queue.counts.total).toBe(7);
     expect(queue.countBasis).toEqual({
       total: "exact",
       bySeverity: { critical: "exact", warning: "exact", info: "exact" },
@@ -183,6 +200,7 @@ describe("assembleCatalogAttentionQueue", () => {
         "import-job",
         "alias-candidate",
         "stale-scope-sync",
+        "missing-required-field",
       ]),
     );
     // Critical (merge-conflict, provider-health, failed job) sort ahead of warning ahead of info.
@@ -213,6 +231,7 @@ describe("assembleCatalogAttentionQueue", () => {
       "import-job": 0,
       "alias-candidate": 201,
       "stale-scope-sync": 1,
+      "missing-required-field": 0,
     });
     expect(queue.counts.total).toBe(5027 + 307 + 201 + 1);
     expect(queue.counts.bySeverity).toEqual({ critical: 300, warning: 5027 + 7 + 1, info: 201 });
@@ -316,6 +335,22 @@ describe("assembleCatalogAttentionQueue", () => {
     expect(queue.coverage["provider-health"]).toMatchObject({ total: 2, returned: 1, nextOffset: 1 });
   });
 
+  it("counts and pages missing fields as one item each, never one per draft, without the parked ones", () => {
+    const sources: CatalogAttentionQueueSources = {
+      ...emptySources(),
+      missingFields: ["a", "b", "c", "d"].map(missingFieldRow),
+    };
+    const queue = assemble(sources, {
+      parked: ["missing-required-field:bp:set-1:b"],
+      window: { kind: "missing-required-field", offset: 1, limit: 1 },
+    });
+
+    expect(queue.counts.total).toBe(3);
+    expect(queue.counts.bySeverity.warning).toBe(3);
+    expect(queue.items.map((item) => item.itemKey)).toEqual(["missing-required-field:bp:set-1:c"]);
+    expect(queue.coverage["missing-required-field"]).toMatchObject({ total: 3, totalKind: "exact", nextOffset: 2 });
+  });
+
   it("pages one kind and keeps every other kind counted but unreturned", () => {
     const sources: CatalogAttentionQueueSources = {
       ...sourcesWithOneOfEachKind(),
@@ -348,7 +383,7 @@ describe("assembleCatalogAttentionQueue", () => {
       nextOffset: 0,
     });
     expect(queue.coverage["import-job"]).toMatchObject({ total: 1, limit: 0, returned: 0, nextOffset: 0 });
-    expect(queue.counts.total).toBe(40 + 5 + 3 + 1 + 9 + 4);
+    expect(queue.counts.total).toBe(40 + 5 + 3 + 1 + 9 + 4 + 1);
     expect(queue.empty).toBe(false);
   });
 
@@ -452,7 +487,7 @@ function integrationJob(
 }
 
 // A database double that answers the queue's four count statements, its window
-// statements and the observed-key dismissal lookup. Only proposed mappings hold
+// statements and the observed-key dismissal lookup, and has no drafts to group. Only proposed mappings hold
 // rows (already in queue order), so windows and counts can be checked against them.
 function queueDatabase(input: Readonly<{ mappings?: number; parkedKeys?: readonly string[] }> = {}) {
   const mappings = Array.from({ length: input.mappings ?? 0 }, (_, index) =>
@@ -460,10 +495,15 @@ function queueDatabase(input: Readonly<{ mappings?: number; parkedKeys?: readonl
   );
   const parked = new Set(input.parkedKeys ?? []);
   const statements: Array<Readonly<{ sql: string; params: readonly unknown[] }>> = [];
+  const draftGroupings: string[] = [];
   const db: PgQueryable = {
     query: async <T>(sql: string, params: readonly unknown[] = []) => {
-      statements.push({ sql, params });
       const result = (rows: readonly unknown[]) => ({ rows: rows as T[] });
+      if (sql.includes("GROUP BY draft.blueprint_id")) {
+        draftGroupings.push(sql);
+        return result([]);
+      }
+      statements.push({ sql, params });
       if (sql.includes("dismissal.item_key = ANY")) {
         return result((params[1] as string[]).filter((key) => parked.has(key)).map((item_key) => ({ item_key })));
       }
@@ -483,7 +523,7 @@ function queueDatabase(input: Readonly<{ mappings?: number; parkedKeys?: readonl
       throw new Error(`unexpected statement: ${sql}`);
     },
   };
-  return { db, statements };
+  return { db, statements, draftGroupings };
 }
 
 function queueRuntime(
@@ -554,7 +594,7 @@ describe("createCatalogAttentionQueueRuntime", () => {
   });
 
   it("reads constant, narrow statements per source however large the cohort", async () => {
-    const { db, statements } = queueDatabase({ mappings: 5027 });
+    const { db, statements, draftGroupings } = queueDatabase({ mappings: 5027 });
     const { runtime } = queueRuntime(db, { completeness: "complete" });
     const queue = await runtime.getCatalogAttentionQueueReadModel({
       context: runtimeContext,
@@ -567,6 +607,7 @@ describe("createCatalogAttentionQueueRuntime", () => {
 
     // Four counts plus four windows; no observed items means no dismissal lookup.
     expect(statements).toHaveLength(8);
+    expect(draftGroupings).toHaveLength(1);
     const windows = statements.filter((statement) => statement.sql.includes("LIMIT"));
     expect(windows).toHaveLength(4);
     for (const statement of windows) {

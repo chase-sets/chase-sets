@@ -81,6 +81,7 @@ function row(overrides: Partial<OrderingOrderDetailRow> = {}) {
         product_id: "prod_1",
         item_title: "Charizard",
         item_subtitle: null,
+        card_variant: "Foil",
         selected_options: [],
         product_summary: "Raw",
         unit_price_amount: "20.00",
@@ -114,6 +115,7 @@ describe("UCP 2026-08-25 Order resource", () => {
       listing_id: "lst_1",
       catalog_item_id: "cat_1",
       product_id: "prod_1",
+      card_variant: "Foil",
     });
   });
 
