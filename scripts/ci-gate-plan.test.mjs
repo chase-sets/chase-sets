@@ -518,11 +518,6 @@ describe("shared E2E setup regression and enforcement", () => {
         });
         const execution = spawnSync(bash, ["-c", run], {
           encoding: "utf8",
-          env: {
-            ...process.env,
-            AC4_E2E_REQUIRED: missingPlan ? "" : outputs.e2e_tests_required,
-            AC4_E2E_SUITES_JSON: missingPlan ? "" : toOutputMap(scope).e2e_suites_json,
-          },
         });
         if (execution.error) throw execution.error;
         if (missingPlan) {

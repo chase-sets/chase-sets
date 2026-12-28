@@ -96,6 +96,20 @@ it.each([
   expect(services.commandHandler).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
 });
 
+it("refuses to create an account whose id other contexts could not read", async () => {
+  const services = buildServices();
+  for (const accountId of ["acc_", "acc_two words", "acc_a:b", `acc_${"a".repeat(129)}`]) {
+    const response = await buildApp(services, platformAdminActor).request("/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId, name: "Synthetic Account", accountType: "personal" }),
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+  }
+  expect(services.commandHandler).not.toHaveBeenCalled();
+});
+
 describe.each([null, undefined])("account API without an actor (%s)", (missingActor) => {
   it("create account fails closed without an actor", async () => {
     const services = buildServices();

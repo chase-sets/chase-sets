@@ -388,7 +388,8 @@ it.skipIf(!config)(
       const ulid = (prefix: string, n: number) => `${prefix}_01ARZ3NDEKTSV4RRFFQ69${String(n).padStart(5, "0")}`;
       let minted = 0;
       const mint = (prefix: string) => ulid(prefix, ++minted);
-      const seller = (n: number) => ulid("acc", 90_000 + n);
+      // An account may have a name in place of a ULID.
+      const seller = (n: number) => (n === 3 ? "acc_Seeded-seller_3" : ulid("acc", 90_000 + n));
       const MONDAY = "2026-11-16T15:00:00.000Z";
       const TUESDAY = "2026-11-17T15:00:00.000Z";
       const WEDNESDAY = "2026-11-18T15:00:00.000Z";
@@ -398,7 +399,7 @@ it.skipIf(!config)(
           reportId: mint("rpt"),
           targetType: "account-profile",
           targetId: target,
-          reporterAccountId: ulid("acc", 1),
+          reporterAccountId: "acc_system",
           reason,
           details: null,
           submittedAt,

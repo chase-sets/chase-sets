@@ -528,7 +528,22 @@ describe("Collections Saved List report-submitted payload", () => {
     expect(parseCollectionsSavedListReportSubmittedPayload(row)).toEqual(row);
   });
 
+  it("accepts named Accounts as owner and reporter", () => {
+    const row = {
+      ...validCollectionsSavedListReport,
+      targetOwnerAccountId: "acc_seed_demo_account",
+      reporterKey: "acc_platform_admin",
+      reporterAccountId: "acc_platform_admin",
+    };
+    expect(parseCollectionsSavedListReportSubmittedPayload(row)).toEqual(row);
+  });
+
   it.each<readonly [string, unknown, string]>([
+    [
+      "impossible owner",
+      { ...validCollectionsSavedListReport, targetOwnerAccountId: "acc_1 2" },
+      "targetOwnerAccountId must be",
+    ],
     ["null", null, "must be an object"],
     ["array", [validCollectionsSavedListReport], "must be an object"],
     ["missing key", Object.fromEntries(Object.entries(validCollectionsSavedListReport).slice(1)), "missing key"],
