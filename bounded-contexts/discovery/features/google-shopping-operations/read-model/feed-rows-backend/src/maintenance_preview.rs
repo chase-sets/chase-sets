@@ -38,8 +38,11 @@ pub struct MaintenanceProjection {
     sync_status: String,
     payload_hash: Option<String>,
     last_submitted_payload_hash: Option<String>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     last_submitted_at: Option<i64>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     last_accepted_at: Option<i64>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     delete_submitted_at: Option<i64>,
 }
 
