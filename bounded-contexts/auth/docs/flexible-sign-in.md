@@ -48,11 +48,13 @@ No security notice is sent yet, because Auth has no message for it. Agent grants
 
 A signed-in person adds a passkey with `POST /api/auth/passkeys/register` and `addToSignedInUser: true`. That needs what setting a password without the current one needs: the person's own Auth Session, started within the same 10 minutes. Guest checkout, linked agents and posts from another origin are refused before the challenge is used, and so is a request nobody is signed in for. Adding one ends no Session.
 
+The page gives every new passkey a random WebAuthn user id. A device keeps one passkey per site and user id, so with a fixed one, such as the email, a second passkey added on the same device would take the first one's place there while Auth still listed the first and counted it as a way to sign in.
+
 Without `addToSignedInUser` the same call registers a new person, whoever the browser acts for. A shopper with a guest checkout gets a new Account like any visitor, and so does somebody who is already signed in. Nothing is added to the guest checkout, its orders or the signed-in User; saving a guest order to an Account stays the guest checkout claim. Every other registration method works the same way.
 
 ## Seeing And Removing Passkeys
 
-`GET /api/auth/passkeys` lists the signed-in person's own passkeys: Auth's id for each, when it was added and when it last signed them in. It never returns the authenticator's credential id, the public key or the counter. The passkey row is written when it is added and at each sign-in, so its last write after that is its last use.
+`GET /api/auth/passkeys` lists the signed-in person's own passkeys: Auth's id for each, when it was added and when it last signed them in. It never returns the authenticator's credential id, the public key or the counter. The passkey row is written when it is added and at each sign-in, so its last write after that is its last use. `otherWays` names how the person can sign in without any one of them (`password`, `magic-link`, `passkey` for another passkey, or a linked provider's name), which the page says before it removes one. It is read from Auth's own copies; the removal checks again.
 
 `POST /api/auth/passkeys/:id/remove` removes one. It needs what adding one needs, the person's own Auth Session started within the last 10 minutes, and like a password change it is refused without our own `Origin`.
 
@@ -64,6 +66,12 @@ Without `addToSignedInUser` the same call registers a new person, whoever the br
 - The same request can be sent again, and finishes a removal that failed part way. A passkey that is not the person's, or is already gone, gets the same answer and changes nothing.
 
 The authenticator keeps its own copy, so a phone or password manager may still offer a removed passkey until the person deletes it there.
+
+A refused `POST /api/auth/passkeys/sign-in` is a 401 with one of three codes, and none depends on whether the typed email has an account:
+
+- `passkey_unknown`: Auth has no such passkey. The page asks the browser to stop offering it with `PublicKeyCredential.signalUnknownCredential`, where that exists, naming only the credential id the browser itself sent.
+- `passkey_refused`: the passkey is not of the email's User, or its signature did not verify. The browser is told nothing, because the passkey may still sign somebody in.
+- `passkey_challenge_expired`: the challenge ran out or was used. Registering answers this too, also for a credential it cannot verify.
 
 ## Phone Code
 

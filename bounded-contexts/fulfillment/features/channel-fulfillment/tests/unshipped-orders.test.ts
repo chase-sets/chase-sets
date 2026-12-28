@@ -1,3 +1,4 @@
+import type { ResolvedActor } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { FulfillmentApiEnv } from "../../../api";
@@ -61,7 +62,7 @@ describe("orders a seller still has to ship", () => {
 describe("unshipped order route", () => {
   const counted = { channels: [{ providerKey: "ebay", orders: 1 }], shipments: 2 };
   function app(
-    actor: { roleKey: string; permissions: readonly string[] } | null,
+    actor: Pick<ResolvedActor, "roleKey" | "permissions" | "agentGrant"> | null,
     orders: typeof counted | null = counted,
   ) {
     const unshippedOrders = vi.fn(async () => orders);
@@ -86,6 +87,20 @@ describe("unshipped order route", () => {
     ["signed out", null, 401],
     ["an account's owner", { roleKey: "owner", permissions: ["accounts.manage"] }, 403],
     ["an admin without the permission", { roleKey: "platform-admin", permissions: ["accounts.view"] }, 403],
+    [
+      "an admin's agent",
+      {
+        roleKey: "platform-admin",
+        permissions: ["accounts.manage"],
+        agentGrant: {
+          grantId: "agr_1",
+          platformProfileUrl: "https://agent.example/profile",
+          scopes: ["account:manage"] as const,
+          rolePermissions: [],
+        },
+      },
+      403,
+    ],
   ])("refuses %s before counting", async (_, actor, status) => {
     const { get, unshippedOrders } = app(actor);
     expect((await get()).status).toBe(status);

@@ -316,7 +316,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "32cdff18b2eff419b26eccd19892ea157e965da48dc0f9d61621643f8662e26f",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "cba9b2e5b94c8efcdab0e9fe76288299c21d35ebc96694ab8b87ceda8f5ecf1e",
+    "src/postgres/append.rs": "525812dc46a998d7f31c6c76d508da4d8f2664ca4d432a8ec1f637d3be9a3b3d",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "60b29cdd1b8abb7ebf45bddeac3b981ad86ef8f5be3e5f3920b7af6aab55edc8",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
@@ -361,7 +361,7 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "7d9e7231e6fcf976d4dd384e5832dfdbe011a59bfca0b12bcafbc1795d759160",
+    "src/projections/shared.rs": "1d4421351f87ced674cfc90c27eea7e080e5933aa76367678f969667d250830d",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "8e64660b5659a801a811a65d5855e88b1c023f74175a30a72e55b327f3b33f4a",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -381,9 +381,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "f0cbf240ae69bcd4d257fcc8e5e760c825d96a9cefb0e786463501524aad65ce",
+    "src/projections/tests.rs": "e3bc1d1bec99db4686f34b0b6cc5035b7f17968402dcfc512d41c9f2e05ee2c9",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "05616bed09092586036068ec53e73dfe107dcbfd09cea67ece323afce0fedce4",
+    "src/bin/native-group-census.rs": "dcb9a399504d2c8faff6dff75f6de791f1968332e2f3d72146cf3360b04bb64d",
   },
 };
 const searchWriter = {

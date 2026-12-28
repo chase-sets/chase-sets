@@ -9,7 +9,7 @@
 // so the ordering contract is unit-testable in isolation.
 // ---------------------------------------------------------------------------
 
-// The six sources that feed the queue. Each maps 1:1 to a catalog read model an
+// The seven sources that feed the queue. Each maps 1:1 to a catalog read model an
 // operator would otherwise have to hunt for on a separate surface.
 export type CatalogAttentionItemKind =
   | "unmapped-scope"
@@ -17,7 +17,8 @@ export type CatalogAttentionItemKind =
   | "provider-health"
   | "import-job"
   | "alias-candidate"
-  | "stale-scope-sync";
+  | "stale-scope-sync"
+  | "missing-required-field";
 
 export const CATALOG_ATTENTION_ITEM_KINDS = [
   "unmapped-scope",
@@ -26,6 +27,7 @@ export const CATALOG_ATTENTION_ITEM_KINDS = [
   "import-job",
   "alias-candidate",
   "stale-scope-sync",
+  "missing-required-field",
 ] as const satisfies readonly CatalogAttentionItemKind[];
 
 export function isCatalogAttentionItemKind(value: unknown): value is CatalogAttentionItemKind {
@@ -43,6 +45,7 @@ export function catalogAttentionKindRecord<T>(
     "import-job": value("import-job"),
     "alias-candidate": value("alias-candidate"),
     "stale-scope-sync": value("stale-scope-sync"),
+    "missing-required-field": value("missing-required-field"),
   };
 }
 
@@ -144,6 +147,7 @@ export const CATALOG_ATTENTION_KIND_SEVERITIES: Readonly<
   "import-job": ["critical", "warning"],
   "alias-candidate": ["info"],
   "stale-scope-sync": ["warning"],
+  "missing-required-field": ["warning"],
 };
 
 // Whether a count covers every eligible item (`exact`) or only what its source
