@@ -11,6 +11,7 @@ use serde_json::Value;
 const API: &str = include_str!("../../../../../api.ts");
 const INDEX: &str = include_str!("../../../../../index.ts");
 const ROUTES: &str = include_str!("../../route.ts");
+const PAGES: &str = include_str!("../../page-query.ts");
 const ERRORS: &str = include_str!("../../listing-errors.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
@@ -84,7 +85,7 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
-            ROUTES,
+            PAGES,
             "function parsePage(",
             "\n}\n",
             0xff76_d7e6_3e0e_2290,

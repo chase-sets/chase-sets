@@ -15,7 +15,7 @@
     "src/batches.rs": "316776e717803939f5604ef11ab0163e8aaf93093252deb89e19745655ed8804",
     "src/evidence.rs": "5eec63c858b22918ccec0dfee8e343f2c1ebd24343b085a80105ec93cb7b7b55",
     "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
-    "src/incumbent_tests.rs": "1d2d609f84a932214f924da3b48be342c8cef4589c8b61d1c97327ae6208ab73",
+    "src/incumbent_tests.rs": "194fd3124f90c63c8607aec4ddaf5b945e87ccee06542f574778c03ece0f14b4",
     "src/lib.rs": "b84a21f7c0c6b21c452ffc5057d8e68dd7bf35738499bd441e8329ea4e696c4e",
     "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
     "src/listings.rs": "a9ef4f8f035227138f2552a41cb2555011f41fa8ac8db37099e381eb1d09aaf5",
