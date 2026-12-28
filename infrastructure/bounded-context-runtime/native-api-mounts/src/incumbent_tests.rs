@@ -39,7 +39,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",
             ),
-            0xa860_ef87_8835_60c7,
+            0xe136_b2f3_2bfd_6864,
         ),
         (
             part(
@@ -47,11 +47,11 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0x1c84_4955_90ab_26b0,
+            0x5272_57de_d6d8_0b05,
         ),
         (
             part(HANDLED, "function isKnown(", "\n}\n"),
-            0xeec9_82de_852c_5a21,
+            0x5b99_49a4_4c02_29b6,
         ),
         (
             part(
@@ -59,7 +59,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export async function findHandledEventRequirements<",
                 "\nasync function readHealthyCheckpoints<",
             ),
-            0x4b25_82ad_647d_35fb,
+            0xe91e_496f_fb6a_8399,
         ),
         (
             part(HANDLED, "function selects(", "\n}\n"),
