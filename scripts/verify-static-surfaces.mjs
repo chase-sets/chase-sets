@@ -425,7 +425,7 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
   },
   "scripts/check-structure/consent-authorization-sites.test.mjs": {
     rule: "repository-wide tracked product corpus, the consent registry, and census fixture evidence",
-    evidence: ["scripts/check-structure/consent-authorization-sites.test.mjs:41-49,173-217,673-681"],
+    evidence: ["scripts/check-structure/consent-authorization-sites.test.mjs:41-49,173-217,687-695"],
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/json-import-attributes.test.mjs": {

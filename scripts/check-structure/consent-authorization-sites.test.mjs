@@ -389,10 +389,10 @@ describe("changes the guard rejects", () => {
     ".d.mts": assertionProbe,
     ".cts": assertionProbe,
     ".d.cts": assertionProbe,
-    ".js": unregisteredCall,
+    ".js": jsxProbe,
     ".jsx": jsxProbe,
-    ".mjs": unregisteredCall,
-    ".cjs": unregisteredCall,
+    ".mjs": jsxProbe,
+    ".cjs": jsxProbe,
   };
 
   it("has a probe for every extension it reads", () => {
