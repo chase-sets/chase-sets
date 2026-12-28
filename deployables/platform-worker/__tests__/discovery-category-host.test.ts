@@ -1367,6 +1367,7 @@ describe("Discovery category host configuration", () => {
       "recovered-intake",
       "shipment-source",
       "order-reserve",
+      "order-dispatch",
       "group-admission",
       "order-source",
       "fraud-hold",
@@ -1408,6 +1409,7 @@ describe("Discovery category host configuration", () => {
       ["recovered-intake", "NATIVE_HOST_RECOVERED_INTAKE", ""],
       ["shipment-source", "NATIVE_HOST_SHIPMENT_SOURCE", ""],
       ["order-reserve", "NATIVE_HOST_ORDER_RESERVE", ""],
+      ["order-dispatch", "NATIVE_HOST_ORDER_DISPATCH", ""],
       ["group-admission", "NATIVE_HOST_GROUP_ADMISSION", ""],
       ["order-source", "NATIVE_HOST_ORDER_SOURCE", ""],
       ["fraud-hold", "NATIVE_HOST_FRAUD_HOLD", ""],
@@ -1421,7 +1423,7 @@ describe("Discovery category host configuration", () => {
       // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.
       const further = sharedGroupFurtherContexts(name);
       expect(further).toEqual(
-        name === "order-reserve"
+        name === "order-reserve" || name === "order-dispatch"
           ? ["marketplace"]
           : name === "channel-order"
             ? ["ordering", "catalog", "inventory"]
