@@ -33206,6 +33206,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/new-listings")) {
         return Some(ebay_new_listings(id, body));
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-labels")) {
+        return Some(ebay_labels(id, body));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -35378,6 +35381,214 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("We couldn’t read your listings. Try again."), "{html}");
+}
+
+/// Custom labels for a connection's eBay listings. `ebay_slabs` does not offer them, `ebay_down` cannot be read, and
+/// `ebay_labels_<stage>` is at that stage. Any other shows a list, until a body asks for something: `read` reads,
+/// and a confirmation sends, but for a proof `gone` (something changed) or `lost` (no answer).
+fn ebay_labels(id: &str, body: &str) -> Response {
+    if body.contains("gone") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if id == "ebay_slabs" {
+        return Json(json!({"enabled":false})).into_response();
+    }
+    let mut view = json!({"enabled":true,"needs":null,"stage":null,"reason":null,"readAt":null,"list":null,"chosen":0,"labels":[],"counts":[]});
+    let stage = match id.strip_prefix("ebay_labels_") {
+        Some("none") => return Json(view).into_response(),
+        Some("access") => {
+            view["needs"] = json!("access");
+            return Json(view).into_response();
+        }
+        Some(stage) => stage,
+        None if body.contains(r#""intent":"read""#) => "reading",
+        None if body.contains(r#""intent":"confirm""#) => "confirmed",
+        None => "ready",
+    };
+    view["stage"] = json!(stage);
+    match stage {
+        "confirmed" | "sent" => view["chosen"] = json!(1),
+        "failed" => view["reason"] = json!("incomplete"),
+        "seller-daily" | "app-daily" => {
+            view["stage"] = json!("failed");
+            view["reason"] = json!(stage);
+        }
+        "ready" => {
+            view["list"] = json!({"proof":"shown","total":230,"choices":[
+                {"key":"key-ponyta","listingId":"110001","title":"Ponyta <b>60</b>/102 PSA 9","quantity":1,"priceUsd":"45.00",
+                 "itemTitle":"Ponyta","itemSubtitle":"Base Set 60/102","label":"CSPONYTA1"},
+                {"key":"key-muk","listingId":"110002","title":null,"quantity":3,"priceUsd":"2.50",
+                 "itemTitle":"Muk","itemSubtitle":null,"label":"CSMUK2"}
+            ],"skipped":[
+                {"reason":"labelled","count":49,"titles":["Mew 8/64"]},
+                {"reason":"several-items","count":1,"titles":["Abra 43/102"]},
+                {"reason":"unmatched","count":2,"titles":["Pidgey 57/102","Lapras 10/62"]}
+            ]});
+        }
+        "done" => {
+            let label = |id: &str, status: &str, message: Value| json!({"listingId":id,"title":format!("Card {id}"),"label":format!("CS{id}"),"status":status,"message":message});
+            view["labels"] = json!([
+                label("1", "set", Value::Null),
+                label("2", "refused", json!("The <i>listing</i> has ended.")),
+                label("3", "unknown", Value::Null),
+                label("4", "accepted", Value::Null),
+                label("5", "changed", Value::Null),
+                label("6", "not-set", Value::Null)
+            ]);
+            view["counts"] = json!([{"status":"set","count":201},{"status":"refused","count":1}]);
+        }
+        _ => {}
+    }
+    Json(view).into_response()
+}
+
+#[tokio::test]
+async fn ebay_labels_show_each_listing_beside_its_label_and_tick_none_unasked() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/labels";
+    let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(hrefs(&html, "Back to eBay listings"), ["/account/channels/ebay/conn_active/listings"]);
+    let words = text(&html);
+    for expected in [
+        "Only the custom label changes on eBay. The title, price, quantity, photos, shipping and policies stay as they are.",
+        "230 listings can get a label",
+        "Ponyta &lt;b&gt;60&lt;/b&gt;/102 PSA 9",
+        "$45.00",
+        "eBay listing 110001",
+        "Matches Ponyta · Base Set 60/102",
+        "New label: CSPONYTA1",
+        "New label: CSMUK2",
+        "Showing the first 2.",
+        "52 listings get no label here",
+        "It already has a custom label, so we leave it as it is.",
+        "More than one item in your inventory fits",
+        "This exact card isn’t in your inventory.",
+        "Pidgey 57/102",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"name="proof" value="shown""#) && html.contains(r#"name="listings" value="key-muk""#), "{html}");
+    let ticked = |html: &str| {
+        let boxes =
+            html.split("<input ").filter_map(|tag| tag.split('>').next()).filter(|tag| tag.contains(r#"name="listings""#));
+        boxes.filter(|tag| tag.contains(" checked")).count()
+    };
+    assert_eq!(ticked(&html), 0, "{html}");
+    let all = hrefs(&html, "Tick all 2");
+    assert_eq!(all, [format!("{path}?pick=all")]);
+    let (_, _, html) = pilot.send(get(all[0], Some("channeler"))).await;
+    assert_eq!(ticked(&html), 2, "{html}");
+    assert_eq!(hrefs(&html, "Untick all"), [path]);
+    // A page that only looks asks for nothing.
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path.ends_with("/listing-labels")));
+}
+
+#[tokio::test]
+async fn ebay_labels_send_exactly_the_ticked_listings_of_the_list_shown() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/labels";
+    let sent = || -> Vec<String> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/listing-labels")).map(|c| c.body.clone()).collect()
+    };
+    let (status, _, html) = pilot.send(post(path, "channeler", "intent=confirm&proof=shown", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Tick at least one listing first. Nothing was sent."), "{html}");
+    assert_eq!(sent(), Vec::<String>::new());
+
+    // Without scripts the answer is the page's address, so Back does not send again.
+    let one = "intent=confirm&proof=shown&listings=key-ponyta";
+    let (status, headers, _) = pilot.send(post(path, "channeler", one, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], path);
+    let (status, headers, patch) =
+        pilot.send(post(path, "channeler", "intent=confirm&proof=shown&listings=key-ponyta&listings=key-muk", true)).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers.contains_key("corten-patch"), "{patch}");
+    assert!(patch.contains("Nothing has been sent yet.") && patch.contains(r#"method="get""#), "{patch}");
+    assert!(!patch.contains("Adding 1 label on eBay"), "{patch}");
+    assert!(!patch.contains(r#"value="confirm""#) && !patch.contains(r#"value="read""#), "{patch}");
+    let (_, _, patch) = pilot.send(post(path, "channeler", "intent=read", true)).await;
+    assert!(patch.contains("Reading your eBay listings"), "{patch}");
+    let bodies: Vec<Value> = sent().iter().map(|body| serde_json::from_str(body).unwrap()).collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"intent":"confirm","proof":"shown","listings":["key-ponyta"]}),
+            json!({"intent":"confirm","proof":"shown","listings":["key-ponyta","key-muk"]}),
+            json!({"intent":"read"}),
+        ]
+    );
+
+    for (proof, expected) in [("gone", "That did nothing, because something changed"), ("lost", "We couldn’t confirm that")] {
+        let (status, _, html) =
+            pilot.send(post(path, "channeler", &format!("intent=confirm&proof={proof}&listings=key-muk"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("230 listings can get a label"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
+    let pilot = Pilot::new().await;
+    for (id, words, button) in [
+        ("ebay_labels_none", "Find listings without a label", true),
+        ("ebay_labels_access", "can only read your eBay account", false),
+        ("ebay_labels_reading", "Nothing changes on eBay.", false),
+        ("ebay_labels_confirmed", "Checking the listings you ticked", false),
+        ("ebay_labels_sent", "Adding 1 label on eBay", false),
+        ("ebay_labels_failed", "We couldn’t read all of your eBay listings. Nothing was sent.", true),
+        ("ebay_labels_seller-daily", "as often as we do in one day. Nothing was sent. Try again tomorrow.", true),
+        ("ebay_labels_app-daily", "today’s eBay request limit. Nothing was sent. Try again tomorrow.", true),
+        ("ebay_labels_done", "Labels you asked for", true),
+        ("ebay_slabs", "isn’t available yet", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/labels"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words), "{id}: {html}");
+        assert_eq!(html.contains(r#"name="intent" value="read""#), button, "{id}: {html}");
+        assert!(!html.contains(r#"value="confirm""#), "{id}: {html}");
+        if id == "ebay_labels_done" {
+            let words = text(&html);
+            for expected in [
+                "On eBay: 201",
+                "eBay said: The &lt;i&gt;listing&lt;/i&gt; has ended.",
+                "We didn’t get a clear answer from eBay.",
+                "make sure the label is there",
+                "changed after you ticked it",
+                "it still had no label",
+                "A label doesn’t move a listing.",
+                "business policies with immediate payment and has an item location",
+                "Showing the first 6.",
+            ] {
+                assert!(words.contains(expected), "{expected}: {words}");
+            }
+            assert!(!html.contains("The <i>listing</i>"), "eBay's words are text: {html}");
+        }
+    }
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/labels", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read your custom labels. Try again."), "{html}");
+}
+
+#[tokio::test]
+async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
+    let pilot = Pilot::new().await;
+    for (id, offered) in [("ebay_legacy", true), ("ebay_slabs", false), ("ebay_census", false)] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let link = format!("/account/channels/ebay/{id}/labels");
+        assert_eq!(hrefs(&html, "Add custom labels"), if offered { vec![link] } else { vec![] }, "{id}");
+        assert_eq!(text(&html).contains("business policies with immediate payment"), id == "ebay_legacy", "{id}: {html}");
+    }
+    // Only a check that found listings without a label asks for more.
+    let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
+    assert!(asked("ebay_slabs") && !asked("ebay_census"));
 }
 
 #[tokio::test]

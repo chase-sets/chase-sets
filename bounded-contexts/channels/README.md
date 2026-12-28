@@ -232,6 +232,8 @@ composition never invoke this helper; it is not a production entrypoint.
   and one shared Seller Desk contribution combining health and manual work
 - The public-key-backed TCGplayer connector extension identity and callback URI
 - Connector Pairing, connection-scoped operation authority, and safe connector request audit
+- Custom labels (SKUs) a seller confirms for eBay listings they already have, each
+  sent once in an eBay Sell Feed file and followed until the listing shows it
 - Channel Operation Feed claim/report and membership-independent write-only inbound admission
 
 A projection rebuild keeps rows that commands write and no event carries. Tracking
@@ -536,8 +538,10 @@ no attempt. The disconnect deletes the grant, refresh schedule, order reads and
 lines, sale links, order attention and new-listing requests, and queued outbound
 work fails as `connection-disconnected`. In the same transaction the closure
 deletes the seller's setup and listing checks and empties the seller identity,
-also for connections that were already disconnected. Workers write only against a
-current binding or a lease they still hold, so late work changes nothing.
+also for connections that were already disconnected. The custom labels a seller
+asked for go with the next clean-up of `channels.ebay-listing-labels`, about ten
+minutes later. Workers write only against a current binding or a lease they still
+hold, so late work changes nothing.
 
 Any eBay disconnect, by the seller or by closure, also forgets orders that are not
 finished, and the seller has to finish them on eBay. They leave the pick list. One
