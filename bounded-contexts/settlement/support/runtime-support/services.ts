@@ -28,10 +28,7 @@ import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecord
 import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
-import {
-  createClosedAccountBalances,
-  type ClosedAccountsPort,
-} from "../../features/wallets/read-model/closed-account-balances";
+import type { ClosedAccountsPort } from "../../features/wallets/read-model/closed-account-balances";
 import {
   validateMarketplaceLabelPostageActivation,
   type MarketplaceLabelPostageActivation,
@@ -171,6 +168,7 @@ export function createSettlementServices(
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
     sensitiveActionVerifier: ports.sensitiveActionVerifier,
     webhookTelemetry: ports.webhookTelemetry,
+    closedAccounts: ports.closedAccounts,
   });
   const liabilityReconciliation = createLiabilityReconciliationRuntime({ db, moneyMovementGateway });
   const accountLinkage = createAccountLinkageRuntime({ eventStore, db, policies });
@@ -182,9 +180,7 @@ export function createSettlementServices(
     walletAdjustments,
     protectionCoverage,
     supportHoldLifecycle,
-    payouts: ports.closedAccounts
-      ? { ...payouts, listClosedAccountBalances: createClosedAccountBalances(db, ports.closedAccounts) }
-      : payouts,
+    payouts,
     payoutReadiness,
     liabilityReconciliation,
     accountLinkage,

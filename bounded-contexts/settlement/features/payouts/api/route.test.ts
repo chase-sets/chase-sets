@@ -606,6 +606,7 @@ describe("platform payout read authority", () => {
       getPlatformBalanceForecast: vi.fn(async () => forecast),
       getProviderHealth: vi.fn(async () => provider),
       listNegativeBalanceAccounts: vi.fn(async () => ({ items: balances, total: 2 })),
+      listClosedAccountBalances: vi.fn(async (): Promise<unknown> => null),
       getPayoutReconciliationJob: vi.fn(async (id: string) => (id === "job_other" ? job() : null)),
       listPayoutReconciliationJobEvents: vi.fn(async (_id: string, after: number) =>
         after < 1 ? [{ sequence: 1, eventName: "status", job: toPayoutReconciliationJobStatus(job()) }] : [],
