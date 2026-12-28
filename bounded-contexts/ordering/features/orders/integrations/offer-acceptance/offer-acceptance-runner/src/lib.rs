@@ -54,6 +54,43 @@ pub const BATCH_LOCK_KEY: &str = "ordering.accepted-offer-batch:";
 pub const ENDED_SQL: &str = "SELECT offer_count
      FROM ordering_ended_offer_batches
      WHERE acceptance_batch_id = $1";
+/// `explainUnavailableCommittedListing`: why the lookup of a committed listing
+/// found nothing to sell.
+pub const EXPLAIN_SQL: &str = r#"SELECT
+       item.item_id IS NOT NULL AS has_item,
+       listing.terms_resolved_at IS NOT NULL AS has_terms,
+       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd,
+       listing.quantity_cap,
+       COALESCE(item.total_quantity, 0) - COALESCE((
+         SELECT SUM(hold.quantity)
+         FROM ordering_inventory_hold_inputs AS hold
+         WHERE hold.item_id = item.item_id
+           AND hold.status = 'active'
+       ), 0)::integer AS unheld_quantity
+     FROM ordering_market_listing_inputs AS listing
+     LEFT JOIN ordering_inventory_item_inputs AS item
+       ON item.item_id = listing.inventory_item_id
+     WHERE listing.listing_id = $1"#;
+/// What a refusal says of a committed listing, after its id.
+pub const NOT_AVAILABLE: &str = "is not available in Ordering";
+pub const NOT_ENOUGH: &str = "no longer has enough reservable supply";
+
+/// The reason `EXPLAIN_SQL`'s row gives, the first that holds.
+pub fn explain(item: bool, terms: bool, usd: bool, unheld: i32, cap: i32) -> &'static str {
+    if !item {
+        NOT_AVAILABLE
+    } else if !terms {
+        "has no fee terms in Ordering"
+    } else if !usd {
+        "is not priced in US dollars"
+    } else if unheld <= 0 {
+        "has no stock left"
+    } else if cap <= 0 {
+        "has no quantity left to sell"
+    } else {
+        NOT_AVAILABLE
+    }
+}
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,

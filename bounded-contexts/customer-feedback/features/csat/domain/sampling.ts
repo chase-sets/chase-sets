@@ -106,10 +106,6 @@ export function invitationExpiresAt(issuedAt: string, policy: CsatSamplingPolicy
   return new Date(requireTimestamp(issuedAt) + durationMilliseconds(policy.invitationTtl)).toISOString();
 }
 
-export function policyAppliesToOutcome(policy: CsatSamplingPolicyV1, outcomeCode: CsatWorkflowOutcomeCode): boolean {
-  return policy.outcomeCode === outcomeCode;
-}
-
 function deterministicUnitInterval(value: string): number {
   let hash = 0x811c9dc5;
   for (let index = 0; index < value.length; index += 1) {
