@@ -39,6 +39,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 
 const POKEMON = "ref_test_pokemon_product_line";
 const MAGIC = "ref_test_magic_product_line";
+const LORCANA = "ref_test_lorcana_product_line";
 const LORCAST_SET = "ref_lorcast_lorcana_set_ltr";
 const lorcanaSet = (setCode = "LTR", setName = "Lorcana Treasures") =>
   lorcanaCardPrintObservation({ setId: setCode, setCode, setName, expansionName: setName });
@@ -250,6 +251,35 @@ describeDb("set and expansion keys across games db", () => {
     expect(await promote(lorcanaSet())).toBe(LORCAST_SET);
     expect(await promote(magicSet(), mtgjsonMtgSetReferenceProviderProfile)).toBe("ref_mtgjson_set_ltr");
     expect(await setKeys()).toEqual({ [LORCAST_SET]: "ltr", ref_mtgjson_set_ltr: "magic-ltr" });
+  });
+
+  it.each([
+    ["another game's set", "set", MAGIC, LORCAST_SET, { ref_test_holder: "ltr", [LORCAST_SET]: "lorcana-ltr" }],
+    ["the same set of another provider", "set", LORCANA, "ref_test_holder", { ref_test_holder: "ltr" }],
+  ])("decides again at promotion when a preview could not see %s", async (_, typeKey, parent, expected, keys) => {
+    await authorProductLines();
+    await author(LORCANA, "product-line", "disney-lorcana", "Disney Lorcana");
+    await drain();
+    await author("ref_test_holder", typeKey, "ltr", "Holder", parent);
+    await services.referenceData.referenceRecordCommandHandler({
+      streamId: "catalog.reference-record-ref_test_holder",
+      command: { type: "PublishReferenceRecord" },
+      context,
+    });
+    const input = {
+      deps: {
+        db: pool,
+        eventStore: createPostgresEventStore({ pool }),
+        checkpointStore: createPostgresProjectionStore({ db: pool }),
+      },
+      profile: lorcastLorcanaCardReferenceProviderProfile,
+      normalized: lorcanaSet(),
+    };
+
+    const previewed = await resolvePromotionReferenceHierarchyReadOnly({ ...input, projectedSetsOnly: true });
+    expect(previewed.targetReferenceRecordId).toBe(LORCAST_SET);
+    expect(await promote(lorcanaSet())).toBe(expected);
+    expect(await setKeys()).toEqual(keys);
   });
 
   it("gives two games promoted at the same time a key each, and one set promoted twice one record", async () => {

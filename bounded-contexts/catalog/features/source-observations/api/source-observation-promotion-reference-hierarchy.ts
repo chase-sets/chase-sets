@@ -155,12 +155,18 @@ export async function resolvePromotionReferenceHierarchy(input: {
  * display identity resolver then sees it as absent, which is the truthful
  * preview of the current Catalog data. A reuse candidate the executing path
  * would refuse is refused here by the same authoritative-history proof.
+ *
+ * `projectedSetsOnly` is for a preview that nothing is written from. It leaves
+ * out sets the read models do not show yet, because looking for them holds up
+ * every append until the caller's transaction ends. The executing path decides
+ * again with them. A read that has to agree with that path leaves it off.
  */
 export async function resolvePromotionReferenceHierarchyReadOnly(input: {
   deps: CatalogRuntimeDeps;
   profile: CatalogProviderIntegrationProfile;
   normalized: ReferenceHierarchySourceObservationNormalized;
   scopeRecordId?: string;
+  projectedSetsOnly?: boolean;
 }): Promise<{
   targetReferenceRecordId: ReferenceRecordId;
   referenceRecordIdsByTypeKey: Readonly<Record<string, string>>;
@@ -181,7 +187,11 @@ export async function resolvePromotionReferenceHierarchyReadOnly(input: {
     provisioner: {
       ensureReferenceType: async () => undefined,
       ensureReferenceRecord: async (def) =>
-        (await resolveReferenceRecordTarget(input.deps, inGameOf(input.normalized, def))).referenceRecordId,
+        (
+          await resolveReferenceRecordTarget(input.deps, inGameOf(input.normalized, def), {
+            projectedOnly: input.projectedSetsOnly,
+          })
+        ).referenceRecordId,
     },
   });
 
@@ -517,13 +527,14 @@ function provisionKeys(
 async function resolveReferenceRecordTarget(
   deps: CatalogRuntimeDeps,
   def: GameReferenceRecordProvision,
+  { projectedOnly }: Readonly<{ projectedOnly?: boolean }> = {},
 ): Promise<ReferenceRecordTarget & Readonly<{ key: string }>> {
   const existing = await readProvisionableReferenceRecord(deps, def, await findExistingReferenceRecord(deps, def));
   if (existing.version > 0 || !isSetTypeKey(def.typeKey)) {
     return { ...existing, key: def.key };
   }
   for (const key of provisionKeys(def)) {
-    const holders = await findSetKeyHolders(deps, { key, referenceRecordId: def.referenceRecordId });
+    const holders = await findSetKeyHolders(deps, { key, referenceRecordId: def.referenceRecordId, projectedOnly });
     if (holders.length === 0) {
       return { ...existing, key };
     }
@@ -734,7 +745,9 @@ const provisionableStatusSql = "\n       AND status IN ('draft', 'active')";
  * therefore gives way to the active record carrying the same provider id. With
  * no provisionable candidate, a retired one is still offered so its proof
  * refuses it, rather than provisioning a new record beside it. Another game's
- * set is never a candidate for its key.
+ * set is never a candidate for its key. The key a set got because another game
+ * held its own comes last, so another provider's cards find that set here and
+ * need no set creation lease.
  */
 async function findExistingReferenceRecord(
   deps: CatalogRuntimeDeps,
@@ -756,22 +769,41 @@ async function findReferenceRecordCandidate(
   },
   statusSql: string,
 ): Promise<ReferenceRecordReuseCandidate | null> {
+  const [key, ...gameKeys] = provisionKeys(def);
+  const direct =
+    (await findReferenceRecordByKey(deps, def, key!, statusSql)) ??
+    (await findReferenceRecordByProviderAttribute(deps, def, statusSql));
+  if (direct) {
+    return direct;
+  }
+  for (const gameKey of gameKeys) {
+    const candidate = await findReferenceRecordByKey(deps, def, gameKey, statusSql);
+    if (candidate) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function findReferenceRecordByKey(
+  deps: CatalogRuntimeDeps,
+  def: Pick<GameReferenceRecordProvision, "typeKey" | "productDomain">,
+  key: string,
+  statusSql: string,
+): Promise<ReferenceRecordReuseCandidate | null> {
+  // At most one row: the table is unique on (type_key, key).
   const existing = await deps.db.query<{ reference_record_id: string }>(
     `SELECT reference_record_id
      FROM catalog_reference_records
      WHERE type_key = $1 AND key = $2${statusSql}
-     ORDER BY reference_record_id`,
-    [def.typeKey, def.key],
+     LIMIT 1`,
+    [def.typeKey, key],
   );
-
-  const ids = existing.rows.map((row) => row.reference_record_id);
-  const domains = isSetTypeKey(def.typeKey) && ids.length > 0 ? await readProductDomains(deps, ids) : null;
-  const referenceRecordId = ids.find((id) => isSameGame(domains?.get(id), def));
-  if (referenceRecordId) {
-    return { referenceRecordId: referenceRecordId as ReferenceRecordId, selector: { kind: "type-key" } };
+  const id = existing.rows[0]?.reference_record_id;
+  if (!id || (isSetTypeKey(def.typeKey) && !isSameGame((await readProductDomains(deps, [id])).get(id), def))) {
+    return null;
   }
-
-  return findReferenceRecordByProviderAttribute(deps, def, statusSql);
+  return { referenceRecordId: id as ReferenceRecordId, selector: { kind: "type-key" } };
 }
 
 async function findReferenceRecordByProviderAttribute(

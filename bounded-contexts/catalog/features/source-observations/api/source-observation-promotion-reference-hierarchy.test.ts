@@ -623,6 +623,33 @@ describe("promotion reference hierarchy provisioning against authoritative Refer
     );
   });
 
+  it("finds a Set kept under its game's own key without taking the set creation lease", async () => {
+    const key = "lorcana-1";
+    const h = harness([{ reference_record_id: reusedId, type_key: "set", key, attributes: {} }]);
+    await h.publishType();
+    await h.createRecord(reusedId, { key });
+    await h.recordCommand({ type: "PublishReferenceRecord" }, reusedStream);
+    const query = vi.spyOn(h.deps.db, "query");
+
+    expect((await h.provision(h.referenceData)).targetReferenceRecordId).toBe(reusedId);
+    expect((await h.preview()).targetReferenceRecordId).toBe(reusedId);
+
+    expect(query.mock.calls.filter(([sql]) => sql.includes("catalog_sync_fanout_leases"))).toEqual([]);
+    expect(await h.types(recordStream)).toEqual([]);
+    expect(await h.types(reusedStream)).toEqual(activeRecordHistory);
+  });
+
+  it("previews from the read models alone when asked to", async () => {
+    const h = harness();
+    const readAll = vi.spyOn(h.eventStore, "readAll");
+    const input = { deps: h.deps, profile: syntheticProfile(), normalized };
+
+    const projected = await resolvePromotionReferenceHierarchyReadOnly({ ...input, projectedSetsOnly: true });
+    expect(readAll).not.toHaveBeenCalled();
+    expect(projected).toEqual(await resolvePromotionReferenceHierarchyReadOnly(input));
+    expect(readAll).toHaveBeenCalled();
+  });
+
   it.each([
     ["never comes free", "INSERT INTO catalog_sync_fanout_leases"],
     ["is lost before the write", "UPDATE catalog_sync_fanout_leases"],

@@ -85,17 +85,23 @@ const searchAddressSql = String.raw`trim(BOTH '-' FROM regexp_replace(
          lower(replace(regexp_replace(normalize(records.key, NFKD), '[\u0300-\u036f]', '', 'g'), '&', ' and ')),
          '[^a-z0-9]+', '-', 'g'))`;
 
-/** Every other set or expansion whose key gives the same page address, also one the read models do not show yet. */
+/**
+ * Every other set or expansion whose key gives the same page address, also one
+ * the read models do not show yet. Looking for those takes the lock every
+ * append waits for, so a caller that writes nothing asks for `projectedOnly`.
+ */
 export async function findSetKeyHolders(
   deps: SetKeyDeps,
-  input: Readonly<{ key: string; referenceRecordId: string }>,
+  input: Readonly<{ key: string; referenceRecordId: string; projectedOnly?: boolean }>,
 ): Promise<readonly SetKeyHolder[]> {
   const address = searchAddress(input.key);
   if (!address) {
     return [];
   }
   // Read before the read models, so a record they start to show meanwhile is seen twice, never missed.
-  const unprojected = await readUnprojectedRecords(deps);
+  const unprojected: ReadonlyMap<string, HolderRow> = input.projectedOnly
+    ? new Map()
+    : await readUnprojectedRecords(deps);
   const projected = await deps.db.query<HolderRow>(
     `SELECT records.reference_record_id, records.type_key, records.key, records.name,
             records.attributes, records.relationships, scopes.product_domain

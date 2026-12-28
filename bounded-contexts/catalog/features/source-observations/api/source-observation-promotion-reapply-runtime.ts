@@ -1,6 +1,10 @@
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore, type PgQueryable } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  type PgQueryable,
+} from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import { createHash } from "node:crypto";
 import { acquireSourceObservationTarget, promotionCurrentItem } from "./promotion/source-observation-target-exclusion";
@@ -114,19 +118,26 @@ type PromotionPreviewReads = Readonly<{
  * streams and provider profile versions. Profile versions come from the
  * canonical store on that client, as the promotion target exclusion validates
  * them. The event store's pool refuses a connection, so a read that would leave
- * the client fails instead of waiting behind the transaction that holds it.
+ * the client fails instead of waiting behind the transaction that holds it. So
+ * does `readAll`, whose lock would hold up every append until the transaction
+ * ends.
  */
 function promotionPreviewReadsOn(deps: CatalogRuntimeDeps, client: PgQueryable): PromotionPreviewReads {
+  const eventStore = createPostgresEventStore({
+    pool: {
+      query: client.query.bind(client),
+      connect: () => Promise.reject(new Error("promotion-preview-reads-on-its-transaction")),
+    },
+  });
   return {
     deps: {
       ...deps,
       db: client,
-      eventStore: createPostgresEventStore({
-        pool: {
-          query: client.query.bind(client),
-          connect: () => Promise.reject(new Error("promotion-preview-reads-on-its-transaction")),
-        },
-      }),
+      checkpointStore: createPostgresProjectionStore({ db: client }),
+      eventStore: {
+        ...eventStore,
+        readAll: () => Promise.reject(new Error("promotion-preview-takes-no-append-lock")),
+      },
     },
     profileVersions: createCatalogProviderIntegrationProfileVersionStore(client),
   };
@@ -987,7 +998,12 @@ export function createSourceObservationPromotionReapplyRuntime({
       const catalogMapping = await loadCatalogItemPromotionProfile(reads, providerProfile);
       // The same expansion or set record the promotion resolves, so the preview blocks what the apply blocks.
       const resolvedReference = !existingCatalogItemId
-        ? await resolveDuplicatePreventionReference({ deps: reads, profile: providerProfile, normalized })
+        ? await resolveDuplicatePreventionReference({
+            deps: reads,
+            profile: providerProfile,
+            normalized,
+            projectedSetsOnly: true,
+          })
         : undefined;
       const duplicatePreventionResult = !existingCatalogItemId
         ? await resolveCatalogProviderDuplicatePrevention({
@@ -1032,6 +1048,7 @@ export function createSourceObservationPromotionReapplyRuntime({
         providerProfileVersion,
         catalogMapping,
         promoteAsDraft,
+        projectedSetsOnly: true,
       });
       return plan.diagnostics.map((diagnostic) => ({
         observationId,
