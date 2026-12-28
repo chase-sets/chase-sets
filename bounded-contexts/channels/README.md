@@ -65,7 +65,10 @@ keeps it closed for ten seconds or longer. The connector's request budget spaces
 requests to each TCGplayer host either way. Every five minutes one order read
 lists only the orders waiting to ship, and their details are read before the
 rest, so a sale waits for neither a long first import nor the hourly pass. A
-connector that does not say `newOrders` keeps listing every order. While automatic
+connector that does not say `newOrders` keeps listing every order. TCGplayer lists
+three months of orders. One that sold here, left that list and was not cancelled,
+delivered or completed is read by its number once a day, at most 25 in a pass,
+until 120 days after its sale. While automatic
 sales are on, a connector that says `shipping` also answers how a waiting order
 ships and where to; one read without that answer is read once more. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
