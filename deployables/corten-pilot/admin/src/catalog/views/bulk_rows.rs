@@ -90,20 +90,19 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
         Work::Create(create) => (create.entity, create.matching.to_owned()),
     };
     let sel = js::Selection { form, count, preview, clear };
-    let text = js::Count {
-        matching: &matching,
-        entity,
-        selected: t.js().bulk_selected(),
-        preview: t.bulk_preview(),
-        previewing: t.js().bulk_preview_selected(),
-        drafts: t.item_list_remove_drafts_from_selected(),
-        removing: t.js().item_list_remove_drafts_from_count(),
-    };
     html! {
         <div
             id={ids::ROWS}
             class={Rows}
-            on:connect={js::drawn(sel, text)}
+            on:connect={js::drawn(sel, js::Count {
+                matching: &matching,
+                entity,
+                selected: t.js().bulk_selected(),
+                preview: t.bulk_preview(),
+                previewing: t.js().bulk_preview_selected(),
+                drafts: t.item_list_remove_drafts_from_selected(),
+                removing: t.js().item_list_remove_drafts_from_count(),
+            })}
             on:change={js::changed(event, sel)}
             on:reset={js::cleared(event, sel)}
         >
