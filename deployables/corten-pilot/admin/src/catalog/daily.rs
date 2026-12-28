@@ -1396,10 +1396,11 @@ pub fn location(context: &str) -> String {
     }
 }
 
-/// The address's working set: its query without what the last command left on it, and the pilot's
-/// [`PREFLIGHT`].
+/// The address's working set: its query without what the last command left on it, the profile a
+/// provider's form names, and the pilot's [`PREFLIGHT`].
 pub fn context_of(uri: &Uri) -> String {
-    with_query(uri.query().unwrap_or_default(), &[("afterWrite", None), ("done", None), (PREFLIGHT, None)])
+    let not_kept = [("afterWrite", None), ("done", None), (super::provider::PROFILE_KEY, None), (PREFLIGHT, None)];
+    with_query(uri.query().unwrap_or_default(), &not_kept)
 }
 
 /// A query value the address carries (the last command's receipt and outcome), decoded.

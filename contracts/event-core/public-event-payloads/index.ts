@@ -9,6 +9,7 @@
 // Membership is guarded by `../public-event-payloads.test.ts`: a module in this
 // directory that is not re-exported below fails the partition test.
 import type { AuthEventPayloads } from "./auth";
+import type { CatalogEventPayloads } from "./catalog";
 import type { ChannelsEventPayloads } from "./channels";
 import type { CheckoutEventPayloads } from "./checkout";
 import type { CollectionsEventPayloads } from "./collections";
@@ -28,6 +29,7 @@ import type { SettlementEventPayloads } from "./settlement";
 
 export * from "./event-core";
 export * from "./auth";
+export * from "./catalog";
 export * from "./channels";
 export * from "./identity";
 export * from "./inventory";
@@ -44,6 +46,7 @@ export * from "./public-presence";
 export type { OrderGroupEventPayloads } from "../../order-groups/index";
 
 export type ChaseSetsEventPayloads = AuthEventPayloads &
+  CatalogEventPayloads &
   ChannelsEventPayloads &
   IdentityEventPayloads &
   CheckoutEventPayloads &

@@ -22,6 +22,7 @@ import {
   type CatalogSyncProviderParticipationPreview,
   type CatalogSyncScope,
 } from "../providers/catalog-sync-scope-planner";
+import type { CatalogProviderProfileVersionSelector } from "../provider-integration-profiles";
 import type { SourceObservationPromotionOutcomeRecord } from "../runtime";
 import type { CatalogAdminRollbackRetirementImpactSummaryReadModel } from "../admin-control-plane-read-model-contracts";
 import type {
@@ -57,6 +58,7 @@ import {
   catalogProviderKeyFromPath,
   parseCatalogPrimaryWorkbenchRouteContext,
 } from "../../ui/primary-workbench-route-context";
+import { findNamedProfile } from "../../ui/primary-workbench-route-selection";
 import {
   catalogPrimaryWorkbenchSourceOptionForcesRefresh,
   parseCatalogPrimaryWorkbenchSourceOptionIntent,
@@ -141,14 +143,16 @@ export type CatalogPrimaryWorkbenchSurfaceSources = Readonly<{
       promoteAsDraft: boolean;
     }>,
   ) => Promise<SourceObservationPromotionPreview>;
-  /** Null when the provider profile version does not exist. */
+  /** Null when the provider profile version does not exist, or several profiles have it and none is named. */
   getProviderProfileAuthoringModel: (
     providerKey: string,
     profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector,
   ) => Promise<CatalogProviderProfileAuthoringModel | null>;
   getProviderProfileLifecycleImpact: (
     providerKey: string,
     profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector,
     operation: CatalogPrimaryWorkbenchLifecycleOperation,
   ) => Promise<CatalogAdminRollbackRetirementImpactSummaryReadModel>;
   /** Throws {@link CatalogSourceOptionQueryRefusedError} for a documented refusal. */
@@ -203,9 +207,10 @@ export async function readCatalogPrimaryWorkbenchSurface(
   const schedules = readProviderRefreshSchedules(sources, pathProviderKey);
   const baseline = await loadIntegrationsBaseline(location, sources, "full");
   const routeContext = parseCatalogPrimaryWorkbenchRouteContext(location);
+  const profileSelector = namedProfileSelector(baseline, routeContext);
   const [profileAuthoringModel, lifecycleImpacts] = await Promise.all([
-    selectedProviderProfileAuthoringModel(sources, routeContext),
-    selectedProviderProfileLifecycleImpacts(sources, routeContext),
+    selectedProviderProfileAuthoringModel(sources, routeContext, profileSelector),
+    selectedProviderProfileLifecycleImpacts(sources, routeContext, profileSelector),
   ]);
 
   const result = await finalizeSurfaceRead(sources, {
@@ -843,9 +848,24 @@ function candidateStatusFromReviewStatus(status: string | undefined): string | n
   }
 }
 
+// Several profiles of a provider can carry the same version, so the reads name
+// the one the surface shows. Without the profile list, the location's unit is
+// all there is to name it by.
+function namedProfileSelector(
+  baseline: CatalogIntegrationsBaseline,
+  context: CatalogPrimaryWorkbenchRouteContext,
+): CatalogProviderProfileVersionSelector {
+  const profile = findNamedProfile(baseline.profileReviews.items, context);
+  if (profile) {
+    return { profileKey: profile.profileKey };
+  }
+  return context.unitKey ? { ingestionUnitKey: context.unitKey } : {};
+}
+
 async function selectedProviderProfileAuthoringModel(
   sources: CatalogPrimaryWorkbenchSurfaceSources,
   context: CatalogPrimaryWorkbenchRouteContext,
+  selector: CatalogProviderProfileVersionSelector,
 ): Promise<CatalogProviderProfileAuthoringModel | null> {
   if (!context.providerKey || !context.profileVersion) {
     return null;
@@ -855,12 +875,13 @@ async function selectedProviderProfileAuthoringModel(
   // stale or unknown profileVersion; the source answers that with null, the
   // "no authoring model" state, so the surfaces render the author-a-profile
   // path. Any other failure propagates.
-  return sources.getProviderProfileAuthoringModel(context.providerKey, context.profileVersion);
+  return sources.getProviderProfileAuthoringModel(context.providerKey, context.profileVersion, selector);
 }
 
 async function selectedProviderProfileLifecycleImpacts(
   sources: CatalogPrimaryWorkbenchSurfaceSources,
   context: CatalogPrimaryWorkbenchRouteContext,
+  selector: CatalogProviderProfileVersionSelector,
 ): Promise<CatalogPrimaryWorkbenchLifecycleImpacts | null> {
   if (!context.providerKey || !context.profileVersion) {
     return null;
@@ -877,7 +898,7 @@ async function selectedProviderProfileLifecycleImpacts(
   const results = await Promise.allSettled(
     operations.map(async (operation) => ({
       operation,
-      impact: await sources.getProviderProfileLifecycleImpact(providerKey, profileVersion, operation),
+      impact: await sources.getProviderProfileLifecycleImpact(providerKey, profileVersion, selector, operation),
     })),
   );
   const impacts: CatalogPrimaryWorkbenchLifecycleImpacts = {};

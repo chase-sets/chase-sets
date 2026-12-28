@@ -355,6 +355,7 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       [...listedFields, "lines", "money_timeline", "payment_id"].sort(),
     );
     expect(Object.keys(purchase?.lines[0] ?? {}).sort()).toEqual([
+      "card_variant",
       "catalog_catalog_item_id",
       "item_subtitle",
       "item_title",

@@ -542,7 +542,23 @@ pub(super) async fn drawn_with(
     render(req, &staff.viewer, config, headers, key, context, None, None, false, Some((answer, status))).await
 }
 
-/// A query value the address carries (the last command's receipt and outcome), decoded.
+/// The key a profile form's action names its profile by, beside the working set. Several profiles of
+/// a provider can carry the same version, so a command names the one its form was drawn from; it is
+/// never kept in the page's address.
+pub const PROFILE_KEY: &str = "profileKey";
+
+/// The working set a profile form posts with: the page's context and the profile it shows.
+pub fn form_context(context: &str, profile: Option<&Profile>) -> String {
+    with_query(context, &[(PROFILE_KEY, profile.map(|p| p.profile_key.as_str()).filter(|key| !key.is_empty()))])
+}
+
+/// The API's path for a command on a provider's profile version, for the profile the form names.
+pub(super) fn profile_command(key: &str, uri: &Uri, rest: &[&str]) -> String {
+    let profile = param(uri, PROFILE_KEY).filter(|key| !key.is_empty());
+    at(&format!("/provider-profiles{}", under(key, rest)), &with_query("", &[(PROFILE_KEY, profile.as_deref())]))
+}
+
+/// A query value the address carries (the last command's receipt and outcome, a form's profile), decoded.
 fn param(uri: &Uri, key: &str) -> Option<String> {
     let raw = uri.query()?.split('&').find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))?;
     Some(percent_encoding::percent_decode_str(raw).decode_utf8_lossy().into_owned())
@@ -698,7 +714,7 @@ pub(crate) async fn draft(
         return again(&req, &staff, &config, &headers, &route.key, &context, super::not_offered(req.t())).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let rest = format!("/provider-profiles{}", under(&route.key, &[source, "clone"]));
+    let rest = profile_command(&route.key, &uri, &[source, "clone"]);
     let body = json!({ "targetProfileVersion": target, "lifecycle": "draft" });
     // The API answers the draft it made; its version is the one the page selects next, read after
     // the write.
@@ -756,7 +772,7 @@ pub(crate) async fn lifecycle(
     // command on this version, and the page says so.
     let body = json!({ "lifecycleConfirmation": input.confirmation });
     let caller = config.platform.caller(&headers, config.proto, None);
-    let rest = format!("/provider-profiles{}", under(&route.key, &[version, word]));
+    let rest = profile_command(&route.key, &uri, &[version, word]);
     let sent = command(&caller, Method::POST, Kind::SourceObservations, &rest, Some(&body)).await;
     answer(&req, &staff, &config, &headers, &route.key, &context, sent, &[("profileVersion", Some(version))], done).await
 }
