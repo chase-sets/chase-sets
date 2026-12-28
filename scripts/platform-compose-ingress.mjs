@@ -110,6 +110,8 @@ export function createComposeIngressServer({ label, webTarget, apiTarget, fetchI
       const cookies = upstreamResponse.headers.getSetCookie();
       if (cookies.length > 0) responseHeaders["set-cookie"] = cookies;
       response.writeHead(upstreamResponse.status, responseHeaders);
+      // A stream's page counts as connected from its headers, which may come long before an event.
+      response.flushHeaders();
 
       if (upstreamResponse.body) {
         for await (const chunk of upstreamResponse.body) {
