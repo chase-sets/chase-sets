@@ -41,7 +41,9 @@ function draw(img, outline) {
 
 /**
  * Mount once in a layout. `error` does not bubble, so one listener hears it on its way down, also for
- * a picture a redraw or a script adds later.
+ * a picture a redraw or a script adds later. A redraw that keeps a lost picture's element takes the
+ * marks of `lose` off before it sets the file. A script that gives one another file must do that
+ * itself; none does today.
  * @param {HTMLTemplateElement} outline
  * @param {AbortSignal} signal
  */
@@ -64,8 +66,13 @@ export function watch(outline, signal) {
     signal,
   });
   // The ones that failed before this ran. A file without a size of its own has no natural width
-  // either, so ask whether it can be drawn.
-  for (const img of document.images) if (img.complete && !img.naturalWidth) img.decode().catch(() => lose(img));
+  // either, so ask whether it can be drawn. By the answer it may have another file, which speaks for
+  // itself.
+  for (const img of document.images) {
+    if (!img.complete || img.naturalWidth) continue;
+    const file = img.currentSrc;
+    img.decode().catch(() => img.currentSrc === file && img.complete && !img.naturalWidth && lose(img));
+  }
 
   const redraw = () => {
     for (const img of document.querySelectorAll("img[data-lost-picture]"))
