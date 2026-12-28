@@ -426,8 +426,8 @@ describe("payments terms artifact", () => {
     // The release of a refused refund, and the credit after a failed one, on both sides.
     expect(reviewManifest.productTruthRefs).toEqual(
       expect.arrayContaining([
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:407-436",
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:456-473",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
         "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
       ]),
     );
