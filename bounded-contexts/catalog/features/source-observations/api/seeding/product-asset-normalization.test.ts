@@ -498,7 +498,11 @@ function drawnCard(border = "#f4c700") {
 
 /** Compares with the pixels an encoder is given, which is where sharp converts a source to 8-bit sRGB. */
 async function expectTrimmedPixels(source: Uint8Array): Promise<void> {
-  const encoded = await sharp(source).ensureAlpha().trim({ threshold: 8 }).webp({ lossless: true, effort: 0 }).toBuffer();
+  const encoded = await sharp(source)
+    .ensureAlpha()
+    .trim({ threshold: 8 })
+    .webp({ lossless: true, effort: 0 })
+    .toBuffer();
   const expected = await sharp(encoded).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const actual = await sharpImageProcessor.normalizeDisplaySource(source, "as-pictured");
 
