@@ -9,6 +9,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { MarketplaceListingCreatedPayload, MarketplaceOfferAcceptedPayload } from "@chase-sets/event-core";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
@@ -777,6 +778,34 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     await listings.runOnce();
     await reaction.runOnce();
     expect(await orderedListingIds()).toEqual([accepted, [last!.listing.listingId]]);
+  });
+
+  it("keeps each card's printing on the orders of an accepted Offer and an accepted batch", async () => {
+    const batch = { acceptanceBatchId: "batch_printing", acceptanceBatchSize: 2 };
+    const single = fill("printing_single");
+    const known = fill("printing_known", batch);
+    const unknown = fill("printing_unknown", batch);
+    const { reaction, listings, inventory } = mount();
+    await pools.ordering.query(
+      `INSERT INTO ordering_catalog_card_variants (catalog_item_id, blueprint_id, card_variant)
+       SELECT item, $2, 'Foil' FROM unnest($1::text[]) AS item`,
+      [[single.offer.catalogItemId, known.offer.catalogItemId], catalogSeedIds.blueprints.magicCardPrint],
+    );
+    for (const { offer } of [single, known, unknown]) await createInventory(offer);
+    await inventory.runOnce();
+    for (const fixture of [single, known, unknown]) await commitFill(fixture);
+    await listings.runOnce();
+    await reaction.runOnce();
+    await reaction.runOnce();
+
+    const lines = (await createdOrders()).flatMap(
+      (order) => (order as unknown as { lines: { catalogItemId: string; cardVariant?: string }[] }).lines,
+    );
+    expect(Object.fromEntries(lines.map((line) => [line.catalogItemId, line.cardVariant]))).toEqual({
+      [single.offer.catalogItemId]: "Foil",
+      [known.offer.catalogItemId]: "Foil",
+      [unknown.offer.catalogItemId]: undefined,
+    });
   });
 
   it("orders another seller's sale at once while Offers of the first seller's sale have not arrived", async () => {

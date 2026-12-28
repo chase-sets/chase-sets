@@ -271,6 +271,23 @@ impl Handler<'_> {
         self.store_all(context, &stamped).await
     }
 
+    /// `append_all` where each stream's events keep the metadata their command
+    /// gives them.
+    pub async fn append_all_with(
+        &mut self,
+        context: &Context,
+        writes: &[(Append<'_>, &Value)],
+    ) -> Result<(), Error> {
+        let stamped = writes.iter().map(|&(write, metadata)| {
+            let stamp = Stamp {
+                metadata: Some(metadata),
+                ..Stamp::default()
+            };
+            (write, stamp)
+        });
+        self.store_all(context, &stamped.collect::<Vec<_>>()).await
+    }
+
     /// `append_all` where the events of one stream, from the given one on, are an
     /// attempt's (see `append_attempt`). What goes before them there, and what the
     /// other streams are given, carries none of it.

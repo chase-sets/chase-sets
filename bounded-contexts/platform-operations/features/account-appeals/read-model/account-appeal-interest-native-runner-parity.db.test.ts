@@ -469,7 +469,7 @@ it.skipIf(!config)(
         await append("identity", accountStream(owner(1)), "identity.account.created", { name: "unread" });
         await enforce("suspended", owner(1), 1);
         await enforce("reactivated", owner(1), 2, {
-          reference: { kind: "support-request", supportRequestId: id("sup", 1) },
+          reference: { kind: "support-request", supportRequestId: "sup_seed_case_1" },
         });
         await enforce("closed", owner(1), 3, { reason: "seller-requested" });
         await append("identity", accountStream(owner(2)), "identity.account.suspended", {});

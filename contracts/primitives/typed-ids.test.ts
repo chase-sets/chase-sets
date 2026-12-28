@@ -7,6 +7,7 @@ import {
   parseOrderId,
   parseShipmentId,
   parseStrictTypedUlid,
+  parseSupportRequestId,
   parseUserId,
   type EnforcementActionId,
   type ListingEnforcementActionId,
@@ -219,6 +220,35 @@ describe("parseOrderId", () => {
     "ord_seed_1\n",
   ])("refuses %j", (value) => {
     expect(() => parseOrderId(value)).toThrow();
+  });
+});
+
+describe("parseSupportRequestId", () => {
+  it.each([
+    createId("sup"),
+    // Platform Operations derives this form for a request opened because a reservation was released.
+    "sup_9f86d081884c7d659a2feaa0c5",
+    "sup_00000000000000000000000000",
+    "sup_seed_active_product_not_received",
+  ])("reads %s", (id) => {
+    expect(parseSupportRequestId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "sup_",
+    createId("ord"),
+    "sup_1",
+    "sup_seed_",
+    "sup_seed_Case",
+    "sup_9f86d081884c7d659a2feaa0c",
+    "sup_9f86d081884c7d659a2feaa0c55",
+    "sup_9f86d081884c7d659a2feaa0cg",
+    "sup_9F86d081884c7d659a2feaa0c5",
+    "sup_81ARYZ6S41TSV4RRFFQ69G5FAV",
+    "sup_9f86d081884c7d659a2feaa0c5\n",
+  ])("refuses %j", (value) => {
+    expect(() => parseSupportRequestId(value)).toThrow();
   });
 });
 
