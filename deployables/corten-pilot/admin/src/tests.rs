@@ -8414,10 +8414,10 @@ async fn an_action_from_a_page_that_has_not_shown_the_latest_one_is_refused_with
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let refused = format!("{name} was refused. Someone took another action on this after you opened the page.");
         assert!(html.contains(&refused) && !html.contains(latest), "{html}");
-        assert_eq!(shown().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(), [
-            Some(r#""none""#.to_owned()),
-            Some(format!(r#""{seen}""#)),
-        ]);
+        assert_eq!(
+            shown().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(),
+            [Some(r#""none""#.to_owned()), Some(format!(r#""{seen}""#)),]
+        );
 
         // A page from before this sends nothing, and what no page made is not sent on.
         let before = shown().len();
