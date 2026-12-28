@@ -239,6 +239,10 @@ CREATE TABLE IF NOT EXISTS ${workUnitsTable} (
 CREATE INDEX IF NOT EXISTS ${workUnitsTable}_claimable_idx
   ON ${workUnitsTable} (state, claimed_until, created_at ASC);
 
+CREATE INDEX IF NOT EXISTS ${workUnitsTable}_open_idx
+  ON ${workUnitsTable} (job_id, created_at ASC, unit_id ASC)
+  WHERE state IN ('queued', 'running');
+
 CREATE INDEX IF NOT EXISTS ${workUnitsTable}_job_state_idx
   ON ${workUnitsTable} (job_id, state, updated_at DESC);
 
@@ -362,9 +366,20 @@ export function createPostgresDurableJobWorkUnitStore<
            ),
            claimable AS (
              SELECT unit.job_id, unit.unit_id
-             FROM ${workUnitsTable} AS unit
-             JOIN ${jobsTable} AS job
-               ON job.job_id = unit.job_id
+             FROM ${jobsTable} AS job
+             -- Only a job's oldest open units, however many it has: more than are ever locked at once.
+             CROSS JOIN LATERAL (
+               SELECT open_unit.unit_id
+               FROM ${workUnitsTable} AS open_unit
+               WHERE open_unit.job_id = job.job_id
+                 AND open_unit.state IN ('queued', 'running')
+                 AND ($8::text IS NULL OR open_unit.unit_id = $8)
+                 AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+               ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
+               LIMIT 32
+             ) AS oldest
+             JOIN ${workUnitsTable} AS unit
+               ON unit.job_id = job.job_id AND unit.unit_id = oldest.unit_id
              LEFT JOIN active_by_job AS active_job
                ON active_job.job_id = unit.job_id
              CROSS JOIN workflow_budget
@@ -677,34 +692,34 @@ async function resolveClaimMissOutcome(
     unitId: string | null;
   }>,
 ): Promise<DurableJobWorkUnitClaimOutcome> {
-  const result = await db.query<Readonly<{ pending: number | string; active_claims: number | string }>>(
+  const result = await db.query<Readonly<{ pending_jobs: number | string; active_claims: number | string }>>(
     `SELECT
-       count(*) FILTER (
-         WHERE job.status IN ('queued', 'running')
-           AND ($1::text[] IS NULL OR job.job_kind = ANY($1::text[]))
-           AND ($2::text IS NULL OR job.job_id = $2)
-           AND ($3::text IS NULL OR unit.unit_id = $3)
-           AND (
-             unit.state = 'queued'
-             OR (
-               unit.state = 'running'
-               AND unit.claimed_until <= now()
-             )
-           )
-       )::integer AS pending,
-       count(*) FILTER (
-         WHERE unit.state = 'running'
-           AND unit.claimed_until > now()
-       )::integer AS active_claims
-     FROM ${workUnitsTable} AS unit
-     JOIN ${jobsTable} AS job
-       ON job.job_id = unit.job_id`,
+       (SELECT count(*)::integer
+        FROM ${jobsTable} AS job
+        CROSS JOIN LATERAL (
+          SELECT 1
+          FROM ${workUnitsTable} AS unit
+          WHERE unit.job_id = job.job_id
+            AND unit.state IN ('queued', 'running')
+            AND ($3::text IS NULL OR unit.unit_id = $3)
+            AND (unit.state = 'queued' OR unit.claimed_until <= now())
+          LIMIT 1
+        ) AS claimable
+        WHERE job.status IN ('queued', 'running')
+          AND ($1::text[] IS NULL OR job.job_kind = ANY($1::text[]))
+          AND ($2::text IS NULL OR job.job_id = $2)
+       ) AS pending_jobs,
+       (SELECT count(*)::integer
+        FROM ${workUnitsTable}
+        WHERE state = 'running'
+          AND claimed_until > now()
+       ) AS active_claims`,
     [input.jobKinds, input.jobId, input.unitId],
   );
   const activeClaims = Number(result.rows[0]?.active_claims ?? 0);
-  const pending = Number(result.rows[0]?.pending ?? 0);
+  const pendingJobs = Number(result.rows[0]?.pending_jobs ?? 0);
   const reason =
-    pending === 0
+    pendingJobs === 0
       ? "none_available"
       : activeClaims >= input.workflowMaxActiveClaims
         ? "workflow_budget_exhausted"

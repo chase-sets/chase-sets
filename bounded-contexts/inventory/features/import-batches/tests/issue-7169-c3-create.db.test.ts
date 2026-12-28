@@ -632,6 +632,64 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
     expect(units.rows).toEqual([{ units: rowCount }]);
   }, 60_000);
 
+  it("counts each row of a file once as it is checked, and every row again after the last", async () => {
+    const inventory = services();
+    const job = await inventory.importBatches.enqueueCreateBatchJob(
+      {
+        accountId,
+        csvText: [
+          "catalogItemId,storageLocationId,totalQuantity",
+          "cat_c3_synthetic,loc_c3_synthetic,1",
+          "cat_c3_unknown,loc_c3_synthetic,1",
+          "cat_c3_synthetic,loc_c3_synthetic,2",
+          "cat_c3_synthetic,loc_c3_synthetic,3",
+        ].join("\n"),
+      },
+      withInventoryMutationAttempt(authority, randomUUID()),
+    );
+    const seen = async () => {
+      const [batch, now] = [
+        await inventory.importBatches.getBatch(job.payload.batchId!, accountId, { limit: 0 }),
+        await inventory.importBatches.getImportBatchJob(job.jobId),
+      ];
+      return {
+        counts: [batch?.total_count, batch?.accepted_count, batch?.rejected_count],
+        progress: [now?.progress.completed, now?.progress.total],
+        status: now?.status,
+      };
+    };
+
+    await inventory.importBatches.processNextImportBatchJob(claim);
+    expect(await seen()).toEqual({ counts: [1, 1, 0], progress: [1, 4], status: "running" });
+    await inventory.importBatches.processNextImportBatchJob(claim);
+    expect(await seen()).toEqual({ counts: [2, 1, 1], progress: [2, 4], status: "running" });
+
+    const stopping = new AbortController();
+    const stopped = createInventoryImportBatchRuntime({
+      db: pools.inventory,
+      items: inventory.items,
+      catalogItems: {
+        ...inventory.catalogItems,
+        getCatalogItem: async (...args) => {
+          stopping.abort();
+          return inventory.catalogItems.getCatalogItem(...args);
+        },
+      },
+    });
+    expect(await stopped.processNextImportBatchJob({ ...claim, signal: stopping.signal })).toBe(0);
+    expect(await seen()).toMatchObject({ counts: [2, 1, 1], progress: [2, 4] });
+    await inventory.importBatches.processNextImportBatchJob(claim);
+    expect(await seen()).toEqual({ counts: [3, 2, 1], progress: [3, 4], status: "running" });
+
+    // Whatever the counts say by then, the end goes by the rows.
+    await pools.inventory.query(
+      "UPDATE inventory_import_batches SET total_count = 0, accepted_count = 9 WHERE batch_id = $1",
+      [job.payload.batchId!],
+    );
+    await inventory.importBatches.processNextImportBatchJob(claim);
+    expect(await seen()).toEqual({ counts: [4, 3, 1], progress: [4, 4], status: "completed" });
+  });
+
   it("issue-7169-ac4-safe-import-create: concurrency, replay and response loss return one immutable private acceptance", async () => {
     const inventory = services();
     const id = randomUUID();
