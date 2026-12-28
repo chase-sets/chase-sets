@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { IdentityApiEnv } from "../../../api";
 import {
   canAssignRole,
@@ -55,10 +56,6 @@ function invalidExpiry() {
   };
 }
 
-function isExpiry(value: unknown): value is string {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
-}
-
 function actorRoleKey(actor: IdentityApiEnv["Variables"]["actor"]): RoleKey | null {
   return actor ? parseRoleKey(actor.roleKey) : null;
 }
@@ -101,7 +98,7 @@ export function invitationRoutes(
     if (c.var.actor && (!roleKeyForActor || !canAssignRole(roleKeyForActor, roleKey))) {
       return c.json(forbidden(), 403);
     }
-    if (!isExpiry(body.expiresAt)) {
+    if (!isIsoInstant(body.expiresAt)) {
       return c.json(invalidExpiry(), 400);
     }
     const account = await accounts.getAccountForRead(accountId);
@@ -139,7 +136,7 @@ export function invitationRoutes(
     if (!canManageInvitation(c.var.actor, invitation)) {
       return c.json(forbidden(), 403);
     }
-    if (!isExpiry(body.expiresAt)) {
+    if (!isIsoInstant(body.expiresAt)) {
       return c.json(invalidExpiry(), 400);
     }
     const result = await services.commandHandler({

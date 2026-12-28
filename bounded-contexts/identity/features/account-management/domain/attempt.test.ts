@@ -44,6 +44,8 @@ describe("issue-7168-ac2-binding-and-hash", () => {
     expect(first.fields).toEqual({ expiresAt: "2026-11-27T12:00:00.000Z" });
     expect(() => canonicalRequest("resend-invitation", invitation, {})).toThrow();
     expect(() => canonicalRequest("resend-invitation", invitation, { expiresAt: "next week" })).toThrow();
+    for (const expiresAt of ["2026-02-30T12:00:00Z", "2026-11-27T12:00:00+16:00", "2026-11-27T24:00:00Z", "2026-11-27"])
+      expect(() => canonicalRequest("resend-invitation", invitation, { expiresAt })).toThrow();
     expect(() => canonicalRequest("resend-invitation", null, { expiresAt: "2026-11-27T12:00:00.000Z" })).toThrow();
     expect(() =>
       canonicalRequest("resend-invitation", "mbr_01ARZ3NDEKTSV4RRFFQ69G5FAV", {
