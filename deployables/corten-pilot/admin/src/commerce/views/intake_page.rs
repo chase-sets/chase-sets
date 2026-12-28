@@ -212,13 +212,7 @@ fn Summary<'a>(t: Com, shipment: &'a Shipment) -> impl Render {
 }
 
 #[component(css, js)]
-pub fn IntakePage<'a>(
-    t: Com,
-    p: Pilot,
-    zone: &'a DrawZone,
-    screen: &'a StationScreen,
-    typed: &'a IntakeForm,
-) -> impl Render {
+pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationScreen, typed: &'a IntakeForm) -> impl Render {
     let f = IntakeForm::FIELDS;
     let open = !screen.facility_id.is_empty();
     let here = url::Intake {
