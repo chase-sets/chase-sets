@@ -3,6 +3,7 @@ import type { AuthenticatedApiEnv, ResolvedActor } from "@chase-sets/auth-contex
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
 import { RiskAlertActionRejectedError } from "./contracts";
 import type { PayoutReviewHoldCrossContextPort } from "./cross-context";
@@ -418,6 +419,28 @@ describe("risk-alerts HTTP action outcomes", () => {
       },
     });
     expect(record).not.toHaveBeenCalled();
+  });
+
+  it("gives the runtime the id the page sent, and refuses one that is not a risk alert action's", async () => {
+    const record = vi.fn<RiskAlertServices["recordRiskAlertAction"]>().mockResolvedValue(recorded);
+    const app = authorizedApp(servicesForAction(record));
+    const post = (id: string) =>
+      app.request("/alert_synthetic/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+        body: JSON.stringify({ action: "acknowledge" }),
+      });
+
+    const actionId = createId("raa");
+    expect((await post(actionId)).status).toBe(200);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ actionId }), context);
+
+    for (const wrong of ["", "raa_1", createId("rca"), actionId.toLowerCase()]) {
+      const response = await post(wrong);
+      expect(response.status, wrong).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { reason: "invalid-request" } });
+    }
+    expect(record).toHaveBeenCalledTimes(1);
   });
 });
 

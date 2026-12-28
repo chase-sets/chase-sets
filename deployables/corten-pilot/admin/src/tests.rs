@@ -8284,6 +8284,69 @@ async fn an_action_without_an_answer_keeps_its_note_and_is_not_called_refused_or
     assert!(html.contains("Your last action may not have been saved. Go back and check"), "{html}");
 }
 
+/// The id a moderation or risk alert page gives the action its form sends.
+fn action_id(html: &str) -> String {
+    let value = html.split(r#"<input type="hidden" name="action_id" value=""#).nth(1).unwrap_or_else(|| panic!("no id: {html}"));
+    value.split('"').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() {
+    let pilot = Pilot::new().await;
+    // The ids the API was sent, `None` where an action carried none.
+    let sent = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("idempotency-key").map(|id| id.to_str().unwrap().to_owned())).collect()
+    };
+    for (at, prefix, action, refused) in [
+        ("/support/reported-content/listing/lst_1", "rca", "unlist", ("/support/reported-content/review/rev_1", "withdraw-review")),
+        (
+            "/support/risk-alerts/ral_1",
+            "raa",
+            "request-manual-payout-review",
+            ("/support/risk-alerts/ral_2", "request-manual-payout-review"),
+        ),
+    ] {
+        let before = sent().len();
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let id = action_id(&html);
+        let ulid = id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_')).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(ulid::Ulid::from_string(ulid).unwrap().to_string(), ulid);
+
+        // No answer, twice: the page drawn after each sends the same action again.
+        let body = |id: &str, note: &str| format!("action_id={id}&action={action}&note={note}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&id, "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, _) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [Some(id.clone()), Some(id.clone()), Some(id.clone())]);
+
+        // Another page is another action, and so is the one chosen after a refusal, which saved nothing.
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let next = action_id(&html);
+        assert_ne!(next, id);
+        let (refusing, choice) = refused;
+        let body = format!("action_id={next}&action={choice}&note=Not+theirs");
+        let (status, _, html) = pilot.send(post_as("moderator", refusing, &body, false)).await;
+        assert!(status.is_client_error(), "{status}: {html}");
+        assert!(action_id(&html).starts_with(prefix) && action_id(&html) != next, "{html}");
+
+        // A page from before the id sends none, and an id no page made is not sent on.
+        let before = sent().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [None]);
+        for wrong in [format!("{prefix}_1"), id.to_lowercase(), format!("evt_{ulid}"), "%0D%0A".to_owned()] {
+            let body = format!("action_id={wrong}&action={action}&note=Fake");
+            let (status, _, _) = pilot.send(post_as("moderator", at, &body, false)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(sent().len(), before + 1);
+    }
+}
+
 #[tokio::test]
 async fn a_target_read_after_an_action_that_is_not_readable_yet_is_read_without_it_and_says_so() {
     let pilot = Pilot::new().await;
