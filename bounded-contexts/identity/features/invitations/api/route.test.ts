@@ -261,6 +261,57 @@ describe("invitation API route", () => {
     );
   });
 
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["unparseable", "next week"],
+    ["not text", 1_798_761_600_000],
+  ])(
+    "refuses to create or resend an invitation whose expiry is %s, before anything is stored",
+    async (_, expiresAt) => {
+      const services = buildServices();
+      const app = buildApp(services);
+      const create = { invitationId: "ivt_1", accountId: "acc_1", email: "invitee@example.com", roleKey: "viewer" };
+
+      for (const [path, body] of [
+        ["/invitations", { ...create, expiresAt }],
+        ["/invitations/ivt_1/resend", { expiresAt }],
+      ] as const) {
+        const response = await app.request(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(response.status, path).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({
+          error: {
+            code: "validation_failed",
+            message: "Invitation expiry must be a date and time, such as 2026-12-31T00:00:00Z.",
+          },
+        });
+      }
+      expect(services.commandHandler).not.toHaveBeenCalled();
+    },
+  );
+
+  it("resends an invitation with the expiry it was given", async () => {
+    const services = buildServices();
+
+    const response = await buildApp(services).request("/invitations/ivt_1/resend", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expiresAt: "2026-07-08T00:00:00.000Z" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(services.commandHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        streamId: "identity.invitation-ivt_1",
+        command: { type: "ResendInvitation", expiresAt: "2026-07-08T00:00:00.000Z" },
+      }),
+    );
+  });
+
   it("returns command-side invitation state for detail reads", async () => {
     const services = buildServices();
 
