@@ -3,6 +3,7 @@ import {
   lockOwnerStreamInvalidationsInTransaction,
   ownerPredicateKey,
   withOwnerPredicateWrite,
+  withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
@@ -114,12 +115,16 @@ export async function recordProductRoundDirection(
   policy: RepricingEnginePolicyValue,
   now: string,
   consumerPool?: PgTransactionalPool,
-): Promise<Readonly<{ direction: RepricingRoundDirection; roundCount: number; frozenUntil: string }> | null> {
+  record: (client: PgQueryable, trip: SpiralBreakerTrip | null) => Promise<void> = async () => undefined,
+): Promise<SpiralBreakerTrip | null> {
+  // `record` writes in the transaction that counts the round, so what it writes is kept exactly when the round is
+  // counted. It runs again when that transaction has to.
   await ensureProductRoundState(db, product, now, consumerPool);
   while (true) {
     const state = (await readProductRoundState(db, product))!;
     // A round already in flight must never release or extend a newer freeze.
     if (activeProductFreeze(state, now)) {
+      await withPgTransaction(db, (client) => record(client, null));
       return null;
     }
     const roundCount =
@@ -128,10 +133,10 @@ export async function recordProductRoundDirection(
     const frozenUntil = tripped
       ? new Date(Date.parse(now) + policy.spiralBreakerFreezeMinutes * 60_000).toISOString()
       : null;
-    const update = async (client: PgQueryable) =>
-      (
-        await client.query(
-          `UPDATE pricing_repricing_product_round_cooldowns
+    const trip = tripped ? { direction, roundCount, frozenUntil: frozenUntil! } : null;
+    const count = async (client: PgQueryable) => {
+      const updated = await client.query(
+        `UPDATE pricing_repricing_product_round_cooldowns
        SET same_direction_rounds = $3,
            last_direction = $4,
            frozen_until = $5,
@@ -139,20 +144,25 @@ export async function recordProductRoundDirection(
            next_eligible_at = COALESCE($5::timestamptz, next_eligible_at),
            updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond')
        WHERE catalog_catalog_item_id = $1 AND product_id = $2 AND updated_at = $7::timestamptz`,
-          [
-            product.catalogItemId,
-            product.productId,
-            tripped ? 0 : roundCount,
-            tripped ? null : direction,
-            frozenUntil,
-            now,
-            state.updated_at,
-          ],
-        )
-      ).rowCount === 1;
+        [
+          product.catalogItemId,
+          product.productId,
+          tripped ? 0 : roundCount,
+          tripped ? null : direction,
+          frozenUntil,
+          now,
+          state.updated_at,
+        ],
+      );
+      if (updated.rowCount !== 1) return false;
+      await record(client, trip);
+      return true;
+    };
     // Only row birth or a successful freeze transition changes this predicate.
-    if (await (tripped ? freezeWrite(db, consumerPool, product, update) : update(db))) {
-      return tripped ? { direction: direction!, roundCount, frozenUntil: frozenUntil! } : null;
+    if (await (tripped ? freezeWrite(db, consumerPool, product, count) : withPgTransaction(db, count))) {
+      return trip;
     }
   }
 }
+
+type SpiralBreakerTrip = Readonly<{ direction: RepricingRoundDirection; roundCount: number; frozenUntil: string }>;

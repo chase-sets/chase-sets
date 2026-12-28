@@ -36,10 +36,17 @@ import {
   type ReferenceTypeListParams,
 } from "../read-model/queries";
 import { buildReferenceDataProjectionHandlers } from "../read-model/projection";
+import { refuseHeldSetKeys } from "./set-keys";
 
 export type ReferenceDataServices = Readonly<{
   referenceTypeCommandHandler: CommandHandler<ReferenceTypeCommand, ReferenceTypeState, ReferenceTypeEvent>;
   referenceRecordCommandHandler: CommandHandler<ReferenceRecordCommand, ReferenceRecordState, ReferenceRecordEvent>;
+  /** For operators and agents: also refuses a set or expansion key another one holds. */
+  operatorReferenceRecordCommandHandler: CommandHandler<
+    ReferenceRecordCommand,
+    ReferenceRecordState,
+    ReferenceRecordEvent
+  >;
   listReferenceTypes: (params?: Parameters<typeof listReferenceTypes>[1]) => ReturnType<typeof listReferenceTypes>;
   getReferenceType: (referenceTypeId: string) => ReturnType<typeof getReferenceType>;
   listReferenceRecords: (
@@ -179,6 +186,7 @@ export function createReferenceDataRuntime(deps: CatalogRuntimeDeps): ReferenceD
   return {
     referenceTypeCommandHandler,
     referenceRecordCommandHandler,
+    operatorReferenceRecordCommandHandler: refuseHeldSetKeys(deps, referenceRecordCommandHandler),
     listReferenceTypes: (params) => listReferenceTypes(deps.db, params),
     getReferenceType: (referenceTypeId) => getReferenceType(deps.db, referenceTypeId),
     listReferenceRecords: (params) => listReferenceRecords(deps.db, params),

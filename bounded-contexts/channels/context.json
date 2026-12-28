@@ -911,7 +911,7 @@
       "section": "support",
       "order": 7,
       "visibility": "signed-in",
-      "requiredPermissions": ["support.manage"]
+      "requiredPermissions": ["support.platform.manage"]
     }
   ],
   "mcpCapabilities": {

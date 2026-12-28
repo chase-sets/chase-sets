@@ -1,4 +1,4 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-core/storage";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -37,6 +37,13 @@ import {
   syntheticCurrentCatalogItem,
   type SyntheticDisplayIdentityFixture,
 } from "./synthetic-display-identity-queryable";
+
+/** Answers a row lease statement as PostgreSQL does when no one else holds the lease; null for any other statement. */
+export function grantFreeRowLease<T>(sql: string, values: readonly unknown[]): { rowCount: number; rows: T[] } | null {
+  return sql.includes("catalog_sync_fanout_leases") && sql.includes("RETURNING holder_id")
+    ? { rowCount: 1, rows: [{ holder_id: values[1] }] as T[] }
+    : null;
+}
 
 export const context: EventStoreContext = {
   tenantId: "tnt_test" as TenantId,
@@ -1144,8 +1151,11 @@ export function createReferencePreloadHarness() {
 
   const deps = {
     eventStore,
+    checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        const lease = grantFreeRowLease<T>(sql, values);
+        if (lease) return lease;
         if (sql.includes("FROM catalog_reference_types")) {
           const referenceTypeId = String(values[0]);
           const row = referenceTypes.get(referenceTypeId);
@@ -1418,6 +1428,8 @@ export function createChangedObservationRefreshHarness(
   }
   const harnessDb = {
     query: async <T>(sql: string, values: readonly unknown[] = []) => {
+      const lease = grantFreeRowLease<T>(sql, values);
+      if (lease) return lease;
       if (sql.includes("FROM catalog_source_observations")) {
         return {
           rowCount: 1,
@@ -1586,7 +1598,11 @@ export function createChangedObservationRefreshHarness(
             shared: new Map(),
             bindings: new Map(),
           },
-          commandHandler: items.commandHandler,
+          applyCommands: async (commands, commandContext) => {
+            for (const command of commands)
+              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
+            return state;
+          },
           preparePlan: async () => 0,
           guard: () => undefined,
           append: async () => {

@@ -47,9 +47,9 @@ describe("Terms drift reconciliation", () => {
       [
         "infrastructure/stripe-payments/index.ts:",
         ['"/v1/payment_intents"', 'method: "POST"', 'funds_strategy: "platform-held"'],
-        "1681-1697",
+        "1592-1608",
       ],
-      ["infrastructure/stripe-connect/index.ts:", ["platform-held-on-demand-payout"], "1039-1094"],
+      ["infrastructure/stripe-connect/index.ts:", ["platform-held-on-demand-payout"], "936-991"],
     ] as const;
     for (const [prefix, markers, oldRange] of roles) {
       const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(prefix))!;
