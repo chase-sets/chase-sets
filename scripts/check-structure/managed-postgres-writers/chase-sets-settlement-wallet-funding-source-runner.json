@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-runner",
+  "holds": "The Settlement wallet funding source runner holds the kept wallet funding facts' writes and appends to wallet streams, reads a funding's own history in Payments, and reads the shared Fact.",
+  "manifest": "6519df4e186c1afe1676062814aebb67e03acc2c3573707d48df583790d60a4c",
+  "consumers": {
+    "examples/settlement_wallet_funding_source_runner_parity.rs": "3ecb1d49a4c5a0f7fe13e7db89cbbab09005e27b284120f318d5bc684cf50c9e",
+    "src/lib.rs": "ace07bc83c8ab74510a9bed63fb51454ffd0a2623804801d89cd356a884d069c",
+    "src/postgres.rs": "22863b8d46862bfad9f6e9d54427740d73dfe93b6c4a6c1ef05303dc02e482e1",
+    "src/sql.rs": "e6528d25e814a6f6d9fdf6e518a18613140606bf8d778e38af3b5a718736a9e9",
+    "src/tests.rs": "4b627ed3f57639fef2feb45a7f4d7226c56fd9ed8139479f2d6a5af35ea7222d"
+  }
+}

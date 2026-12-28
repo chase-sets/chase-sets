@@ -805,6 +805,9 @@ infrastructure/**/target
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/*.rs
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-runner/**/*.rs
+!bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend/**/*.rs
 !bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend/**/Cargo.toml
 !bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend/**/Cargo.lock
@@ -1113,6 +1116,7 @@ bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/ful
 bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-runner/**/target
 bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner/**/target
 bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner/**/target
+bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-runner/**/target
 bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend/**/target
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target

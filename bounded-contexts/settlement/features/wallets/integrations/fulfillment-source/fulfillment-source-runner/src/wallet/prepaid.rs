@@ -47,6 +47,8 @@ type Origin<'a> = Option<(&'static str, &'a str)>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Lot {
     pub(super) funding: String,
+    /// What it was credited with.
+    pub(super) requested: i64,
     pub(super) left: i64,
     spent: i64,
     /// What of it went back to the card.
@@ -84,10 +86,10 @@ pub(super) struct Exception {
 /// A lost card dispute.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Dispute {
-    id: String,
+    pub(super) id: String,
     pub(super) funding: String,
-    cents: i64,
-    fee: i64,
+    pub(super) cents: i64,
+    pub(super) fee: i64,
     /// It is not taken back yet.
     pending: bool,
 }
@@ -112,9 +114,11 @@ impl Added {
                 if self.lot(&funding).is_some() {
                     return Err(Stop::Data);
                 }
+                let requested = exact(data, "requestedAmount")?;
                 self.lots.push(Lot {
                     funding,
-                    left: exact(data, "requestedAmount")?,
+                    requested,
+                    left: requested,
                     spent: 0,
                     refunded: 0,
                 });
@@ -329,7 +333,8 @@ impl Wallet {
                 .cloned()
                 .collect()
         };
-        if pending(self).is_empty() {
+        let recorded = events.iter().any(|(kind, _)| *kind == DISPUTE_LOST);
+        if !recorded && pending(self).is_empty() {
             return Ok(events);
         }
         let mut next = self.clone();
