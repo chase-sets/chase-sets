@@ -13,7 +13,8 @@ import {
 } from "../domain/evidence-governance";
 
 const LISTING_PHOTO_CACHE_CONTROL = "public, max-age=31536000, immutable";
-const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v1";
+// v1 dropped a photo's EXIF orientation without applying it, so only the key tells which stored photos may lie sideways.
+const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v2";
 
 export const LISTING_PHOTO_VARIANT_SPECS: readonly Readonly<{
   role: Exclude<MarketplaceListingPhotoAssetRole, "source">;

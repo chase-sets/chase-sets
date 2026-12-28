@@ -179,8 +179,8 @@ describe("normalizeListingPhoto", () => {
     expect(stored.every((entry) => entry.contentType === "image/webp")).toBe(true);
     expect(stored.map((entry) => entry.key)).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/thumbnail-96w-1x-[a-f0-9]{12}-trim-alpha-v1-[a-f0-9]{12}\.webp$/),
-        expect.stringMatching(/catalog-detail-960w-2x-[a-f0-9]{12}-trim-alpha-v1-[a-f0-9]{12}\.webp$/),
+        expect.stringMatching(/thumbnail-96w-1x-[a-f0-9]{12}-trim-alpha-v2-[a-f0-9]{12}\.webp$/),
+        expect.stringMatching(/catalog-detail-960w-2x-[a-f0-9]{12}-trim-alpha-v2-[a-f0-9]{12}\.webp$/),
       ]),
     );
   });
