@@ -461,6 +461,51 @@
           ]
         },
         {
+          "routePath": "/account/sell-list/composite-review",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "checkout_sell_list_line_pages"
+            },
+            {
+              "readModelTable": "checkout_sell_payout_readiness_pages"
+            },
+            {
+              "readModelTable": "checkout_sell_offer_pages"
+            },
+            {
+              "readModelTable": "checkout_buyer_offer_standing"
+            },
+            {
+              "readModelTable": "checkout_marketplace_seller_options"
+            },
+            {
+              "readModelTable": "checkout_seller_accounts"
+            },
+            {
+              "readModelTable": "checkout_supply_items"
+            },
+            {
+              "readModelTable": "checkout_supply_locations"
+            },
+            {
+              "readModelTable": "checkout_supply_holds"
+            },
+            {
+              "readModelTable": "checkout_catalog_items"
+            }
+          ]
+        },
+        {
+          "routePath": "/guest/sell-list/composite-review",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "checkout_sell_list_line_pages"
+            }
+          ]
+        },
+        {
           "routePath": "/account/sell-list/confirmations/:confirmationId",
           "methods": ["GET", "HEAD"],
           "dependencies": [
