@@ -480,7 +480,7 @@ async fn add_passkey(
             Err(error) => error,
         };
         match (error.status(), error.code()) {
-            // The session ended meanwhile, and the email has a user.
+            // The session ended meanwhile.
             (Some(StatusCode::CONFLICT), _) => return sign_in(req),
             (_, Some("recent_sign_in_required")) => (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_stale()),
             // The challenge was used or ran out.

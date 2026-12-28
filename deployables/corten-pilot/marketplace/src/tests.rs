@@ -14773,7 +14773,7 @@ async fn the_security_page_adds_the_passkey_the_browser_created() {
         serde_json::from_str::<Value>(&call.body).unwrap(),
         json!({
             "challengeId": "cmd_1", "challenge": "Y2hhbGxlbmdl", "externalCredentialId": "cred_1",
-            "webauthnResponse": "created", "label": "Passkey",
+            "webauthnResponse": "created", "label": "Passkey", "addToSignedInUser": true,
         })
     );
     assert_eq!(call.headers["origin"], "http://localhost:7791");
@@ -25606,6 +25606,36 @@ async fn a_passkey_registration_lands_on_the_new_account_or_says_to_sign_in_with
     assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "{html}");
     assert!(html.contains(r#"value="New Seller""#) && html.contains(r#"aria-current="page">Passkey"#), "{html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/passkeys/register").len(), 2);
+}
+
+/// Auth sees who the browser acts for on every call, so registering never asks it to add to them.
+#[tokio::test]
+async fn whoever_the_browser_acts_for_registers_a_new_person() {
+    let pilot = Pilot::new().await;
+    let credential = "challengeId=cmd_1&challenge=Y2hhbGxlbmdl&externalCredentialId=cred_1&webauthnResponse=created";
+    let forms = [
+        (
+            "/api/auth/passkeys/register",
+            format!("intent=passkey-register&displayName=New+Seller&email=new%40example.test&{credential}"),
+        ),
+        ("/api/auth/register", "intent=password&displayName=New+Seller&email=new%40example.test&password=long-enough".to_owned()),
+        ("/api/auth/phone-code/consume", "intent=phone-code-consume&tokenId=pc_1&phone=%2B15550100&code=123456".to_owned()),
+    ];
+    for cookie in ["chase_sets_guest_checkout=gst_1", "chase_sets_session=seller"] {
+        let challenge = "purpose=passkey-register&email=new%40example.test";
+        let (status, _, _) = pilot.send(sign_in_post("/sign-in/passkey", Some(cookie), challenge)).await;
+        assert_eq!(status, StatusCode::OK);
+        let sent = auth_calls(&pilot, "/api/auth/passkeys/challenge").pop().unwrap();
+        assert_eq!(sent.headers["cookie"], cookie);
+        for (path, form) in &forms {
+            let (status, headers, html) = pilot.send(sign_in_post("/register", Some(cookie), form)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{path} with {cookie}: {html}");
+            assert!(cookies_set(&headers).contains_key("chase_sets_session"), "{path} with {cookie}: {headers:?}");
+            let sent = auth_calls(&pilot, path).pop().unwrap();
+            assert_eq!(sent.headers["cookie"], cookie, "{path}");
+            assert!(!sent.body.contains("addToSignedInUser"), "{path}: {}", sent.body);
+        }
+    }
 }
 
 #[tokio::test]

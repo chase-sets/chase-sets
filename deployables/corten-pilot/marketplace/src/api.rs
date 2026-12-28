@@ -6251,6 +6251,8 @@ impl SecurityCalls for Caller<'_> {
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError> {
         let mut body = credential.json();
         body.insert("label".into(), PASSKEY_LABEL.into());
+        // Without it Auth registers a new person.
+        body.insert("addToSignedInUser".into(), true.into());
         let req = as_posted(self.request(Method::POST, "/api/auth/passkeys/register", AUTH), headers).json(&body);
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
     }

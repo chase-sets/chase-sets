@@ -46,7 +46,9 @@ No security notice is sent yet, because Auth has no message for it. Agent grants
 
 ## Adding A Passkey
 
-A signed-in person adds a passkey with `POST /api/auth/passkeys/register`, the call registration uses. When the request carries somebody's sign-in, the passkey is added to that User, so it needs what setting a password without the current one needs: the person's own Auth Session, started within the same 10 minutes. Guest checkout, linked agents and posts from another origin are refused before the challenge is used. Adding one ends no Session.
+A signed-in person adds a passkey with `POST /api/auth/passkeys/register` and `addToSignedInUser: true`. That needs what setting a password without the current one needs: the person's own Auth Session, started within the same 10 minutes. Guest checkout, linked agents and posts from another origin are refused before the challenge is used, and so is a request nobody is signed in for. Adding one ends no Session.
+
+Without `addToSignedInUser` the same call registers a new person, whoever the browser acts for. A shopper with a guest checkout gets a new Account like any visitor, and so does somebody who is already signed in. Nothing is added to the guest checkout, its orders or the signed-in User; saving a guest order to an Account stays the guest checkout claim. Every other registration method works the same way.
 
 Nothing removes a sign-in method yet.
 

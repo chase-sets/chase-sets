@@ -102,13 +102,19 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
   });
 
   app.post("/passkeys/register", async (c) => {
-    const actor = c.var.actor;
+    const body = await c.req.json();
+    // Registering makes a new person whoever the browser acts for: a guest
+    // checkout or somebody signed in may be there, and gets nothing added.
+    const adding = body.addToSignedInUser === true;
+    const actor = adding ? c.var.actor : null;
+    if (adding && !actor) {
+      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey") }, 409);
+    }
     const refusal = actor ? passkeyAdditionRefusal(c.req.raw, actor) : null;
     if (refusal) {
       return c.json({ error: refusal }, 403);
     }
 
-    const body = await c.req.json();
     const identityMutations = createIdentityMutations(c);
     const challenge = await consumeChallenge(services.db, {
       challengeId: String(body.challengeId ?? ""),
