@@ -1837,6 +1837,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.multipleExistingCatalogItems": "Matched Source Observations point at more than one existing Catalog Item.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.repeatedExternalCatalogItemReference": "One provider identifier appears on materially different Source Observation identities.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.imageSourceDiffers": "Provider image URLs differ; keep image choice reviewable before promotion.",
+  "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference": "The provider gives {providerKey} id {externalKey} to more than one card, so it is left off this candidate.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.credentialReadinessUnavailable": "Provider credential readiness could not be verified.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.inactiveProfileUnit": "{unitKey} is not an active provider profile unit.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.productDomainMismatch": "{unitKey} does not match the {productDomain} Catalog product domain.",

@@ -34,7 +34,7 @@ use crate::{
     app::url,
     cart_attempt::State as Attempted,
     clock::Clock,
-    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values},
+    sell_checkout::{Attempt, DRAWN_ADDRESS, Errors, LineResult, MANUAL, Payout, Place, Recovery, Screen, Shipping, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
     views::{on_public, product_options::options_text},
@@ -278,7 +278,10 @@ fn refused(errors: &Errors, fields: &[&str]) -> bool {
 pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen: &'a Screen) -> impl Render {
     let w = Words::of(t, p, screen.account);
     let total = estimated(t, screen.payout_cents());
-    let blocked = screen.recovery.is_some() || screen.attempt.is_some();
+    // What the seller has to do about shipping first, once nothing else comes before it.
+    let shipping =
+        screen.shipping.as_ref().filter(|shipping| shipping.stops() && screen.recovery.is_none() && screen.attempt.is_none());
+    let blocked = screen.recovery.is_some() || screen.attempt.is_some() || shipping.is_some();
     // While something else has to happen first, that step leads and this button is not filled.
     let confirm = move || if blocked { outline() } else { primary() };
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
@@ -307,6 +310,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                 <p><a class={primary()} href={back}>{w.review_sell_list}</a></p>
             </div>
         }
+        if let Some(shipping) = shipping {
+            <ShippingFirst t={t} p={p} shipping={shipping} again={&review_address(screen)} />
+        }
         <div class={Layout}>
             <div class={Main}>
                 <PhoneSummary title={w.mobile_summary} note={Some(count.as_str())} amount={&total}>
@@ -328,6 +334,13 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         <div class={(Callout::DANGER, CalloutApart {})} role="alert">
                             <p class={Strong}>{w.fix_details}</p>
                             <p>{message}</p>
+                        </div>
+                    }
+                    if let Some(message) = screen.errors.get("shipping").filter(|_| shipping.is_none()) {
+                        <div class={(Callout::DANGER, CalloutApart {})} role="alert">
+                            <p class={Strong}>{p.sale_review_shipping_differs_title()}</p>
+                            <p>{message}</p>
+                            <p><a class={outline()} href={url::ShippingSetup::PATH}>{p.sale_review_shipping_change()}</a></p>
                         </div>
                     }
                     if screen.account {
@@ -385,6 +398,46 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                     <Summary t={t} p={p} w={w} screen={screen} total={&total} count={&count} />
                 </div>
             </aside>
+        </div>
+    }
+}
+
+/// This review's own address, which reads everything again.
+fn review_address(screen: &Screen) -> String {
+    let place = Place {
+        readiness_snapshot_id: screen.readiness.as_ref().map(|r| r.snapshot_id.clone()),
+        readiness_source_revision: screen.readiness.as_ref().map(|r| r.source_revision.clone()),
+        after_write: None,
+    };
+    url::SellCheckout { id: &screen.session_id, place }.href()
+}
+
+/// Why no sale can be confirmed yet, and the step that comes first: a shipping setup to save, one
+/// support has to turn shipping on for, or one to read again.
+#[component(css = SellCheckoutPage)]
+fn ShippingFirst<'a>(t: SellCheckoutMsg, p: Pilot, shipping: &'a Shipping, again: &'a str) -> impl Render {
+    let (title, words, href, step) = match shipping {
+        Shipping::Missing => (
+            p.sale_review_shipping_missing_title(),
+            p.sale_review_shipping_missing(),
+            url::ShippingSetup::PATH.to_owned(),
+            t.shipping_setup(),
+        ),
+        Shipping::Unknown => (
+            p.sale_review_shipping_unread_title(),
+            p.sale_review_shipping_unread(),
+            again.to_owned(),
+            p.sale_review_shipping_unread_retry(),
+        ),
+        Shipping::Off(_) | Shipping::Ready(_) => {
+            (p.sale_review_shipping_off_title(), p.sale_review_shipping_off(), on_public("/contact"), p.sale_review_contact())
+        }
+    };
+    html! {
+        <div class={(Callout::WARNING, CalloutApart {})} role="status">
+            <p class={Strong}>{title}</p>
+            <p>{words}</p>
+            <p><a class={primary()} href={&href}>{step}</a></p>
         </div>
     }
 }
@@ -512,7 +565,15 @@ fn AccountSections<'a>(t: SellCheckoutMsg, p: Pilot, w: Words, screen: &'a Scree
     let ship_open = !v.ship_from_ready()
         || refused(
             e,
-            &["shipFromName", "shipFromLine1", "shipFromCity", "shipFromState", "shipFromPostalCode", "shipFromCountry"],
+            &[
+                "shipFromName",
+                "shipFromLine1",
+                "shipFromCity",
+                "shipFromState",
+                "shipFromPostalCode",
+                "shipFromCountry",
+                "shipping",
+            ],
         );
     let payout_open = !payout.ready() || refused(e, &["payoutMethod"]);
     let label_open = refused(e, &["labelPreference"]);
@@ -766,6 +827,7 @@ fn ShipFromFields<'a>(w: Words, v: &'a Values, e: &'a Errors) -> impl Render {
 #[component(css = SellCheckoutPage)]
 fn SavedAddresses<'a>(t: SellCheckoutMsg, addresses: &'a [SavedAddress], chosen: &'a str) -> impl Render {
     html! {
+        <input type="hidden" name={DRAWN_ADDRESS} value={chosen}>
         <label class={Field}>
             <span class={Label}>{t.signed_saved_ship_from()}</span>
             <select name="shipFromAddressId">
