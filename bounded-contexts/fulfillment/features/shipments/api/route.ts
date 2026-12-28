@@ -59,12 +59,18 @@ function requireShipmentAccess(
   return { actor, response: null };
 }
 
+/** Errors the language raises for a mistake in our code. Their words mean nothing to the person asking. */
+const programmingErrors = [TypeError, RangeError, ReferenceError, SyntaxError];
+
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("fulfillment.features.shipments.api.route.request.failed");
+  if (error instanceof Error && !programmingErrors.some((kind) => error instanceof kind)) return error.message;
+  // The answer hides it, so the log is the only trace. A syntax error can quote the body it could not read.
+  console.error("A shipment request failed on our side.", error instanceof SyntaxError ? error.name : error);
+  return t("fulfillment.features.shipments.api.route.request.failed");
 }
 
 function isPostageWebhookVerificationError(error: unknown) {
-  const message = errorMessage(error).toLowerCase();
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
   return message.includes("signature") || message.includes("webhook secret") || message.includes("header");
 }
 
@@ -578,7 +584,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         {
           shipmentId: c.req.param("id"),
           sellerAccountId: access.actor.accountId,
-          serviceLevel: String(body.serviceLevel ?? "USPS_GROUND_ADVANTAGE"),
+          serviceLevel: body.serviceLevel ? String(body.serviceLevel) : null,
           sender: hasAddressInput(body, "sender") ? readAddress(body, "sender") : null,
           recipient: hasAddressInput(body, "recipient") ? readAddress(body, "recipient") : null,
           overrideReason: typeof body.overrideReason === "string" ? body.overrideReason : null,

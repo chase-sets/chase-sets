@@ -4,22 +4,25 @@
 //! tick, as `useCatalogRealtimeRevalidation` revalidates the route.
 //!
 //! Like the web client it resumes after a dropped connection from the last event's cursor, backs
-//! off a second after an error, and treats `sync.required` as a change. The changes in a short
-//! window are one tick (admin-web debounces its revalidation by 150 ms). Each tick carries the
-//! stream's cursor after it, so a caller can resume from there later (`Caller::changes`'s `from`),
-//! and what changed: the ids of the changed records, as admin-web's manual mode counts them.
+//! off a second after an error (longer each time the API has too many streams), and treats
+//! `sync.required` as a change. The changes in a short window are one tick (admin-web debounces its
+//! revalidation by 150 ms). Each tick carries the stream's cursor after it, so a caller can resume
+//! from there later (`Caller::changes`'s `from`), and what changed: the ids of the changed records,
+//! as admin-web's manual mode counts them.
 use std::{collections::VecDeque, time::Duration};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream::BoxStream};
-use reqwest::{StatusCode, header};
+use reqwest::StatusCode;
 
-use crate::api::Caller;
+use crate::api::{Caller, opened};
 
 /// admin-web's revalidation debounce (`DEFAULT_REVALIDATION_DEBOUNCE_MS`).
 const DEBOUNCE: Duration = Duration::from_millis(150);
 /// The web client's reconnect backoff (`DEFAULT_RECONNECT_POLICY.backoffMs`).
 const BACKOFF: Duration = Duration::from_secs(1);
+/// The longest wait while the API answers that it has too many streams.
+const MOST_BACKOFF: Duration = Duration::from_secs(30);
 /// The stream sends a heartbeat every 15 s; three missed is a dead connection.
 const SILENCE: Duration = Duration::from_secs(45);
 
@@ -82,13 +85,13 @@ pub struct Event {
 impl Caller<'_> {
     /// The changes to `topics` after `from` (a cursor a tick carried), or from now on, as ticks,
     /// until the API refuses the stream. The stream owns what it needs, so it can outlive the
-    /// request that opened it.
+    /// request that opened it. The API limits a signed-out visitor's streams by address, so a page
+    /// anyone can open names it ([`Caller::client`]).
     pub fn changes(&self, topics: &[&str], from: Option<String>) -> impl Stream<Item = Tick> + Send + use<> {
         let mut query: Vec<(&str, &str)> = topics.iter().map(|topic| ("topic", *topic)).collect();
         query.sort_unstable();
-        let open = self.request(reqwest::Method::GET, endpoint(topics), "platform-runtime");
-        let open = open.query(&query).header(header::ACCEPT, "text/event-stream");
-        let state = Upstream { open, cursor: from, events: None, opened: false, failed: false, refused: false };
+        let open = self.request_events(endpoint(topics), "platform-runtime").query(&query);
+        let state = Upstream { open, cursor: from, events: None, opened: false, failed: false, busy: 0, refused: false };
         futures_util::stream::unfold(state, Upstream::next).boxed()
     }
 }
@@ -113,6 +116,8 @@ struct Upstream {
     opened: bool,
     /// The last connection failed: wait before the next.
     failed: bool,
+    /// How many times in a row the API had too many streams.
+    busy: u32,
     /// The API refused the stream: it has ended.
     refused: bool,
 }
@@ -125,17 +130,27 @@ impl Upstream {
         loop {
             let Some(events) = self.events.as_mut() else {
                 if std::mem::take(&mut self.failed) {
-                    tokio::time::sleep(BACKOFF).await;
+                    tokio::time::sleep(backoff(self.busy)).await;
                 }
                 let open = self.open.try_clone().expect("a GET without a body clones");
                 match connect(open, self.cursor.clone()).await {
-                    Ok(events) => self.events = Some(events),
+                    Ok(events) => {
+                        self.events = Some(events);
+                        self.busy = 0;
+                    }
+                    Err(Some(StatusCode::TOO_MANY_REQUESTS)) => {
+                        self.failed = true;
+                        self.busy = self.busy.saturating_add(1);
+                    }
                     Err(Some(status)) => {
                         tracing::info!("realtime stream refused: {status}");
                         self.refused = true;
                         return Some((Tick::Refused(status), self));
                     }
-                    Err(None) => self.failed = true,
+                    Err(None) => {
+                        self.failed = true;
+                        self.busy = 0;
+                    }
                 }
                 continue;
             };
@@ -188,8 +203,15 @@ impl Upstream {
     }
 }
 
-/// Opens the stream from `cursor`. `Err(Some(status))` is a refusal (not retried), `Err(None)` a
-/// failure (retried).
+/// The wait before the next connection, after the API had too many streams `busy` times in a row:
+/// each is twice the last, so pages over the limit do not ask every second for as long as they are
+/// open.
+fn backoff(busy: u32) -> Duration {
+    BACKOFF.saturating_mul(2_u32.saturating_pow(busy.saturating_sub(1))).min(MOST_BACKOFF)
+}
+
+/// Opens the stream from `cursor`. `Err(Some(status))` is a refusal (retried only for a 429, too
+/// many streams), `Err(None)` a failure (retried).
 async fn connect(
     mut open: reqwest::RequestBuilder,
     cursor: Option<String>,
@@ -197,7 +219,7 @@ async fn connect(
     if let Some(cursor) = &cursor {
         open = open.query(&[("cursor", cursor)]);
     }
-    let res = open.send().await.map_err(|error| {
+    let res = opened(open).await.map_err(|error| {
         tracing::warn!("realtime stream unreachable: {error}");
         None
     })?;
@@ -207,7 +229,7 @@ async fn connect(
     }
     if !status.is_success() {
         tracing::warn!("realtime stream answered {status}");
-        return Err(None);
+        return Err((status == StatusCode::TOO_MANY_REQUESTS).then_some(status));
     }
     Ok(events(res.bytes_stream().map(|chunk| chunk.map_err(|_| ()))).boxed())
 }
@@ -269,7 +291,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    use corten::ClientIp;
+
     use super::*;
+    use crate::stand_in::{Answer, StandIn, past_a_calls_limit};
+
+    const OPEN: &str = "id: c1\nevent: heartbeat\ndata: {}\n\n";
+    const PATCH: &str = "id: c2\nevent: projection.patch\ndata: {\"changes\":[{\"id\":\"cat_3\"}]}\n\n";
 
     async fn parse(chunks: &[&str]) -> Vec<Event> {
         let body = futures_util::stream::iter(chunks.iter().map(|c| Ok(Bytes::from(c.to_string()))).collect::<Vec<_>>());
@@ -309,6 +337,35 @@ mod tests {
                 Event { event: "projection.patch".into(), id: Some("c2".into()), data: r#"{"a":1}"#.into() },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_stream_stays_open_past_a_calls_limit_and_names_the_visitor() {
+        let api = StandIn::new(vec![Answer::Events(OPEN, PATCH), Answer::Events(OPEN, PATCH)]).await;
+        let visitor = ClientIp("203.0.113.7".parse().unwrap());
+        let mut changes = std::pin::pin!(api.caller().client(Some(visitor)).changes(&["public:market"], None));
+        assert_eq!(changes.next().await, Some(Tick::Opened(Some("c1".into()))));
+        past_a_calls_limit().await;
+        api.go_on();
+        let changed = Changes { ids: vec!["cat_3".into()], sync: false };
+        assert_eq!(changes.next().await, Some(Tick::Changed(Some("c2".into()), changed)));
+        let asked = api.asked();
+        assert_eq!(asked.len(), 1, "the same connection: {asked:?}");
+        assert!(asked[0].contains("\r\nx-forwarded-for: 203.0.113.7\r\n"), "{}", asked[0]);
+    }
+
+    #[tokio::test]
+    async fn a_stream_the_api_has_no_room_for_is_asked_for_again_less_and_less_often() {
+        let api = StandIn::new(vec![Answer::Busy, Answer::Busy, Answer::Events(OPEN, PATCH)]).await;
+        let started = tokio::time::Instant::now();
+        let mut changes = std::pin::pin!(api.caller().changes(&["public:market"], None));
+        assert_eq!(changes.next().await, Some(Tick::Opened(Some("c1".into()))));
+        assert_eq!(api.asked().len(), 3);
+        assert!(started.elapsed() >= Duration::from_secs(3), "one second, then two: {:?}", started.elapsed());
+
+        let waits: Vec<u64> = (0..=8).map(|busy| backoff(busy).as_secs()).collect();
+        assert_eq!(waits, [1, 1, 2, 4, 8, 16, 30, 30, 30]);
+        assert_eq!(backoff(u32::MAX), MOST_BACKOFF);
     }
 
     #[test]

@@ -159,7 +159,7 @@ pub const COVER_SQL: &str = r#"UPDATE collections_saved_list_summaries
            AND last_stream_version < $5"#;
 
 /// `collections.saved-list.line-added`: appends the line after the list's last
-/// position; a known line keeps its position.
+/// position; a line the list already holds keeps its position.
 pub const LINE_ADDED_SQL: &str = r#"INSERT INTO collections_saved_list_lines (
            line_id,
            list_id,
@@ -189,7 +189,7 @@ pub const LINE_ADDED_SQL: &str = r#"INSERT INTO collections_saved_list_lines (
            $10
          FROM collections_saved_list_lines
          WHERE list_id = $2
-         ON CONFLICT (line_id) DO UPDATE SET
+         ON CONFLICT (list_id, line_id) DO UPDATE SET
            catalog_item_id = EXCLUDED.catalog_item_id,
            product_id = EXCLUDED.product_id,
            selected_options = EXCLUDED.selected_options,

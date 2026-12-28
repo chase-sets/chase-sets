@@ -14,6 +14,7 @@ import type { CheckoutSessionRow } from "../features/sessions/read-model/queries
 
 const mockPreviewCheckoutFulfillment = vi.fn();
 const mockCreateCheckoutOrders = vi.fn();
+const mockFindCheckoutOrders = vi.fn();
 const mockCreateSubmittedOffer = vi.fn();
 const mockGetCheckoutStatus = vi.fn();
 const mockCreateAccountPayment = vi.fn();
@@ -25,6 +26,7 @@ vi.mock("@chase-sets/ordering/server", () => ({
   createOrderingRequestApiClient: () => ({
     previewCheckoutFulfillment: mockPreviewCheckoutFulfillment,
     createCheckoutOrders: mockCreateCheckoutOrders,
+    findCheckoutOrders: mockFindCheckoutOrders,
   }),
 }));
 
@@ -127,11 +129,9 @@ describe("checkout confirmation support", () => {
     ],
   } as const;
 
-  it("forwards the fresh fulfillment preview revision when the client does not submit one", async () => {
-    mockPreviewCheckoutFulfillment.mockResolvedValue({
-      revision: "preview_policy_v2",
-      readyLineKeys: ["cli_1"],
-    });
+  const recordedPreview = { revision: "preview_policy_v2", readyLineKeys: ["cli_1"] } as never;
+
+  it("orders the preview it is given, without a second one", async () => {
     mockCreateCheckoutOrders.mockResolvedValue({
       orderIds: ["ord_1"],
     });
@@ -139,8 +139,10 @@ describe("checkout confirmation support", () => {
     await createCheckoutOrdersThroughOrdering(
       new Request("https://checkout.test/checkout/buy/session/chk_1"),
       cartSession as never,
+      recordedPreview,
     );
 
+    expect(mockPreviewCheckoutFulfillment).not.toHaveBeenCalled();
     expect(mockCreateCheckoutOrders).toHaveBeenCalledWith(
       expect.objectContaining({
         checkoutSessionId: "chk_1",
@@ -150,10 +152,6 @@ describe("checkout confirmation support", () => {
   });
 
   it("maps Checkout cart source to the Ordering cart-checkout source", async () => {
-    mockPreviewCheckoutFulfillment.mockResolvedValue({
-      revision: "preview_policy_v2",
-      readyLineKeys: ["cli_1"],
-    });
     mockCreateCheckoutOrders.mockResolvedValue({
       orderIds: ["ord_1"],
     });
@@ -161,29 +159,23 @@ describe("checkout confirmation support", () => {
     await createCheckoutOrdersThroughOrdering(
       new Request("https://checkout.test/checkout/buy/session/chk_1"),
       cartSession as never,
+      recordedPreview,
     );
 
-    expect(mockPreviewCheckoutFulfillment).toHaveBeenCalledWith(
-      expect.objectContaining({ sourceType: "cart-checkout" }),
-    );
     expect(mockCreateCheckoutOrders).toHaveBeenCalledWith(expect.objectContaining({ sourceType: "cart-checkout" }));
   });
 
   it("keeps Buy Now source stable when creating Ordering orders", async () => {
-    mockPreviewCheckoutFulfillment.mockResolvedValue({
-      revision: "preview_policy_v2",
-      readyLineKeys: ["cli_1"],
-    });
     mockCreateCheckoutOrders.mockResolvedValue({
       orderIds: ["ord_1"],
     });
 
-    await createCheckoutOrdersThroughOrdering(new Request("https://checkout.test/checkout/buy/session/chk_1"), {
-      ...cartSession,
-      source_type: "buy-now",
-    } as never);
+    await createCheckoutOrdersThroughOrdering(
+      new Request("https://checkout.test/checkout/buy/session/chk_1"),
+      { ...cartSession, source_type: "buy-now" } as never,
+      recordedPreview,
+    );
 
-    expect(mockPreviewCheckoutFulfillment).toHaveBeenCalledWith(expect.objectContaining({ sourceType: "buy-now" }));
     expect(mockCreateCheckoutOrders).toHaveBeenCalledWith(expect.objectContaining({ sourceType: "buy-now" }));
   });
 
@@ -275,10 +267,11 @@ describe("checkout confirmation support", () => {
 
   it("does not map offer intent directly to Ordering", async () => {
     await expect(
-      createCheckoutOrdersThroughOrdering(new Request("https://checkout.test/checkout/buy/session/chk_1"), {
-        ...cartSession,
-        source_type: "offer-intent",
-      } as never),
+      createCheckoutOrdersThroughOrdering(
+        new Request("https://checkout.test/checkout/buy/session/chk_1"),
+        { ...cartSession, source_type: "offer-intent" } as never,
+        recordedPreview,
+      ),
     ).rejects.toThrow("Offer intent submits a Marketplace offer and does not create orders during checkout.");
 
     expect(mockPreviewCheckoutFulfillment).not.toHaveBeenCalled();
@@ -404,6 +397,27 @@ const boundaryShippingAddress = {
   country: "US",
 } as const;
 
+const boundaryPreview = {
+  revision: "preview_1",
+  readyLineKeys: ["cli_1"],
+  sellerGroups: [
+    {
+      lines: [
+        {
+          lineKey: "cli_1",
+          sellerAccountId: "acc_seller",
+          inventoryItemId: "inv_1",
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemTitle: "Charizard",
+          productSummary: null,
+          quantity: 1,
+        },
+      ],
+    },
+  ],
+} as never;
+
 function boundarySession(sourceType: "cart" | "offer-intent"): CheckoutSessionRow {
   return {
     session_id: "chk_1",
@@ -411,28 +425,7 @@ function boundarySession(sourceType: "cart" | "offer-intent"): CheckoutSessionRo
     source_type: sourceType,
     optimization_goal: "lowest-total",
     fulfillment_preview_revision: null,
-    fulfillment_preview_snapshot:
-      sourceType === "cart"
-        ? ({
-            revision: "preview_1",
-            sellerGroups: [
-              {
-                lines: [
-                  {
-                    lineKey: "cli_1",
-                    sellerAccountId: "acc_seller",
-                    inventoryItemId: "inv_1",
-                    catalogItemId: "cat_1",
-                    productId: "cat_1::",
-                    itemTitle: "Charizard",
-                    productSummary: null,
-                    quantity: 1,
-                  },
-                ],
-              },
-            ],
-          } as never)
-        : null,
+    fulfillment_preview_snapshot: null,
     shipping_option: "standard",
     shipping_address_id: null,
     lines: [
@@ -509,7 +502,7 @@ function boundaryOwners(sourceType: "cart" | "offer-intent", failing: ConfirmBou
   );
   // The receipt lookup is lost with the answer, so the caller cannot recover inside the request.
   mockGetMutationAttempt.mockRejectedValue(new TypeError("fetch failed"));
-  mockPreviewCheckoutFulfillment.mockResolvedValue({ revision: "preview_1", readyLineKeys: ["cli_1"] });
+  mockPreviewCheckoutFulfillment.mockResolvedValue(boundaryPreview);
   mockCreateCheckoutOrders.mockImplementation(async (input: { checkoutSessionId: string }) => {
     identities.ordering.push(input.checkoutSessionId);
     if (!orders.has(input.checkoutSessionId)) {
@@ -518,6 +511,9 @@ function boundaryOwners(sourceType: "cart" | "offer-intent", failing: ConfirmBou
     }
     return { orderIds: orders.get(input.checkoutSessionId) };
   });
+  mockFindCheckoutOrders.mockImplementation(async (input: { checkoutSessionId: string }) => ({
+    orderIds: orders.get(input.checkoutSessionId) ?? [],
+  }));
   mockGetCheckoutStatus.mockResolvedValue({});
   mockCreateAccountPayment.mockImplementation(async (input: { sourceContext: string; sourceReferenceId: string }) => {
     const identity = `${input.sourceContext}:${input.sourceReferenceId}`;
@@ -548,6 +544,8 @@ function boundaryOwners(sourceType: "cart" | "offer-intent", failing: ConfirmBou
     | "verifyShippingAddress"
     | "setShippingAddress"
     | "assertReadyForOrderCreation"
+    | "recordFulfillmentPreview"
+    | "getLastRecordedQuote"
     | "recordCheckoutReservations"
     | "recordOrdersCreated"
     | "recordPaymentStarted"
@@ -557,8 +555,21 @@ function boundaryOwners(sourceType: "cart" | "offer-intent", failing: ConfirmBou
     getConfirmationBinding: vi.fn(async () => bound),
     resumeOrderCartCleanup: vi.fn(async () => mutation()),
     verifyShippingAddress: vi.fn(async (address) => ({ status: "accepted" as const, shippingAddress: address })),
-    setShippingAddress: vi.fn(async () => mutation()),
+    // Saving the address clears the preview, as the real session does.
+    setShippingAddress: vi.fn(async () => {
+      row = { ...row, fulfillment_preview_revision: null, fulfillment_preview_snapshot: null };
+      return mutation();
+    }),
     assertReadyForOrderCreation: vi.fn(async () => row),
+    recordFulfillmentPreview: vi.fn(async ({ fulfillmentPreviewRevision, fulfillmentPreviewSnapshot }) => {
+      row = {
+        ...row,
+        fulfillment_preview_revision: fulfillmentPreviewRevision,
+        fulfillment_preview_snapshot: fulfillmentPreviewSnapshot ?? null,
+      };
+      return mutation();
+    }),
+    getLastRecordedQuote: vi.fn(async () => boundaryPreview),
     recordCheckoutReservations: vi.fn(async ({ reservations }) => {
       row = { ...row, checkout_reservations: [...reservations] };
       return mutation();
@@ -605,6 +616,7 @@ function boundaryOwners(sourceType: "cart" | "offer-intent", failing: ConfirmBou
           shippingAddress: boundaryShippingAddress,
           marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
           paymentMethodCategory: "card",
+          fulfillmentPreviewRevision: "preview_1",
         }),
       }),
     );
@@ -617,6 +629,7 @@ describe("checkout confirmation boundary matrix", () => {
     for (const mock of [
       mockPreviewCheckoutFulfillment,
       mockCreateCheckoutOrders,
+      mockFindCheckoutOrders,
       mockCreateSubmittedOffer,
       mockGetCheckoutStatus,
       mockCreateAccountPayment,

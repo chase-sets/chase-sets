@@ -273,12 +273,15 @@ const conditions = [
 const printings = [
   ...["Normal", "Normal", "Holofoil", "Holofoil", "Foil", "Reverse Holofoil", "Standard", "Non-Foil", "1st Edition"],
   ...["Unlimited", "Limited", "Parallel Foil", "Cold Foil", "Alt Art", "Foil Etched", "Cosmos Holo", "Sealed"],
+  ...["Unlimited Holofoil", "1st Edition Holofoil"],
 ];
 const languages = ["English", "English", "English", "English", "EN", "Japanese", "Chinese (S)", "german", "Phyrexian"];
 const variants = [
   ...[null, null, "Standard Set", "Standard Set", "Standard Set Foil", "Foil", "Etched Foil", "nonfoil", "1st Edition"],
-  ...["Parallel Set - Reverse Foil", "Premium Parallel Set - Poke Ball", "Character", ""],
+  ...["Parallel Set - Reverse Foil", "Premium Parallel Set - Poke Ball", "Shadowless", "Character", ""],
 ];
+/** How the Catalog key ends for a printing listed under another one's product. */
+const sharedEndings = [":foil", ":1st-edition", ":reverse-holofoil"] as const;
 const numbers = [
   ...["25", "025/165", "26", "TG05/TG30", "TG5", "GG05/GG70", "LOB-EN001", "LOB-001", "LOB-DE001", "MRD-EN001"],
   ...["SWSH050", "SM050", "0", "000", "Promo", "", "5a", "A-5-6", "É12", "12-E"],
@@ -290,16 +293,20 @@ const provenPrintings = {
   nonfoil: "Normal",
   "Standard Set Foil": "Holofoil",
   "Parallel Set - Reverse Foil": "Reverse Holofoil",
+  "1st Edition": "1st Edition Holofoil",
+  "Shadowless - Red Cheeks": "Unlimited",
+  "Premium Parallel Set - Master Ball": "Holofoil",
   Foil: "Foil",
   "Etched Foil": "Foil",
 } as const;
 
-type Option = Readonly<{ optionId: string; code: string; label: string }>;
+type Clauses = readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
+type Option = Readonly<{ optionId: string; code: string; label: string; appliesWhen?: Clauses }>;
 type Dimension = Readonly<{
   dimensionId: string;
   dimensionName: string;
   required: boolean;
-  appliesWhen: readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
+  appliesWhen: Clauses;
   allowedOptions: readonly Option[];
 }>;
 type Schema = Readonly<{
@@ -394,6 +401,24 @@ function randomSeed(count: number, fitting = false): Seed {
   const [prefix, firstSku, firstProduct] = fitting ? ["fit_", 10_001, 1001] : ["", 1, 1];
   const spelled = (code: string) =>
     chance(0.1) ? code.toUpperCase().replaceAll("-", " ") : chance(0.05) ? code.replaceAll("-", "_") : code;
+  // One item in five has options that apply only with an option of another dimension, or of one it lacks.
+  const guards = generator(fitting ? 14283 : 14282);
+  const guarded = (dimensions: readonly Dimension[]) => {
+    if (!guards.chance(0.2)) return dimensions;
+    const waitsOn = (of: Dimension) => {
+      const { dimensionId, allowedOptions } = guards.pick([
+        ...dimensions.filter((other) => other !== of),
+        dimension("dim_gone", "Gone", ["gone"]),
+      ]);
+      return [{ dimensionId, optionIds: guards.some(allowedOptions, 0.7).map(({ optionId }) => optionId) }];
+    };
+    return dimensions.map((of) => ({
+      ...of,
+      allowedOptions: of.allowedOptions.map((option) =>
+        guards.chance(0.3) ? { ...option, appliesWhen: waitsOn(of) } : option,
+      ),
+    }));
+  };
   const randomSchema = (): Schema => {
     const dimensions: Dimension[] = [];
     const form = chance(0.6)
@@ -467,7 +492,7 @@ function randomSeed(count: number, fitting = false): Seed {
     const order = ordered.canonicalDimensionOrder.filter(() => chance(0.985));
     return {
       canonicalDimensionOrder: chance(0.03) ? [...order, { dimensionId: "dim_gone", dimensionName: "Gone" }] : order,
-      dimensions,
+      dimensions: guarded(dimensions),
     };
   };
   const items: Item[] = Array.from({ length: 160 }, (_, at) => ({
@@ -487,11 +512,12 @@ function randomSeed(count: number, fitting = false): Seed {
         external_key: `product:${product}`,
         catalog_item_id: chance(0.02) ? "cat_missing" : pick(items).catalog_item_id,
       });
-    if (chance(fitting ? 0.05 : 0.3))
-      references.push({
-        external_key: `product:${product}:foil`,
-        catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
-      });
+    for (const ending of sharedEndings)
+      if (chance(fitting ? 0.05 : 0.3))
+        references.push({
+          external_key: `product:${product}${ending}`,
+          catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
+        });
   }
   const links = Array.from({ length: count }, (_, at) => {
     const sku = String(at + firstSku);
@@ -706,21 +732,8 @@ it.skipIf(!config)(
           }
           note(`${label}-random`, `${batches} batches ${claimed} claimed ${processed} written`);
           note(`${label}-failed`, `${refused.length} refused ${unavailable} unavailable`);
-          // Each is a question without an answer, which a link refuses: its item requires a choice of no options.
-          const unanswerable = seed.items.filter(({ product_schema }) =>
-            (product_schema as Schema | null)?.dimensions.some(
-              ({ required, allowedOptions }) => required && allowedOptions.length === 0,
-            ),
-          );
-          for (const failure of refused) {
-            const { sku_id, facts } = seed.links.find(({ sku_id }) => failure === `${sku_id}:match-refused`)!;
-            const keys = [`sku:${sku_id}`, `product:${(facts as { productId: string }).productId}`];
-            const named = [...seed.products, ...seed.references].filter(({ external_key }) =>
-              [...keys, `${keys[1]}:foil`].includes(external_key),
-            );
-            const items = named.map(({ catalog_item_id }) => catalog_item_id);
-            expect(unanswerable.some(({ catalog_item_id }) => items.includes(catalog_item_id))).toBe(true);
-          }
+          // No question is without an answer, which a link would refuse.
+          expect(refused).toEqual([]);
           const skus = [seed.links.map(({ sku_id }) => sku_id)];
           const outcomes = await all(
             inc,
@@ -951,12 +964,12 @@ const RECEIPTS = [
   "a-again=not due",
   "b-random=32 batches 1600 claimed 1600 written",
   "b-failed=0 refused 0 unavailable",
-  "b-outcomes=excluded catalog-reference-conflict 335, excluded condition-not-in-catalog 441, excluded language-not-in-catalog 119, excluded not-in-catalog 157, excluded printing-not-in-catalog 404, matched 29, matching 49, needs-you choose-details 8, needs-you choose-form 6, needs-you choose-language 10, needs-you choose-printing 23, needs-you confirm-raw-listings 19",
-  "b-kept=9 raw 10 raw if said",
-  "bf-random=32 batches 1600 claimed 1571 written",
-  "bf-failed=29 refused 0 unavailable",
-  "bf-outcomes=excluded catalog-reference-conflict 95, excluded condition-not-in-catalog 242, excluded language-not-in-catalog 5, excluded not-in-catalog 171, excluded printing-not-in-catalog 23, matched 703, matching 74, needs-you choose-details 72, needs-you choose-form 69, needs-you choose-printing 94, needs-you confirm-raw-listings 52",
-  "bf-kept=410 raw 43 raw if said",
+  "b-outcomes=excluded catalog-reference-conflict 437, excluded condition-not-in-catalog 465, excluded language-not-in-catalog 89, excluded not-in-catalog 132, excluded printing-not-in-catalog 336, matched 30, matching 50, needs-you choose-details 4, needs-you choose-form 5, needs-you choose-language 5, needs-you choose-printing 18, needs-you confirm-raw-listings 29",
+  "b-kept=10 raw 12 raw if said",
+  "bf-random=32 batches 1600 claimed 1600 written",
+  "bf-failed=0 refused 0 unavailable",
+  "bf-outcomes=excluded catalog-reference-conflict 103, excluded condition-not-in-catalog 281, excluded language-not-in-catalog 4, excluded not-in-catalog 211, excluded printing-not-in-catalog 50, matched 651, matching 38, needs-you choose-details 53, needs-you choose-form 78, needs-you choose-printing 68, needs-you confirm-raw-listings 63",
+  "bf-kept=339 raw 42 raw if said",
   "c-none=ran 0 0 0 | processed 0",
   "d-locked=ran 2 2 2 | processed 2",
   "d-released=ran 1 1 1 | processed 1",

@@ -166,9 +166,10 @@ publishes later status changes without repeating the shipping address.
 
 A **Channel Order Fulfillment Observation Reference** identifies one observed
 revision of an external order. `composeChannelOrderFulfillmentReference` is the
-single browser/server export from `@chase-sets/channels/client` and
-`@chase-sets/channels/server`. It consumes two validated nonempty strings and
-returns `tcf.v1:` followed by lowercase SHA-256 hex of the UTF-8 compact JSON tuple
+single composer: browsers import it from `@chase-sets/channels/client`, and
+Channels' own server code from its slice's domain file. It consumes two
+validated nonempty strings and returns `tcf.v1:` followed by lowercase SHA-256
+hex of the UTF-8 compact JSON tuple
 `["channel-order-fulfillment/v1", externalOrderReference, providerObservedRevisionOrDigest]`.
 It preserves case, whitespace, Unicode and tuple order; it does not normalize
 observations or qualify provider revisions.
@@ -218,6 +219,14 @@ An **eBay Account-Deletion Receipt** is a 30-day, encrypted record of one admitt
 eBay account-deletion notification. Its root-qualified subject fingerprint is
 stable across seal-key rotation. A duplicate never extends expiry or rewrites
 the envelope. A receipt is not evidence that operator-held data was erased.
+
+## Account Closure
+
+**Account Closure** is what Channels does with a seller's channel connections when
+their Chase Sets account closes. It ends every connection here and removes the
+private data behind it. It is not a deletion of the seller's eBay or TCGplayer
+account, and not evidence that eBay withdrew its grant. The README lists what is
+removed and what stays.
 
 ## Channel Webhook
 
@@ -619,7 +628,9 @@ before the check starts, per seller (a cooldown between scans and a daily number
 of checks) and across the application (a daily call total well under eBay's
 documented limit). Each request spends one call; the check settles its
 reservation to what it used. A check the budget refuses does not start, and the
-seller sees the last results with the reason.
+seller sees the last results with the reason. Reading listings to add custom labels
+has its own small daily number per seller, so it never uses up the seller's checks,
+and counts toward the same daily total for the application.
 
 ## eBay Listing Move
 
@@ -658,7 +669,10 @@ eBay Sale Link. Channels keeps only what the sale needs, never anything about th
 buyer. Inventory records each line once, by the seller binding, order and line,
 so a reconnected account does not count it again. Lines Channels cannot settle
 (`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
-check** until the seller answers them.
+check** until the seller answers them. A recorded line that is cancelled or
+refunded in full asks once what to do with its stock, and nothing is restocked by
+itself. A refund in part does not ask: eBay reports only its amount, and the buyer
+usually kept the card.
 
 ## eBay Seller Setup Selection
 

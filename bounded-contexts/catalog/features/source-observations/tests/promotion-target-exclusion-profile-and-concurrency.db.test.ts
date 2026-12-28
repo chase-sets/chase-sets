@@ -285,8 +285,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
         });
         if (plan.status !== "planned") throw new Error(JSON.stringify(plan.diagnostics));
         const completed = await session.preparePlan(plan.plan);
-        for (const command of plan.plan.commands.slice(completed))
-          await session.commandHandler({ streamId: `catalog.item-${session.targetId}`, command, context });
+        await session.applyCommands(plan.plan.commands.slice(completed), context);
         return { catalogItemId: session.targetId };
       };
       const winner = await (first === "source" ? source() : shared());
@@ -445,6 +444,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       const productAssetSet =
         scenario === "asset"
           ? await normalizeProductAssetSet({
+              shape: "pokemon-card",
               sourceBody: new Uint8Array(
                 Buffer.from(
                   "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVR4nGMQCVjwHxkz0EIAAHp5MEltiCNbAAAAAElFTkSuQmCC",

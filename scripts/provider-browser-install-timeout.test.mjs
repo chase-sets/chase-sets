@@ -898,36 +898,4 @@ describe("owning hosted job identity", () => {
       }),
     ).toEqual(identity);
   });
-
-  it("seeds the same Chromium cache from a protected main push with an exact installer owner", async () => {
-    const path = ".github/workflows/platform-e2e-browser-cache.yml";
-    const seed = parse(readFileSync(path, "utf8"));
-    expect(Object.keys(seed.on)).toEqual(["push"]);
-    expect(seed.on.push.branches).toEqual(["main"]);
-    expect(seed.on.push.paths).toContain(path);
-    expect(seed.on.push.paths).toContain("pnpm-lock.yaml");
-    expect(seed.permissions).toEqual({ contents: "read" });
-    const seedJob = seed.jobs.seed;
-    expect(seedJob.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(seedJob.steps[0].with).toEqual({ ref: "${{ github.sha }}", "persist-credentials": false });
-
-    const e2eJob = workflow.jobs["e2e-tests"];
-    expect(seedJob["runs-on"]).toBe(e2eJob["runs-on"]);
-    const step = (owner, name) => owner.steps.find((entry) => entry.name === name);
-    expect(step(seedJob, "Resolve Playwright Chromium cache")).toEqual(
-      step(e2eJob, "Resolve Playwright Chromium cache"),
-    );
-    expect(step(seedJob, "Cache Playwright Chromium")).toEqual({
-      ...step(e2eJob, "Cache Playwright Chromium"),
-      id: "cache",
-    });
-    const install = step(seedJob, "Install Playwright Chromium");
-    expect(install.if).toBe("steps.cache.outputs.cache-hit != 'true'");
-    expect(install.run).toBe(step(e2eJob, install.name).run);
-    expect(install["timeout-minutes"]).toBe(step(e2eJob, install.name)["timeout-minutes"]);
-    expect(install.env).toEqual({
-      ...step(e2eJob, install.name).env,
-      PLAYWRIGHT_INSTALL_SITE: "platform-e2e-browser-cache",
-    });
-  });
 });

@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/checkout/features/sessions/api/checkout-api",
+  "holds": "The native Checkout routes read Sell Lists, payout readiness, ship-from addresses, Offer matches, payment summaries, saved methods and command attempts.",
+  "manifest": "2f622d34365c114d943f9cf4d19ad9da511526af830692ebe89aca60a689b337",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/attempts.rs": "67ff6abc5ca14e4fa14304b799af8f50510dbd79153fe3397e1fb827a2614546",
+    "src/incumbent_tests.rs": "cb5311a19f344449aaa3052b3f5f0953324a426f16025d74c86066c93d4b7725",
+    "src/lib.rs": "89a45c6d6416820ae2b536c2bb0052b1b5754527cac8f823bc393420a1e59a15",
+    "src/offer_match.rs": "cf6a058341074619a2f36390848a3489ee7127b6986f8ce30462ebd4de3e9f32",
+    "src/payments.rs": "e26751eda4e2deee71ae9ca5d3d1be1ed3a302b47c7842b5d82e98076e8d92e6",
+    "src/routes.rs": "75c47c4397aca6a7b3986fc286bffab1b190a61cb9ac613d01666cfaf41f683e",
+    "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2"
+  }
+}

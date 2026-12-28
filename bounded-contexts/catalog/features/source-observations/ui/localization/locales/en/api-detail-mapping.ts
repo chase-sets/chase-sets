@@ -55,7 +55,7 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesProductLineMismatch":
     "The accepted mapping does not match the qualified TCGplayer product line.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.sealedCoordinatesUnavailable":
-    "The accepted sealed mapping does not resolve to one qualified TCGplayer set.",
+    "The accepted mapping does not resolve to one qualified TCGplayer set.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerAdapterMissing":
     "No provider adapter is registered for {providerKey}.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.credentialReadinessUnavailable":
@@ -80,6 +80,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "Provider observations disagree about {field}.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.imageSourceDiffers":
     "Provider image URLs differ; keep image choice reviewable before promotion.",
+  "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference":
+    "The provider gives {providerKey} id {externalKey} to more than one card, so it is left off this candidate.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.mergeIdentityMismatch":
     "Exact external reference matched observations with different merge identities.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.repeatedExternalCatalogItemReference":

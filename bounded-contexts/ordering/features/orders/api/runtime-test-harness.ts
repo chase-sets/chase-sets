@@ -266,6 +266,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
           terms_resolved_at: candidate.termsResolvedAt ?? "2026-03-31T00:00:00.000Z",
           fee_locks: candidate.feeLocks ?? [],
           available_quantity: candidate.availableQuantity,
+          unheld_quantity: candidate.availableQuantity,
           max_units_per_order: candidate.maxUnitsPerOrder ?? null,
           max_units_per_day: candidate.maxUnitsPerDay ?? null,
           max_units_per_customer_account: candidate.maxUnitsPerCustomerAccount ?? null,

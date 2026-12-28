@@ -1,6 +1,7 @@
 import type { OperatorObservationRequest } from "../protocol";
-import { collectSealedProducts, type SealedFetch } from "./collector";
-import { sealedAnswerLimits, type SealedAnswer } from "./answer-contract";
+import { cardProductPosts, collectCardProducts } from "../card-products/collector";
+import { collectSealedProducts, type SealedFetch, type SealedSelection } from "./collector";
+import { sealedAnswerLimits, type SealedAnswer, type SetProductsPost } from "./answer-contract";
 import { reduceSealedProducts } from "./reducer";
 import { sealedRequestFailure } from "./request-result";
 import type { SealedShapeIssue } from "./response-shape";
@@ -12,24 +13,42 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+type ReducedProducts = Readonly<{ posts: readonly SetProductsPost[] | null; shape?: SealedShapeIssue[] }>;
+
+async function collectSealed(selection: SealedSelection, request: SealedFetch) {
+  const { receipt, details } = await collectSealedProducts({ selection, request });
+  return {
+    receipt,
+    reduce: (observedAt: string): ReducedProducts => {
+      let shape: SealedShapeIssue[] | undefined;
+      const posts = reduceSealedProducts(details, selection, observedAt, (issues) => {
+        shape = issues;
+      });
+      return { posts, ...(shape ? { shape } : {}) };
+    },
+  };
+}
+
+async function collectCards(selection: SealedSelection, request: SealedFetch) {
+  const { receipt, products } = await collectCardProducts({ selection, request });
+  return {
+    receipt,
+    reduce: (observedAt: string): ReducedProducts => ({ posts: cardProductPosts(products, selection, observedAt) }),
+  };
+}
+
 export function createSealedObservationDispatcher(fetchSealed: SealedFetch) {
   return async (request: OperatorObservationRequest, upload: SealedAnswerUpload, current: () => boolean) => {
-    if (request.kind !== "sealed-products") return;
+    if (request.kind !== "sealed-products" && request.kind !== "card-products") return;
     const selection = { productLineId: request.productLineId, setId: request.setNameId, setName: request.searchName };
     const stopAt = Math.min(Date.now() + 4 * 60_000, Date.parse(request.expiresAt) - 20_000);
-    const { receipt, details } = await collectSealedProducts({
-      selection,
-      request: (input) =>
-        current() && Date.now() < stopAt ? fetchSealed(input) : Promise.resolve(sealedRequestFailure("timeout")),
-    });
-    let detailShape: SealedShapeIssue[] | undefined;
-    const posts =
-      receipt.verdict === "complete" && Date.now() < stopAt
-        ? reduceSealedProducts(details, selection, new Date().toISOString(), (shape) => {
-            detailShape = shape;
-          })
-        : null;
-    const responseShape = receipt.shape ?? detailShape;
+    const collect = request.kind === "card-products" ? collectCards : collectSealed;
+    const { receipt, reduce } = await collect(selection, (input) =>
+      current() && Date.now() < stopAt ? fetchSealed(input) : Promise.resolve(sealedRequestFailure("timeout")),
+    );
+    const reduced = receipt.verdict === "complete" && Date.now() < stopAt ? reduce(new Date().toISOString()) : null;
+    const posts = reduced?.posts;
+    const responseShape = receipt.shape ?? reduced?.shape;
     const endpointCode = receipt.requests.at(-1)?.code ?? null;
     const incomplete = !current() || Date.now() >= stopAt || receipt.verdict === "incomplete";
     const uploadFailure = (code: Extract<SealedAnswer, { kind: "failure" }>["code"]) =>

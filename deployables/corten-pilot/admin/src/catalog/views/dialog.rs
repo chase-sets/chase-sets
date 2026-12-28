@@ -4,7 +4,10 @@ use corten::{
     view::{AttrValue, Id},
 };
 use corten_ui::{ComboBox, Picker, Toast, Toaster};
-use platform::ui::alert::{AlertEmphasis, FailedAlert};
+use platform::{
+    buttons::primary,
+    ui::alert::{AlertEmphasis, FailedAlert},
+};
 
 use crate::{
     catalog::api::{ReferenceRow, ReferenceType},
@@ -14,7 +17,7 @@ use crate::{
         TemplateInput,
     },
     text::{Cat, Pilot},
-    views::Draft,
+    views::{Draft, small},
 };
 
 /// A dialog around a form, opened by its [`Trigger`] (`command="show-modal"`, no script). It is
@@ -49,7 +52,7 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
         >
             <header class={Head}>
                 <h2 class={Title} id={&heading}>{title}</h2>
-                <button type="button" class={(Small, Secondary)} command="close" commandfor={id}>{close}</button>
+                <button type="button" class={small::outline()} command="close" commandfor={id}>{close}</button>
             </header>
             if let Some(description) = description {
                 <p class={Description}>{description}</p>
@@ -67,9 +70,9 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
 pub fn Trigger<'a, I: Id + AttrValue + Copy>(dialog: I, label: &'a str, secondary: bool) -> impl Render {
     html! {
         if secondary {
-            <button type="button" class={(Small, Secondary)} command="show-modal" commandfor={dialog}>{label}</button>
+            <button type="button" class={small::outline()} command="show-modal" commandfor={dialog}>{label}</button>
         } else {
-            <button type="button" class={Small} command="show-modal" commandfor={dialog}>{label}</button>
+            <button type="button" class={small::primary()} command="show-modal" commandfor={dialog}>{label}</button>
         }
     }
 }
@@ -85,9 +88,9 @@ pub fn Opens<'a>(action: &'a str, fields: &'a [(FieldName, &'a str)], label: &'a
                 <input type="hidden" name={*name} value={*value}>
             }
             if secondary {
-                <button type="submit" class={(Small, Secondary)}>{label}</button>
+                <button type="submit" class={small::outline()}>{label}</button>
             } else {
-                <button type="submit" class={Small}>{label}</button>
+                <button type="submit" class={small::primary()}>{label}</button>
             }
         </form>
     }
@@ -139,6 +142,47 @@ pub fn Choice<'a, I: Id>(
                         <option value={*option} selected={*option == value}>{*text}</option>
                     }
                 </select>
+            </label>
+            {errors.message(name)}
+        </div>
+    }
+}
+
+/// The records a form offers by name: each one's id, and what it is listed as.
+pub type Records = Vec<(String, String)>;
+
+/// A labelled choice of one of `records` (`choose` is its empty choice), or with none to offer the
+/// record's id, typed (`typed` is that input's label). A value that is not among them (a record
+/// that was archived since) stays the choice, by its id: the form does not change it unasked.
+#[component(css = CatalogDialog)]
+pub fn RecordPick<'a, I: Id, T>(
+    label: &'a str,
+    typed: &'a str,
+    choose: &'a str,
+    name: FieldName<T>,
+    records: &'a [(String, String)],
+    value: &'a str,
+    errors: &'a Within<'a, I>,
+) -> impl Render {
+    let picked = value.trim();
+    let other = !picked.is_empty() && !records.iter().any(|(id, _)| id == picked);
+    html! {
+        <div class={Field}>
+            <label class={Field}>
+                <span class={Label}>{if records.is_empty() { typed } else { label }}</span>
+                if records.is_empty() {
+                    <input type="text" name={name} value={value} {..errors.aria(name)}>
+                } else {
+                    <select name={name} {..errors.aria(name)}>
+                        <option value="">{choose}</option>
+                        if other {
+                            <option value={picked} selected>{picked}</option>
+                        }
+                        for (id, text) in records {
+                            <option value={id} selected={id == picked}>{text}</option>
+                        }
+                    </select>
+                }
             </label>
             {errors.message(name)}
         </div>
@@ -226,7 +270,9 @@ pub fn DimensionForm<'a, I: Id + AttrValue + Copy>(
             />
             <p class={Hint}>{t.dimension_option_matching_description()}</p>
             <div class={Footer}>
-                <button type="submit">{if create { t.dimension_list_create() } else { t.dimension_save_3() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.dimension_list_create() } else { t.dimension_save_3() }}
+                </button>
             </div>
         </form>
     }
@@ -260,7 +306,7 @@ pub fn FieldForm<'a, I: Id + AttrValue + Copy>(
                 <Check label={t.field_sortable()} name={f.sortable} checked={i.sortable} />
             </div>
             <div class={Footer}>
-                <button type="submit">{if create { t.field_list_create() } else { t.field_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.field_list_create() } else { t.field_save() }}</button>
             </div>
         </form>
     }
@@ -295,7 +341,7 @@ pub fn CategoryForm<'a, I: Id + AttrValue + Copy>(
             <Input label={parent} name={f.parent_category_id} value={&i.parent_category_id} errors={&e} />
             <Input label={t.category_display_order()} name={f.display_order} value={&i.display_order} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{save}</button>
+                <button type="submit" class={primary()}>{save}</button>
             </div>
         </form>
     }
@@ -323,51 +369,73 @@ pub fn ComponentForm<'a, I: Id + AttrValue + Copy>(
             <Input label={t.component_name()} name={f.name} value={&i.name} errors={&e} />
             <Input label={t.component_description()} name={f.description} value={&i.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{if create { t.component_list_create() } else { t.component_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.component_list_create() } else { t.component_save() }}
+                </button>
             </div>
         </form>
     }
 }
 
-/// A component's Add Field Rule form: the field's id, typed as in admin-web, and Required.
+/// A component's Add Field Rule form: the field, and Required.
 #[component(css = CatalogDialog)]
 pub fn FieldRuleForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<FieldRuleInput>,
+    fields: &'a [(String, String)],
 ) -> impl Patch {
     let f = FieldRuleInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.component_field_id()} name={f.field_id} value={&i.field_id} errors={&e} />
+            <RecordPick
+                label={t.component_field()}
+                typed={t.component_field_id()}
+                choose={p.catalog_choose_field()}
+                name={f.field_id}
+                records={fields}
+                value={&i.field_id}
+                errors={&e}
+            />
             <div class={Checks}>
                 <Check label={t.component_required_3()} name={f.required} checked={i.required} />
             </div>
             <div class={Footer}>
-                <button type="submit">{t.component_add()}</button>
+                <button type="submit" class={primary()}>{t.component_add()}</button>
             </div>
         </form>
     }
 }
 
-/// A component's Add Dimension Rule form: the dimension's id, Required, the option ids it
-/// allows, and when it applies, typed as in admin-web.
+/// A component's Add Dimension Rule form: the dimension, Required, and the option ids it allows and
+/// when it applies, typed as in admin-web.
 #[component(css = CatalogDialog)]
 pub fn DimensionRuleForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<DimensionRuleInput>,
+    dimensions: &'a [(String, String)],
 ) -> impl Patch {
     let f = DimensionRuleInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.component_dimension_id()} name={f.dimension_id} value={&i.dimension_id} errors={&e} />
+            <RecordPick
+                label={t.component_dimension()}
+                typed={t.component_dimension_id()}
+                choose={p.catalog_choose_dimension()}
+                name={f.dimension_id}
+                records={dimensions}
+                value={&i.dimension_id}
+                errors={&e}
+            />
             <div class={Checks}>
                 <Check label={t.component_required_4()} name={f.required} checked={i.required} />
             </div>
@@ -384,7 +452,7 @@ pub fn DimensionRuleForm<'a, I: Id + AttrValue + Copy>(
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit">{t.component_add_2()}</button>
+                <button type="submit" class={primary()}>{t.component_add_2()}</button>
             </div>
         </form>
     }
@@ -412,7 +480,9 @@ pub fn RefTypeForm<'a, I: Id + AttrValue + Copy>(
             <TextArea label={t.ref_type_attribute_keys()} name={f.attribute_keys} value={&i.attribute_keys} errors={&e} />
             <p class={Hint}>{t.ref_type_attribute_keys_description()}</p>
             <div class={Footer}>
-                <button type="submit">{if create { t.ref_type_list_create() } else { t.ref_type_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.ref_type_list_create() } else { t.ref_type_save() }}
+                </button>
             </div>
         </form>
     }
@@ -529,20 +599,22 @@ pub fn RefRecordForm<'a, I: Id + AttrValue + Copy>(
                             <label class={Label} for={ReferenceRowId(row_id)}>{t.ref_record_reference_record()}</label>
                             <ComboBox field={picker} />
                         </div>
-                        <button type="submit" class={(Small, Danger)} name={f.rerow} value={row} formnovalidate>
+                        <button type="submit" class={small::outline()} name={f.rerow} value={row} formnovalidate>
                             {t.ref_record_remove()}
                         </button>
                     </div>
                 }
                 {e.message(f.relationship_type)}
                 <div>
-                    <button type="submit" class={(Small, Secondary)} name={f.rerow} value="add" formnovalidate>
+                    <button type="submit" class={small::outline()} name={f.rerow} value="add" formnovalidate>
                         {t.ref_record_add_relationship()}
                     </button>
                 </div>
             </fieldset>
             <div class={Footer}>
-                <button type="submit">{if create { t.ref_record_list_create() } else { t.ref_record_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.ref_record_list_create() } else { t.ref_record_save() }}
+                </button>
             </div>
         </form>
     }
@@ -601,7 +673,9 @@ pub fn TemplateForm<'a, I: Id + AttrValue + Copy>(
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit">{if create { t.template_list_create() } else { t.template_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.template_list_create() } else { t.template_save() }}
+                </button>
             </div>
         </form>
     }
@@ -627,23 +701,40 @@ pub fn BlueprintForm<'a, I: Id + AttrValue + Copy>(
             <Input label={t.blueprint_name()} name={f.name} value={&i.name} errors={&e} />
             <Input label={t.blueprint_description()} name={f.description} value={&i.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{if create { t.blueprint_list_create() } else { t.blueprint_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.blueprint_list_create() } else { t.blueprint_save() }}
+                </button>
             </div>
         </form>
     }
 }
 
-/// A blueprint's Attach Component form: the component's id, typed as in admin-web.
+/// A blueprint's Attach Component form: the component.
 #[component(css = CatalogDialog)]
-pub fn AttachForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, form: &'a Draft<AttachInput>) -> impl Patch {
+pub fn AttachForm<'a, I: Id + AttrValue + Copy>(
+    t: Cat,
+    p: Pilot,
+    id: I,
+    action: &'a str,
+    form: &'a Draft<AttachInput>,
+    components: &'a [(String, String)],
+) -> impl Patch {
     let f = AttachInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.blueprint_component_id()} name={f.component_id} value={&i.component_id} errors={&e} />
+            <RecordPick
+                label={t.blueprint_component()}
+                typed={t.blueprint_component_id()}
+                choose={p.catalog_choose_component()}
+                name={f.component_id}
+                records={components}
+                value={&i.component_id}
+                errors={&e}
+            />
             <div class={Footer}>
-                <button type="submit">{t.blueprint_attach()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_attach()}</button>
             </div>
         </form>
     }
@@ -664,7 +755,7 @@ pub fn OrderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, f
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit">{t.blueprint_save_2()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_save_2()}</button>
             </div>
         </form>
     }
@@ -676,38 +767,45 @@ pub fn OrderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, f
 #[component(css = CatalogDialog)]
 pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<FieldRulesInput>,
+    fields: &'a [(String, String)],
 ) -> impl Patch {
     let f = FieldRulesInput::FIELDS;
-    let rows = form.input.rows();
+    let (rows, e) = (form.input.rows(), form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.blueprint_save_3()}</button>
             {form.errors.form_message()}
             for (row, (field, required)) in rows.iter().enumerate() {
                 <div class={(Row, RuleRow)}>
-                    <label class={Field}>
-                        <span class={Label}>{t.blueprint_field_id()}</span>
-                        <input type="text" name={f.field_id} value={*field}>
-                    </label>
+                    <RecordPick
+                        label={t.blueprint_field()}
+                        typed={t.blueprint_field_id()}
+                        choose={p.catalog_choose_field()}
+                        name={f.field_id}
+                        records={fields}
+                        value={field}
+                        errors={&e}
+                    />
                     <label class={Check}>
                         <input type="checkbox" name={f.required} value={row} checked={*required}>
                         {t.blueprint_required_3()}
                     </label>
-                    <button type="submit" class={(Small, Danger)} name={f.rerow} value={row} formnovalidate>
+                    <button type="submit" class={small::outline()} name={f.rerow} value={row} formnovalidate>
                         {t.blueprint_remove()}
                     </button>
                 </div>
             }
             <div>
-                <button type="submit" class={(Small, Secondary)} name={f.rerow} value="add" formnovalidate>
+                <button type="submit" class={small::outline()} name={f.rerow} value="add" formnovalidate>
                     {t.blueprint_add_rule()}
                 </button>
             </div>
             <div class={Footer}>
-                <button type="submit">{t.blueprint_save_3()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_save_3()}</button>
             </div>
         </form>
     }
@@ -717,12 +815,14 @@ pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
 #[component(css = CatalogDialog)]
 pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<DimensionRulesInput>,
+    dimensions: &'a [(String, String)],
 ) -> impl Patch {
     let f = DimensionRulesInput::FIELDS;
-    let rows = form.input.rows();
+    let (rows, e) = (form.input.rows(), form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.blueprint_save_4()}</button>
@@ -730,15 +830,20 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
             for (row, rule) in rows.iter().enumerate() {
                 <fieldset class={Labels}>
                     <div class={(Row, RuleRow)}>
-                        <label class={Field}>
-                            <span class={Label}>{t.blueprint_dimension_id()}</span>
-                            <input type="text" name={f.dimension_id} value={&rule.dimension_id}>
-                        </label>
+                        <RecordPick
+                            label={t.blueprint_dimension()}
+                            typed={t.blueprint_dimension_id()}
+                            choose={p.catalog_choose_dimension()}
+                            name={f.dimension_id}
+                            records={dimensions}
+                            value={&rule.dimension_id}
+                            errors={&e}
+                        />
                         <label class={Check}>
                             <input type="checkbox" name={f.required} value={row} checked={rule.required}>
                             {t.blueprint_required_4()}
                         </label>
-                        <button type="submit" class={(Small, Danger)} name={f.rerow} value={row} formnovalidate>
+                        <button type="submit" class={small::outline()} name={f.rerow} value={row} formnovalidate>
                             {t.blueprint_remove_2()}
                         </button>
                     </div>
@@ -753,12 +858,12 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
                 </fieldset>
             }
             <div>
-                <button type="submit" class={(Small, Secondary)} name={f.rerow} value="add" formnovalidate>
+                <button type="submit" class={small::outline()} name={f.rerow} value="add" formnovalidate>
                     {t.blueprint_add_rule_2()}
                 </button>
             </div>
             <div class={Footer}>
-                <button type="submit">{t.blueprint_save_4()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_save_4()}</button>
             </div>
         </form>
     }
@@ -800,19 +905,19 @@ pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
                             <span class={Label}>{t.dimension_label()}</span>
                             <input type="text" name={f.label_value} value={*value}>
                         </label>
-                        <button type="submit" class={(Small, Danger)} name={f.relabel} value={row} formnovalidate>
+                        <button type="submit" class={small::outline()} name={f.relabel} value={row} formnovalidate>
                             {t.dimension_remove()}
                         </button>
                     </div>
                 }
                 <div>
-                    <button type="submit" class={(Small, Secondary)} name={f.relabel} value="add" formnovalidate>
+                    <button type="submit" class={small::outline()} name={f.relabel} value="add" formnovalidate>
                         {t.dimension_add_label()}
                     </button>
                 </div>
             </fieldset>
             <div class={Footer}>
-                <button type="submit">{submit}</button>
+                <button type="submit" class={primary()}>{submit}</button>
             </div>
         </form>
     }
@@ -828,7 +933,7 @@ pub fn ReorderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str,
             {form.errors.form_message()}
             <Input label={t.dimension_option_ids()} name={f.option_ids} value={&i.option_ids} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{t.dimension_save_2()}</button>
+                <button type="submit" class={primary()}>{t.dimension_save_2()}</button>
             </div>
         </form>
     }

@@ -101,17 +101,17 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2663-2708",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2985-3030",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
+    ref: "infrastructure/stripe-payments/index.ts:1488-1517",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
+    ref: "infrastructure/stripe-payments/index.ts:1517-1581",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1980-2029",
+    ref: "infrastructure/stripe-payments/index.ts:1979-2029",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -132,12 +132,12 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1015-1080",
+    ref: "infrastructure/stripe-payments/index.ts:977-1042",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1142-1169",
+    ref: "infrastructure/stripe-payments/index.ts:1124-1151",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3318-3362",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3708-3761",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:440-529",
+    ref: "infrastructure/stripe-payments/index.ts:488-588",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:320-353",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:376-409",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1637-1678",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1836-1881",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1091-1128",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1141-1178",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[31]",
+      fieldPath: "reviewManifest.productTruthRefs[35]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1153,7 +1153,19 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #13645: the categories section says what is kept about an eBay order's total, fees and refunds. Its
   // new pilot-evidenced ref moves the registration ref from productTruthRefs[30] to [31] with its citation
   // unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "4dfb061bc02d21d70409cf7ebade1281049947035de3a520c5988e7585d77134",
+  // Repinned for #13735: the categories section says what is deleted when a Chase Sets account closes: the latest eBay
+  // listing check, and the TCGplayer buyer names, addresses and imported order history. Its two new pilot-evidenced
+  // refs move the registration ref from productTruthRefs[31] to [33] with its citation unchanged. C1-C7 normalization
+  // is unchanged.
+  // Repinned for #9567: the Stripe payments adapter lines the recipients section cites at 1507-1537 are byte-identical
+  // at 1568-1598, after 61 lines were added above them. C1-C7 normalization is unchanged.
+  // Repinned for #13726: the categories section says a seller's correction of a TCGplayer order's address is kept
+  // beside the original, used for the label and slip, and deleted no later than the original and when the account
+  // closes. Its two new pilot-evidenced refs move the registration ref from productTruthRefs[33] to [35] with its
+  // citation unchanged. C1-C7 normalization is unchanged.
+  // Repinned when the Stripe adapters' shared plumbing moved to stripe-config: the recipients section cites the start
+  // of the card payment request, which moved from 1577-1598 to 1488-1509. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "f8a9c61cc17f8a7bab6dfc0a3e6d927c36d62567e62097ed3fdb5c1d5c595501",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1173,7 +1185,13 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // normalization is unchanged.
   // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
   // Repinned for the Corten semantic CSS guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "c2260d0a86113bb566da596411fd6f3210ae680e35aab6639db7596bd7f5378f",
+  // Repinned when the Corten paint drift guard's surface entry gained React's and the language document's surface
+  // roles, with its evidence range. No other entry changed; C1-C7 normalization is unchanged.
+  // Repinned when the unused design-system exports were deleted: the component index and export coverage entries'
+  // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
+  // Repinned when the component index generator lost its placeholder purposes, which moved its evidence range. No rule
+  // or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "e44a6bf824927af8a5c5c9b50a82486ac8cd8104b9390f4261d8c0c32bf9a3d9",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1300,7 +1318,7 @@ describe("canonical claim consistency guard", () => {
         "reconciliation recording",
         "capture fact",
       ],
-      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:270-373"],
+      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:310-413"],
     },
     ...chargeSourceRoles.slice(3).map(({ role }) => ({ name: `missing ${role}`, omitted: [role], extra: [] })),
   ])(
@@ -1388,7 +1406,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:495-513"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:506-524"],
       },
     ]);
 
@@ -1551,7 +1569,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1584-1622";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"

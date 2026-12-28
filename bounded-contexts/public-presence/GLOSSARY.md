@@ -65,6 +65,16 @@ Notes:
 - Duplicate normalized email submissions update the existing signup.
 - Waitlist Signup is not an Account, User, Buyer, or Seller.
 
+## Synthetic Waitlist Signup
+
+A **Synthetic Waitlist Signup** is a Waitlist Signup a Chase Sets release check made to prove that joining works, recognized by its tagged address of the `ops` mailbox.
+
+Notes:
+
+- The rule is `features/waitlist/domain/synthetic-signup.ts`; it reads the address, so it also covers signups recorded before the rule existed.
+- It counts toward no total, ranking, referral, or admission bar, and a Beta Admission refuses it.
+- The admin waitlist leaves it out of its list and export, and shows it only to a search for its whole address, which is how the release check confirms its own signup arrived.
+
 ## Public Referral Code
 
 A **Public Referral Code** is the immutable opaque `wlr_` capability issued to one Waitlist Signup from at least 24 cryptographically secure random bytes.
@@ -150,7 +160,7 @@ Notes:
 - Deterministic: a pure function of signup order and attributed referral counts, both replayable from recorded waitlist events. No randomness, no wall-clock reads.
 - Anti-gaming: self-referrals never record, duplicate emails collapse into one signup, and the cap keeps a late signup from leapfrogging genuine early signups entirely.
 - An invite-prioritization input, not guaranteed admission and not founder status -- wave placement still weighs Cohort Quality Signals and the Wave-1 Admission Bar.
-- Surfaced truthfully on the welcome page: the real position from the read model, or "updating" while the projection catches up, never a fake number.
+- Surfaced truthfully on the welcome page: the real position from the read model, or "updating" while the projection catches up, never a fake number. An id no Waitlist Signup was recorded for is not found.
 
 ## Waitlist Nurture Sequence
 

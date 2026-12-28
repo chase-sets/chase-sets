@@ -434,23 +434,27 @@ fn a_cursor_is_the_incumbents_text() {
         seen: 100,
         total: 240,
     };
-    assert_eq!(cursor.encode(CONNECTION), STORED);
-    assert_eq!(Cursor::decode(STORED, CONNECTION), Ok(cursor.clone()));
+    assert_eq!(cursor.encode(CONNECTION, KIND), STORED);
+    assert_eq!(Cursor::decode(STORED, CONNECTION, KIND), Ok(cursor.clone()));
     // A character over holds no byte, which Node ignores.
     let whole = ["con", "con_", "con_1"]
         .into_iter()
-        .find(|name| cursor.encode(name).len().is_multiple_of(4))
+        .find(|name| cursor.encode(name, KIND).len().is_multiple_of(4))
         .unwrap();
-    let over = format!("{}A", cursor.encode(whole));
-    assert_eq!(Cursor::decode(&over, whole), Ok(cursor));
+    let over = format!("{}A", cursor.encode(whole, KIND));
+    assert_eq!(Cursor::decode(&over, whole, KIND), Ok(cursor));
     let refused = |text: &str| {
         assert_eq!(
-            Cursor::decode(text, CONNECTION),
+            Cursor::decode(text, CONNECTION, KIND),
             Err(Stop::Poison),
             "{text}"
         )
     };
-    assert_eq!(Cursor::decode(STORED, "con_2"), Err(Stop::Poison));
+    assert_eq!(Cursor::decode(STORED, "con_2", KIND), Err(Stop::Poison));
+    assert_eq!(
+        Cursor::decode(STORED, CONNECTION, "order"),
+        Err(Stop::Poison)
+    );
     refused("");
     refused("a+b");
     refused(&format!("{STORED}="));
@@ -464,7 +468,7 @@ fn a_cursor_is_the_incumbents_text() {
         use base64::Engine;
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(js::stringify(value))
     };
-    assert!(Cursor::decode(&encoded(&stored), CONNECTION).is_ok());
+    assert!(Cursor::decode(&encoded(&stored), CONNECTION, KIND).is_ok());
     for (path, to) in [
         ("/inboundKind", json!("order")),
         ("/horizon", json!("0250")),
@@ -807,7 +811,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "order-contributions.ts",
             include_str!("../../../../connection-attention/read-model/order-contributions.ts"),
-            "2b8a23d7a45143f4defe9bfeeee5550f7ffad59019d839938caa97f63eab7dea",
+            "b423b014009fe4aa2962da8e5c40e0ae8cd6bd2988d5edac1741eb8b4019a355",
         ),
     ] {
         assert_eq!(super::observation::sha256(text), pin, "{name}");

@@ -1,0 +1,23 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/api/payments-api",
+  "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings, the checkout fee policy and what a checkout costs, for which they read Settlement wallets.",
+  "manifest": "51a689f792aa9cc4d0ca275e9680e4281b00fceb082f97887c8962f688c77340",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner",
+    "chase-sets-settlement-fulfillment-source-runner"
+  ],
+  "consumers": {
+    "src/checkout.rs": "7c0a784796eaff1f38095ba6c90a6ac8d4cf0c03d4c840fa576a68b7ee7070fc",
+    "src/fees.rs": "e8b68e7ae005f587ca9410bfb74f589c0644322794492cd7fa2b71641987c06d",
+    "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
+    "src/funding.rs": "08aa2593fb0a01b46282e0daf686446b0e2fe93d3419ad4dad3d5942313c043e",
+    "src/incumbent_tests.rs": "047d6cb9f99d02f4a27a3148c756fc63a11fc83a83072853588c9f0ab1d6e50e",
+    "src/lib.rs": "1e5bfa20310d8b4af99a45c195d10a7194cb05a2ec04b628d80626628120220d",
+    "src/methods.rs": "4a4499ebd1a7226a9869d6cb2a5097f9a52d15a3063ae798ddaa6337812e00ec",
+    "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
+    "src/payments.rs": "20f163a25627c4ddfd2fd4ad2640646f6748b34eae3dce8041c173c1c0b7d617",
+    "src/routes.rs": "8ddaf310022f2d2fd4be5d9187f610ed4a3123ed8ab700dfaa91ce50fd26dd84"
+  }
+}

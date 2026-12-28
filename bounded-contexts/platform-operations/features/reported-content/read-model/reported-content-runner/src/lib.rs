@@ -37,10 +37,12 @@ pub const ACKNOWLEDGED: &str = "platform-operations.reported-content.acknowledge
 pub const PROFILES_EVENT_TYPES: [&str; 1] = [PROFILE_REPORTED];
 pub const MARKETPLACE_EVENT_TYPES: [&str; 3] = [REPORT_SUBMITTED, AUTO_UNLISTED, OPERATOR_UNLISTED];
 pub const OPERATORS_EVENT_TYPES: [&str; 2] = [ACTION_RECORDED, ACKNOWLEDGED];
-/// The subscriptions' manifest orders.
+/// The subscriptions' manifest orders. They are one order: a stream blocked in
+/// a lower order would keep every later member from running, and no member
+/// needs another's facts first.
 pub const PROFILES_ORDER: u32 = 59;
-pub const MARKETPLACE_ORDER: u32 = 60;
-pub const OPERATORS_ORDER: u32 = 61;
+pub const MARKETPLACE_ORDER: u32 = PROFILES_ORDER;
+pub const OPERATORS_ORDER: u32 = PROFILES_ORDER;
 /// The group's `ownedTables`. Its reset is replay-only.
 pub const OWNED_TABLES: [&str; 1] = ["platform_operations_reported_content_queue_pages"];
 

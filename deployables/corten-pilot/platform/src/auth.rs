@@ -1,12 +1,9 @@
-//! Signing in through Auth's API, as both web hosts' auth host does
-//! (bounded-contexts/auth/support/route-support/auth-host.ts): the ways to sign in, the API's
-//! answers, the calls (each forwarding the browser's address), what a refusal means, and the
-//! cookies a sign-in or a sign-out leaves. Each app draws its own pages and says the refusals in
-//! its own words.
+//! Signing in through Auth's API: the ways to sign in, the API's answers, the calls (each
+//! forwarding the browser's address), what a refusal means, and the cookies a sign-in or a sign-out
+//! leaves. Each app draws its own pages and says the refusals in its own words.
 //!
-//! Every call forwards the browser's address (`X-Forwarded-For`), as the hosts' forwarded Auth
-//! transport does: the API limits failed sign-ins by that address, and without it every browser
-//! would share the web host's
+//! Every call forwards the browser's address (`X-Forwarded-For`): the API limits failed sign-ins by
+//! that address, and without it every browser would share the web host's
 //! ([chase-sets/chase-sets#10686](https://github.com/chase-sets/chase-sets/issues/10686)).
 //!
 //! A passkey is the browser's WebAuthn (`passkey.js`, Auth's passkey-browser.ts): the form's press
@@ -26,7 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    api::{ApiError, Caller, Method as Http},
+    api::{ApiError, Caller, Identity, Method as Http, Platform},
     receipt::Receipt,
     session::SESSION_COOKIE,
 };
@@ -38,6 +35,8 @@ pub const GUEST_CHECKOUT_COOKIE: &str = "chase_sets_guest_checkout";
 /// The hosts retry a password sign-in the API never received, after these waits.
 const RETRIES: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(250)];
 const AUTH: &str = "auth";
+/// How long a sign-in waits at most for Auth to catch up with its own writes ([`settle`]).
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// A way to sign in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +101,7 @@ impl Kind {
     }
 }
 
-/// Auth's `getSafeReturnTo`: a path on this site (`Local`), else `fallback`. `/\host`, which a
+/// Where a sign-in goes back to: a path on this site (`Local`), else `fallback`. `/\host`, which a
 /// browser reads as `//host`, another site, is refused, as Auth refuses it since
 /// [chase-sets/chase-sets#10687](https://github.com/chase-sets/chase-sets/issues/10687); so are a
 /// control character and a `.` or `..` segment.
@@ -137,6 +136,31 @@ impl Authenticated {
             }
         };
         SetCookie::try_new(name, token).ok().map(|c| c.max_age(seconds_until(expires_at)))
+    }
+}
+
+/// Waits until Auth reads the session a sign-in started together with what the sign-in wrote
+/// (`receipt`): a new account's membership, or the email an emailed link verified. Sent on before
+/// that, the browser can land on a page drawn for someone signed out, or on one that asks for the
+/// email to be verified again. The API does the waiting, for [`SETTLE`] at most, and the sign-in
+/// goes on either way.
+pub async fn settle(
+    platform: &Platform,
+    headers: &HeaderMap,
+    proto: &'static str,
+    signed_in: &Authenticated,
+    receipt: Option<&Receipt>,
+) {
+    let (Authenticated::SessionStarted { session_token, .. }, Some(receipt)) = (signed_in, receipt) else { return };
+    let Ok(cookie) = HeaderValue::from_str(&format!("{SESSION_COOKIE}={session_token}")) else { return };
+    let mut own = HeaderMap::new();
+    own.insert(header::COOKIE, cookie);
+    if let Some(host) = headers.get(header::HOST) {
+        own.insert(header::HOST, host.clone());
+    }
+    let caller = platform.caller(&own, proto, Some(receipt));
+    if !matches!(tokio::time::timeout(SETTLE, caller.identify()).await, Ok(Identity::Actor(_))) {
+        tracing::warn!("a new session could not be read after the sign-in's writes");
     }
 }
 
@@ -182,8 +206,8 @@ pub async fn call_written<T: DeserializeOwned>(
     sent(caller, caller.request(Http::POST, path, AUTH), client, body).await
 }
 
-/// An auth call only a host may make (the guest checkout's claim, `createInternalAuthRequestApiClient`):
-/// the same call with the platform's internal capability.
+/// An auth call only a host may make (the guest checkout's claim): the same call with the
+/// platform's internal capability.
 pub async fn call_internal<T: DeserializeOwned>(
     caller: &Caller<'_>,
     client: Option<ClientIp>,
@@ -193,9 +217,8 @@ pub async fn call_internal<T: DeserializeOwned>(
     sent(caller, caller.request_internal(Http::POST, path, AUTH), client, body).await
 }
 
-/// An auth read only a host may make (a guest checkout's own contact,
-/// `createInternalAuthRequestApiClient`'s `GET`): the read with the platform's internal capability
-/// and the browser's address, which Auth's per-address limiter counts.
+/// An auth read only a host may make (a guest checkout's own contact): the read with the platform's
+/// internal capability and the browser's address, which Auth's per-address limiter counts.
 pub async fn read_internal<T: DeserializeOwned>(
     caller: &Caller<'_>,
     client: Option<ClientIp>,
@@ -364,7 +387,7 @@ pub async fn passkey(
     call(caller, client, "/api/auth/passkeys/sign-in", Value::Object(credential.json())).await
 }
 
-/// What a refusal means for the page (`authApiActionError`), which each app says in its words.
+/// What a refusal means for the page, which each app says in its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// No answer from the API: sign-in is unavailable for now (503).
@@ -522,6 +545,14 @@ mod tests {
         assert_eq!(safe_return_to(Some("//example.com/"), "/account"), "/account");
         assert_eq!(safe_return_to(Some("/\\example.com/"), "/account"), "/account", "a browser reads it as //example.com");
         assert_eq!(safe_return_to(Some("/a\nb"), "/account"), "/account");
+        // The paths Auth's own routes refuse (`same-site-path.test-support.ts`).
+        for path in ["account", "", "/account\\settings", "\t/account", "/account\n", " /account"] {
+            assert_eq!(safe_return_to(Some(path), "/account/orders"), "/account/orders", "{path:?}");
+        }
+        for control in (0..=0x1f).chain([0x7f]).map(char::from) {
+            let path = format!("/account{control}/settings");
+            assert_eq!(safe_return_to(Some(&path), "/account/orders"), "/account/orders", "{path:?}");
+        }
     }
 
     #[test]

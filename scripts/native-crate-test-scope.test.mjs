@@ -150,6 +150,58 @@ describe("native crate test scope", () => {
     expect(select(["README.md", "bounded-contexts/a/read-model/other.ts"])).toEqual([]);
   });
 
+  it("selects a native host, which builds on a crate that is tested elsewhere", async () => {
+    const root = fixture();
+    write(root, "deployables/pilot/Cargo.toml", '[workspace]\nresolver = "2"\nmembers = ["platform", "web"]\n');
+    crate(root, "deployables/pilot/platform", "pilot-platform", {
+      sources: {
+        "src/lib.rs": 'pub const TOKENS: &str = include_str!("../../tokens.json");\n',
+        "src/tests.rs": 'const THEME: &str = include_str!("../../theme.json");\n',
+      },
+    });
+    crate(root, "deployables/pilot/web", "pilot-web");
+    crate(root, "deployables/other/native", "other-host");
+    const host = "deployables/platform-api/native";
+    crate(root, host, "api-host", {
+      manifest:
+        '[dependencies]\npilot-platform = { path = "../../pilot/platform" }\nshared = { path = "../../../infrastructure/shared" }\n',
+      sources: { "src/incumbent_tests.rs": 'const APP: &str = include_str!("../../src/app.ts");\n' },
+    });
+
+    const inputs = await nativeCrateInputs(root);
+    expect(inputs.map((entry) => entry.crate)).not.toContain("deployables/pilot/platform");
+    expect(inputs.map((entry) => entry.crate)).not.toContain("deployables/other/native");
+    expect(inputs.find((entry) => entry.crate === host)).toEqual({
+      crate: host,
+      inputs: ["deployables/platform-api/src/app.ts"],
+      dependencies: ["deployables/pilot/platform", "infrastructure/shared"],
+      dependencyInputs: ["deployables/pilot/Cargo.toml", "deployables/pilot/tokens.json", "infrastructure/wake.json"],
+    });
+    const select = (files) => selectNativeCrates(inputs, files);
+    for (const file of [
+      "deployables/platform-api/src/app.ts",
+      host + "/src/lib.rs",
+      host + "/Cargo.lock",
+      "deployables/pilot/platform/src/lib.rs",
+      "deployables/pilot/tokens.json",
+      "deployables/pilot/Cargo.toml",
+    ])
+      expect(select([file])).toEqual([host]);
+    for (const file of [
+      "deployables/platform-api/src/other.ts",
+      host + "/README.md",
+      "deployables/pilot/platform/src/tests.rs",
+      "deployables/pilot/theme.json",
+      "deployables/pilot/web/src/lib.rs",
+    ])
+      expect(select([file])).toEqual([]);
+    expect(select(["infrastructure/shared/src/lib.rs"])).toEqual([
+      "bounded-contexts/a/read-model/a-runner",
+      host,
+      "infrastructure/shared",
+    ]);
+  });
+
   it("runs one crate for a workflow change and every crate when the selection itself is in doubt", async () => {
     const inputs = await nativeCrateInputs(fixture());
     const all = inputs.map((entry) => entry.crate);
@@ -185,6 +237,27 @@ describe("native crate test scope", () => {
     expect(select(["bounded-contexts/discovery/tests/worker-graph.contract.json"])).toContain(
       "infrastructure/platform-policy/native-projection-runner",
     );
+    const host = "deployables/platform-api/native";
+    expect(dependents).toContain(host);
+    for (const file of ["deployables/platform-api/src/app.ts", "infrastructure/observability/native/src/lib.rs"])
+      expect(select([file])).toContain(host);
+    // The worker's host compiles every runner it registers, so a change to one runs the host's tests too.
+    const worker = "deployables/platform-worker/native";
+    expect(dependents).toContain(worker);
+    expect(select([worker + "/src/projections/tests.rs"])).toEqual([worker]);
+    expect(select([runner + "/src/lib.rs"])).toEqual([runner, worker]);
+  }, 60_000);
+
+  it("runs the native hosts' tests here because their image build does not", async () => {
+    const stages = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8").replaceAll("\r\n", "\n").split("\nFROM ");
+    const built = stages.filter(
+      (stage) => stage.includes("cargo build --release") || stage.includes('cargo build "$@"'),
+    );
+    const hosts = built.map((stage) => /^WORKDIR \/src\/(\S+)$/m.exec(stage)?.[1]);
+    expect(hosts).toEqual(["deployables/platform-worker/native", "deployables/platform-api/native"]);
+    for (const stage of stages) expect(stage).not.toContain("cargo test");
+    const tested = (await nativeCrateInputs(repoRoot)).map((entry) => entry.crate);
+    for (const host of hosts) expect(tested).toContain(host);
   }, 60_000);
 
   it("lets PR Required skip Native Crate Tests only for an empty selection", () => {

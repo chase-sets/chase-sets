@@ -6,6 +6,7 @@ import {
   type MarketplaceListingPhotoAssetRole,
   type MarketplaceListingPhotoAssetVariant,
 } from "../domain/domain";
+import type { ListingPhotoImageWork } from "./listing-photo-line";
 import {
   assertDecodedImageWithinBudget,
   DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
@@ -13,7 +14,8 @@ import {
 } from "../domain/evidence-governance";
 
 const LISTING_PHOTO_CACHE_CONTROL = "public, max-age=31536000, immutable";
-const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v1";
+// v1 dropped a photo's EXIF orientation without applying it, so only the key tells which stored photos may lie sideways.
+const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v2";
 
 export const LISTING_PHOTO_VARIANT_SPECS: readonly Readonly<{
   role: Exclude<MarketplaceListingPhotoAssetRole, "source">;
@@ -74,11 +76,12 @@ export type NormalizeListingPhotoInput = Readonly<{
   maxSourcePixels?: number;
   photoStorage: ListingPhotoStorage;
   imageProcessor?: ListingPhotoImageProcessor;
+  /** Decides when the picture is decoded and encoded; storing it is not part of that turn. */
+  imageWork?: ListingPhotoImageWork;
 }>;
 
-export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): Promise<MarketplaceListingPhoto> {
+async function drawListingPhoto(input: NormalizeListingPhotoInput) {
   const imageProcessor = input.imageProcessor ?? sharpListingPhotoImageProcessor;
-  const sourceHash = hashBytes(input.sourceBody);
   // Validate the decoded content is a real image with sane dimensions BEFORE
   // any expensive re-encode, so a malformed file or decompression bomb fails
   // safely rather than exhausting memory during normalization.
@@ -92,26 +95,35 @@ export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): 
   assertDecodedImageWithinBudget(sourceMetadata, {
     maxSourcePixels: input.maxSourcePixels ?? DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
   });
-  const source = await storeVariant({
-    photoStorage: input.photoStorage,
-    storageKey: `${input.storageBaseKey}/source-${sourceHash.slice(0, 12)}-${DISPLAY_NORMALIZATION_VERSION}-${displayHash.slice(0, 12)}.webp`,
-    body: displayBody,
-    width: sourceMetadata.width,
-    height: sourceMetadata.height,
-    role: "source",
-    density: null,
-    generatedAt: input.generatedAt,
-  });
-  const variants: MarketplaceListingPhotoAssetVariant[] = [];
-
+  const resizedVariants: Awaited<ReturnType<ListingPhotoImageProcessor["resizeToWebp"]>>[] = [];
   for (const spec of LISTING_PHOTO_VARIANT_SPECS) {
-    const resized = await imageProcessor.resizeToWebp({
+    resizedVariants.push(
+      await imageProcessor.resizeToWebp({ body: displayBody, width: spec.width, quality: spec.quality }),
+    );
+  }
+
+  return { displayBody, displayHash, sourceMetadata, resizedVariants };
+}
+
+export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): Promise<MarketplaceListingPhoto> {
+  const sourceHash = hashBytes(input.sourceBody);
+  const imageWork = input.imageWork ?? ((work) => work());
+  const { displayBody, displayHash, sourceMetadata, resizedVariants } = await imageWork(() => drawListingPhoto(input));
+
+  const [source, ...variants] = await allStored(input.photoStorage, [
+    storeVariant({
+      photoStorage: input.photoStorage,
+      storageKey: `${input.storageBaseKey}/source-${sourceHash.slice(0, 12)}-${DISPLAY_NORMALIZATION_VERSION}-${displayHash.slice(0, 12)}.webp`,
       body: displayBody,
-      width: spec.width,
-      quality: spec.quality,
-    });
-    variants.push(
-      await storeVariant({
+      width: sourceMetadata.width,
+      height: sourceMetadata.height,
+      role: "source",
+      density: null,
+      generatedAt: input.generatedAt,
+    }),
+    ...LISTING_PHOTO_VARIANT_SPECS.map((spec, index) => {
+      const resized = resizedVariants[index]!;
+      return storeVariant({
         photoStorage: input.photoStorage,
         storageKey: `${input.storageBaseKey}/${spec.role}-${spec.width}w-${spec.density}x-${sourceHash.slice(0, 12)}-${DISPLAY_NORMALIZATION_VERSION}-${displayHash.slice(0, 12)}.webp`,
         body: resized.body,
@@ -120,9 +132,9 @@ export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): 
         role: spec.role,
         density: spec.density,
         generatedAt: input.generatedAt,
-      }),
-    );
-  }
+      });
+    }),
+  ]);
 
   return {
     photoId: input.photoId,
@@ -154,6 +166,24 @@ async function readableImage<T>(read: () => Promise<T>): Promise<T> {
     if (error instanceof MarketplaceEvidenceGovernanceError) throw error;
     throw new MarketplaceEvidenceGovernanceError("Listing evidence image could not be read.", "unreadable-image");
   }
+}
+
+// Waits for every write before failing, so no write is still running once the upload has been refused. No Listing
+// records the files of a failed upload, so nothing would remove them later: they go now, if storage lets them.
+async function allStored(
+  photoStorage: ListingPhotoStorage,
+  writes: readonly [Promise<MarketplaceListingPhotoAssetVariant>, ...Promise<MarketplaceListingPhotoAssetVariant>[]],
+): Promise<[MarketplaceListingPhotoAssetVariant, ...MarketplaceListingPhotoAssetVariant[]]> {
+  const settled = await Promise.allSettled(writes);
+  const stored = settled.flatMap((write) => (write.status === "fulfilled" ? [write.value.storageKey] : []));
+  if (stored.length > 0 && stored.length < writes.length) {
+    try {
+      await photoStorage.deleteObjects?.(stored);
+    } catch {
+      // The failed write is what the caller has to hear about.
+    }
+  }
+  return Promise.all(writes);
 }
 
 async function storeVariant(input: {
@@ -191,6 +221,10 @@ async function storeVariant(input: {
 // `assertDecodedImageWithinBudget` applied to the reported dimensions.
 const SHARP_INPUT_PIXEL_LIMIT = DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS;
 
+// For lossless WebP, quality is how hard the encoder searches, never how the picture looks: every value
+// decodes to the same pixels. 30 gives files the same size as 100 in about half the time on phone photos.
+const LOSSLESS_SEARCH_QUALITY = 30;
+
 const sharpListingPhotoImageProcessor: ListingPhotoImageProcessor = {
   async metadata(body) {
     const metadata = await sharp(body, { limitInputPixels: SHARP_INPUT_PIXEL_LIMIT }).metadata();
@@ -205,9 +239,10 @@ const sharpListingPhotoImageProcessor: ListingPhotoImageProcessor = {
   },
   async normalizeDisplaySource(body) {
     const { data } = await sharp(body, { limitInputPixels: SHARP_INPUT_PIXEL_LIMIT })
+      .autoOrient()
       .ensureAlpha()
       .trim({ threshold: 8 })
-      .webp({ quality: 100, lossless: true })
+      .webp({ quality: LOSSLESS_SEARCH_QUALITY, lossless: true })
       .toBuffer({ resolveWithObject: true });
 
     return new Uint8Array(data);

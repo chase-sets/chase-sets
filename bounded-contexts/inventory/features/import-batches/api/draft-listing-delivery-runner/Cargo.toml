@@ -1,0 +1,24 @@
+[package]
+name = "chase-sets-inventory-draft-listing-delivery-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"], optional = true }
+
+[dev-dependencies]
+# The parity example hands each message to Marketplace as the host does.
+chase-sets-marketplace-inventory-draft-consumer-runner = { path = "../../../../../marketplace/features/listings/api/inventory-draft-consumer-runner", features = ["native-postgres"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "inventory_draft_listing_delivery_parity"
+required-features = ["native-postgres"]

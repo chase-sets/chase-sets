@@ -46,8 +46,10 @@ export const channelsEnglishTranslations = {
   "channels.ebay.sales.quantity": "Quantity: {count}",
   "channels.ebay.sales.cancelled":
     "This order was canceled after the sale was counted. If you still have the item, add it back to your stock.",
+  "channels.ebay.sales.refunded":
+    "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
   "channels.ebay.sales.quantityChanged":
-    "eBay changed the quantity after the sale was counted. Check that your stock is right.",
+    "eBay changed this order after the sale was counted. Check the quantity and any refund on eBay, and that your stock is right. If a refund didn’t go through and you haven’t sent the item, ship the order on eBay.",
   "channels.ebay.sales.inCheck":
     "This sold while your listings were being checked, so your stock may not include it yet.",
   "channels.ebay.sales.unmappedLocation":
@@ -73,7 +75,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.eyebrow": "eBay",
   "channels.ebay.matches.intro": "Match listings to your inventory without adding stock or changing anything on eBay.",
   "channels.ebay.matches.scope":
-    "Listings made in Seller Hub or other tools are shown separately. Chase Sets never changes them unless you move them.",
+    "Listings made in Seller Hub or other tools are shown separately. Chase Sets changes them only when you ask.",
   "channels.ebay.matches.empty": "No listings were available to match.",
   "channels.ebay.matches.linked": "Linked",
   "channels.ebay.matches.preview": "Ready to manage",
@@ -138,7 +140,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.legacy.variations": "Variations: {count}",
   "channels.ebay.matches.legacy.move_title": "Move listings to Chase Sets",
   "channels.ebay.matches.legacy.move_intro":
-    "eBay keeps each listing live and moves it to the Inventory API, so Chase Sets can update its price and stock. Nothing is relisted. After a move, Seller Hub can’t change that listing’s buyer requirements or upgrades such as a bold title.",
+    "eBay keeps each listing live and moves it to the Inventory API, so Chase Sets can update its price and stock. Nothing is relisted. eBay only moves a listing that uses business policies with immediate payment and has an item location. After a move, Seller Hub can’t change that listing’s buyer requirements or upgrades such as a bold title.",
   "channels.ebay.matches.legacy.move_limit": "You can move up to 25 listings at a time.",
   "channels.ebay.matches.legacy.confirm": "I understand that moving a listing can’t be undone",
   "channels.ebay.matches.legacy.move": "Move selected listings",

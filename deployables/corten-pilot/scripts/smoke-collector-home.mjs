@@ -63,15 +63,30 @@ async function open(width, javaScriptEnabled = true, forcedColors = "none") {
     "href",
     "https://marketplace.chasesets.com/search",
   );
-  await expect(page.getByRole("link", { name: "Seller access" })).toHaveAttribute(
-    "href",
-    "https://marketplace.chasesets.com/account/sales",
-  );
-  const shelf = page.getByRole("list", { name: "What’s coming at launch" });
-  await expect(shelf.getByRole("listitem")).toHaveCount(3);
-  await expect(shelf.locator("strong")).toHaveText(["Trading card singles", "Graded cards", "Sealed products"]);
-  await expect(shelf.getByText("Booster boxes and collection boxes")).toBeVisible();
-  await expect(shelf.getByRole("link")).toHaveCount(0);
+  // Trading is not open: the rail offers the catalog and the form, and no way in to buy or sell.
+  const rail = page.getByRole("region", { name: "Take a look" });
+  await expect(rail.getByRole("listitem")).toHaveCount(2);
+  await expect(rail.getByRole("link")).toHaveText(["Search the marketplace", "Request early access"]);
+  await expect(rail.getByRole("link", { name: "Request early access" })).toHaveAttribute("href", "/#waitlist-form");
+  const ways = await rail.getByRole("listitem").evaluateAll((all) => all.map((item) => item.getBoundingClientRect()));
+  assert(Math.abs(ways[0].top - ways[1].top) <= 1 && ways[1].left > ways[0].right, "the two choices share one row");
+  // The sample order is on the page with or without script: a table, labelled as a sample.
+  const sample = page.locator("#compare-shipping");
+  await expect(sample.getByText("Sample order", { exact: true })).toBeVisible();
+  await expect(sample.getByText("Illustration only. These are not listings or a delivery quote.")).toBeVisible();
+  const carts = sample.getByRole("table", { name: "Three cards to go" });
+  await expect(carts.getByRole("columnheader")).toHaveText([
+    /Lowest item prices\s*2 packages/,
+    /One seller\s*1 package/,
+  ]);
+  await expect(carts.getByRole("row", { name: /3 cards/ }).getByRole("cell")).toHaveText(["$4.00", "$4.75"]);
+  await expect(carts.getByRole("row", { name: /^Shipping/ }).getByRole("cell")).toHaveText(["$3.50", "$1.50"]);
+  await expect(carts.getByRole("row", { name: /Estimated before tax/ }).getByRole("cell")).toHaveText([
+    "$7.50",
+    "$6.25",
+  ]);
+  await expect(sample.getByRole("link")).toHaveCount(0);
+  await expect(sample.getByRole("radio")).toHaveCount(0);
   await expect(page.locator('form[method="post"][action="/"]')).toHaveCount(2);
   await expect(page.locator('form[method="post"][action="/appearance"]')).toHaveCount(1);
   await expect(page.locator('[data-sticky="mobile"]')).toBeHidden();
@@ -157,6 +172,30 @@ async function checkInvitation(page, width) {
     { columns: 4, hidden: 0 },
     "every marketplace is compared without a sideways scroll at " + width,
   );
+  // The Founders draft is one line under the fee table: its name, that it is not in effect, its terms.
+  const draft = page.locator('section[data-section="fee_comparison"] section[data-section="founders_offer"]');
+  await expect(page.locator('section[data-section="founders_offer"]')).toHaveCount(1);
+  await expect(draft.getByRole("heading", { name: "Founders offer draft" })).toBeVisible();
+  await expect(draft).toContainText("The offer isn’t in effect.");
+  const terms = draft.getByRole("link", { name: "Read the draft terms" });
+  await expect(terms).toHaveAttribute("href", "/founders");
+  const termsBox = await terms.boundingBox();
+  assert(termsBox.height >= 24 && termsBox.x >= 0 && termsBox.x + termsBox.width <= width, "draft terms link");
+  const table = await page.locator('section[data-section="fee_comparison"] .home-page__table-box').boundingBox();
+  const line = await draft.boundingBox();
+  assert(
+    line.y >= table.y + table.height && line.y - (table.y + table.height) <= 32,
+    "the draft's line follows the table",
+  );
+  // The request comes first: Discord follows the full form, and no byline stands before it.
+  const closing = page.locator('section[data-section="final_cta"]');
+  await expect(closing).not.toContainText("Founder, Chase Sets");
+  const discordAfterForm = await closing.evaluate((section) => {
+    const form = section.querySelector("form");
+    const discord = section.querySelector('[data-cta="final_cta"][data-target="discord"]');
+    return Boolean(form.compareDocumentPosition(discord) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  assert(discordAfterForm, "Discord follows the full form");
   const theme = await page.locator("html").getAttribute("data-theme");
   for (const section of ["game_roster", "fee_comparison", "final_cta"]) {
     const name = `public-${section}-${theme}-${width}.png`;
@@ -165,7 +204,7 @@ async function checkInvitation(page, width) {
   }
 }
 
-async function capture(page, name) {
+async function capture(page, name, fullPage = false) {
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all(
@@ -177,7 +216,61 @@ async function capture(page, name) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflow <= 1, name + " overflows by " + overflow + "px");
   const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + name + ".png", import.meta.url));
-  await page.screenshot({ path, animations: "disabled" });
+  await page.screenshot({ path, animations: "disabled", fullPage });
+}
+
+// The pages a visitor opens next, and the parts of the landing page no other picture shows.
+async function checkOtherPages(width) {
+  const page = await open(width);
+  for (const theme of ["dark", "light"]) {
+    await page.context().addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin }]);
+    for (const [name, path, status] of [
+      ["compare", "/compare/ebay?price=40&cards=3", 200],
+      ["help", "/help", 200],
+      ["help-category", "/help/selling", 200],
+      ["welcome", "/welcome?signup=wls_01&role=sell", 200],
+      ["founders-terms", "/founders", 200],
+      ["missing", "/no-such-page", 404],
+    ]) {
+      const response = await page.goto(path);
+      assert.equal(response.status(), status, path);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      if (name === "compare") {
+        // Every answer reads without a sideways scroll: a phone stacks each row under its topic.
+        const comparison = page.locator('[data-public-presence-section="compare_table"] table');
+        const hidden = await comparison.evaluate(
+          (table) => table.parentElement.scrollWidth - table.parentElement.clientWidth,
+        );
+        assert.equal(hidden, 0, "the comparison scrolls sideways at " + width);
+        // The calculator keeps all three marketplaces in view too.
+        const sums = page.locator('[data-public-presence-section="fee_calculator"] table');
+        const cut = await sums.evaluate((table) => table.parentElement.scrollWidth - table.parentElement.clientWidth);
+        assert.equal(cut, 0, "the calculator scrolls sideways at " + width);
+        await expect(sums.getByRole("row", { name: /^You keep before shipping/ })).toContainText("$108.30");
+        await expect(comparison.getByText("Pokémon (English and Japanese)", { exact: false })).toBeVisible();
+        if (width < 640) {
+          const labels = await comparison
+            .locator("tbody td")
+            .evaluateAll((cells) => [...new Set(cells.map((cell) => getComputedStyle(cell, "::before").content))]);
+          assert.deepEqual(labels, ['"Chase Sets"', '"eBay"'], "each stacked answer names its marketplace");
+        }
+      }
+      if (name === "welcome") await expect(page.getByText("Pokémon", { exact: true }).first()).toBeVisible();
+      await capture(page, `public-${name}-${theme}-${width}`, true);
+    }
+    await page.goto("/");
+    const part = async (locator, name) => {
+      await expect(locator).toBeVisible();
+      const file = `public-${name}-${theme}-${width}.png`;
+      const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + file, import.meta.url));
+      await locator.screenshot({ path, animations: "disabled" });
+    };
+    await part(page.getByRole("region", { name: "Marketplace announcements" }), "announcements");
+    await part(page.locator('section[data-section="founders_offer"]'), "founders_offer");
+    await page.locator('section[data-section="game_roster"]').evaluate((section) => section.scrollIntoView());
+    await part(page.locator(`[data-sticky="${width < 768 ? "mobile" : "desktop"}"]`), "sticky");
+  }
+  await page.context().close();
 }
 
 async function auditMain(page, name) {
@@ -261,6 +354,8 @@ async function choose(page, name, current, shot, scripted = true, nextField = nu
   assert.equal((await posted).status(), scripted ? 200 : 303);
   await expect(page.locator("html")).toHaveAttribute("data-color-mode", name.toLowerCase());
   await expect(page).toHaveURL(before);
+  // Without a script this is a new page, which has no colors until its stylesheet is in.
+  await page.waitForLoadState("load");
   const toolbar = await page.evaluate(() =>
     [...document.querySelectorAll('meta[name="theme-color"]')]
       .filter((tag) => matchMedia(tag.media).matches)
@@ -277,38 +372,27 @@ async function choose(page, name, current, shot, scripted = true, nextField = nu
   assert.ok(cookie?.httpOnly && cookie.value === name.toLowerCase());
 }
 
-async function compare(page, snapshot) {
-  const trigger = page.getByRole("link", { name: "Compare shipping" });
-  await trigger.focus();
-  await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toHaveJSProperty("open", true);
-  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "comparison sheet overflows");
-  await expect(dialog.locator("dl:visible")).toHaveCount(1);
-  await expect(dialog.locator("dl:visible")).toContainText("$7.50");
-  await expect(dialog.locator("dl:visible dd")).toHaveText(["$4.00", "$3.50", "$7.50"]);
-  await expect(dialog.locator(".foil-panel__amounts:visible")).toHaveCSS("display", "grid");
-  await expect(dialog.locator("#compare-shipping")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("link", { name: "Close" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("radio").first()).toBeFocused();
-  await page.keyboard.press("ArrowRight");
-  await expect(dialog.locator("dl:visible")).toHaveCount(1);
-  await expect(dialog.locator("dl:visible")).toContainText("$6.25");
-  await expect(dialog.locator("dl:visible dd")).toHaveText(["$4.75", "$1.50", "$6.25"]);
-  await expect(dialog.locator("dl:visible")).toContainText("1 package");
-  if (snapshot) await capture(page, snapshot);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await expect(dialog.locator("dl:visible")).toContainText("$6.25");
-  await dialog.getByRole("link", { name: "Close" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(trigger).toBeFocused();
-  await expect(page.locator('#waitlist-form input[value="both"]')).toBeChecked();
+// Both carts and every amount are in view together, inside their panel, at this width.
+async function checkSample(page, width, snapshot) {
+  const sample = page.locator("#compare-shipping");
+  await sample.scrollIntoViewIfNeeded();
+  const panel = await sample.boundingBox();
+  assert(panel.x >= 0 && panel.x + panel.width <= width, "the sample order leaves the page at " + width);
+  const carts = sample.getByRole("table");
+  for (const cell of await carts.locator("th, td").all()) {
+    const box = await cell.boundingBox();
+    assert(
+      box.x >= panel.x && box.x + box.width <= panel.x + panel.width + 1,
+      "a cart's amount leaves the sample order at " + width,
+    );
+  }
+  const columns = await carts.getByRole("columnheader").evaluateAll((all) => all.map((cell) => cell.offsetWidth));
+  assert(Math.abs(columns[0] - columns[1]) <= 1, "the two carts get the same room: " + columns);
+  await expect(sample.getByText("The cards cost more from one seller", { exact: false })).toBeVisible();
+  if (snapshot) {
+    const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + snapshot + ".png", import.meta.url));
+    await sample.screenshot({ path, animations: "disabled" });
+  }
 }
 
 try {
@@ -372,6 +456,7 @@ try {
         "only the selected publisher example should load on entry, under 50 KB",
       );
     }
+    await capture(page, "public-landing-dark-" + width, true);
     if (width === 390) {
       await expect(page.locator('#waitlist-form button[type="submit"]')).toBeInViewport({ ratio: 1 });
       await auditMain(page, "landing dark");
@@ -398,7 +483,7 @@ try {
     const themeBox = await theme.boundingBox();
     const navBox = await nav.boundingBox();
     assert.ok(Math.abs(themeBox.y - navBox.y) < 2, "navigation should fit in a single row");
-    await compare(page, width === 390 ? "public-shipping" : null);
+    await checkSample(page, width, width === 390 ? "public-shipping" : null);
     await checkInvitation(page, width);
     const draft = page.locator('#waitlist-form input[type="email"]');
     await draft.fill("collector@example.test");
@@ -410,6 +495,7 @@ try {
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
     await capture(page, "public-light-" + width);
+    await capture(page, "public-landing-light-" + width, true);
     if (width === 390) {
       await auditMain(page, "landing light");
       await page.setViewportSize({ width, height: 664 });
@@ -432,6 +518,10 @@ try {
       await amount.fill("52");
       const result = page.locator('[data-public-presence-section="fee_calculator"] caption');
       await expect(result).toContainText("$156.00");
+      // Order Protection comes off the order as its own line, and what is kept is before shipping.
+      const calculator = page.locator('[data-public-presence-section="fee_calculator"]');
+      await expect(calculator.getByRole("row", { name: /^Order Protection/ })).toContainText("$1.56");
+      await expect(calculator.getByRole("row", { name: /^You keep before shipping/ })).toContainText("$141.06");
       await choose(page, "System", "Light", null, true, amount);
       await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
       await expect(amount).toHaveValue("52");
@@ -480,6 +570,7 @@ try {
     if (choice === "dark") await choose(history, "Light", "Dark", null);
   }
   await history.context().close();
+  for (const width of [390, 1280, 320, 768]) await checkOtherPages(width);
   const noScript = await open(390, false);
   await choose(noScript, "Light", "Dark", null, false);
   await noScript.reload();
@@ -512,14 +603,7 @@ try {
   await print.tap();
   await expect(print).toBeChecked();
   await checkPrintFrame(noScript.getByRole("group", { name: "Explore three sets" }));
-  await noScript.getByRole("link", { name: "Compare shipping" }).click();
-  const inline = noScript.locator("#compare-shipping");
-  await expect(inline).toBeVisible();
-  await expect(inline.locator("dl:visible")).toContainText("$7.50");
-  await inline.getByRole("radio", { name: "One seller" }).check();
-  await expect(inline.locator("dl:visible")).toContainText("$6.25");
-  await inline.getByRole("link", { name: "Close" }).click();
-  await expect(inline).toBeHidden();
+  await checkSample(noScript, 390, null);
   await noScript.locator('[data-cta="nav"]').click();
   await expect(noScript.locator("#waitlist-form")).toBeInViewport();
   await noScript.context().close();

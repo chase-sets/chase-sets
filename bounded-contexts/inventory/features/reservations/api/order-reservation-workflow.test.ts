@@ -96,6 +96,7 @@ function createServices(
     })),
     releaseHold: vi.fn(),
     expireDueCheckoutHolds: vi.fn(),
+    sweepDueCheckoutHolds: vi.fn(),
     extendCheckoutHold: vi.fn(),
     getHold: vi.fn(),
     getHoldState: vi.fn(),
@@ -250,6 +251,41 @@ describe("order inventory reservation workflow", () => {
       }),
       context,
     );
+  });
+
+  it("places a hold from free stock when the named checkout hold can no longer be used", async () => {
+    const services = createServices({
+      planConvertCheckoutHold: vi.fn(async () => ({ kind: "unavailable" as const })),
+    });
+
+    await reserveOrderInventoryRequest(services, {
+      orderId: "ord_1",
+      request: { ...request, holdId: "hld_checkout_session_line_1" },
+      context,
+    });
+
+    const holdId = orderReservationHoldId(request.reservationRequestId);
+    expect(services.holds.planCreateHold).toHaveBeenCalledWith(
+      expect.objectContaining({ holdId, quantity: request.quantity, purpose: "order" }),
+      context,
+    );
+    expect(services.reservations.planConfirmation).toHaveBeenCalledWith(expect.objectContaining({ holdId }), context);
+    expect(services.appendToStreams).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an order to be decided again when its stock changes before the append", async () => {
+    const conflict = Object.assign(new Error("Stream moved."), { code: "concurrency_conflict" });
+    const services = createServices({
+      appendToStreams: vi.fn(async () => {
+        throw conflict;
+      }),
+    });
+
+    await expect(reserveOrderInventoryRequest(services, { orderId: "ord_1", request, context })).rejects.toMatchObject({
+      projectionFailureKind: "transient",
+      cause: conflict,
+    });
+    expect(services.reservations.commandHandler).not.toHaveBeenCalled();
   });
 
   it("rejects a reservation for terminal stock exhaustion", async () => {

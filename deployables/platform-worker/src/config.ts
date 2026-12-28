@@ -58,6 +58,7 @@ export type PlatformWorkerPoolConfig = PlatformPoolConfig;
 export type PlatformWorkerConfig = Readonly<{
   channelCredentialKeyring: ChannelCredentialKeyring | null;
   ebayOAuthConfiguration: EbayOAuthConfiguration | null;
+  ebayListingLabelsEnabled: boolean;
   runtimeProfile: PlatformWorkerRuntimeProfile;
   deploymentEnvironment: DeploymentEnvironment;
   taxProviderBackedQuotesRequired: boolean;
@@ -143,6 +144,12 @@ export type PlatformWorkerConfig = Readonly<{
    * default: their TypeScript runners keep them.
    */
   nativeJobs: readonly NativeJobName[];
+  /**
+   * Whether caught-up native groups rest on the same Rust host's idle check, which
+   * reads their contexts through this worker's own pooled query URLs once a second.
+   * `off` by default: each group's own polling reads its sources.
+   */
+  nativeIdleCheck: "off" | "native";
   /**
    * Direct (session) URLs for the app roles the native host binds, by context.
    * The query URLs go through transaction pools, which the host cannot verify
@@ -548,6 +555,7 @@ export function loadConfig(): PlatformWorkerConfig {
       discoveryCategoryHost,
     ),
     nativeJobs: loadNativeJobs(process.env.WORKER_NATIVE_JOBS, discoveryCategoryHost),
+    nativeIdleCheck: loadNativeIdleCheckMode(process.env.WORKER_NATIVE_IDLE_CHECK, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -698,6 +706,7 @@ export function loadConfig(): PlatformWorkerConfig {
       process.env.EBAY_OAUTH_RUNAME,
       getBooleanEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", false),
     ),
+    ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
     googleMerchant: loadGoogleMerchantConfig({
       syncEnabled: googleMerchantSyncEnabled,
       dryRun: googleMerchantDryRun,
@@ -887,6 +896,18 @@ export function loadDiscoverySearchHostMode(
     throw new Error(
       "WORKER_DISCOVERY_SEARCH_HOST must be native; the TypeScript runner is retired. Only a landing worker is off.",
     );
+  }
+  return mode;
+}
+
+/** The idle check is served by the category host's process, so it needs that host. */
+export function loadNativeIdleCheckMode(value: string | undefined, categoryHost: "off" | "native"): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_NATIVE_IDLE_CHECK must be off or native.");
+  }
+  if (mode === "native" && categoryHost !== "native") {
+    throw new Error("WORKER_NATIVE_IDLE_CHECK=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
   }
   return mode;
 }

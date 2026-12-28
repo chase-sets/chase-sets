@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import { resolveRolePermissions } from "@chase-sets/auth-context";
+import { resolveRolePermissions, type ResolvedActor } from "@chase-sets/auth-context";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -12,6 +12,7 @@ import {
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import { module as authModule } from "../../index";
 import { listAccountSelectionMemberships } from "../../features/account-selection/read-model/queries";
 import { toSessionStreamId } from "../../features/sessions/domain/auth-flow";
@@ -37,8 +38,9 @@ import {
   insertGuestCheckoutClaimToken,
   insertMagicLinkToken,
   insertPhoneCodeToken,
+  upsertGuestCheckoutToken,
 } from "../auth-support/store";
-import { resolveActorFromRequest } from "./runtime";
+import { AUTH_GUEST_CHECKOUT_USER_ID, resolveActorFromRequest } from "./runtime";
 import { createAuthServices, resolveActorFromSessionId, startInteractiveAuth, type AuthServices } from "./services";
 
 // Only upstream mutation/provider boundaries are controlled. Account/Membership
@@ -77,6 +79,7 @@ const ACCOUNT = "acc_synthetic_lifecycle";
 const OTHER = "acc_synthetic_unrelated";
 const MEMBERSHIP = "mbr_synthetic_lifecycle";
 const EMAIL = "synthetic@chasesets.com";
+const REGISTRATIONS = ["register", "magic-link", "phone-code", "passkey", "social"] as const;
 const future = () => new Date(Date.now() + 60 * 60_000).toISOString();
 const context = {
   tenantId: "tnt_synthetic_lifecycle" as never,
@@ -87,6 +90,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   let pool: PgTransactionalPool;
   let services: AuthServices;
   let pools: Readonly<Record<"auth", PgTransactionalPool>> | undefined;
+  let providerEmail = EMAIL;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["auth"], "auth_account_lifecycle");
@@ -96,6 +100,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   });
   beforeEach(async () => {
     vi.clearAllMocks();
+    providerEmail = EMAIL;
     await resetMultiContextTestSchemas({ auth: pool });
     await bootstrapContextDatabase(authModule, pool);
     services = boot();
@@ -381,7 +386,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
     },
   );
 
-  it.each(["register", "magic-link", "phone-code", "passkey"] as const)(
+  it.each(REGISTRATIONS)(
     "%s registration exposes its created Account before the first Session without a worker",
     async (journey) => {
       const app = buildApp(services);
@@ -390,60 +395,16 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       expect(
         (await pool.query("SELECT account_id FROM auth_identity_accounts WHERE account_id = $1", [accountId])).rows,
       ).toEqual([]);
-      let response: Response;
-      if (journey === "register") {
-        response = await app.request("/register", post({ email, displayName: "Synthetic Created" }));
-      } else if (journey === "magic-link") {
-        await insertMagicLinkToken(pool, {
-          tokenId: "cmd_synthetic_magic",
-          userId: null,
-          email,
-          tokenHash: services.auth.hashSecret("synthetic-magic"),
-          deliveryToken: "synthetic-magic",
-          expiresAt: future(),
-        });
-        response = await app.request("/magic-link/consume", post({ token: "synthetic-magic" }));
-      } else if (journey === "phone-code") {
-        await insertPhoneCodeToken(pool, {
-          tokenId: "cmd_synthetic_phone",
-          userId: null,
-          phone: "+15555550123",
-          codeHash: services.auth.hashSecret("+15555550123:123456"),
-          deliveryCode: "123456",
-          expiresAt: future(),
-        });
-        response = await app.request(
-          "/phone-code/consume",
-          post({ tokenId: "cmd_synthetic_phone", phone: "+15555550123", code: "123456" }),
-        );
+      const response = await register(app, journey, email);
+      if (journey === "social") {
+        expect(response.status).toBe(302);
+        expect(response.headers.get("Location")).toBe("/account");
+        expect(response.headers.getSetCookie().join(";")).toContain("chase_sets_session=");
       } else {
-        await insertChallenge(pool, {
-          challengeId: "cmd_synthetic_passkey",
-          purpose: "passkey-register",
-          email,
-          userId: null,
-          challengeValue: "synthetic-challenge",
-          expiresAt: future(),
-        });
-        response = await app.request(
-          "/passkeys/register",
-          post({
-            challengeId: "cmd_synthetic_passkey",
-            challenge: "synthetic-challenge",
-            externalCredentialId: "synthetic-credential",
-            webauthnResponse: {
-              id: "synthetic-credential",
-              rawId: "synthetic-credential",
-              type: "public-key",
-              response: { clientDataJSON: "synthetic", attestationObject: "synthetic" },
-              clientExtensionResults: {},
-            },
-          }),
-        );
+        expect(response.status).toBe(journey === "register" || journey === "passkey" ? 201 : 200);
+        const body = await response.json();
+        expect(body.authResult ?? body).toMatchObject({ type: "session-started", session: { account_id: accountId } });
       }
-      expect(response.status).toBe(journey === "register" || journey === "passkey" ? 201 : 200);
-      const body = await response.json();
-      expect(body.authResult ?? body).toMatchObject({ type: "session-started", session: { account_id: accountId } });
       expect(upstream.createPersonalIdentity).toHaveBeenCalledTimes(1);
       expect(
         (await pool.query("SELECT status FROM auth_identity_accounts WHERE account_id = $1", [accountId])).rows,
@@ -451,6 +412,55 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       expect(await writeCounts()).toMatchObject({ sessions: 1, tokens: 1 });
     },
   );
+
+  it.each(
+    REGISTRATIONS.flatMap((journey) => (["guest", "signed-in person"] as const).map((who) => [journey, who] as const)),
+  )("%s registration in the browser of a %s makes a new person and adds nothing to that one", async (journey, who) => {
+    let cookie = "chase_sets_guest_checkout=synthetic-guest";
+    if (who === "guest") {
+      await upsertGuestCheckoutToken(pool, {
+        tokenId: "gct_synthetic",
+        accountId: ACCOUNT,
+        contactEmail: null,
+        contactName: null,
+        tokenHash: services.auth.hashSecret("synthetic-guest"),
+        expiresAt: future(),
+      });
+    } else {
+      const { sessionId, sessionToken } = await start(ACCOUNT);
+      await projectSession(sessionId);
+      cookie = `chase_sets_session=${sessionToken}`;
+    }
+    const browser = () =>
+      resolveActorFromRequest(services, new Request("https://synthetic.test/register", { headers: { cookie } }));
+    const actor = await browser();
+    expect(actor).toMatchObject({ userId: who === "guest" ? AUTH_GUEST_CHECKOUT_USER_ID : USER, accountId: ACCOUNT });
+    const before = await writeCounts();
+
+    const response = await register(buildApp(services, actor), journey, "created@synthetic.test");
+
+    expect(response.status).toBeLessThan(400);
+    expect(upstream.createPersonalIdentity).toHaveBeenCalledTimes(1);
+    const started = await pool.query<{ payload: { userId: string; accountId: string } }>(
+      "SELECT payload FROM event_store_events WHERE event_type = 'auth.session.started' ORDER BY global_position DESC LIMIT 1",
+    );
+    expect(started.rows[0]?.payload).toMatchObject({
+      userId: "usr_synthetic_created",
+      accountId: "acc_synthetic_created",
+    });
+    expect(await writeCounts()).toMatchObject({ sessions: before.sessions + 1, tokens: before.tokens + 1 });
+    const added = [
+      upstream.enablePasswordCredential,
+      upstream.registerPasskeyCredential,
+      upstream.verifyEmailContactMethod,
+      upstream.linkSocialLogin,
+    ].flatMap((write) => write.mock.calls as unknown as [{ userId: string }][]);
+    for (const [{ userId }] of added) expect(userId).toBe("usr_synthetic_created");
+    const passkeys = await pool.query("SELECT user_id FROM identity_passkey_credentials");
+    expect(passkeys.rows).toEqual(journey === "passkey" ? [{ user_id: "usr_synthetic_created" }] : []);
+    expect(upstream.claimGuestAccount).not.toHaveBeenCalled();
+    expect(await browser()).toMatchObject({ userId: actor!.userId, accountId: ACCOUNT });
+  });
 
   it.each(["suspended", "closed"] as const)(
     "created-Account mirror cannot overwrite an already projected %s Account",
@@ -465,6 +475,66 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
     },
   );
 
+  async function register(app: Hono<AuthApiEnv>, journey: (typeof REGISTRATIONS)[number], email: string) {
+    if (journey === "register") {
+      return app.request(
+        "/register",
+        post({ email, displayName: "Synthetic Created", password: "Synthetic-Password-123!" }),
+      );
+    } else if (journey === "magic-link") {
+      await insertMagicLinkToken(pool, {
+        tokenId: "cmd_synthetic_magic",
+        userId: null,
+        email,
+        tokenHash: services.auth.hashSecret("synthetic-magic"),
+        deliveryToken: "synthetic-magic",
+        expiresAt: future(),
+      });
+      return app.request("/magic-link/consume", post({ token: "synthetic-magic" }));
+    } else if (journey === "phone-code") {
+      await insertPhoneCodeToken(pool, {
+        tokenId: "cmd_synthetic_phone",
+        userId: null,
+        phone: "+15555550123",
+        codeHash: services.auth.hashSecret("+15555550123:123456"),
+        deliveryCode: "123456",
+        expiresAt: future(),
+      });
+      return app.request(
+        "/phone-code/consume",
+        post({ tokenId: "cmd_synthetic_phone", phone: "+15555550123", code: "123456" }),
+      );
+    } else if (journey === "social") {
+      providerEmail = email;
+      const started = await app.request("/social/google/start?journey=registration&returnTo=/account");
+      const state = new URL(started.headers.get("Location")!).searchParams.get("state")!;
+      return app.request(`/social/google/callback?state=${encodeURIComponent(state)}&code=synthetic-code`);
+    } else {
+      await insertChallenge(pool, {
+        challengeId: "cmd_synthetic_passkey",
+        purpose: "passkey-register",
+        email,
+        userId: null,
+        challengeValue: "synthetic-challenge",
+        expiresAt: future(),
+      });
+      return app.request(
+        "/passkeys/register",
+        post({
+          challengeId: "cmd_synthetic_passkey",
+          challenge: "synthetic-challenge",
+          externalCredentialId: "synthetic-credential",
+          webauthnResponse: {
+            id: "synthetic-credential",
+            rawId: "synthetic-credential",
+            type: "public-key",
+            response: { clientDataJSON: "synthetic", attestationObject: "synthetic" },
+            clientExtensionResults: {},
+          },
+        }),
+      );
+    }
+  }
   function boot() {
     return createAuthServices(pool, {
       registrationAdmission: { mode: "open", disposableEmailMode: "enforce", disposableEmailDomains: [] },
@@ -477,7 +547,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
           exchangeCallback: async () => ({
             providerName: "google",
             providerSubject: "synthetic-subject",
-            email: EMAIL,
+            email: providerEmail,
             emailVerified: true,
             hostedDomain: "chasesets.com",
             displayName: "Synthetic",
@@ -486,11 +556,11 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       ],
     });
   }
-  function buildApp(current: AuthServices) {
+  function buildApp(current: AuthServices, actor: ResolvedActor | null = null) {
     const app = new Hono<AuthApiEnv>();
     app.use("*", async (c, next) => {
-      c.set("actor", null);
-      c.set("context", context);
+      c.set("actor", actor);
+      c.set("context", actor ? createActorEventStoreContext(actor) : context);
       await next();
     });
     for (const register of [

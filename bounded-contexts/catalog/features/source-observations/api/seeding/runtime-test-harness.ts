@@ -1,4 +1,4 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-core/storage";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -37,6 +37,13 @@ import {
   syntheticCurrentCatalogItem,
   type SyntheticDisplayIdentityFixture,
 } from "./synthetic-display-identity-queryable";
+
+/** Answers a row lease statement as PostgreSQL does when no one else holds the lease; null for any other statement. */
+export function grantFreeRowLease<T>(sql: string, values: readonly unknown[]): { rowCount: number; rows: T[] } | null {
+  return sql.includes("catalog_sync_fanout_leases") && sql.includes("RETURNING holder_id")
+    ? { rowCount: 1, rows: [{ holder_id: values[1] }] as T[] }
+    : null;
+}
 
 export const context: EventStoreContext = {
   tenantId: "tnt_test" as TenantId,
@@ -1144,8 +1151,11 @@ export function createReferencePreloadHarness() {
 
   const deps = {
     eventStore,
+    checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        const lease = grantFreeRowLease<T>(sql, values);
+        if (lease) return lease;
         if (sql.includes("FROM catalog_reference_types")) {
           const referenceTypeId = String(values[0]);
           const row = referenceTypes.get(referenceTypeId);
@@ -1418,6 +1428,8 @@ export function createChangedObservationRefreshHarness(
   }
   const harnessDb = {
     query: async <T>(sql: string, values: readonly unknown[] = []) => {
+      const lease = grantFreeRowLease<T>(sql, values);
+      if (lease) return lease;
       if (sql.includes("FROM catalog_source_observations")) {
         return {
           rowCount: 1,
@@ -1557,6 +1569,7 @@ export function createChangedObservationRefreshHarness(
       detach: async () => {
         throw new Error("Synthetic orchestration port only accepts commands");
       },
+      sharedReferences: async () => new Set(),
       acquire: async (request) => {
         const targetId = request.additionalTargetIds.at(-1)!;
         const current =
@@ -1582,9 +1595,14 @@ export function createChangedObservationRefreshHarness(
             histories: new Map(),
             sources: new Map(),
             keys: new Map(),
+            shared: new Map(),
             bindings: new Map(),
           },
-          commandHandler: items.commandHandler,
+          applyCommands: async (commands, commandContext) => {
+            for (const command of commands)
+              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
+            return state;
+          },
           preparePlan: async () => 0,
           guard: () => undefined,
           append: async () => {
@@ -1696,6 +1714,7 @@ export function createBulkReviewJobHarness(
     carriedOutcomes?: ReadonlyArray<{ observationId: string; status: "rejected"; reason?: string | null }>;
     terminalWorkUnits?: boolean;
     action?: "reject" | "promote" | "defer";
+    createdAt?: string;
   } = {},
 ) {
   const action = options.action ?? "reject";
@@ -1762,7 +1781,7 @@ export function createBulkReviewJobHarness(
     error_message: null as string | null,
     claim_owner_id: null as string | null,
     claimed_until: null as string | null,
-    created_at: "2026-05-20T00:00:00.000Z",
+    created_at: options.createdAt ?? "2026-05-20T00:00:00.000Z",
     started_at: null as string | null,
     completed_at: null as string | null,
     updated_at: "2026-05-20T00:00:00.000Z",
@@ -1966,6 +1985,20 @@ export function createBulkReviewJobHarness(
           }
           job.claimed_until = "2026-05-20T00:02:00.000Z";
           return { rowCount: 1, rows: [] as T[] };
+        }
+
+        if (
+          sql.includes("UPDATE catalog_source_observation_bulk_review_jobs") &&
+          sql.includes("status = ANY($4::text[])")
+        ) {
+          if (!(values[3] as readonly string[]).includes(job.status)) {
+            return { rowCount: 0, rows: [] as T[] };
+          }
+          job.status = "failed";
+          job.progress = JSON.parse(String(values[1]));
+          job.error_message = String(values[2]);
+          job.completed_at = "2026-05-20T00:00:00.000Z";
+          return { rowCount: 1, rows: [job] as T[] };
         }
 
         if (sql.includes("UPDATE catalog_source_observation_bulk_review_jobs")) {

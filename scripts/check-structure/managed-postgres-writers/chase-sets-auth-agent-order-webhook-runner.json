@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/support/ucp-support/agent-webhooks/order-webhook-runner",
+  "holds": "Binds Auth's agent order webhook queue to the shared runner, with the reads of Ordering's order buyers and Identity's platform grants.",
+  "manifest": "a703de30e1e3518330c6c8d9359eaa8c6ecd2a46742416bbb316f90a96efeb0d",
+  "consumers": {
+    "examples/auth_agent_order_webhook_runner_parity.rs": "d9da1302a3fb0c6759b5a9b9b9a862d1c2dd52563346a1170e57e22951580f19",
+    "src/lib.rs": "7956b3fa868ace12f93b32d42a6f14533d72292cc2275da588031ef11add7bc5",
+    "src/postgres.rs": "cd2520a1959519a6870b0438d1afd8bbe718eb245efc636d33bf2a9825132b49",
+    "src/tests.rs": "b0827df476024c056776b35b0dbc477d6b1c5dc5d8d7e9bdd3d5f18778c0d171"
+  }
+}

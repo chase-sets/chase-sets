@@ -519,6 +519,68 @@ describe("Saved List command runtime", () => {
     });
   });
 
+  it("keeps one line per line id within a List", async () => {
+    const { runtime, allEvents } = await setup();
+    const add = (operationId: string, line: string, card: string) => ({
+      operationId,
+      kind: "add" as const,
+      lineId: lineId(line),
+      product: product(card),
+      trackedQuantity: 1,
+    });
+    const batch = {
+      commandId: commandId("batch"),
+      listId,
+      ownerAccountId,
+      expectedVersion: 1,
+      operations: [add("one", "a", "one"), add("two", "a", "two"), add("three", "b", "three")],
+    };
+    const first = await runtime.applyLineChanges(batch, context);
+    expect(first.receipt.lineResults).toMatchObject([
+      { status: "added" },
+      { status: "rejected", error: { code: "invalid-line" } },
+      { status: "added" },
+    ]);
+    const count = allEvents.length;
+    const later = await runtime.applyLineChanges(
+      {
+        ...batch,
+        commandId: commandId("later"),
+        expectedVersion: first.savedList.version,
+        operations: [add("four", "a", "four")],
+      },
+      context,
+    );
+    expect(later.receipt.lineResults).toMatchObject([{ status: "rejected", error: { code: "invalid-line" } }]);
+    expect(later.savedList.lines.map((line) => line.lineId)).toEqual([lineId("a"), lineId("b")]);
+    expect(allEvents).toHaveLength(count);
+    await expect(runtime.applyLineChanges(batch, context)).resolves.toMatchObject({
+      receipt: { replayed: true, lineResults: first.receipt.lineResults },
+    });
+
+    // The same Product still merges into its line, and a removed line's id is free again.
+    const merged = await runtime.applyLineChanges(
+      {
+        ...batch,
+        commandId: commandId("merge"),
+        expectedVersion: first.savedList.version,
+        operations: [add("five", "a", "one")],
+      },
+      context,
+    );
+    expect(merged.receipt.lineResults).toMatchObject([{ status: "merged" }]);
+    const replaced = await runtime.applyLineChanges(
+      {
+        ...batch,
+        commandId: commandId("replace"),
+        expectedVersion: merged.savedList.version,
+        operations: [{ operationId: "six", kind: "remove", lineId: lineId("a") }, add("seven", "a", "seven")],
+      },
+      context,
+    );
+    expect(replaced.receipt.lineResults).toMatchObject([{ status: "removed" }, { status: "added" }]);
+  });
+
   it("conceals cross-account lists and requires audit account authority", async () => {
     const { runtime } = await setup();
     const otherAccountId = "acc_other" as AccountId;

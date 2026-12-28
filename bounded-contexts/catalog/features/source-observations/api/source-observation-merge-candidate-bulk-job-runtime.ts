@@ -1,5 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgRetryableTransientError, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
@@ -44,6 +44,7 @@ import {
   type BulkSourceObservationProgress,
   type CatalogProviderIntegrationProfileVersionReader,
   type CatalogMergeCandidateBulkJob,
+  type CatalogMergeCandidateBulkJobCounts,
   type CatalogMergeCandidateBulkJobKind,
   type CatalogMergeCandidateBulkJobPage,
   type CatalogMergeCandidateBulkJobPayload,
@@ -58,6 +59,8 @@ import {
 export const catalogMergeCandidateBulkJobPageSize = 50;
 
 const missingWorkUnitGraceMs = 5 * 60_000;
+const maxConflictAttempts = 5;
+const noOutcomes: CatalogMergeCandidateBulkJobCounts = { promoted: 0, deferred: 0, skippedNotEligible: 0, failed: 0 };
 
 /**
  * Version-1 scope promotion jobs persist under their own stored kind. A
@@ -245,12 +248,16 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         errorMessage: outcome.status === "failed" ? outcome.reason : null,
         parentProgress: job.progress,
         parentResult: job.result,
-        resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
+        resolveParentUpdate: (queryable) => parentUpdateAfterWorkUnit(queryable, job, outcome),
       });
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, terminalState);
       return 1;
     } catch (error) {
-      if (error instanceof SourceObservationJobCancelledError || isDurableJobHandoffError(error, input)) {
+      if (
+        error instanceof SourceObservationJobCancelledError ||
+        isDurableJobHandoffError(error, input) ||
+        (isPassingConflict(error) && claim.unit.attemptCount < maxConflictAttempts)
+      ) {
         await workUnitStore.releaseClaim({
           jobId: job.jobId,
           unitId: claim.unit.unitId,
@@ -295,7 +302,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         errorMessage: outcome.reason,
         parentProgress: { ...job.progress, phase: "processing" },
         parentResult: job.result,
-        resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
+        resolveParentUpdate: (queryable) => parentUpdateAfterWorkUnit(queryable, job, outcome),
       });
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, "failed");
       return 1;
@@ -335,7 +342,8 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
   }
 
   // A finished work unit never reopens, so a higher count is always the newer
-  // one and writers need no lock between them.
+  // one and writers need no lock between them. A running job has no result, so
+  // its count alone may already be right.
   async function countFinishedUnitsOfCancelledJob(job: CatalogMergeCandidateBulkJob): Promise<void> {
     const { parentProgress, parentResult } = await parentUpdateFromWorkUnits(deps.db, job);
     await deps.db.query(
@@ -344,7 +352,8 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
        WHERE job_id = $1
          AND status = 'failed'
          AND error_message = $4
-         AND (progress->>'completed')::integer < $5::integer`,
+         AND ((progress->>'completed')::integer < $5::integer
+           OR coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer)`,
       [
         job.jobId,
         JSON.stringify({ ...parentProgress, phase: "cancelled" }),
@@ -462,6 +471,53 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
     }
 
     return reconciled;
+  }
+
+  // What the job says once one of its units ended, asked in the transaction that
+  // ended the unit and holds the job's row. While another unit is open, that is
+  // one more than its row says, so a job costs the same per unit however many it
+  // has. The unit that leaves none open reads them all, for the complete result.
+  async function parentUpdateAfterWorkUnit(
+    queryable: PgQueryable,
+    job: CatalogMergeCandidateBulkJob,
+    ended: CatalogMergeCandidateBulkUnitResult,
+  ) {
+    const open = await queryable.query<{ progress: unknown }>(
+      `SELECT progress
+       FROM catalog_source_observation_bulk_review_jobs
+       WHERE job_id = $1
+         AND EXISTS (
+           SELECT 1
+           FROM catalog_source_observation_bulk_review_work_units
+           WHERE job_id = $1
+             AND state IN ('queued', 'running')
+         )`,
+      [job.jobId],
+    );
+    const row = open.rows[0];
+    if (!row) {
+      return parentUpdateFromWorkUnits(queryable, job);
+    }
+
+    const stored = parseJsonField<BulkSourceObservationProgress>(row.progress, "progress");
+    const counts = stored.completed === 0 ? noOutcomes : stored.counts;
+    if (!counts) {
+      // A worker of an earlier release wrote the progress, without its counts.
+      const { parentProgress, parentResult } = await parentUpdateFromWorkUnits(queryable, job);
+      const { promoted, deferred, skippedNotEligible, failed } = parentResult;
+      return {
+        parentProgress: { ...parentProgress, counts: { promoted, deferred, skippedNotEligible, failed } },
+        completeJob: false,
+      };
+    }
+    const counted = ended.status === "skipped-not-eligible" ? "skippedNotEligible" : ended.status;
+    return {
+      parentProgress: {
+        ...bulkProgress(stored.completed + 1, stored.total, null, progressStatus(ended)),
+        counts: { ...counts, [counted]: counts[counted] + 1 },
+      },
+      completeJob: false,
+    };
   }
 
   async function parentUpdateFromWorkUnits(
@@ -968,6 +1024,15 @@ function deferredOutcome(candidateId: string): CatalogMergeCandidateBulkUnitResu
 
 function skippedNotEligible(candidateId: string, reason: string): CatalogMergeCandidateBulkUnitResult {
   return { candidateId, status: "skipped-not-eligible", catalogItemId: null, reason };
+}
+
+// A deadlock, timeout, lost connection or competing append. Each unit reads its candidate's stream again, so it can
+// run again.
+function isPassingConflict(error: unknown): boolean {
+  return (
+    isPgRetryableTransientError(error) ||
+    (error instanceof Error && "code" in error && error.code === "concurrency_conflict")
+  );
 }
 
 function unitTerminalState(outcome: CatalogMergeCandidateBulkUnitResult): "completed" | "failed" | "skipped" {

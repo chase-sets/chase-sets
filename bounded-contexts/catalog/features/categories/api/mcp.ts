@@ -169,7 +169,7 @@ export function createCategoryMcpHandlers(
     }));
     if (normalized.mode === "ids") return normalized;
 
-    // Resolve every page before invoking a bulk operation; the HTTP resolver uses one default page.
+    // Resolved to explicit ids here, so that a job changes what matched when it was asked for.
     const ids = new Set<string>();
     let expectedTotal: number | undefined;
     for (let offset = 0; offset <= 10_000; offset += 500) {

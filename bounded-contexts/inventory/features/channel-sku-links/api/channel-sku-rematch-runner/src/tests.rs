@@ -2,7 +2,8 @@ use crate::{
     resolution::{Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, resolve},
     selection::{Choice, Schema, choices_json, read_choices},
     vocabulary::{
-        CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, Synonym, VARIANTS, language_code,
+        CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, SHARED_PRINTINGS, Synonym,
+        VARIANTS, language_code, shared_printing,
     },
 };
 use serde_json::{Value, json};
@@ -43,6 +44,11 @@ fn its_vocabulary_is_the_one_catalog_and_inventory_share() {
     assert_eq!(listed(CONDITIONS), entries("tcgplayerConditionSynonyms"));
     assert_eq!(listed(LANGUAGES), entries("tcgplayerLanguageSynonyms"));
     assert_eq!(listed(VARIANTS), entries("catalogCardVariantPrintings"));
+    assert_eq!(
+        listed(SHARED_PRINTINGS),
+        entries("tcgplayerSharedPrintings")
+    );
+    assert!(VOCABULARY_TS.contains("return `product:${productId}:${printing}`;"));
     let any = between(
         VOCABULARY_TS,
         "export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = Object.freeze([",
@@ -65,6 +71,23 @@ fn its_vocabulary_is_the_one_catalog_and_inventory_share() {
         .map(|(name, code)| (name.trim_matches('"'), code.trim_matches('"')))
         .collect();
     assert_eq!(LANGUAGE_CODES, codes);
+}
+
+#[test]
+fn a_printing_that_can_share_a_product_ends_its_key() {
+    for (printing, ending) in [
+        ("Holofoil", Some("foil")),
+        ("Cold Foil", Some("foil")),
+        ("Unlimited Holofoil", Some("foil")),
+        ("1st Edition", Some("1st-edition")),
+        ("First Edition Holofoil", Some("1st-edition")),
+        ("Reverse Holo", Some("reverse-holofoil")),
+        ("Normal", None),
+        ("Unlimited", None),
+        ("Surge Foil", None),
+    ] {
+        assert_eq!(shared_printing(printing), ending, "{printing}");
+    }
 }
 
 fn dimension(id: &str, name: &str, codes: &[&str]) -> Value {
@@ -263,6 +286,66 @@ fn it_maps_the_facts_onto_the_items_options() {
     assert_eq!(short_of(&near, &sealed, &none), "condition-not-in-catalog");
 }
 
+/// `of` with one option applying only with one of another dimension.
+fn only(mut of: Value, option: &str, (dimension, wanted): (&str, &str)) -> Value {
+    let options = of["allowedOptions"].as_array_mut().expect("options");
+    let option = options
+        .iter_mut()
+        .find(|of| of["code"] == option)
+        .expect("option");
+    option["appliesWhen"] = json!([
+        { "dimensionId": format!("dim_{dimension}"), "optionIds": [format!("opt_{wanted}")] }
+    ]);
+    of
+}
+
+#[test]
+fn an_option_is_asked_for_or_matched_only_where_it_applies() {
+    let near = facts("Near Mint", "Holofoil", "English");
+    let edition = || dimension("dim_edition", "Edition", &["first", "unlimited"]);
+    let first = |when| only(edition(), "first", when);
+    let holofoil = |when| only(printing(), "holofoil", when);
+    for (dimensions, expected) in [
+        (
+            vec![condition(), printing(), first(("printing", "normal"))],
+            "choose-details dim_edition opt_unlimited",
+        ),
+        (
+            vec![condition(), printing(), first(("printing", "holofoil"))],
+            "choose-details dim_edition opt_first,opt_unlimited",
+        ),
+        (
+            vec![condition(), holofoil(("condition", "near-mint"))],
+            "cat_eevee::dim_condition:opt_near-mint|dim_printing:opt_holofoil",
+        ),
+        (
+            vec![condition(), holofoil(("condition", "good"))],
+            "printing-not-in-catalog",
+        ),
+        // The dimension it waits on is still to be chosen.
+        (
+            vec![condition(), holofoil(("edition", "first")), edition()],
+            "choose-details dim_edition opt_first,opt_unlimited",
+        ),
+        // The item has no such dimension, and nothing else to choose.
+        (
+            vec![
+                condition(),
+                printing(),
+                only(
+                    dimension("dim_edition", "Edition", &["first"]),
+                    "first",
+                    ("gone", "x"),
+                ),
+            ],
+            "not-in-catalog",
+        ),
+    ] {
+        let item = target(schema(&dimensions));
+        assert_eq!(short_of(&near, &item, &Form::default()), expected);
+    }
+}
+
 #[test]
 fn an_exact_reference_stands_only_where_the_facts_agree() {
     let near = facts("Near Mint", "Holofoil", "English");
@@ -406,6 +489,22 @@ fn a_card_variant_proves_a_printing_or_the_seller_is_asked() {
             "Normal",
             "printing-not-in-catalog".into(),
         ),
+        (
+            Some("Premium Parallel Set - Poke Ball"),
+            "Holofoil",
+            product.to_owned(),
+        ),
+        (Some("Standard Set"), "Unlimited", product.to_owned()),
+        (
+            Some("1st Edition"),
+            "1st Edition Holofoil",
+            product.to_owned(),
+        ),
+        (
+            Some("1st Edition"),
+            "Unlimited Holofoil",
+            "printing-not-in-catalog".into(),
+        ),
         (Some("Etched Foil"), "Foil", product.to_owned()),
         (
             None,
@@ -530,7 +629,7 @@ mod sql {
         let runtime = flat(RUNTIME_TS);
         for rule in [
             "if (facts && facts.skuId === row.skuId) { await resolveAndWrite(row, facts, { claimGeneration: row.claimGeneration }); }",
-            "if (item?.status === \"active\") return foil;",
+            "if (item?.status === \"active\") return shared;",
             "const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;",
             "exactSelection: exact ? exact.selected_options : null,",
             "row.listing.number || null,",

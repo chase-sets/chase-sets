@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS event_store_events (
 -- Gap-safe catch-up horizons read the sequence's last allocated position after
 -- fencing concurrent append transactions. CACHE 1 is part of that invariant:
 -- a larger cache could issue a future position below the captured last_value.
+-- event-store-table-upgrade:start
 ALTER SEQUENCE event_store_events_global_position_seq CACHE 1;
 
 ALTER TABLE event_store_events
@@ -137,18 +138,10 @@ ALTER TABLE event_store_events
   DROP COLUMN IF EXISTS correlation_id,
   DROP COLUMN IF EXISTS causation_id,
   DROP COLUMN IF EXISTS command_id;
-
-CREATE INDEX IF NOT EXISTS event_store_events_stream_idx
-  ON event_store_events (stream_id, stream_version ASC);
-
-CREATE INDEX IF NOT EXISTS event_store_events_global_idx
-  ON event_store_events (global_position ASC);
+-- event-store-table-upgrade:end
 
 CREATE INDEX IF NOT EXISTS event_store_events_tenant_global_idx
   ON event_store_events (tenant_id, global_position ASC);
-
-CREATE INDEX IF NOT EXISTS event_store_events_type_idx
-  ON event_store_events (event_type);
 
 CREATE INDEX IF NOT EXISTS event_store_events_type_global_idx
   ON event_store_events (event_type, global_position ASC);

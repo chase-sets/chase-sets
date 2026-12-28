@@ -570,6 +570,7 @@ describe("create-canonical Stripe Payments webhook endpoint", () => {
       "charge.refunded",
       "refund.created",
       "refund.updated",
+      "refund.failed",
       "charge.dispute.created",
       "charge.dispute.updated",
       "charge.dispute.closed",

@@ -866,6 +866,74 @@ describe("source observation merge candidate reconciliation regressions", () => 
     ).toBe(scryfall.source_record_hash);
   });
 
+  it("makes a candidate blocked by the set's release date ready when its set is imported again", async () => {
+    const rows = await timeSpiralRows();
+    const dated = (row: SourceObservationListRow, releaseDate: string) =>
+      ({ ...row, normalized: { ...row.normalized, rarity: "Rare", releaseDate } }) as SourceObservationListRow;
+    const mtgjson = dated(rows.mtgjson, "2025-06-13");
+    const scryfall = dated(rows.scryfall, "2025-12-05");
+    const [current] = buildCatalogMergeCandidatesFromObservations([mtgjson, scryfall], {
+      addedAt: mtgjson.observed_at,
+      acceptedScopeMappings: timeSpiralMappings(),
+      providerUnitKeyByObservationId: Object.fromEntries(
+        [mtgjson, scryfall].map((row) => [row.observation_id, `${row.provider_key}:mtg:single-card:reference-data`]),
+      ),
+    }).candidates;
+    // The snapshot an earlier release stored, when any two different dates were a conflict.
+    const blocked: CatalogMergeCandidateReviewSnapshot = {
+      ...current!.snapshot,
+      proposedCatalogItemFacts: { ...current!.snapshot.proposedCatalogItemFacts, releaseDate: "2025-06-13" },
+      conflicts: [
+        {
+          code: "releaseDate-mismatch",
+          severity: "blocking",
+          message: "Observations disagree on releaseDate.",
+          fieldPath: "catalogItem.releaseDate",
+          observationIds: [mtgjson.observation_id, scryfall.observation_id],
+          existingValue: ["2025-12-05"],
+          proposedValue: "2025-06-13",
+        },
+      ],
+    };
+    const harness = createPersistenceHarness([mtgjson, scryfall], timeSpiralMappings());
+    await harness.deps.eventStore.appendToStream({
+      streamId: catalogMergeCandidateStreamId(current!.candidateId),
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "catalog.merge-candidate.created",
+          payload: {
+            candidateId: current!.candidateId,
+            status: "has-conflicts",
+            snapshot: blocked,
+            createdAt: mtgjson.observed_at,
+          },
+        },
+      ],
+    });
+    harness.project();
+    expect(harness.states()[0]?.status).toBe("has-conflicts");
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+
+    await runtime.persistCatalogMergeCandidatesFromObservations([mtgjson], context, {
+      preserveTerminalProviderReplays: true,
+    });
+
+    expect(harness.states()).toHaveLength(1);
+    expect(harness.states()[0]).toMatchObject({
+      status: "ready",
+      snapshot: { conflicts: [], proposedCatalogItemFacts: { releaseDate: "2025-12-05" } },
+    });
+    const stored = [...harness.streams.values()][0]!.length;
+    await runtime.persistCatalogMergeCandidatesFromObservations([scryfall], context, {
+      preserveTerminalProviderReplays: true,
+    });
+    expect([...harness.streams.values()][0]).toHaveLength(stored);
+  });
   it.each(["rejected", "excluded", "elsewhere"] as const)(
     "AC4b current member %s leaves exactly as one-pass matching",
     async (mode) => {
@@ -914,7 +982,7 @@ describe("source observation merge candidate reconciliation regressions", () => 
         ...observationRow("obs_a_unit_b", "b"),
         normalized: normalizedObservation({
           ...a.normalized,
-          cardNumber: "54a",
+          cardNumber: "",
           externalCatalogItemReferences: references,
         }),
       };
@@ -947,6 +1015,33 @@ describe("source observation merge candidate reconciliation regressions", () => 
       expectNoDuplicateMembers(harness);
     },
   );
+
+  it("takes a shared id off the first card's candidate once a second card arrives with it", async () => {
+    const references = [{ providerKey: "tcgplayer", externalKey: "product:88131" }];
+    const [first, second] = ["28", "29"].map((cardNumber) => ({
+      ...observationRow(`obs_card_${cardNumber}`, cardNumber),
+      normalized: normalizedObservation({
+        ...pokemonFacts(observationRow("unused", "unused")),
+        cardNumber,
+        externalCatalogItemReferences: references,
+      }),
+    }));
+    const harness = createPersistenceHarness([first!, second!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const alone = await runtime.persistCatalogMergeCandidatesFromObservations([first!], context);
+    expect(alone.candidates[0]?.snapshot.proposedExternalCatalogItemReferences).toEqual(references);
+    harness.project();
+
+    await runtime.persistCatalogMergeCandidatesFromObservations([second!], context);
+
+    const states = harness.states();
+    expect(states.map((state) => state.status)).toEqual(["ready", "ready"]);
+    expect(states.map((state) => state.snapshot?.proposedExternalCatalogItemReferences)).toEqual([[], []]);
+    expectNoDuplicateMembers(harness);
+  });
 
   it.each([false, true])(
     "AC4d concurrent refresh is version-guarded with projection discovered=%s",

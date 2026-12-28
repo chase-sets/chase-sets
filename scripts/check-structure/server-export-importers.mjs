@@ -1,0 +1,187 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import ts from "@chase-sets/typescript-compiler-api";
+
+// Every value a checked context exports from server.ts needs a production importer, or a scheduled job that
+// names it in context.json. Type exports are not checked: they cost nothing at runtime. Add a context here
+// once its server.ts is clean.
+//
+// The listed names are the exception: only a deployable's test imports them, and a deployable may not
+// import a context's internal files. An entry is refused as soon as that is no longer true.
+export const checkedServerExports = new Map([
+  [
+    "bounded-contexts/auth",
+    new Set(["createConnectorOAuthService", "parseReceiptLookupCredential", "resolveActorFromSessionId"]),
+  ],
+  [
+    "bounded-contexts/channels",
+    new Set([
+      "CHANNELS_EBAY_ACCOUNT_DELETION_PATH",
+      "OutboundSyncError",
+      "accountScopedWorkerContext",
+      "assertConnectorClaim",
+      "assertConnectorReport",
+      "createChannelsReconciliationRunners",
+      "ebaySellerSetupReconciliationPolicy",
+      "listConnectorLivenessCandidates",
+      "materialFingerprint",
+      "parseLocationItem",
+      "parsePolicyItem",
+      "readAdmittedConnectorInboundEvents",
+      "readConnectorLivenessAuthority",
+      "readConnectorLivenessAuthorityInTransaction",
+      "reserveReadyToShipCanary",
+    ]),
+  ],
+  ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
+  ["bounded-contexts/customer-feedback", new Set()],
+  ["bounded-contexts/fulfillment", new Set()],
+  [
+    "bounded-contexts/identity",
+    new Set([
+      "createIdentityListingActivationAuthority",
+      "createIdentityOwnerEpochs",
+      "createLinkedPlatformAuthorizationStore",
+      "identitySeedIds",
+    ]),
+  ],
+  [
+    "bounded-contexts/inventory",
+    new Set(["createStorageLocationAuthority", "inventorySeedIds", "withInventoryMutationAttempt"]),
+  ],
+  [
+    "bounded-contexts/marketplace",
+    new Set([
+      "createManagedOfferWork",
+      "createMarketplaceApiClient",
+      "createMarketplaceOfferRuntime",
+      "marketplaceRealtimeManifest",
+      "marketplaceRealtimeTopicPolicyManifest",
+      "resolveOfferPaymentEnforcement",
+    ]),
+  ],
+  [
+    "bounded-contexts/pricing",
+    new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
+  ],
+  [
+    "bounded-contexts/settlement",
+    new Set([
+      "MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
+      "createWalletRoutes",
+      "settlementPayoutFeePolicy",
+      "walletAdjustmentLimitsPolicy",
+    ]),
+  ],
+]);
+
+const checkFile = "scripts/check-structure/server-export-importers.mjs";
+
+function isTestFile(relativeFile) {
+  return (
+    /(?:^|\/)(?:tests|__tests__|e2e)\//.test(relativeFile) ||
+    /\.(?:test|spec)\.[^/]+$/.test(relativeFile) ||
+    /test-support\.[^/]+$/.test(relativeFile)
+  );
+}
+
+function parse(file, content) {
+  return ts.createSourceFile(file, content, ts.ScriptTarget.Latest);
+}
+
+// The names one file takes from `specifier`, or null when it takes the whole module (a namespace, `export *`
+// or a dynamic import), because that would hide which exports it uses.
+export function collectImportedNames(file, content, specifier) {
+  const names = new Set();
+  let opaque = false;
+  function visit(node) {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier?.text === specifier) {
+      const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
+      if (bindings?.elements)
+        for (const { propertyName, name } of bindings.elements) names.add((propertyName ?? name).text);
+      else opaque = true;
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      if (node.arguments[0]?.text === specifier) opaque = true;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(parse(file, content));
+  return opaque ? null : names;
+}
+
+// The values server.ts exports, or null when an `export *` hides them.
+function collectValueExports(file, content) {
+  const names = [];
+  for (const statement of parse(file, content).statements) {
+    if (ts.isExportDeclaration(statement)) {
+      if (statement.isTypeOnly) continue;
+      if (!statement.exportClause?.elements) return null;
+      names.push(
+        ...statement.exportClause.elements.filter((element) => !element.isTypeOnly).map(({ name }) => name.text),
+      );
+    } else if (
+      statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) &&
+      !ts.isInterfaceDeclaration(statement) &&
+      !ts.isTypeAliasDeclaration(statement)
+    ) {
+      const declarations = ts.isVariableStatement(statement) ? statement.declarationList.declarations : [statement];
+      names.push(...declarations.map(({ name }) => name.text));
+    }
+  }
+  return names;
+}
+
+// The structure check already reads every source file, so it hands each one to `observe` instead of
+// having this check read them again.
+export function createServerExportImporterCheck({ repoRoot, checked = checkedServerExports }) {
+  const violations = [];
+  const contexts = [...checked].map(([root, testOnly]) => {
+    const readJson = (file) => JSON.parse(readFileSync(path.join(repoRoot, root, file), "utf8"));
+    return {
+      root,
+      testOnly,
+      specifier: `${readJson("package.json").name}/server`,
+      production: new Set((readJson("context.json").scheduledJobs ?? []).map((job) => job.runnerExport)),
+      tests: new Set(),
+    };
+  });
+
+  function observe(relativeFile, content) {
+    for (const { specifier, production, tests } of contexts) {
+      if (!content.includes(specifier)) continue;
+      const isTest = isTestFile(relativeFile);
+      const names = collectImportedNames(relativeFile, content, specifier);
+      if (names) for (const name of names) (isTest ? tests : production).add(name);
+      else if (!isTest) {
+        violations.push(`${relativeFile}: import the names it needs from ${specifier}, so unused exports show`);
+      }
+    }
+  }
+
+  function finish() {
+    for (const context of contexts) violations.push(...findUnimportedExports({ repoRoot, ...context }));
+    return violations;
+  }
+
+  return { observe, finish };
+}
+
+function findUnimportedExports({ repoRoot, root, testOnly, specifier, production, tests }) {
+  const label = `${root}/server.ts`;
+  const exported = collectValueExports(label, readFileSync(path.join(repoRoot, label), "utf8"));
+  if (!exported) return [`${label}: name each export instead of using export *`];
+
+  const violations = exported
+    .filter((name) => !production.has(name) && !(testOnly.has(name) && tests.has(name)))
+    .map((name) =>
+      tests.has(name)
+        ? `${label}: only tests import ${name} from ${specifier}; import it from its own file, or list it in ${checkFile} when a deployable's test needs it`
+        : `${label}: nothing imports ${name} from ${specifier}; remove the export`,
+    );
+  for (const name of testOnly) {
+    if (!exported.includes(name) || production.has(name) || !tests.has(name)) {
+      violations.push(`${checkFile}: ${name} is no longer a test-only export of ${label}; remove the entry`);
+    }
+  }
+  return violations;
+}

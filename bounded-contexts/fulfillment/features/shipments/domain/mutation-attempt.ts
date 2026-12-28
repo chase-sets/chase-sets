@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { LoadedAggregate } from "@chase-sets/event-core/aggregate-repository";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
@@ -299,7 +300,7 @@ export async function executeFulfillmentMutationAttempt(
     };
 
     try {
-      await input.eventStore.appendToStreams([
+      const [shipment] = await input.eventStore.appendToStreams([
         {
           streamId: shipmentStreamId,
           expectedVersion: loaded.version,
@@ -321,6 +322,8 @@ export async function executeFulfillmentMutationAttempt(
           ],
         },
       ]);
+      // The page read next waits for what this wrote. No projection reads the attempt's own stream.
+      recordCommittedEvents(shipment?.storedEvents ?? [], "fulfillment");
       return { ...receipt, replayed: false };
     } catch (error) {
       const code = (error as { code?: unknown })?.code;

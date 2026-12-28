@@ -2,22 +2,7 @@
    the screen. From 48rem a row's facts sit beside its action; from 64rem the balance's activity
    sits beside the payouts. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
-  justify-content: space-between;
   margin-block-end: var(--space-5);
-}
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-  overflow-wrap: anywhere;
 }
 .muted {
   margin: 0;
@@ -32,6 +17,10 @@
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+}
+/* A line under the figures it explains. */
+.under {
+  margin-block-start: var(--space-2);
 }
 .tight > p {
   margin: 0;

@@ -20,7 +20,7 @@ import {
   type CatalogMergeCandidateState,
   type CatalogMergeCandidateStatus,
 } from "../domain/catalog-merge-candidate";
-import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES } from "../domain/domain";
+import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES, type SourceObservationState } from "../domain/domain";
 import {
   listSourceObservationsForCandidateMatching,
   listSourceObservationsByIds,
@@ -35,7 +35,7 @@ import {
   catalogMergeCandidateIdForFingerprint,
   type CatalogMergeCandidateMatchBatch,
 } from "./promotion/catalog-merge-candidate-matcher";
-import { listAcceptedProviderScopeMappingsForProviders } from "../../provider-scope-mapping/read-model/queries";
+import { listPlacingProviderScopeMappings } from "./providers/tcgplayer/placing-scope-mappings";
 import { mapBounded } from "./bounded-concurrency";
 import { planCatalogMergeCandidatePromotionCommands } from "./promotion/catalog-merge-candidate-promotion-planner";
 import { foldPromotionTargetSource } from "./promotion/promotion-target-discovery";
@@ -93,7 +93,7 @@ export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
   loadObservationRows?: (ids: readonly string[]) => Promise<readonly SourceObservationListRow[]>;
-  loadAcceptedScopeMappings?: typeof listAcceptedProviderScopeMappingsForProviders;
+  loadAcceptedScopeMappings?: typeof listPlacingProviderScopeMappings;
 }>;
 
 /**
@@ -106,7 +106,7 @@ export function createSourceObservationMergeCandidateRuntime({
   deps,
   profileVersions,
   loadObservationRows,
-  loadAcceptedScopeMappings = listAcceptedProviderScopeMappingsForProviders,
+  loadAcceptedScopeMappings = listPlacingProviderScopeMappings,
 }: SourceObservationMergeCandidateRuntimeDeps) {
   const codec = createPassthroughDomainEventCodec<CatalogMergeCandidateEvent>();
   const { commandHandler: catalogMergeCandidateCommandHandler, repository: catalogMergeCandidateRepository } =
@@ -223,11 +223,11 @@ export function createSourceObservationMergeCandidateRuntime({
       const existingMembers = existing.flatMap(({ state }) =>
         (state.snapshot?.membership ?? []).map((member) => member.observationId),
       );
-      const priorRows = loadObservationRows
-        ? await loadObservationRows([...new Set(existingMembers)])
-        : await listSourceObservationsByIds(deps.db, existingMembers);
-      const priorIds = new Set(priorRows.map((row) => row.observation_id));
       const requestedIds = new Set(existingMembers);
+      const priorRows = loadObservationRows
+        ? await loadObservationRows([...requestedIds])
+        : await listMemberRows([...requestedIds], signal);
+      const priorIds = new Set(priorRows.map((row) => row.observation_id));
       if (
         priorRows.length !== requestedIds.size ||
         priorIds.size !== requestedIds.size ||
@@ -539,31 +539,30 @@ export function createSourceObservationMergeCandidateRuntime({
     };
   }
 
-  function sourceObservationRecordToCandidateRow(observation: SourceObservationRecordInput): SourceObservationListRow {
-    return {
-      observation_id: observation.observationId,
-      sync_run_id: observation.syncRunId?.trim() || null,
-      provider_key: observation.providerKey,
-      external_key: observation.externalKey,
-      source_url: observation.sourceUrl,
-      language_code: observation.languageCode,
-      source_record_hash: observation.sourceRecordHash,
-      source_updated_at: observation.sourceUpdatedAt ?? null,
-      observed_at: observation.observedAt,
-      source_profile_key: observation.sourceProfileKey,
-      source_profile_version: observation.sourceProfileVersion,
-      source_mapping_fingerprint: observation.sourceMappingFingerprint,
-      normalized: observation.normalized,
-      status: "observed",
-      status_reason: null,
-      promoted_catalog_item_id: null,
-      promoted_reference_record_id: null,
-      promoted_at: null,
-      promotion_profile_key: null,
-      promotion_profile_version: null,
-      promotion_plan_fingerprint: null,
-      updated_at: observation.observedAt,
-    };
+  // An import names its observations in candidates as soon as it has recorded them, so the next
+  // import of the set can meet a member the projection has not written yet. That member is read
+  // from its own stream; one with no stream stays out, and the caller refuses the refresh.
+  // Issue: https://github.com/chase-sets/chase-sets/issues/14193
+  async function listMemberRows(
+    observationIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<readonly SourceObservationListRow[]> {
+    const rows = await listSourceObservationsByIds(deps.db, observationIds);
+    const projectedIds = new Set(rows.map((row) => row.observation_id));
+    const recordedRows = await mapBounded(
+      observationIds.filter((observationId) => !projectedIds.has(observationId)),
+      async (observationId) => {
+        const history = await readCompleteStream(deps.eventStore, {
+          streamId: sourceObservationStreamId(observationId),
+          omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+        });
+        return history.length === 0
+          ? null
+          : recordedSourceObservationRow(foldPromotionTargetSource(observationId, history).state);
+      },
+      signal,
+    );
+    return [...rows, ...recordedRows.filter((row) => row !== null)];
   }
 
   async function dispatchCatalogMergeCandidateCommand(input: {
@@ -788,6 +787,54 @@ export function createSourceObservationMergeCandidateRuntime({
 }
 
 export type SourceObservationMergeCandidateRuntime = ReturnType<typeof createSourceObservationMergeCandidateRuntime>;
+
+function sourceObservationRecordToCandidateRow(observation: SourceObservationRecordInput): SourceObservationListRow {
+  return {
+    observation_id: observation.observationId,
+    sync_run_id: observation.syncRunId?.trim() || null,
+    provider_key: observation.providerKey,
+    external_key: observation.externalKey,
+    source_url: observation.sourceUrl,
+    language_code: observation.languageCode,
+    source_record_hash: observation.sourceRecordHash,
+    source_updated_at: observation.sourceUpdatedAt ?? null,
+    observed_at: observation.observedAt,
+    source_profile_key: observation.sourceProfileKey,
+    source_profile_version: observation.sourceProfileVersion,
+    source_mapping_fingerprint: observation.sourceMappingFingerprint,
+    normalized: observation.normalized,
+    status: "observed",
+    status_reason: null,
+    promoted_catalog_item_id: null,
+    promoted_reference_record_id: null,
+    promoted_at: null,
+    promotion_profile_key: null,
+    promotion_profile_version: null,
+    promotion_plan_fingerprint: null,
+    updated_at: observation.observedAt,
+  };
+}
+
+/** The row the projection writes for an observation, from the observation's own stream. */
+export function recordedSourceObservationRow(state: SourceObservationState): SourceObservationListRow | null {
+  if (!state.id || !state.normalized || !state.observedAt) return null;
+  return {
+    ...sourceObservationRecordToCandidateRow({
+      ...state,
+      observationId: state.id,
+      normalized: state.normalized,
+      observedAt: state.observedAt,
+    }),
+    status: state.status,
+    status_reason: state.statusReason,
+    promoted_catalog_item_id: state.promotedCatalogItemId,
+    promoted_reference_record_id: state.promotedReferenceRecordId,
+    promoted_at: state.promotedAt,
+    promotion_profile_key: state.promotionProfileKey,
+    promotion_profile_version: state.promotionProfileVersion,
+    promotion_plan_fingerprint: state.promotionPlanFingerprint,
+  };
+}
 
 type LoadedCatalogMergeCandidate = Readonly<{ state: CatalogMergeCandidateState; version: number }>;
 

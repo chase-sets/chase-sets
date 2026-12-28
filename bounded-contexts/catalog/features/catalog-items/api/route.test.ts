@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { catalogItemRoutes } from "./route";
 import {
   CatalogItemPublicationError,
@@ -136,6 +137,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
       changed: 0,
       unchanged: 0,
       missing: 0,
+      postponed: 0,
       failed: 0,
       newFailures: 0,
     }),
@@ -145,6 +147,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
       completed: 0,
       pendingWithError: 0,
       oldestPendingAt: null,
+      lastCompletedAt: null,
       latestFailureMessage: null,
     }),
     purgeCompletedDisplayIdentityRecomputeWork: async () => 0,
@@ -157,6 +160,10 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
         ready_count: 0,
         blocked_count: 0,
         candidates: [],
+      }),
+      resolveSelection: async (selection) => ({
+        mode: "ids",
+        ids: selection.mode === "ids" ? selection.ids : ["cat_1"],
       }),
       execute: async () => ({
         action: "archive",
@@ -328,7 +335,7 @@ describe("catalog item routes", () => {
 
   it("returns the server-owned publication precondition refusal", async () => {
     const commandHandler = vi.fn(async () => {
-      throw new CatalogItemPublicationPreconditionError("Missing required field values: fld_name, fld_set.", [
+      throw new CatalogItemPublicationPreconditionError("Missing required field values: Card name, Set.", [
         "fld_name",
         "fld_set",
       ]);
@@ -348,7 +355,7 @@ describe("catalog item routes", () => {
       error: {
         code: "publication-precondition",
         reason_code: "publication-precondition",
-        message: "Missing required field values: fld_name, fld_set.",
+        message: "Missing required field values: Card name, Set.",
         missingFieldIds: ["fld_name", "fld_set"],
       },
     });
@@ -369,6 +376,7 @@ describe("catalog item routes", () => {
       createServices({
         bulkLifecycle: {
           preview,
+          resolveSelection: vi.fn(),
           execute: async () => ({
             action: "archive",
             ids: [],
@@ -544,7 +552,6 @@ describe("catalog item routes", () => {
       kind: "catalog.authoring.items.remove-drafts",
       action: "remove-drafts",
       itemIds: ["cat_1", "cat_2"],
-      selection,
       context,
     });
   });
@@ -635,6 +642,76 @@ describe("catalog item routes", () => {
     expect(result.candidates[0]).toMatchObject({ catalog_item_id: "d2", reason: "Only draft items can be removed." });
     expect(h.removalEvents("d2")).toHaveLength(0);
     expect(h.removalEvents("d1")).toHaveLength(1);
+  });
+
+  describe("releasing references", () => {
+    const reference = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:45117" };
+    const release = (detach: CatalogItemServices["detachPromotionTargetReferences"], body: unknown) => {
+      const app = buildApp(createServices({ detachPromotionTargetReferences: detach }));
+      app.onError(errorHandler);
+      return app.fetch(
+        new Request("http://catalog.test/items/cat_1/detach-promotion-target-references", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    };
+
+    it("releases the references sent", async () => {
+      const result = { itemId: "cat_1", detached: [reference], unlinked: [reference] };
+      const detach = vi.fn(async () => result);
+
+      const response = await release(detach, { references: [reference] });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(result);
+      expect(detach).toHaveBeenCalledWith({ itemId: "cat_1", references: [reference], context });
+    });
+
+    it.each([
+      ["promotion-target-detach-item-not-found", "This Catalog Item does not exist, so nothing was released."],
+      [
+        "promotion-target-detach-bound-elsewhere",
+        "Imports count this reference as another Catalog Item's, so nothing was released. Use Unlink to take it off this item.",
+      ],
+      [
+        "promotion-target-detach-execution-incomplete",
+        "An import started writing this Catalog Item and did not finish, so nothing was released. Run that import again, then try again.",
+      ],
+    ])("answers %s as a refusal an operator can read", async (code, message) => {
+      const refuse = async () => {
+        throw new Error(code);
+      };
+
+      const response = await release(refuse, { references: [reference] });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { message } });
+    });
+
+    it.each([
+      ["no list", {}],
+      ["too many", { references: Array.from({ length: 51 }, () => reference) }],
+      ["an unknown level", { references: [{ ...reference, level: "set" }] }],
+      ["a member", { references: [{ level: "member", observationId: "obs_1" }] }],
+      ["no key", { references: [{ ...reference, externalKey: "" }] }],
+    ])("refuses %s without asking for a release", async (_, body) => {
+      const detach = vi.fn(async () => ({ itemId: "cat_1", detached: [], unlinked: [] }));
+
+      expect((await release(detach, body)).status).toBe(400);
+      expect(detach).not.toHaveBeenCalled();
+    });
+
+    it("does not present an unexpected failure as a refusal", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const fail = async () => {
+        throw new Error("promotion-target-detach-incomplete-append");
+      };
+
+      expect((await release(fail, { references: [reference] })).status).toBe(500);
+      log.mockRestore();
+    });
   });
 
   it("removes a draft Catalog Item", async () => {

@@ -6,6 +6,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type CategoryListRow = Readonly<{
@@ -30,10 +31,7 @@ export type CategoryListParams = ListParams &
     hierarchy?: string;
   }>;
 
-export async function listCategories(
-  db: PgQueryable,
-  params: CategoryListParams = {},
-): Promise<ListResult<CategoryListRow>> {
+function categoryListQuery(params: CategoryListParams) {
   const extraConditions: string[] = [];
   const extraValues: unknown[] = [];
 
@@ -48,7 +46,12 @@ export async function listCategories(
     extraConditions.push("parent_category_id IS NOT NULL");
   }
 
-  const query = buildFilteredQuery(
+  // Archived records stay out of the list until someone filters for them.
+  if (!params.status) {
+    extraConditions.push("status <> 'archived'");
+  }
+
+  return buildFilteredQuery(
     "catalog_admin_category_list_pages",
     params,
     ["key", "name"],
@@ -56,7 +59,13 @@ export async function listCategories(
     extraConditions,
     extraValues,
   );
+}
 
+export async function listCategories(
+  db: PgQueryable,
+  params: CategoryListParams = {},
+): Promise<ListResult<CategoryListRow>> {
+  const query = categoryListQuery(params);
   return executeListQuery<CategoryListRow>(
     db,
     query.countSql,
@@ -67,8 +76,12 @@ export async function listCategories(
 }
 
 export async function listCategoryIds(db: PgQueryable, params: CategoryListParams = {}): Promise<string[]> {
-  const result = await listCategories(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.category_id);
+  const query = categoryListQuery(params);
+  const result = await db.query<Pick<CategoryListRow, "category_id">>(
+    catalogFilteredIdsSql(query.listSql, "category_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.category_id);
 }
 
 export async function listCategoryBulkRows(

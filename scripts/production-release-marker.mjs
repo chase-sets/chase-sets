@@ -880,13 +880,23 @@ async function readHistory(options) {
   return normalizedHistory(JSON.parse(stdout));
 }
 
+const namedConflictLimit = 5;
+
+// One line, because it becomes marker_error in the step output and summary.
+function conflictingWriterDetail(runs = []) {
+  if (runs.length === 0) return "";
+  const named = runs.slice(0, namedConflictLimit).map(({ id, status, reason }) => `run ${id} (${status}): ${reason}`);
+  if (runs.length > named.length) named.push(`and ${runs.length - named.length} more`);
+  return `: ${named.join("; ")}`;
+}
+
 export function assertExclusiveMarkerWriter(census, currentRunId) {
   requireThat(
     census.writerRuns.length === 1 &&
       String(census.writerRuns[0].id) === currentRunId &&
       census.writerRuns[0].name === "Platform Deploy" &&
       census.writerRuns[0].status === "in_progress",
-    "active or conflicting production writer",
+    `active or conflicting production writer${conflictingWriterDetail(census.conflictingRuns)}`,
   );
 }
 

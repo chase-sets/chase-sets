@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 chase-sets-native-fresh-policy-window = { path = "../../../../../../infrastructure/platform-policy/native-fresh-window" }
-serde_json = { version = "=1.0.154", features = ["float_roundtrip", "preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }

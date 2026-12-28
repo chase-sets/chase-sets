@@ -650,6 +650,21 @@ describeDb("seller market evidence admission", () => {
     expect((await claim("granted")).work!.request.products).toEqual(first.request.products);
   });
 
+  it("reads every printing listed under another printing's product, and no other product key", async () => {
+    await stock("cat_first", "101:1st-edition", [1011]);
+    await stock("cat_reverse", "102:reverse-holofoil", [1021]);
+    await stock("cat_other", "103:shadowless", [1031]);
+    expect(await readMarketCoverage(h.db, target.accountId, target.connectionId, new Date())).toMatchObject({
+      total: 3,
+      notChecked: 2,
+      unmatched: 1,
+    });
+    expect((await claim("granted")).work!.request.products).toEqual([
+      { productId: 101, skuIds: [1011], skuTargetCount: 1 },
+      { productId: 102, skuIds: [1021], skuTargetCount: 1 },
+    ]);
+  });
+
   it("issues again after an unanswered request expires", async () => {
     await stock("cat_claim_a", 101, [1011]);
     expect((await claim("granted")).work).not.toBeNull();

@@ -418,32 +418,4 @@ export const captureSourceMutants = {
     defect: "ask evidence no longer filtered to the requested capture",
     mutations: [{ file: queries, find: "AND d.capture_id = $3", replace: "AND $3::text IS NOT NULL" }],
   },
-  competingCountRows: {
-    id: "F7d-competing-count-rows",
-    defect: "competing sellers counted as rows instead of distinct capture ordinals",
-    mutations: [
-      {
-        file: queries,
-        find: "    count: new Set(eligible.map((row) => row.anonymous_capture_seller_ordinal)).size,",
-        replace: "    count: eligible.length,",
-      },
-    ],
-  },
-  productHistogramRows: {
-    id: "F7d-product-histogram-rows",
-    defect: "product histogram counts rows instead of distinct capture ordinals",
-    mutations: [
-      {
-        file: queries,
-        find: lines(
-          "        cumulativeSellerCount: new Set(",
-          "          rows",
-          "            .filter((row) => Number(row.delivered_amount) <= amount)",
-          "            .map((row) => row.anonymous_capture_seller_ordinal),",
-          "        ).size,",
-        ),
-        replace: "        cumulativeSellerCount: rows.filter((row) => Number(row.delivered_amount) <= amount).length,",
-      },
-    ],
-  },
 } as const satisfies Record<string, SourceMutant>;

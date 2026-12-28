@@ -33,7 +33,7 @@ import type {
 } from "../read-model/queries";
 import type { SettlementPayoutSummary } from "../read-model/payout-summary";
 import type { WalletServices } from "../../wallets/api/runtime";
-import type { SettlementWalletRow } from "../../wallets/read-model/queries";
+import type { SettlementBalanceCreditShortfallRow, SettlementWalletRow } from "../../wallets/read-model/queries";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import {
   decidePayout,
@@ -122,7 +122,11 @@ export type PayoutReconciliationJobResult = Readonly<{
   reconciled: number;
   ignored: number;
   skipped: number;
-  errors: readonly Readonly<{ payoutId: string; message: string }>[];
+  /**
+   * Each payout the pass could not reconcile. `message` is the failure's own words and may quote the provider, so it
+   * is for an operator's page; `code` is a fixed name that is safe to log. Results stored before it existed have none.
+   */
+  errors: readonly Readonly<{ payoutId: string; message: string; code?: string }>[];
 }>;
 
 export type PayoutReconciliationJob = DurableJobRecord<
@@ -214,6 +218,9 @@ export type PayoutServices = Readonly<{
   listNegativeBalanceAccounts: (
     params?: Readonly<{ limit?: number; offset?: number }>,
   ) => Promise<{ items: SettlementWalletRow[]; total: number }>;
+  listBalanceCreditShortfalls: (
+    params?: Readonly<{ limit?: number }>,
+  ) => Promise<SettlementBalanceCreditShortfallRow[]>;
   getPlatformBalanceForecast: (params?: Readonly<{ currencyCode?: "usd" }>) => Promise<
     Readonly<{
       currency_code: string;
@@ -320,7 +327,7 @@ export type PayoutServices = Readonly<{
     reconciled: number;
     ignored: number;
     skipped: number;
-    errors: readonly Readonly<{ payoutId: string; message: string }>[];
+    errors: PayoutReconciliationJobResult["errors"];
   }>;
   enqueuePayoutReconciliationJob: (
     params: Readonly<{ limit?: number }>,

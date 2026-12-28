@@ -1,8 +1,7 @@
 import { SCHEMA_MIGRATIONS_TABLE } from "@chase-sets/bounded-context-runtime";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-journal-principal";
-import { platformPostWriteTokenStoreSchemaSql } from "./post-write-token-store";
 import { platformUcpRuntimeSchemaSql } from "./ucp";
 import { platformWorkSignalStoreSchemaSql } from "./work-signal-store";
 import { evidenceWindowProviderWriteSchemaSql } from "./evidence-window-provider-write";
@@ -320,8 +319,6 @@ CREATE TABLE IF NOT EXISTS platform_projection_wake_relay_cursors (
 
 CREATE INDEX IF NOT EXISTS platform_projection_wake_relay_cursors_updated_at_idx
   ON platform_projection_wake_relay_cursors (updated_at DESC);
-
-${platformPostWriteTokenStoreSchemaSql}
 
 ${platformWorkSignalStoreSchemaSql}
 
@@ -1935,7 +1932,7 @@ async function runControlPlaneWrite<T>(db: PgTransactionalPool, work: (queryable
   try {
     await client.query("BEGIN");
     const result = await work(client);
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
     return result;
   } catch (error) {
     await client.query("ROLLBACK");

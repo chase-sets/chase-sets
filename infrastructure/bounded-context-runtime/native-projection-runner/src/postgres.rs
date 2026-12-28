@@ -6,6 +6,7 @@ use tokio::task::JoinHandle;
 use crate::{Fact, Replay};
 use std::future::Future;
 pub mod append;
+mod deferred;
 mod handler;
 pub use handler::{Cursor, Handler};
 pub use source::Audit;
@@ -52,15 +53,28 @@ pub trait Projection {
     const SIGNALS: bool = false;
     /// Where the request terminals of the owner keys its writes close are.
     const TERMINALS: Terminals = Terminals::Target;
-    /// The further contexts its handler reads (`Handler::read_context`), which
-    /// the host binds, names once (`contexts::keep`) and attests. None of them
-    /// is the source, the target or the control plane.
+    /// The further contexts its handler reads (`Handler::read_context`) and the work
+    /// it defers writes (`Steps::on`), which the host binds, names once
+    /// (`contexts::keep`) and attests. None of them is the source, the target or the
+    /// control plane.
     const READS: &'static [&'static str] = &[];
     fn apply(
         &self,
         handler: &mut Handler<'_>,
         event: &Fact,
     ) -> impl Future<Output = Result<(), Error>>;
+    /// What `event`'s handler left for after its transaction (`Handler::defer`),
+    /// in transactions of its own under the group's lease. It must be safe to
+    /// repeat, and end well within the pass timeout. `Error::Handler` quarantines
+    /// the event's stream, and any other failure has a later pass try again.
+    fn after_rollback(
+        &self,
+        steps: &mut steps::Steps<'_>,
+        event: &Fact,
+    ) -> impl Future<Output = Result<(), Error>> {
+        let _ = (steps, event);
+        async { Err(Error::State) }
+    }
     /// The group's own reset of its read model (the incumbent's `group.reset`),
     /// run in the reset transaction after the rebuild starts and before the
     /// subscription is cleared. The handler has no cascade budget or cursor.
@@ -111,7 +125,9 @@ pub mod drain;
 mod group;
 mod group_recovery;
 pub mod handoffs;
+pub mod idle;
 pub mod job;
+pub mod lane;
 mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;
@@ -174,15 +190,16 @@ pub struct Endpoints<'a> {
     pub control: Endpoint<'a>,
 }
 /// Set by an offline census before its first pass, never by a deployed host:
-/// from then on every source session this process opens refuses writes for
-/// its whole life (default_transaction_read_only), so replaying a deployed
+/// from then on every session this process opens on a source, or on a further
+/// context (`contexts::keep`), refuses writes for its whole life
+/// (default_transaction_read_only), so replaying a deployed
 /// environment's stored facts into a disposable target can only read that
 /// environment. The source reads (pages, the fenced head, streams, audits and
 /// projection checks) are plain reads and an advisory lock, which a read-only
 /// session allows.
 static READ_ONLY_SOURCES: AtomicBool = AtomicBool::new(false);
 
-/// Makes every source session this process opens from now on read-only. There
+/// Makes every such session this process opens from now on read-only. There
 /// is no way back: a census process sets it once at start.
 pub fn read_only_sources() {
     READ_ONLY_SOURCES.store(true, Ordering::SeqCst);

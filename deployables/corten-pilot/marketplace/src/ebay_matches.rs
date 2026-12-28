@@ -114,6 +114,26 @@ pub struct Choice {
 #[route(query)]
 pub struct Place {
     pub compact: Option<String>,
+    /// The certificate of a slab just added to the inventory from here.
+    pub added: Option<String>,
+}
+
+impl LegacyListing {
+    /// The certificate of a slab the inventory does not have, which the seller can add from here. A
+    /// raw card has nothing a later check would know it by, so adding it could count it twice.
+    pub fn missing_slab(&self) -> Option<&str> {
+        let certificate = self.certificate.as_deref().filter(|number| number.contains(|c| ('1'..='9').contains(&c)))?;
+        (self.items == 1 && self.quantity == Some(1) && self.matches == 0).then_some(certificate)
+    }
+}
+
+/// What the page offers for a slab the inventory does not have.
+#[derive(Clone, Copy)]
+pub struct Adding<'a> {
+    /// The viewer may add stock (`inventory.manage`).
+    pub allowed: bool,
+    /// The certificate of the slab just added, which the last check does not know yet.
+    pub added: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Default, Fields)]
@@ -133,7 +153,7 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<url::ebay::EbayMatches<'_>>,
 ) -> HtmlResult {
-    render(&req, &viewer, &config, &headers, &route.id, route.place.compact.as_deref() == Some("yes"), None).await
+    render(&req, &viewer, &config, &headers, &route.id, &route.place, None).await
 }
 
 pub(crate) async fn link(
@@ -144,7 +164,7 @@ pub(crate) async fn link(
     Params(route): Params<url::ebay::EbayMatches<'_>>,
     Form(form): Form<Choices>,
 ) -> HtmlResult {
-    render(&req, &viewer, &config, &headers, &route.id, route.place.compact.as_deref() == Some("yes"), Some(form)).await
+    render(&req, &viewer, &config, &headers, &route.id, &Place { added: None, ..route.place }, Some(form)).await
 }
 
 pub(crate) fn api_path(id: &str) -> String {
@@ -157,10 +177,13 @@ async fn render(
     config: &Shared,
     headers: &HeaderMap,
     id: &str,
-    compact: bool,
+    place: &Place,
     form: Option<Choices>,
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
+    let compact = place.compact.as_deref() == Some("yes");
+    let adding =
+        Adding { allowed: viewer.actor.can("inventory.manage"), added: place.added.as_deref().filter(|n| !n.is_empty()) };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
     let answer = if let Some(form) = form {
@@ -194,6 +217,11 @@ async fn render(
             (None, StatusCode::CONFLICT, Some(reason))
         }
     };
+    // Only listings without a custom label lead there, so the other pages wait for no second read.
+    let unlabelled = |legacy: &Legacy| legacy.rows.iter().any(|row| row.blocker.as_deref() == Some("missing-sku"));
+    let labels = !compact
+        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(unlabelled)
+        && crate::ebay_labels::offered(config, headers, id).await;
     if let Some(action) = req.action() {
         if compact {
             return action
@@ -201,7 +229,17 @@ async fn render(
         }
         return action.patch_with_status(
             status,
-            html! { <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} /> },
+            html! {
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
+            },
         );
     }
     req.page_with_status(
@@ -213,7 +251,15 @@ async fn render(
                 title={t.ebay_matches_title()}
                 head={html! { <meta name="robots" content="noindex"> }}
             >
-                <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} />
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
             </Layout>
         },
     )

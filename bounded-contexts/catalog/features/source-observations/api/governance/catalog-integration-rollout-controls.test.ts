@@ -12,6 +12,7 @@ import {
   catalogProviderIntegrationProfileVersions,
   catalogProviderProfileVersionIngestionUnitKey,
   catalogProviderProfileVersionProductDomain,
+  listCatalogProviderIntegrationProfiles,
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
 import { defineCatalogProviderIngestionUnitIdentityContract } from "../providers/provider-integration-mapping-contract";
@@ -22,6 +23,11 @@ describe("Catalog integration rollout controls", () => {
     ["yugioh", "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"],
     ["lorcana", "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE"],
   ] as const;
+  // No sample of sealed Yu-Gi-Oh! products has been audited, so production keeps that unit stopped.
+  const unauditedYugiohSealedUnit = "ygojson:yugioh:sealed-product:reference-data";
+  const stoppedInProduction = (version: CatalogProviderIntegrationProfileVersionRecord) =>
+    catalogProviderProfileVersionProductDomain(version) === "lorcana" ||
+    catalogProviderProfileVersionIngestionUnitKey(version) === unauditedYugiohSealedUnit;
   const signedProductionEnv = {
     DEPLOYMENT_ENVIRONMENT: "production",
     CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "open",
@@ -777,24 +783,26 @@ describe("Catalog integration rollout controls", () => {
     ).toThrow("Provider API emergency stop is active for the configured provider scope.");
   });
 
-  it("retains the approved provider-wide disables and registry-derived Lorcana unit stops", () => {
+  it("opens the provider-wide controls explicitly and stops every Lorcana unit and sealed Yu-Gi-Oh!", () => {
     const shipped = shippedProductionEnvOverrides();
     for (const name of [
       "CATALOG_INTEGRATION_IMPORTS_DISABLED",
       "CATALOG_INTEGRATION_PROMOTION_DISABLED",
       "CATALOG_INTEGRATION_REAPPLY_DISABLED",
     ]) {
-      expect(shipped[name]).toBe("tcgdex,ygoprodeck,ygojson");
+      // Unset would restore the Magic defaults, so an empty list is written as `open`.
+      expect(shipped[name]).toBe("open");
     }
     for (const name of ["CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED", "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED"]) {
-      const lorcanaUnits = [
+      const stoppedUnits = [
         ...new Set(
           catalogProviderIntegrationProfileVersions
-            .filter((version) => catalogProviderProfileVersionProductDomain(version) === "lorcana")
+            .filter(stoppedInProduction)
             .map(catalogProviderProfileVersionIngestionUnitKey),
         ),
       ].sort();
-      expect(shipped[name]).toBe(lorcanaUnits.join(","));
+      expect(stoppedUnits).toContain(unauditedYugiohSealedUnit);
+      expect(shipped[name]).toBe(stoppedUnits.join(","));
     }
   });
 
@@ -847,9 +855,7 @@ describe("Catalog integration rollout controls", () => {
     const signedPolicy = createCatalogIntegrationRolloutControlPolicyFromEnv({ ...signedProductionEnv, ...shipped });
     for (const version of catalogProviderIntegrationProfileVersions) {
       for (const capability of ["import", "promotion", "reapply"] as const) {
-        const stopped =
-          ["tcgdex", "ygoprodeck", "ygojson"].includes(version.providerKey) ||
-          (catalogProviderProfileVersionProductDomain(version) === "lorcana" && capability !== "reapply");
+        const stopped = stoppedInProduction(version) && capability !== "reapply";
         const decision = signedPolicy.decide({
           capability,
           providerKey: version.providerKey,
@@ -861,7 +867,7 @@ describe("Catalog integration rollout controls", () => {
     }
   });
 
-  it("keeps the live-shaped recorded references open without clearing write stops or activating Lorcana", () => {
+  it("admits every game with a recorded reference and keeps Lorcana blocked without one", () => {
     const policy = createCatalogIntegrationRolloutControlPolicyFromEnv({
       ...signedProductionEnv,
       ...shippedProductionEnvOverrides(),
@@ -886,14 +892,8 @@ describe("Catalog integration rollout controls", () => {
           providerKey: version.providerKey,
           unitKey: catalogProviderProfileVersionIngestionUnitKey(version),
         });
-        expect(decision.allowed).toBe(
-          game !== "lorcana" && !["tcgdex", "ygoprodeck", "ygojson"].includes(version.providerKey),
-        );
-        if (["tcgdex", "ygoprodeck", "ygojson"].includes(version.providerKey)) {
-          expect(decision.controls.map((item) => item.controlId)).toEqual([
-            capability === "import" ? "imports-disabled" : `${capability}-disabled`,
-          ]);
-        }
+        const stopped = game === "lorcana" || (stoppedInProduction(version) && capability !== "reapply");
+        expect(decision.allowed).toBe(!stopped);
       }
     }
     for (const providerKey of ["tcgdex", "ygoprodeck", "ygojson"])
@@ -944,6 +944,51 @@ describe("Catalog integration rollout controls", () => {
     });
     expect(() => assertCatalogIntegrationProfileUnitAllowed(emergencyStopped, "import", scrydexOnePieceCard)).toThrow(
       "Provider API emergency stop is active for the configured provider scope.",
+    );
+  });
+
+  it("stops provider option queries by exactly the settings, and for the providers, the native refresh knows", () => {
+    const native = readFileSync(
+      path.join(
+        repositoryRoot,
+        "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/src/rollout.rs",
+      ),
+      "utf8",
+    );
+    const listed = (constant: string) => {
+      const names = new RegExp(`const ${constant}: \\[&str; \\d+\\] = \\[([^\\]]*)\\];`, "u").exec(native)?.[1] ?? "";
+      return [...names.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+    };
+    // Production reads every setting there is.
+    const production = { DEPLOYMENT_ENVIRONMENT: "production" };
+    const read = new Set<string>();
+    createCatalogIntegrationRolloutControlPolicyFromEnv(
+      new Proxy<NodeJS.ProcessEnv>(production, {
+        get: (environment, name) => {
+          read.add(String(name));
+          return environment[String(name)];
+        },
+      }),
+    );
+    const version = catalogProviderIntegrationProfileVersions[0]!;
+    const unit = {
+      providerKey: version.providerKey,
+      unitKey: catalogProviderProfileVersionIngestionUnitKey(version),
+    };
+    const stops = (setting: string, value: string) => {
+      try {
+        const policy = createCatalogIntegrationRolloutControlPolicyFromEnv({ ...production, [setting]: value });
+        return !policy.decide({ capability: "provider-option-query", ...unit }).allowed;
+      } catch {
+        // Not a value this setting takes.
+        return false;
+      }
+    };
+    const values = ["all", "disabled", "cache-only", "read-only", "dry-run-only", "test-profiles-only", "lane-limited"];
+    expect(read.size).toBeGreaterThan(listed("SETTINGS").length);
+    expect([...read].filter((setting) => values.some((value) => stops(setting, value)))).toEqual(listed("SETTINGS"));
+    expect([...new Set(listCatalogProviderIntegrationProfiles().map(({ providerKey }) => providerKey))].sort()).toEqual(
+      listed("PROVIDERS"),
     );
   });
 });

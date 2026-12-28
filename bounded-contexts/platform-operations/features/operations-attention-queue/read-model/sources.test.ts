@@ -3,6 +3,7 @@ import { aggregateOperationsAttentionQueue, type OperationsAttentionContext } fr
 import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
+  mapOrdersPastPaymentDeadlineToItems,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -139,6 +140,29 @@ describe("mapSupportRequestsToItems", () => {
   });
 });
 
+describe("mapOrdersPastPaymentDeadlineToItems", () => {
+  it("names each held order with its deadline and becomes critical after a day", () => {
+    const items = mapOrdersPastPaymentDeadlineToItems(
+      [
+        { order_id: "ord_1", display_reference: "ORD-A1", payment_deadline_at: "2026-07-13T12:00:00.001Z" },
+        { order_id: "ord_2", display_reference: "ORD-B2", payment_deadline_at: "2026-07-13T12:00:00.000Z" },
+      ],
+      CONTEXT,
+    );
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "order-payment-overdue:ord_1",
+        severity: "warning",
+        summary: { code: "orderPaymentOverdue", params: { reference: "ORD-A1" } },
+        dueAt: "2026-07-13T12:00:00.001Z",
+        observedAt: "2026-07-13T12:00:00.001Z",
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup?reference=ord_1" },
+      }),
+      expect.objectContaining({ id: "order-payment-overdue:ord_2", severity: "critical" }),
+    ]);
+  });
+});
+
 describe("mapPlatformFeedbackToItems", () => {
   it("maps unreviewed feedback to an informational item deep-linking to its detail", () => {
     const [item] = mapPlatformFeedbackToItems(
@@ -159,16 +183,19 @@ describe("operator RBAC", () => {
       "wake-stalled-job",
     ]);
     expect(canViewOperationsAttentionSource("support-request-deadline", ["projection-operations.view"])).toBe(false);
-    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.manage"])).toBe(true);
+    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.view", "support.manage"])).toBe(
+      false,
+    );
+    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.platform.manage"])).toBe(true);
   });
 
   it("grants every source to an operator holding all the required permissions", () => {
     const all = operationsAttentionSourcesForPermissions([
       "projection-operations.view",
-      "support.manage",
+      "support.platform.manage",
       "platform-feedback.view",
     ]);
-    expect(all).toHaveLength(5);
+    expect(all).toHaveLength(6);
   });
 });
 

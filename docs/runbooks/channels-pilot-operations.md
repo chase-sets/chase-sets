@@ -111,7 +111,7 @@ the connector-client slice). `/account/channels` lists
 every Channel Connection and its status. After pairing completes elsewhere,
 confirm activation here: the connection's status reads `active` in the list
 rendered by
-`bounded-contexts/channels/features/connections/ui/connection-pages.tsx`. The
+`deployables/corten-pilot/marketplace/src/views/channels_page.rs`. The
 only connection actions exposed on this surface are `pause`, `resume`, and
 `disconnect` (the Channels API `allowedActions` response),
 posted as `intent` form values to `POST /api/channels/connections/:id/pause`,
@@ -126,7 +126,7 @@ Submit the `create-batch` intent with:
 - `sourceKey` = `tcgplayer-csv` (profile defined in
   `bounded-contexts/inventory/features/import-batches/domain/import-source-profiles.ts`);
 - `quantityMode` = `replace` (labeled "Replace stock" in
-  `bounded-contexts/inventory/features/import-batches/ui/import-batch-page.tsx`;
+  `deployables/corten-pilot/marketplace/locales/imports.en.json`;
   type `InventoryImportQuantityMode` in
   `bounded-contexts/inventory/features/import-batches/domain/import-source-adapters.ts`).
 
@@ -266,7 +266,7 @@ substitute a scheduled pull, generic connector claim, or direct ingest.
 ### Manual-Sync Round Trip
 
 The Manual Sync Panel
-(`bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx`)
+(`ManualSync` in `deployables/corten-pilot/marketplace/src/views/channels_page.rs`)
 exposes the actions gated by `resolveManualSyncActions` in
 `bounded-contexts/channels/features/manual-sync/domain/contracts.ts`, keyed
 on the run's current state:
@@ -397,7 +397,7 @@ Not yet written; see #7700 phase 2 and #7037.
 ### Account-deletion receipts
 
 Weekly, and immediately before the #8618 Production Save, a staff operator with
-`support.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
+`support.platform.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
 operator-held eBay user ID separately. The page does not list or export subjects;
 an empty result means only that no unexpired receipt matches that identity.
 For every matching receipt, delete the corresponding tokens and usernames from
@@ -414,6 +414,16 @@ records expire with their receipts. An unmatched receipt remains eligible until
 expiry, including for a seller connecting later. A completed receipt fences new
 OAuth callbacks for that subject until expiry; it is not an Account deletion or
 an eBay erasure claim. Remote revocation remains `unconfirmed`.
+
+When a notice is refused with 412, read the API's
+`provider.webhook.ingestion` line for `channels-ebay-account-deletion`.
+`signature_refusal` says why: `header-missing`, `header-invalid`,
+`digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
+`authority_grant` and `authority_lookup` say how far the call for eBay's public
+key got; both are `not-attempted` when the header was refused, the key was
+cached, or another notice was already fetching it. eBay signs with ECDSA over SHA1, and only the digest that eBay's key names
+is accepted. Never accept a notice without a valid signature. eBay calls the
+endpoint down after 24 hours without an acknowledged notice.
 
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
@@ -446,3 +456,150 @@ references owned by #9299/#9304. Never remove referenced root or seal keys. A
 missing key makes custody unavailable; it does not authorize overwriting a
 receipt or treating a retry as a different subject. Root metadata lives in the
 fingerprint, not an additional table column or keyring.
+
+### Real eBay accounts
+
+Production connects real eBay seller accounts. Its API and worker read
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and the consent address `EBAY_OAUTH_RUNAME`, which
+comes from the GitHub `production` secret `EBAY_PRODUCTION_RUNAME`. The client ID and secret
+are the ones account-deletion notices already use. Staging and previews never set the switch.
+
+A release stops before it changes the runtime Secret when any of the three values is missing or
+the client secret belongs to the Sandbox. The API and worker also refuse to start in that case.
+
+To turn it off, set the switch to `"false"` under `productionEbayEnv` in
+`infrastructure/helm/platform/runtime-values.json`, run
+`node scripts/render-platform-helm-values.mjs`, update the script tests that pin the switch and
+the digest of `values.production.yaml`, and release.
+
+While it is off, nobody can connect an eBay account, and connected accounts stop at once: their
+eBay orders are not read and their listings are not updated. eBay keeps showing the last quantity,
+so an item sold elsewhere can still sell there. Tell sellers before turning it off. A rollback to a
+release from before the switch does the same. Connections stay stored. A seller who disconnects
+while it is off is disconnected here only: tell them to remove access on eBay too.
+Account-deletion notices are still received and handled.
+
+### Custom labels for listings made on eBay
+
+`EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
+(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. The API and the worker
+each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and takes their confirmations.
+- The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
+  a confirmed one is never sent.
+
+To turn it on, set the worker's first and then the API's. To stop, set the worker's to `"false"`
+first, then the API's. A switch takes effect when its process restarts, so sending has stopped once
+no worker with the old setting runs any more.
+
+The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
+eBay and stock again, leaves out what changed, and uploads one file through eBay's
+[Sell Feed API](https://developer.ebay.com/api-docs/sell/feed/overview.html). The file holds only
+listing numbers and labels, so it cannot change a price, quantity or policy. A file is uploaded at
+most once. If eBay's answer is lost, the job asks eBay about the task, and then looks at the listings.
+
+Limits:
+
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch usually uses up to 6:
+  the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
+  look adds one. These reads do not use up the seller's own 24 listing checks, but count toward the
+  daily limit for all sellers together.
+- A look that fails is tried again after 1, 2 and 4 hours and then once a day.
+- If a try stops after the check and before the upload, the next one goes by that check's full read
+  of eBay when it is at most 5 minutes old. That happens when making the task fails, when the
+  seller's eBay access can't be used at that moment, or when a hold on changes to eBay appears. Stock
+  and the seller's setup are always looked at again. A label the seller types on eBay in those
+  minutes is not noticed, and ours replaces it.
+- A confirmation older than an hour is not sent.
+- The connection is looked at in the transaction right before the upload. A seller who disconnects
+  in the moment between that and the upload may still get the labels they confirmed.
+
+#### The trial on one listing
+
+This has never run against eBay. The setting is for a whole environment, so do this while only one
+seller has eBay connected there. It must have passed before a second seller connects, or before the
+setting is on anywhere with more than one:
+
+1. Choose a connected seller who agreed to it, and one listing on their eBay without a custom label.
+   Note its title, price, quantity, photos, shipping and policies.
+2. On the seller's **eBay listings** page, open **Add custom labels**, read the list, tick only that
+   listing and confirm.
+3. Wait until the page says the label is on eBay. That can take a few minutes after eBay accepts it.
+4. Compare the listing in Seller Hub with the notes. Only the custom label may differ.
+5. Check eBay listings again in Chase Sets. The listing must now show the item it was matched to.
+
+The trial has to confirm what eBay's documentation leaves open. Write down each answer on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data:
+
+- **The file.** eBay takes a file without a `Header` and `SiteID`. If it does not, the page says the
+  label was not sent or was refused, and the listing is unchanged.
+- **The task statuses.** Each `eBay's status for a label file` log line gives the status and the
+  seconds since the task was made and the upload began. Expect `QUEUED` or `IN_PROCESS`, then
+  `COMPLETED`, and then **Accepted by eBay** or **On eBay** on the page. `CREATED` after an upload
+  means that eBay has no file yet.
+- **The upload window.** The same line shows that the file followed its task within seconds and was
+  taken. That eBay takes no file more than an hour after the task was made comes from its
+  documentation alone, and the job relies on it: it calls a file that has not arrived after 65 minutes
+  not sent. A trial that works cannot show this, so note it as not confirmed.
+- **Only the label changed.** The comparison in step 4 found no other difference.
+
+If anything else changed, or an answer other than that last part of the window is missing, stop as
+described above. Never upload a file again by hand because its outcome is unknown: read the listing in
+Seller Hub first.
+
+With both switches off, sellers no longer see the page and nothing new is sent. The worker still
+follows files eBay already has. Labels already set stay on eBay, and the seller can change them in
+Seller Hub.
+
+A warning named `a step of an eBay label file did not work` gives the connection, the task, the step
+and eBay's error numbers. It never contains a token or eBay's full answer.
+
+Note of 2026-12-28: eBay will end the Trading API call this file is built on,
+[ReviseFixedPriceItem](https://developer.ebay.com/devzone/xml/docs/reference/ebay/ReviseFixedPriceItem.html),
+on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
+the feed itself. Check that page again before relying on this after that date.
+
+### Closed Chase Sets accounts
+
+Closing a Chase Sets account ends its eBay and TCGplayer connections and removes
+their private data automatically. The Channels README, under "When a Chase Sets
+account closes", lists what is removed and what stays. A closed account cannot
+connect a channel again.
+
+Nothing is sent to eBay: the disconnect record says `unconfirmed` and tells the
+seller to remove access on eBay. Do not report it as a revocation or as an eBay
+account deletion.
+
+Nothing is sent to TCGplayer either. The extension loses its access and gets no more
+work. If it held a change at that moment, TCGplayer may or may not show it: do not
+report it as made or as refused unless its record says so. Queued changes that were
+never handed out are closed as not made.
+
+A blocked `channel-account-closure` stream means the data may still be there.
+Its error names the cause. `unavailable store` means this worker has no route to a
+store that must confirm the change. An older worker says so during a rollout: retry
+the stream through the normal blocked-stream procedure once every worker runs the
+new release. If it blocks again, or the error is `unknown or old consumer store
+incarnation`, that store was replaced. A retry cannot fix that, so ask engineering
+for a repair. Do not delete the rows by hand.
+
+A closure that waits for another change to the connection, or for a database that
+is down, is retried by itself and blocks no stream. If it keeps failing, its
+projection-group runner stays in the `error` state with the cause in `last_error`,
+in Projection Operations under runners and in the worker log as
+`worker.runner.failed`. Later account closures wait behind it. They also wait while
+a very large TCGplayer inventory is deleted in batches; `last_error` then says
+`Account closure has more TCGplayer data to delete.` and each delivery deletes more.
+
+Any eBay disconnect also forgets the seller's unfinished eBay orders. The log line
+`[channels] a disconnect forgets unfinished eBay orders` gives the connection ID,
+the number of open orders and the number of sales Inventory had not recorded. The
+seller finishes those orders on eBay and corrects stock here. The native
+`account-closure` group forgets them too, but does not write this line.
+
+Closure also deletes the buyer addresses of TCGplayer orders that were accepted here
+and not shipped. The seller finishes them on TCGplayer. The log line
+`[channels] an account closure forgets unread TCGplayer orders` gives the connection
+ID and the number of orders the extension sent that Chase Sets never read.

@@ -186,6 +186,9 @@ type LorcastUnitKey =
 
 const lorcastProofFetchedAt = "2026-06-23T00:00:00.000Z";
 
+// Listed codes are a number (1), or up to three letters with an optional number (P1, C1, D23, D100).
+const LORCAST_SET_CODE = /^(?:\d{1,3}|[a-z]{1,3}\d{0,3})$/i;
+
 export function createLorcastProviderAdapter(
   options: LorcastProviderAdapterOptions = {},
 ): ProviderAdapter<LorcastProviderPayload> {
@@ -228,10 +231,7 @@ function createLorcastAdapter(options: LorcastProviderAdapterOptions = {}): Prov
     },
     async planImport(scope) {
       assertLorcastUnit(scope.unitKey);
-      const setCode = requireString(
-        scope.values.setCode ?? scope.values.code ?? scope.values.setId ?? scope.values.expansionId,
-        "Lorcast import planning requires setCode.",
-      );
+      const setCode = plannedSetCode(scope.values);
 
       if (scope.unitKey === LORCAST_LORCANA_SET_REFERENCE_DATA_UNIT_KEY) {
         return {
@@ -566,7 +566,7 @@ function createLorcastCardPayload(input: {
   const set = normalizeLorcastSet(input.card.set ?? {});
   const imageUrls = imageUrlsFromCard(input.card);
   const tcgplayerProductId = stringValue(input.card.tcgplayer_id);
-  const releaseDate = stringValue(input.card.released_at) ?? set.releaseDate;
+  const releaseDate = stringValue(input.card.released_at);
   const releaseYear = yearFromDate(releaseDate);
   const externalCatalogItemReferences = tcgplayerProductId
     ? [{ providerKey: "tcgplayer" as const, externalKey: `product:${tcgplayerProductId}` }]
@@ -828,6 +828,21 @@ function lorcastUsageEstimate(estimateReason: string) {
 function optionalMetadata(values: Readonly<Record<string, string | null>>): ProviderOptionItem["metadata"] {
   const entries = Object.entries(values).filter((entry): entry is [string, string] => Boolean(entry[1]));
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+// Lorcast lists sets by code, and set discovery stores the listed value as the mapping's set name.
+function plannedSetCode(values: Readonly<Record<string, string>>): string {
+  const setCode = requireString(
+    values.setCode ?? values.code ?? values.setId ?? values.expansionId ?? values.setName,
+    "Lorcast import planning requires setCode.",
+  );
+  // An import with only a set name copies it into setCode and setId, so compare the values and not where they came from.
+  if (setCode === stringValue(values.setName) && !LORCAST_SET_CODE.test(setCode)) {
+    throw new Error(
+      `'${setCode}' is a set name, not a Lorcast set code. Accept the set that provider discovery found, or enter its code.`,
+    );
+  }
+  return setCode;
 }
 
 function requireString(value: unknown, message: string): string {

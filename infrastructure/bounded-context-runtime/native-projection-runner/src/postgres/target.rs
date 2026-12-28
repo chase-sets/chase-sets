@@ -1,6 +1,6 @@
 use super::{
-    Error, Handler, Session, Terminals, contexts, handler::OnRejection, member::Member, predicate,
-    source::Source,
+    Error, Handler, Session, Terminals, contexts, deferred::Deferred, handler::OnRejection,
+    job::Schedule, member::Member, predicate, source::Source, steps::Steps,
 };
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
@@ -34,8 +34,11 @@ pub(crate) struct Target<'a> {
     /// The owner keys the last fact's write could not close, settled once that
     /// fact has rolled back.
     unsettled: Vec<String>,
-    /// Whether the last rollback settled them, so its fact is applied once more.
+    /// Whether the last rollback settled them, or ran what its fact's handler
+    /// deferred, so its fact is applied once more.
     settled: bool,
+    deferred: Deferred,
+    pass_started: Instant,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -102,6 +105,8 @@ impl<'a> Target<'a> {
             on_rejection: None,
             unsettled: Vec::new(),
             settled: false,
+            deferred: Deferred::default(),
+            pass_started: Instant::now(),
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -125,6 +130,14 @@ impl<'a> Target<'a> {
     }
     pub(crate) fn member(&self) -> Member<'a> {
         self.member
+    }
+    /// Gives the pass that starts now a whole cascade budget, and each fact's
+    /// deferred work its one run: a recovery step runs its passes back to back on
+    /// one target.
+    pub(crate) fn begin_pass(&mut self) {
+        self.pass_refreshed = 0;
+        self.deferred = Deferred::default();
+        self.pass_started = Instant::now();
     }
     pub fn drained(&self) -> bool {
         self.state == State::Idle
@@ -257,16 +270,32 @@ impl<'a> Target<'a> {
                     .await
                     .map_err(|_| Error::Drain)?;
                 let unsettled = std::mem::take(&mut self.unsettled);
-                let settled = self.settle_keys(&unsettled).await;
+                let mut settled = self.settle_keys(&unsettled).await;
                 self.settled = !unsettled.is_empty() && settled.is_ok();
-                // A settlement confirms the end of each of its transactions,
-                // unless it reports a drain.
+                if let (Ok(()), Some(fact)) = (settled, self.deferred.take()) {
+                    settled = self.run_deferred(fact).await;
+                    self.settled = settled.is_ok();
+                }
+                // Both confirm the end of each of their transactions, unless
+                // they report a drain.
                 if settled != Err(Error::Drain) {
                     self.state = State::Idle;
                 }
                 settled
             }
         }
+    }
+    /// Runs what a fact's handler deferred, now that the fact has rolled back.
+    async fn run_deferred(&mut self, fact: Fact) -> Result<(), Error> {
+        if !(self.active)() {
+            return Err(Error::Lease);
+        }
+        let schedule = Schedule::of_group(&self.member.replay);
+        let member = self.member;
+        let mut steps =
+            Steps::of_pass(&schedule, &mut self.session, self.active, self.pass_started);
+        let result = member.after_rollback(&mut steps, &fact).await;
+        self.deferred.settle(fact, result)
     }
     /// Settles the owner keys of a write that has rolled back, with the
     /// terminals on the database that holds them (`Projection::TERMINALS`).
@@ -398,6 +427,9 @@ impl<'a> Target<'a> {
         if self.state != State::Open {
             return Err(Error::State);
         }
+        if let Some(failure) = self.deferred.failure(row) {
+            return Err(failure);
+        }
         let allowance = match self.member.replay.cascades {
             _ if shared_page => 0,
             Cascades::Bounded { budget } => budget.get().saturating_sub(self.pass_refreshed),
@@ -423,6 +455,9 @@ impl<'a> Target<'a> {
         // quarantined without calling its handler a second time.
         if matches!(applied, Err(Error::Handler)) {
             self.on_rejection = handler.take_on_rejection();
+        }
+        if applied.is_err() && handler.deferred {
+            self.deferred.ask(row);
         }
         let result = applied.and_then(|()| handler.finish());
         self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);

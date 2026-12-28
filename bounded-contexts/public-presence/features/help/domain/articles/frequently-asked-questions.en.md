@@ -24,7 +24,7 @@ promiseTable:
 ---
 ## Is Chase Sets live yet?
 
-Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.
+Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.
 
 ## Where can sellers review fees?
 

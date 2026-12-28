@@ -49,6 +49,7 @@ jobs:
 
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         with:
+          version: 2.19.0
           no_auth: "true"
         env:
           NODE_OPTIONS: --no-deprecation

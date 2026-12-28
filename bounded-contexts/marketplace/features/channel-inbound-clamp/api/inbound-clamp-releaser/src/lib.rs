@@ -1,0 +1,180 @@
+//! Puts back on sale the listings that an ended channel sync run still holds
+//! paused: `recover` of Marketplace's channel inbound clamp. Channels' live
+//! export job calls `postgres::recover`. The library has no lease, checkpoint or
+//! schedule of its own.
+use chase_sets_marketplace_inventory_supply_runner::{
+    Stop,
+    listing::{Listing, PAUSED, PUBLISHED},
+};
+use chase_sets_projection_runner::{Fact, Stamped, js};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+
+#[cfg(feature = "native-postgres")]
+pub mod postgres;
+#[cfg(test)]
+mod tests;
+
+const CREATED: &str = "marketplace.listing.created";
+/// The reason of every pause the clamp makes, and of no other.
+const DARK: &str = "channel-inbound-dark";
+/// `MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS`.
+const LISTINGS_MAX: usize = 1_000_000;
+/// `isBoundedId`'s limit, in UTF-16 units.
+const ID_MAX: usize = 512;
+
+/// The ended sync run whose listings go back on sale.
+#[derive(Clone, Copy, Debug)]
+pub struct Run<'a> {
+    pub account: &'a str,
+    pub connection: &'a str,
+    pub id: &'a str,
+}
+
+/// What a run does to a listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Pause,
+    Release,
+}
+
+/// One act on a listing at one version. It is done once however often it is
+/// asked for, because its events carry the ids and the metadata made here.
+#[derive(Debug)]
+struct Attempt {
+    account: String,
+    /// What the ids of its events start with, before `:<index>`.
+    prefix: String,
+    /// `listingAttemptMetadata`.
+    metadata: Value,
+    /// The fact that ends it.
+    ends: &'static str,
+}
+
+/// What a listing's stream says of an attempt.
+#[derive(Debug, PartialEq, Eq)]
+enum Receipt {
+    Missing,
+    Kept,
+    /// Its ids are there for another command, or without the fact that ends it.
+    Refused,
+}
+
+impl Run<'_> {
+    /// `validateInput`, with the listings the run was over.
+    fn takes(&self, listings: &[String]) -> bool {
+        let bounded = |id: &str| (1..=ID_MAX).contains(&js::length(id));
+        let mut seen = HashSet::with_capacity(listings.len());
+        (1..=LISTINGS_MAX).contains(&listings.len())
+            && [self.account, self.connection, self.id]
+                .into_iter()
+                .all(bounded)
+            && listings.iter().all(|id| bounded(id) && seen.insert(id))
+    }
+
+    /// `listingAttempt` for the key `channelInboundClampAttemptKey` gives the act.
+    fn attempt(&self, act: Act, listing: &str, version: i64) -> Attempt {
+        let (name, mutation, ends) = match act {
+            Act::Pause => ("pause", "listing.pause", PAUSED),
+            Act::Release => ("release", "listing.publish", PUBLISHED),
+        };
+        let clamp = "channel-inbound-clamp";
+        let (account, connection, run) = (self.account, self.connection, self.id);
+        let key = sha256(&json!([
+            clamp, name, account, connection, run, listing, version
+        ]));
+        let key = format!("channel_clamp_{name}_{}", &key[..48]);
+        // `canonicalMarketplaceRequest` puts members in key order, as these are.
+        let target = json!({ "id": listing, "kind": "listing" });
+        let request = match act {
+            Act::Pause => json!({ "listingId": listing, "reason": DARK }),
+            Act::Release => json!({ "listingId": listing }),
+        };
+        let fingerprint = sha256(&json!([account, mutation, target, key]));
+        Attempt {
+            account: account.to_owned(),
+            prefix: format!("mla_{fingerprint}"),
+            metadata: json!({
+                "marketplaceAttempt": {
+                    "schemaVersion": 1,
+                    "mutationKind": mutation,
+                    "attemptKeyFingerprint": fingerprint,
+                    "requestHash": sha256(&request),
+                },
+            }),
+            ends,
+        }
+    }
+
+    /// `heldByClamp`: whether the whole stream of a listing says that it is the
+    /// account's and that a dark channel paused it at `version`, its last.
+    fn holds(&self, history: &[Fact], listing: &str, version: i64) -> Result<bool, Stop> {
+        let [created, ..] = history else {
+            return Ok(false);
+        };
+        if last(history) != version
+            || created.kind != CREATED
+            || created.payload["listingId"] != listing
+        {
+            return Ok(false);
+        }
+        match self.listing(history, listing) {
+            Ok(own) => Ok(own.is_some_and(|own| own.paused_for(DARK))),
+            // A stream the incumbent cannot fold does not say so either.
+            Err(Stop::Poison) => Ok(false),
+            Err(stop) => Err(stop),
+        }
+    }
+
+    /// `loadOwnedListingState`: none for a listing that is not there or is another
+    /// account's.
+    fn listing(&self, history: &[Fact], listing: &str) -> Result<Option<Listing>, Stop> {
+        let item = history
+            .first()
+            .map(|created| &created.payload["inventoryItemId"]);
+        let item = item.and_then(Value::as_str).unwrap_or_default();
+        let listing = Listing::fold(history, listing, item)?;
+        Ok(listing.filter(|listing| listing.account == self.account))
+    }
+}
+
+impl Attempt {
+    /// `readListingAttemptReceipt`, for the events of the listing's stream whose
+    /// ids are the attempt's.
+    fn receipt(&self, stamped: &[Stamped]) -> Receipt {
+        let expected = &self.metadata["marketplaceAttempt"];
+        let matches = |event: &Stamped| {
+            let attempt = &event.metadata["marketplaceAttempt"];
+            event.account == self.account
+                && ["mutationKind", "attemptKeyFingerprint", "requestHash"]
+                    .iter()
+                    .all(|member| attempt[member] == expected[member])
+        };
+        let ends = |event: &Stamped| event.kind == self.ends;
+        match stamped {
+            [] => Receipt::Missing,
+            _ if stamped.iter().all(matches) && stamped.iter().any(ends) => Receipt::Kept,
+            _ => Receipt::Refused,
+        }
+    }
+
+    /// Whether the last event of a stream is the attempt's.
+    fn is_last(&self, history: &[Fact]) -> bool {
+        let id = history.last().map(|event| event.id.as_str());
+        id.and_then(|id| id.strip_prefix(self.prefix.as_str()))
+            .is_some_and(|rest| rest.starts_with(':'))
+    }
+}
+
+/// The version a complete stream is at.
+fn last(history: &[Fact]) -> i64 {
+    history.last().map_or(0, |event| event.version)
+}
+
+fn sha256(value: &Value) -> String {
+    Sha256::digest(js::stringify(value).as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

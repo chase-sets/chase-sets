@@ -41,6 +41,7 @@ describe("staging eBay receipt actor configuration threading", () => {
         ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
       })),
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: actorKey, secret: true, secretKey: actorKey },
       {
         name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",
@@ -80,7 +81,13 @@ describe("staging eBay receipt actor configuration threading", () => {
     ).toContain(actorKey);
     const productionKeys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: "production" });
     expect(productionKeys).not.toContain(actorKey);
-    const productionEnv = Object.fromEntries(productionKeys.map((key) => [key, ""]));
+    const productionEnv = {
+      ...Object.fromEntries(productionKeys.map((key) => [key, ""])),
+      // Production connects real eBay accounts, so its Secret needs these three.
+      EBAY_APPLICATION_CLIENT_ID: "synthetic-app",
+      EBAY_APPLICATION_CLIENT_SECRET: "PRD-synthetic",
+      EBAY_PRODUCTION_RUNAME: "synthetic-runame",
+    };
     expect(
       buildPlatformSecretBundle({
         deploymentEnvironment: "production",

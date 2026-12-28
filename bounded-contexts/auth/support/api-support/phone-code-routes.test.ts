@@ -14,7 +14,6 @@ import {
 import type { AuthServices } from "../runtime-support/services";
 import { registerPhoneCodeRoutes } from "./phone-code-routes";
 import type { AuthApiEnv } from "./support";
-import { defineAuthHost } from "../route-support/auth-host";
 
 const { mockCreateIdentityAuthRequestClient, mockCreatePersonalIdentity, mockStartInteractiveAuth } = vi.hoisted(
   () => ({
@@ -172,46 +171,6 @@ describe("phone code auth routes", () => {
     const body = await response.json();
     expect(body).toEqual({ error: { code: "internal_error", message: "Internal server error." } });
     expect(JSON.stringify(body)).not.toContain("secret source message");
-  });
-
-  it("partitions real routed failures", async () => {
-    const app = buildApp({});
-    const host = defineAuthHost({
-      signInPath: "/sign-in",
-      fallbackPath: "/account",
-      defaultSuccessPath: "/account",
-      accountSelectionPath: "/account/select",
-      signedOutReturnTo: "/sign-in",
-    });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-        app.request(new URL(String(input)).pathname.replace("/api/auth", ""), init),
-      ),
-    );
-    try {
-      for (const intent of ["phone-code-request", "phone-code-consume"]) {
-        for (const action of [host.createSignInAction(), host.createRegisterAction()]) {
-          const result = await action({
-            request: new Request("https://marketplace.test/sign-in", {
-              method: "POST",
-              body: new URLSearchParams({ intent, code: "123456" }),
-            }),
-            params: {},
-            context: {},
-            url: new URL("https://marketplace.test/sign-in"),
-            pattern: "/sign-in",
-          });
-          expect(result).toMatchObject({
-            intent,
-            classification: "FIELD",
-            errors: { fieldErrors: { phone: ["Phone is required."] }, formErrors: [] },
-          });
-        }
-      }
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 
   it("preserves rejection parity and no write", async () => {

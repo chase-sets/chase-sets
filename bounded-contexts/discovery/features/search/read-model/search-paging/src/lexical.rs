@@ -318,14 +318,15 @@ impl LexicalPlan {
             let english = format!("{query}('english', ${english})");
             let simple = format!("{query}('simple', ${simple})");
             conditions.clear();
+            let printing = card_variant_column("candidate.catalog_item_id");
             let projection = match rank_transport {
-                LexicalRankTransport::Incumbent => "*".into(),
+                LexicalRankTransport::Incumbent => format!("*, {printing}"),
                 LexicalRankTransport::PostgresText => {
                     // ORDER BY prefers the projected alias, so qualify the real
                     // column to keep numeric ordering; WHERE sees the input column.
                     page.order_by = page.ordering.order_by("candidate.search_rank");
                     format!(
-                        "{ITEM_COLUMNS}, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, candidate.search_rank::text AS search_rank, search_base_match, search_title_identity, search_exact_tier"
+                        "{ITEM_COLUMNS}, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, candidate.search_rank::text AS search_rank, search_base_match, search_title_identity, search_exact_tier, {printing}"
                     )
                 }
             };
@@ -344,7 +345,11 @@ impl LexicalPlan {
             (select, LexicalListProjection::Ranked(rank_transport))
         } else {
             (
-                format!("SELECT {columns} FROM {}", filters.from),
+                format!(
+                    "SELECT {columns}, {} FROM {}",
+                    card_variant_column("discovery_search_items.catalog_item_id"),
+                    filters.from,
+                ),
                 LexicalListProjection::Ordinary,
             )
         };
@@ -402,6 +407,14 @@ fn market_summary_for_transport(
 }
 
 const ITEM_COLUMNS: &str = "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback";
+
+// The same text as `read-model/card-variant.ts`, which explains the Blueprints and the second lookup.
+const CARD_VARIANT: &str = r#"(SELECT CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END FROM discovery_search_items AS printed WHERE printed.catalog_item_id = "#;
+
+/// The printing of each listed item. Every item read selects it last.
+pub fn card_variant_column(catalog_item_id: &str) -> String {
+    format!("{CARD_VARIANT}{catalog_item_id}) AS card_variant")
+}
 
 fn search_item_columns(selected_price: bool) -> String {
     let (market, quantity) = if selected_price {
@@ -654,7 +667,7 @@ mod tests {
                 LexicalListProjection::Ranked(LexicalRankTransport::PostgresText)
             );
             assert_eq!(native.count.is_none(), continuation);
-            assert!(incumbent.list.sql.starts_with("SELECT * FROM ("));
+            assert!(incumbent.list.sql.starts_with("SELECT *, (SELECT CASE "));
             assert!(
                 native
                     .list
@@ -709,6 +722,114 @@ mod tests {
         assert_eq!(incumbent.list_projection, LexicalListProjection::Ordinary);
         assert_eq!(native.list.sql, incumbent.list.sql);
         assert_eq!(native.list.bindings, incumbent.list.bindings);
+    }
+
+    #[test]
+    fn every_statement_gets_one_index_condition_per_field_and_reference_group() {
+        let request = request(
+            r#"{
+           "includeTotal":true,
+           "fieldFilters":[
+             {"fieldId":" rarity ","value":" Rare "},
+             {"fieldId":"rarity","value":"COMMON"},
+             {"fieldId":"n\u00famero \ud83d\ude00","value":"1:a"}
+           ],
+           "referenceFilters":[{"typeKey":"set","referenceId":"Base"}],
+           "dimensionFilters":[{"dimensionId":"finish","optionId":"Foil"}]
+        }"#,
+        );
+        let plan = LexicalPlan::compile(&request, None, None, true).unwrap();
+        let summary = compile_facet_summary(&request, None, &plan.page)
+            .unwrap()
+            .unwrap();
+        // The id's length counts characters. A dimension group compares its
+        // stored elements, and its options keep their case.
+        let bindings = [
+            Binding::Text("active".into()),
+            Binding::TextArray(vec!["6:rarityrare".into(), "6:raritycommon".into()]),
+            Binding::TextArray(vec!["8:n\u{fa}mero \u{1f600}1:a".into()]),
+            Binding::TextArray(vec!["3:setbase".into()]),
+            Binding::Text("finish".into()),
+            Binding::TextArray(vec!["Foil".into()]),
+        ];
+        let count = plan.count.unwrap();
+        let categories = plan.category_counts.unwrap();
+        for (statement, column) in [
+            (&plan.list, ""),
+            (&count, ""),
+            (&categories, "item."),
+            (&summary, "item."),
+        ] {
+            assert!(statement.sql.contains(&format!(
+                "discovery_search_facet_tokens({column}field_filter_values, 'fieldId', 'value') && $2::text[] AND \
+                 discovery_search_facet_tokens({column}field_filter_values, 'fieldId', 'value') && $3::text[] AND \
+                 discovery_search_facet_tokens({column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]"
+            )));
+            assert!(!statement.sql.contains(&format!(
+                "discovery_search_facet_tokens({column}dimension_filter_values"
+            )));
+            for expected in [
+                format!("jsonb_array_elements({column}dimension_filter_values) AS facet(value)"),
+                "facet.value->>'dimensionId' = $5".to_owned(),
+                "facet.value->>'optionId' = ANY($6::text[])".to_owned(),
+            ] {
+                assert!(statement.sql.contains(&expected), "{expected}");
+            }
+            assert_eq!(statement.bindings[..6], bindings);
+        }
+    }
+
+    #[test]
+    fn a_group_with_a_value_longer_than_the_index_keeps_compares_stored_elements() {
+        // "6:rarity" and the value: 512 characters is the longest text the index holds.
+        let compile = |length: usize| {
+            let value = "\u{1f600}".repeat(length);
+            let request = request(&format!(
+                r#"{{"includeTotal":true,
+                   "fieldFilters":[
+                     {{"fieldId":"rarity","value":"rare"}},
+                     {{"fieldId":"rarity","value":"{value}"}}
+                   ],
+                   "referenceFilters":[{{"typeKey":"set","referenceId":"base"}}]}}"#
+            ));
+            let plan = LexicalPlan::compile(&request, None, None, true).unwrap();
+            (plan.list, value)
+        };
+
+        let (indexed, longest) = compile(504);
+        assert!(!indexed.sql.contains("facet.value->>'fieldId' = $2"));
+        assert_eq!(
+            indexed.bindings[..3],
+            [
+                Binding::Text("active".into()),
+                Binding::TextArray(vec!["6:rarityrare".into(), format!("6:rarity{longest}")]),
+                Binding::TextArray(vec!["3:setbase".into()]),
+            ]
+        );
+
+        let (compared, too_long) = compile(505);
+        for expected in [
+            "jsonb_array_elements(field_filter_values) AS facet(value)",
+            "facet.value->>'fieldId' = $2",
+            "facet.value->>'value' = ANY($3::text[])",
+            "discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $4::text[]",
+        ] {
+            assert!(compared.sql.contains(expected), "{expected}");
+        }
+        assert!(
+            !compared
+                .sql
+                .contains("discovery_search_facet_tokens(field_filter_values")
+        );
+        assert_eq!(
+            compared.bindings[..4],
+            [
+                Binding::Text("active".into()),
+                Binding::Text("rarity".into()),
+                Binding::TextArray(vec!["rare".into(), too_long]),
+                Binding::TextArray(vec!["3:setbase".into()]),
+            ]
+        );
     }
 
     #[test]

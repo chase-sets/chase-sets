@@ -21,7 +21,7 @@ import {
   acceptedReferenceRecordKey,
   type CanonicalScopeRecordProposalAcceptRequest,
 } from "./proposal-acceptance";
-import { parseScopeRecordProposalAcceptRequest } from "./route";
+import { parseScopeCreationItems, parseScopeRecordProposalAcceptRequest } from "./route";
 import {
   classifyProviderScopeDiscoveryTarget,
   matchScopeObservationsToScopeRecords,
@@ -124,6 +124,37 @@ describe("parseScopeRecordProposalAcceptRequest", () => {
     { approve: {} },
   ])("refuses %j", (body) => {
     expect(parseScopeRecordProposalAcceptRequest(body as Record<string, unknown> | null)).toBeNull();
+  });
+});
+
+describe("parseScopeCreationItems", () => {
+  it("reads 1 to 50 different proposals with the facts they lack", () => {
+    expect(
+      parseScopeCreationItems([
+        { proposalId: " a " },
+        { proposalId: "b", officialSetCode: "MRD", releaseDate: "2002-06-26" },
+      ]),
+    ).toEqual([
+      { proposalId: "a", officialSetCode: null, releaseDate: null },
+      { proposalId: "b", officialSetCode: "MRD", releaseDate: "2002-06-26" },
+    ]);
+    const proposals = Array.from({ length: 51 }, (_, index) => ({ proposalId: `proposal-${index}` }));
+    expect(parseScopeCreationItems(proposals.slice(0, 50))).toHaveLength(50);
+    expect(parseScopeCreationItems(proposals)).toBeNull();
+  });
+
+  it.each([
+    undefined,
+    {},
+    [],
+    ["a"],
+    [{}],
+    [{ proposalId: "a" }, { proposalId: "a " }],
+    [{ proposalId: "a", releaseDate: "2002-02-30" }],
+    [{ proposalId: "a", parentScopeRecordId: "ref_series" }],
+    [{ proposalId: "a", name: "Renamed" }],
+  ])("refuses %j", (value) => {
+    expect(parseScopeCreationItems(value)).toBeNull();
   });
 });
 
@@ -568,6 +599,138 @@ describe("acceptCanonicalScopeRecordProposal", () => {
     expect(harness.referenceEventCount()).toBe(0);
   });
 
+  it("puts the game in the key when a set of another game already holds it", async () => {
+    const harness = buildHarness();
+    harness.addProductLine("yugioh", "ref_yugioh_line", "yu-gi-oh-official-card-game");
+    const proposal = harness.addProposal(sdyProposal());
+    harness.referenceKeys.push(
+      { reference_record_id: "ref_magic_sdy", type_key: "set", key: "sdy-en", product_domain: "magic" },
+      { reference_record_id: "ref_odd_holder", type_key: "set", key: "yugioh-sdy-en", product_domain: "magic" },
+    );
+
+    expect(await harness.accept(proposal.proposal_id, CREATE)).toMatchObject({
+      ok: false,
+      refusal: {
+        code: "scope_record_proposal_key_unavailable",
+        details: { referenceRecordKey: "yugioh-sdy-en", reason: "taken", referenceRecordId: "ref_odd_holder" },
+      },
+    });
+    harness.referenceKeys.pop();
+    harness.crashes.push("PublishReferenceRecord");
+    await expect(harness.accept(proposal.proposal_id, CREATE)).rejects.toThrow("Injected crash");
+    // The retry finds its own record under the key with the game, and finishes it.
+    expect(await harness.accept(proposal.proposal_id, CREATE)).toMatchObject({
+      ok: true,
+      acceptance: { referenceRecord: { created: false, published: true } },
+    });
+    expect(
+      harness.payloads(`catalog.reference-record-${acceptedReferenceRecordIdForProposal("sdy")}`)[0],
+    ).toMatchObject({ key: "yugioh-sdy-en" });
+  });
+
+  it.each([
+    { same: "name", second: { name: "Starter Deck Yugi", official_set_code: "SDY-2" } },
+    { same: "code", second: { name: "Yugi Deck", official_set_code: "sdy" } },
+  ])("refuses a second set with the same $same before the first one is projected", async ({ second }) => {
+    const harness = buildHarness();
+    harness.addProductLine("yugioh", "ref_yugioh_line", "yu-gi-oh-official-card-game");
+    harness.addProposal(sdyProposal());
+    harness.addProposal({ ...sdyProposal(), proposal_id: "second", ...second });
+    expect(await harness.accept("sdy", CREATE)).toMatchObject({ ok: true });
+
+    expect(await harness.accept("second", CREATE)).toMatchObject({
+      ok: false,
+      refusal: {
+        code: "scope_record_proposal_candidates_exist",
+        details: { candidates: [{ scopeRecordId: acceptedReferenceRecordIdForProposal("sdy") }] },
+      },
+    });
+  });
+
+  it.each([
+    { state: "projected", first: "magic", second: "pokemon" },
+    { state: "projected", first: "pokemon", second: "magic" },
+    { state: "not projected yet", first: "magic", second: "yugioh" },
+    { state: "not projected yet", first: "magic", second: "pokemon" },
+    { state: "not projected yet", first: "pokemon", second: "magic" },
+  ] as const)("puts $second in the key when a $first set that is $state holds it", async ({ state, first, second }) => {
+    const harness = buildHarness();
+    // Pokemon keeps its sets as `expansion` records and the other games as `set` records.
+    const games = {
+      magic: { kind: "set", line: "magic-the-gathering" },
+      pokemon: { kind: "expansion", line: "pokemon-trading-card-game" },
+      yugioh: { kind: "set", line: "yu-gi-oh-official-card-game" },
+    };
+    const propose = (game: keyof typeof games) => {
+      harness.addProductLine(game, `ref_${game}_line`, games[game].line);
+      harness.addProposal({
+        ...sdyProposal(),
+        proposal_id: game,
+        product_domain: game,
+        scope_kind: games[game].kind,
+        name: `A ${game} set`,
+        official_set_code: "LTR",
+      });
+    };
+    if (state === "projected") {
+      harness.referenceKeys.push({
+        reference_record_id: "ref_first",
+        type_key: games[first].kind,
+        key: "ltr-en",
+        product_domain: first,
+      });
+    } else {
+      propose(first);
+      expect(await harness.accept(first, CREATE)).toMatchObject({ ok: true });
+    }
+    propose(second);
+
+    expect(await harness.accept(second, CREATE)).toMatchObject({ ok: true });
+    expect(
+      harness.payloads(`catalog.reference-record-${acceptedReferenceRecordIdForProposal(second)}`)[0],
+    ).toMatchObject({ typeKey: games[second].kind, key: `${second}-ltr-en` });
+  });
+
+  it("creates Japanese sets whose different names keep only the same digits", async () => {
+    const harness = buildHarness();
+    harness.addProductLine("pokemon", "ref_pokemon_line", "pokemon-trading-card-game");
+    for (const [id, name] of [
+      ["SV2a", "ポケモンカード151"],
+      ["SVLN", "スターターセット151"],
+    ] as const) {
+      harness.addProposal({
+        ...sdyProposal(),
+        proposal_id: id,
+        product_domain: "pokemon",
+        scope_kind: "expansion",
+        name,
+        normalized_name: "151",
+        official_set_code: id,
+        language_editions: ["ja"],
+      });
+      expect(await harness.accept(id, CREATE)).toMatchObject({ ok: true });
+    }
+  });
+
+  it("re-points the provider set observed under the proposal's own name, not a later one with the same code", async () => {
+    const harness = buildHarness();
+    harness.addProductLine("yugioh", "ref_yugioh_line", "yu-gi-oh-official-card-game");
+    const proposal = harness.addProposal(sdyProposal());
+    await harness.proposeMapping(proposal.scope_record_id, "ygoprodeck", YGOPRODECK_UNIT, "Starter Deck: Yugi");
+    await harness.proposeMapping(proposal.scope_record_id, "ygoprodeck", YGOPRODECK_UNIT, "Starter Deck: Yugi (EU)");
+
+    expect(await harness.accept(proposal.proposal_id, CREATE)).toMatchObject({ ok: true });
+
+    const target = providerScopeMappingStreamId({
+      scopeRecordId: acceptedReferenceRecordIdForProposal(proposal.proposal_id),
+      providerKey: "ygoprodeck",
+      unitKey: YGOPRODECK_UNIT,
+    });
+    expect(harness.payloads(target)).toEqual([
+      expect.objectContaining({ coordinates: expect.objectContaining({ setName: "Starter Deck: Yugi" }) }),
+    ]);
+  });
+
   it("creates a ja expansion beside an en record with the same code-like key", async () => {
     const harness = buildHarness();
     harness.addProductLine("pokemon", "ref_pokemon_line", "pokemon-trading-card-game");
@@ -604,7 +767,12 @@ describe("acceptCanonicalScopeRecordProposal", () => {
 function buildHarness() {
   const proposals = new Map<string, ProposalRow>();
   const scopeRecords: ScopeRow[] = [];
-  const referenceKeys: { reference_record_id: string; type_key: string; key: string }[] = [];
+  const referenceKeys: {
+    reference_record_id: string;
+    type_key: string;
+    key: string;
+    product_domain?: string;
+  }[] = [];
   const db = {
     async query(sql: string, params: readonly unknown[] = []) {
       const text = sql.replace(/\s+/g, " ").trim();
@@ -614,6 +782,10 @@ function buildHarness() {
       }
       if (text.startsWith("SELECT * FROM catalog_scope_record_proposals")) {
         return { rows: [...proposals.values()].filter((row) => row.product_domain === params[0]) };
+      }
+      if (text.startsWith("SELECT DISTINCT proposals.accepted_scope_record_id")) {
+        // Nothing accepted here is ever projected.
+        return { rows: [...proposals.values()].filter((row) => row.review_status === "accepted") };
       }
       if (text.startsWith("INSERT INTO catalog_scope_record_proposals")) {
         const row: ProposalRow = {
@@ -686,7 +858,10 @@ function buildHarness() {
       if (text.includes("FROM catalog_reference_records")) {
         return {
           rows: referenceKeys.filter(
-            (row) => row.type_key === params[0] && row.key === params[1] && row.reference_record_id !== params[2],
+            (row) =>
+              (params[0] as string[]).includes(row.type_key) &&
+              row.key === params[1] &&
+              row.reference_record_id !== params[2],
           ),
         };
       }
@@ -748,7 +923,7 @@ function buildHarness() {
         confidence: "generated",
         reviewStatus: "proposed",
         provenance: { source: "provider-scope-observation", sourceId: `hash-${setName}` },
-        evidence: { externalId: setName },
+        evidence: { externalId: setName, label: setName },
       });
       const streamId = providerScopeMappingStreamId({ scopeRecordId, providerKey, unitKey });
       await mappings.commandHandler({

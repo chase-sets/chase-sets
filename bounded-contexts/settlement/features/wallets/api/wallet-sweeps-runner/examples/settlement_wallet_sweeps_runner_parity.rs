@@ -1,5 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_projection_runner::postgres::append::commit_wakes;
+use chase_sets_projection_runner::postgres::{append::commit_wakes, contexts::keep};
 use chase_sets_settlement_wallet_sweeps_runner::postgres::*;
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -58,17 +58,67 @@ async fn probe(data: Value) -> Option<String> {
     {
         return None;
     }
+    // The host names these once, before its first pass.
+    let further =
+        |context, schema, role| Some((context, endpoint(&data, context, schema, role, &comment)?));
+    let contexts = [
+        further(
+            "payments",
+            "wallet_sweeps_payments",
+            "wallet_sweeps_payments_reader",
+        )?,
+        further(
+            "platform-operations",
+            "wallet_sweeps_operations",
+            "wallet_sweeps_operations_reader",
+        )?,
+    ];
+    if !contexts
+        .iter()
+        .map(|(context, _)| *context)
+        .eq(FURTHER.iter().copied())
+        || !keep(contexts)
+    {
+        return None;
+    }
+    let job = data.get("job")?.as_str()?;
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
-    let pass = match data.get("job")?.as_str()? {
-        "holds" => run_spend_holds(interval, target, control, OWNER).await,
+    let passes = data.get("passes").map_or(Some(1), Value::as_u64)?;
+    let mut receipts = Vec::new();
+    for _ in 0..passes {
+        receipts.push(pass(job, interval, target, control).await?);
+    }
+    Some(receipts.join(", "))
+}
+
+async fn pass(
+    job: &str,
+    interval: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+) -> Option<String> {
+    let done = match job {
+        "holds" => run_spend_holds(interval, target, control, OWNER)
+            .await
+            .map(Done::from),
         "funds" => run_seller_funds(interval, target, control, OWNER).await,
-        "links" => run_account_linkage(interval, target, control, OWNER).await,
+        "links" => run_account_linkage(interval, target, control, OWNER)
+            .await
+            .map(Done::from),
         _ => return None,
     };
-    Some(match pass {
-        Ok(JobPass::Contended) => "contended".into(),
-        Ok(JobPass::NotDue) => "not due".into(),
-        Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+    let named = |done: &Done| -> String {
+        let failed = done.failed.iter();
+        failed
+            .map(|f| format!(" {}={}", f.item, f.code.as_deref().unwrap_or("none")))
+            .collect()
+    };
+    Some(match done {
+        Ok(done) => match done.pass {
+            JobPass::Contended => "contended".into(),
+            JobPass::NotDue => "not due".into(),
+            JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}{}", named(&done)),
+        },
         Err(Error::Identity) => "identity refused".into(),
         Err(Error::Lease) => "lease lost".into(),
         Err(Error::Handler) => "item refused".into(),

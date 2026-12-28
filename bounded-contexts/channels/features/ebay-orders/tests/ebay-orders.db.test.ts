@@ -11,13 +11,14 @@ import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-com
 import {
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
 } from "../../order-fulfillment-observations/read-model/pick-sales";
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
 import { ebayOrderSaleKey } from "../domain/orders";
-import { endEbayListingSales, startEbayListingSales } from "../read-model/store";
+import { endEbayListingSales, readEbaySalesStatus, startEbayListingSales } from "../read-model/store";
 import { ebayOrder } from "./ebay-order-fixtures";
 
 const f = fixture("orders");
@@ -35,7 +36,9 @@ const ebay = (orders: Order[]) =>
     const date = (order: Order) =>
       String((filter.startsWith("lastmodifieddate") && order.lastModifiedDate) || order.creationDate);
     const found = orders.filter((order) =>
-      from && to ? date(order) >= from && date(order) <= to : order.orderFulfillmentStatus !== "FULFILLED",
+      from && to
+        ? date(order) >= from && date(order) <= to
+        : order.orderFulfillmentStatus !== "FULFILLED" && !order.leftOpenList,
     );
     return Response.json({ total: found.length, orders: found });
   });
@@ -131,6 +134,8 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
     ready: async () => (await listReadyChannelPickOrders(db, owner)).map((order) => order.externalOrderReference),
     held: async () =>
       (await listHeldChannelPickOrders(db, owner)).map((order) => [order.externalOrderReference, order.reason]),
+    unshipped: async () =>
+      (await listUnshippedChannelOrders(db, owner)).map((order) => [order.externalOrderReference, order.providerKey]),
     /** Makes the next read due as if ten minutes had passed since the last. */
     later: () =>
       db.query(
@@ -213,6 +218,17 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
         item.externalOrderReference,
         item.reason,
       ]),
+    /** What the seller is asked now, and how many times anything was asked about each order. */
+    asked: async () => ({
+      now: (await readEbaySalesStatus(db, target))!.toCheck.orders.map((order) => [order.orderId, order.reason]),
+      times: (
+        await db.query<{ asked: unknown[] }>(
+          `SELECT jsonb_build_array(order_reference,sum(generation)) AS asked FROM channel_order_attention
+           WHERE connection_id=$1 GROUP BY order_reference ORDER BY order_reference`,
+          [connectionId],
+        )
+      ).rows.map((row) => row.asked),
+    }),
   };
 }
 
@@ -310,10 +326,16 @@ describe("eBay sales", () => {
         inventoryAdjustmentEventId: "evt-1",
       } as never,
     }));
-    const earnings = createSaleEarnings(shop.db, {
-      readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
-      readOrderPostage: async ({ orders: asked }) => asked.map(() => 501),
-    });
+    const labels = new Map<string, "none">();
+    const earnings = createSaleEarnings(
+      shop.db,
+      {
+        readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
+        readOrderPostage: async ({ orders: asked }) =>
+          asked.map(({ externalOrderReference }) => labels.get(externalOrderReference) ?? 501),
+      },
+      { read: async () => 78 },
+    );
     const read = (accountId = owner) => earnings.read({ tenantId: context().tenantId, accountId, days: 30, offset: 0 });
     await shop.service.readDueOrders();
     const whole = { channel: "ebay", orderNumber: "whole", gross: "19.50", fees: "2.58", missing: [] };
@@ -331,6 +353,15 @@ describe("eBay sales", () => {
     await shop.later();
     await shop.service.readDueOrders();
     expect((await read()).items).toMatchObject([{ ...whole, refund: "4.50", earned: "0.41", estimated: true }, mixed]);
+
+    // Without a label from here, a stamped letter counts only once eBay says the order was sent.
+    labels.set("whole", "none");
+    expect((await read()).items[0]).toMatchObject({ postage: null, stamped: false, missing: ["postage"] });
+    orders[0]!.orderFulfillmentStatus = "FULFILLED";
+    await shop.later();
+    await shop.service.readDueOrders();
+    expect(await read()).toMatchObject({ stampCost: "0.78", stampCount: 1 });
+    expect((await read()).items[0]).toMatchObject({ postage: "0.78", stamped: true, missing: [], earned: "4.64" });
   });
 
   it("finds a refund made long after the sale in the daily read", async () => {
@@ -434,12 +465,14 @@ describe("eBay sales", () => {
     await shop.service.readDueOrders();
     expect(await shop.ready()).toEqual([]);
     expect(await shop.held()).toEqual([["changed-mind", "cancel-requested"]]);
+    expect(await shop.unshipped()).toEqual([["changed-mind", "ebay"]]);
     orders[0] = { ...orders[0]!, cancelStatus: { cancelState: "CANCELED" } };
     await shop.later();
     await shop.service.readDueOrders();
     await shop.later();
     await shop.service.readDueOrders();
     expect(await shop.held()).toEqual([]);
+    expect(await shop.unshipped()).toEqual([]);
     expect((await shop.told()).map(({ type, payload }) => [type, payload.status])).toEqual([
       ["accepted", "active"],
       ["status-changed", "cancelled"],
@@ -463,6 +496,12 @@ describe("eBay sales", () => {
     ]);
     // Its item's name has not arrived yet, so it only waits.
     expect(await shop.ready()).toEqual([]);
+    // None of them has shipped, whatever each waits for.
+    expect(await shop.unshipped()).toEqual([
+      ["mixed", "ebay"],
+      ["nameless", "ebay"],
+      ["unnamed", "ebay"],
+    ]);
     await shop.db.query("UPDATE channels_listing_publication_facts SET item_title='Dragonite'");
     await shop.later();
     await shop.service.readDueOrders();
@@ -555,6 +594,279 @@ describe("eBay sales", () => {
     expect(await shop.attention()).toEqual([]);
   });
 
+  describe("when the buyer is refunded", () => {
+    const usd = (value: string) => ({ value, currency: "USD" });
+    const inFull = { orderPaymentStatus: "FULLY_REFUNDED" };
+    const canceled = { cancelStatus: { cancelState: "CANCELED" } };
+    const inPart = (amount: string) => ({
+      orderPaymentStatus: "PARTIALLY_REFUNDED",
+      paymentSummary: { refunds: [{ refundId: "r-1", amount: usd(amount), refundStatus: "REFUNDED" }] },
+    });
+    /** One recorded sale, with what eBay says of it from then on. */
+    async function recorded(orderId: string) {
+      const orders = [sold(orderId, 30)];
+      const shop = await seller(orders);
+      await shop.service.readDueOrders();
+      const read = async () => {
+        await shop.later();
+        await shop.service.readDueOrders();
+      };
+      return {
+        ...shop,
+        orders,
+        read,
+        says: async (changes: Record<string, unknown>) => {
+          orders[0] = { ...orders[0]!, ...changes };
+          await read();
+        },
+        done: () =>
+          shop.service.answerOrder(shop.target, { orderId, lineItemId: `${orderId}-line`, outcome: "handled" }),
+      };
+    }
+
+    it("asks once what to do with the stock of a sale refunded in full, and puts nothing back itself", async () => {
+      const shop = await recorded("returned");
+      await shop.says({ ...inFull, orderFulfillmentStatus: "FULFILLED" });
+      const once = { now: [["returned", "refunded"]], times: [["returned", 1]] };
+      expect(await shop.asked()).toEqual(once);
+      expect(await shop.attention()).toEqual([["returned", "ebay-order-refunded"]]);
+      expect((await shop.service.salesStatus(shop.target))?.toCheck.orders).toMatchObject([
+        { title: "Dragonite", inventoryItemId: "item-a", quantity: 1 },
+      ]);
+      await shop.read();
+      expect(await shop.asked()).toEqual(once);
+      expect((await shop.done())?.toCheck.count).toBe(0);
+      // Neither the same refund nor another count of what was refunded asks again.
+      await shop.read();
+      const [line] = shop.orders[0]!.lineItems as Record<string, unknown>[];
+      await shop.says({ lineItems: [{ ...line, quantity: 2 }] });
+      expect(await shop.asked()).toEqual({ now: [], times: [["returned", 1]] });
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(await shop.lines()).toMatchObject([{ state: "recorded", cancelled: false }]);
+    });
+
+    it("asks once about an order both refunded and cancelled, whichever comes first", async () => {
+      const refundedFirst = await recorded("refund-first");
+      await refundedFirst.says(inFull);
+      await refundedFirst.says(canceled);
+      expect(await refundedFirst.asked()).toEqual({
+        now: [["refund-first", "refunded"]],
+        times: [["refund-first", 1]],
+      });
+      expect(await refundedFirst.lines()).toMatchObject([{ cancelled: true }]);
+    });
+
+    it("does not ask about a cancellation once the refund was answered", async () => {
+      const shop = await recorded("answered");
+      await shop.says(inFull);
+      await shop.done();
+      await shop.says(canceled);
+      await shop.read();
+      expect(await shop.asked()).toEqual({ now: [], times: [["answered", 1]] });
+      expect(await shop.lines()).toMatchObject([{ cancelled: true }]);
+    });
+
+    it("does not ask about the refund of an order already cancelled", async () => {
+      const shop = await recorded("cancel-first");
+      await shop.says(canceled);
+      await shop.says(inFull);
+      expect(await shop.asked()).toEqual({ now: [["cancel-first", "cancelled"]], times: [["cancel-first", 1]] });
+      await shop.done();
+      await shop.read();
+      expect(await shop.asked()).toEqual({ now: [], times: [["cancel-first", 1]] });
+    });
+
+    it("asks nothing about a refund in part, and still offers the order to pack", async () => {
+      const shop = await recorded("kept");
+      await shop.says(inPart("5.00"));
+      expect(await shop.asked()).toEqual({ now: [], times: [] });
+      expect(await shop.ready()).toEqual(["kept"]);
+    });
+
+    it("records a sale first seen after its refund, and then asks", async () => {
+      const shop = await seller([sold("quick", 30, inFull)]);
+      await shop.service.readDueOrders();
+      const once = { now: [["quick", "refunded"]], times: [["quick", 1]] };
+      expect(await shop.asked()).toEqual(once);
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(shop.recorder).toHaveBeenCalledOnce();
+      expect(await shop.asked()).toEqual(once);
+    });
+
+    /** What eBay says of an order whose one card, not its delivery, was refunded. */
+    const lineRefund = (order: Order, refund: Record<string, unknown>) => ({
+      orderPaymentStatus: "PARTIALLY_REFUNDED",
+      paymentSummary: { refunds: [] },
+      lineItems: [
+        {
+          ...(order.lineItems as Record<string, unknown>[])[0],
+          refunds: [{ refundId: "r-1", amount: usd("15.00"), ...refund }],
+        },
+      ],
+    });
+    const issued = { refundDate: "2026-12-21T10:00:00.000Z" };
+
+    it("asks once about a refund that arrives while the sale is being recorded", async () => {
+      const orders = [sold("midway", 30)];
+      const shop = await seller(orders);
+      const record = shop.recorder.getMockImplementation()!;
+      shop.recorder.mockImplementationOnce(async (command) => {
+        await record(command);
+        throw new Error("connection lost");
+      });
+      await expect(shop.service.readDueOrders()).rejects.toThrow("connection lost");
+      expect(await shop.lines()).toMatchObject([{ state: "recording" }]);
+      orders[0] = { ...orders[0]!, ...lineRefund(orders[0]!, issued) };
+      const once = { now: [["midway", "refunded"]], times: [["midway", 1]] };
+      for (let pass = 0; pass < 2; pass++) {
+        await shop.later();
+        await shop.service.readDueOrders();
+        expect(await shop.lines()).toMatchObject([{ state: "recorded" }]);
+        expect(await shop.held()).toEqual([["midway", "check-sale"]]);
+        expect(await shop.asked()).toEqual(once);
+      }
+      expect(shop.sales.size).toBe(1);
+      await shop.service.answerOrder(shop.target, {
+        orderId: "midway",
+        lineItemId: "midway-line",
+        outcome: "handled",
+      });
+      await shop.later();
+      await shop.service.readDueOrders();
+      expect(await shop.asked()).toEqual({ now: [], times: [["midway", 1]] });
+    });
+
+    const undone: [string, (order: Order) => Record<string, unknown>][] = [
+      ["failed", (order) => lineRefund(order, { ...issued, refundStatus: "FAILED" })],
+      [
+        "is no longer listed",
+        (order) => ({ ...lineRefund(order, {}), orderPaymentStatus: "PAID", lineItems: order.lineItems }),
+      ],
+    ];
+    it.each(undone)(
+      "offers an order to pack again when its refund %s before the seller answers",
+      async (_name, now) => {
+        const shop = await recorded("bounced");
+        const order = shop.orders[0]!;
+        await shop.says(lineRefund(order, issued));
+        expect(await shop.held()).toEqual([["bounced", "check-sale"]]);
+        // A read that cannot be understood changes nothing.
+        await shop.says({ ...lineRefund(order, issued), paymentSummary: { refunds: "?" } });
+        expect(await shop.asked()).toEqual({ now: [["bounced", "refunded"]], times: [["bounced", 1]] });
+        await shop.says(now(order));
+        expect(await shop.asked()).toEqual({ now: [], times: [["bounced", 1]] });
+        expect(await shop.attention()).toEqual([]);
+        expect(await shop.ready()).toEqual(["bounced"]);
+      },
+    );
+
+    it.each(undone)("asks once more when a refund %s after the seller answered", async (_name, now) => {
+      const shop = await recorded("bounced");
+      const order = shop.orders[0]!;
+      await shop.says(lineRefund(order, issued));
+      await shop.done();
+      await shop.says(now(order));
+      expect((await shop.asked()).now).toEqual([["bounced", "quantity-changed"]]);
+      expect(await shop.ready()).toEqual([]);
+      await shop.done();
+      await shop.read();
+      expect((await shop.asked()).now).toEqual([]);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+    });
+
+    it("asks about an order that shipping gave up for a refund that did not go through", async () => {
+      const shop = await recorded("given-up");
+      await shop.says(inFull);
+      await shop.says({ orderPaymentStatus: "PAID" });
+      expect((await shop.asked()).now).toEqual([["given-up", "quantity-changed"]]);
+      expect(await shop.ready()).toEqual([]);
+      expect((await shop.told()).map(({ payload }) => payload.status)).toEqual(["active", "refunded"]);
+    });
+
+    it("asks once about an older order given up for a refund that failed before its daily read", async () => {
+      const orders = [sold("older", 2 * 24 * 60)];
+      const shop = await seller(orders);
+      await shop.db.query("UPDATE channels_ebay_sale_links SET counted_from=$1,sales_from=$1", [minutesAgo(60 * 60)]);
+      const daily = async () => {
+        await shop.db.query(
+          "UPDATE channels_ebay_order_reads SET due_at=now(),read_through=now(),recheck_started_at=now()-interval '1 day'",
+        );
+        await shop.service.readDueOrders();
+      };
+      const statuses = async () => (await shop.told()).map(({ payload }) => payload.status);
+      await shop.service.readDueOrders();
+      expect(await shop.lines()).toMatchObject([{ state: "recorded", detail: null }]);
+      orders[0] = { ...orders[0]!, ...inFull };
+      await shop.later();
+      await shop.service.readDueOrders();
+      // Only the list of open orders was read, so shipping knows and the sale does not.
+      expect(await statuses()).toEqual(["active", "refunded"]);
+      expect(await shop.lines()).toMatchObject([{ state: "recorded", detail: null }]);
+      orders[0] = { ...orders[0]!, orderPaymentStatus: "PAID" };
+      const once = [["older", 1]];
+      for (let pass = 0; pass < 2; pass++) {
+        await daily();
+        expect(await shop.asked()).toEqual({ now: [["older", "quantity-changed"]], times: once });
+      }
+      await shop.service.answerOrder(shop.target, {
+        orderId: "older",
+        lineItemId: "older-line",
+        outcome: "handled",
+      });
+      await daily();
+      expect(await shop.asked()).toEqual({ now: [], times: once });
+      expect(await shop.ready()).toEqual([]);
+      expect(await statuses()).toEqual(["active", "refunded"]);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+    });
+
+    it("keeps offering an order to pack until its refund is through", async () => {
+      const shop = await recorded("slow");
+      const order = shop.orders[0]!;
+      for (const refund of [{}, { refundStatus: "PENDING" }, { refundStatus: "FAILED" }, { refundStatus: "HELD" }]) {
+        await shop.says(lineRefund(order, refund));
+        expect(await shop.ready()).toEqual(["slow"]);
+        expect(await shop.asked()).toEqual({ now: [], times: [] });
+      }
+      await shop.says(lineRefund(order, issued));
+      expect(await shop.ready()).toEqual([]);
+      expect(await shop.asked()).toEqual({ now: [["slow", "refunded"]], times: [["slow", 1]] });
+    });
+
+    it.each([
+      ["still lists it", (orders: Order[]) => (orders[0] = { ...orders[0]!, ...inFull })],
+      ["lists it no more", (orders: Order[]) => (orders[0] = { ...orders[0]!, ...inFull, leftOpenList: true })],
+    ])("stops offering an unshipped order to pack and tells shipping, when eBay %s", async (_name, refund) => {
+      const shop = await recorded("unshipped");
+      expect(await shop.ready()).toEqual(["unshipped"]);
+      refund(shop.orders);
+      await shop.read();
+      expect(await shop.ready()).toEqual([]);
+      expect(await shop.held()).toEqual([]);
+      expect(await shop.unshipped()).toEqual([]);
+      expect((await shop.told()).map(({ type, payload }) => [type, payload.status])).toEqual([
+        ["accepted", "active"],
+        ["status-changed", "refunded"],
+      ]);
+    });
+
+    it("holds an order for the seller when one of its cards was refunded in full", async () => {
+      const shop = await recorded("two-cards");
+      const [line] = shop.orders[0]!.lineItems as Record<string, unknown>[];
+      const lines = [line!, { ...line, lineItemId: "second" }];
+      shop.orders[0] = { ...sold("pair", 20), lineItems: lines };
+      await shop.read();
+      expect(await shop.ready()).toContain("pair");
+      await shop.says({
+        ...inPart("15.00"),
+        lineItems: [line!, { ...lines[1], refunds: [{ refundId: "r-1", amount: usd("15.00"), ...issued }] }],
+      });
+      expect((await shop.asked()).now).toEqual([["pair", "refunded"]]);
+      expect(await shop.ready()).not.toContain("pair");
+      expect(await shop.held()).toEqual([["pair", "check-sale"]]);
+    });
+  });
   it("holds a sale it cannot place and records it once the location is set up", async () => {
     const shop = await seller([sold("unplaced", 30)]);
     await shop.db.query("UPDATE channels_inventory_item_facts SET storage_location_id='storage-2'");
@@ -772,7 +1084,12 @@ describe("eBay sales", () => {
     expect(await shop.service.readDueOrders()).toBe(1);
     expect(await shop.attention()).toHaveLength(1);
     expect(await shop.held()).toEqual([["kept", "check-sale"]]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await shop.feed.disconnectChannelConnection(shop.target, context());
+    expect(warn.mock.calls).toEqual([
+      [expect.any(String), { connectionId: shop.target.connectionId, openOrders: 1, unrecordedSales: 1 }],
+    ]);
+    warn.mockRestore();
     for (const table of [
       "channels_ebay_order_reads",
       "channels_ebay_order_lines",

@@ -228,6 +228,7 @@ export type PlatformApiReadConsistencyConfig = Readonly<{
   pollIntervalMs: number;
   exactDependencyMode: ReadConsistencyExactDependencyMode;
   routeTuning: readonly ReadConsistencyRouteTuning[];
+  handledEventsOnly: boolean;
   wakeBeforeWaitEnabled: boolean;
   readinessNotificationsEnabled: boolean;
 }>;
@@ -335,9 +336,12 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
   Readonly<{
     checkoutClosed: boolean;
     offerLifecycleOpen: boolean;
+    /** Whether sellers can buy real labels for their channel orders here, from their wallet. */
+    liveChannelLabelsEnabled: boolean;
     channelCredentialKeyring: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration: EbayAccountDeletionConfiguration | null;
     ebayOAuthConfiguration: EbayOAuthConfiguration | null;
+    ebayListingLabelsEnabled: boolean;
     receiptLookupActor: Omit<ReceiptLookupActorOptions, "canonicalAdminOrigin">;
     realtime: PlatformApiRealtimeConfig;
     paymentProcessor: PlatformApiPaymentProcessorConfig;
@@ -727,6 +731,7 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       pollIntervalMs: getRequiredPositiveNumberEnv("READ_CONSISTENCY_POLL_INTERVAL_MS", 75),
       exactDependencyMode: getReadConsistencyExactDependencyModeEnv("READ_CONSISTENCY_EXACT_DEPENDENCY_MODE"),
       routeTuning: loadReadConsistencyRouteTuning(),
+      handledEventsOnly: getBooleanEnv("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED", false),
       wakeBeforeWaitEnabled: getBooleanEnv("READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED", true),
       readinessNotificationsEnabled: getBooleanEnv("READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED", false),
     },
@@ -905,6 +910,7 @@ export function loadConfig(): PlatformApiConfig {
     moneyMovement: stripeProvider.moneyMovement,
     checkoutClosed: getBooleanEnv("CHASE_SETS_CHECKOUT_CLOSED", false),
     offerLifecycleOpen: getBooleanEnv("CHASE_SETS_OFFER_LIFECYCLE_OPEN", false),
+    liveChannelLabelsEnabled: getBooleanEnv("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED", false),
     channelCredentialKeyring: parseChannelCredentialKeyring(process.env.CHANNELS_CREDENTIAL_KEYRING_JSON),
     ebayOAuthConfiguration: parseEbayOAuthConfiguration(
       observedDeploymentEnvironment === "production" ? "production" : "sandbox",
@@ -913,6 +919,7 @@ export function loadConfig(): PlatformApiConfig {
       process.env.EBAY_OAUTH_RUNAME,
       getBooleanEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", false),
     ),
+    ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
     receiptLookupActor: {
       deploymentEnvironment: baseConfig.deploymentEnvironment,
       readCredential: () => process.env.EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON,

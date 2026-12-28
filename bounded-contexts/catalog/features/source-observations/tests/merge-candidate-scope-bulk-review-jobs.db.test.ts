@@ -77,6 +77,7 @@ import { OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE } from "../api/sour
 import { catalogMergeCandidateStreamId } from "../api/source-observation-stream-identity";
 import { getSourceObservationDetail, listCatalogMergeCandidates } from "../read-model/queries";
 import { furySliver, magicCandidate, magicObservation, registeredMagicProfile } from "./magic-provider-role-fixture";
+import { usePromotionPictures } from "./promotion-picture-fixture";
 import { useSeededCatalogDatabase } from "./seeded-catalog-database";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -117,13 +118,19 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
     await pools.catalog.query(catalogModule.schemaSql);
     await seedScopeRecord(pools.catalog, scopeRecordId);
     eventStore = createPostgresEventStore({ pool: pools.catalog });
-    const deps = {
-      db: pools.catalog,
-      eventStore,
-      checkpointStore: createPostgresProjectionStore({ db: pools.catalog }),
-    } as CatalogRuntimeDeps;
-    runtime = createSourceObservationRuntime(deps, {} as CatalogItemServices, {} as ReferenceDataServices);
+    runtime = runtimeWith(eventStore);
   });
+
+  const runtimeWith = (store: EventStore) =>
+    createSourceObservationRuntime(
+      {
+        db: pools.catalog,
+        eventStore: store,
+        checkpointStore: createPostgresProjectionStore({ db: pools.catalog }),
+      } as CatalogRuntimeDeps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
 
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
@@ -299,8 +306,13 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
     }
     const midJob = await requireJob(runtime, job.jobId);
     expect(midJob.status).toBe("running");
-    expect(midJob.progress).toMatchObject({ phase: "processing", completed: 4, total: 12 });
-    expect(midJob.result).toMatchObject({ promoted: 0, failed: 4 });
+    expect(midJob.progress).toMatchObject({
+      phase: "processing",
+      completed: 4,
+      total: 12,
+      counts: { promoted: 0, deferred: 0, skippedNotEligible: 0, failed: 4 },
+    });
+    expect(midJob.result).toBeNull();
 
     // Worker killed after appending one promotion but before recording its
     // terminal, and killed on another unit before it acted: both units are left
@@ -318,6 +330,13 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
 
     const resumed = await requireJob(runtime, job.jobId);
     expect(resumed.status).toBe("completed");
+    expect(resumed.progress).toEqual({
+      phase: "completed",
+      completed: 12,
+      total: 12,
+      currentName: null,
+      status: "failed",
+    });
     expect(resumed.result).toMatchObject({ requested: 12, promoted: 0, skippedNotEligible: 0, failed: 12 });
     // The approved unit is catch-up work; it still needs retained evidence to apply.
     expect(resumed.result?.outcomes.find((outcome) => outcome.candidateId === appendedId)).toMatchObject({
@@ -486,6 +505,126 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
     );
   });
 
+  it("counts right after a worker of an earlier release wrote the progress", async () => {
+    const candidates = candidateWriter(pools.catalog, eventStore);
+    const candidateIds = range(5).map((index) => `cand_mixed_${pad(index)}`);
+    for (const [index, candidateId] of candidateIds.entries()) {
+      await candidates.create(candidateId, snapshot(candidateId, { blocking: index !== 1 }));
+    }
+    const job = await runtime.enqueueCatalogMergeCandidateBulkJob({
+      kind: "merge-candidate-defer",
+      scopeRecordId,
+      context,
+    });
+    for (const _ of range(2)) await expect(processOne(runtime)).resolves.toBe(1);
+    expect((await requireJob(runtime, job.jobId)).progress.counts).toEqual({
+      promoted: 0,
+      deferred: 1,
+      skippedNotEligible: 1,
+      failed: 0,
+    });
+
+    // It stored the outcomes so far and no counts with the progress.
+    await pools.catalog.query(
+      `UPDATE catalog_source_observation_bulk_review_jobs
+       SET progress = progress - 'counts',
+           result = jsonb_build_object('requested', 5, 'promoted', 0, 'deferred', 1, 'skippedNotEligible', 1, 'failed', 0,
+             'outcomes', (SELECT jsonb_agg(result ORDER BY unit_id) FROM catalog_source_observation_bulk_review_work_units
+                          WHERE job_id = $1 AND result IS NOT NULL))
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+    for (const deferred of [2, 3]) {
+      await expect(processOne(runtime)).resolves.toBe(1);
+      expect((await requireJob(runtime, job.jobId)).progress).toMatchObject({
+        completed: deferred + 1,
+        counts: { promoted: 0, deferred, skippedNotEligible: 1, failed: 0 },
+      });
+    }
+
+    await drainWorker(runtime);
+    const completed = await requireJob(runtime, job.jobId);
+    expect(completed).toMatchObject({
+      status: "completed",
+      progress: { completed: 5, total: 5 },
+      result: { requested: 5, deferred: 4, skippedNotEligible: 1 },
+    });
+    expect(completed.result?.outcomes.map((outcome) => outcome.candidateId)).toEqual(candidateIds);
+  });
+
+  it("completes once, with every outcome, when its last two candidates end at the same moment", async () => {
+    const candidates = candidateWriter(pools.catalog, eventStore);
+    const candidateIds = range(3).map((index) => `cand_last_${pad(index)}`);
+    for (const candidateId of candidateIds) {
+      await candidates.create(candidateId, snapshot(candidateId, { blocking: true }));
+    }
+    const job = await runtime.enqueueCatalogMergeCandidateBulkJob({
+      kind: "merge-candidate-defer",
+      scopeRecordId,
+      context,
+    });
+    await expect(processOne(runtime)).resolves.toBe(1);
+
+    let release = () => {};
+    const together = new Promise<void>((resolve) => (release = resolve));
+    let writing = 0;
+    const waiting = runtimeWith({
+      ...eventStore,
+      async appendToStream(append: Parameters<EventStore["appendToStream"]>[0]) {
+        writing += 1;
+        await together;
+        return eventStore.appendToStream(append);
+      },
+    } as EventStore);
+    const holder = await pools.catalog.connect();
+    let ending: Promise<number[]> | undefined;
+    try {
+      ending = Promise.all(
+        ["worker_a", "worker_b"].map((claimOwnerId) =>
+          waiting.processNextBulkReviewJob({
+            claimOwnerId,
+            claimTtlMs: 120_000,
+            workflowMaxActiveClaims: 2,
+            jobMaxActiveClaims: 2,
+          }),
+        ),
+      );
+      await vi.waitFor(() => expect(writing).toBe(2), { timeout: 10_000 });
+      // Both have ended their unit before either may write to the job.
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM catalog_source_observation_bulk_review_jobs WHERE job_id = $1 FOR UPDATE", [
+        job.jobId,
+      ]);
+      release();
+      await vi.waitFor(
+        async () => {
+          const blocked = await pools.catalog.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+          );
+          expect(blocked.rows).toHaveLength(2);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+    } finally {
+      await holder.query("COMMIT");
+      holder.release();
+    }
+    expect(await ending).toEqual([1, 1]);
+
+    const completed = await requireJob(runtime, job.jobId);
+    expect(completed).toMatchObject({
+      status: "completed",
+      progress: { completed: 3, total: 3 },
+      result: { deferred: 3 },
+    });
+    expect(completed.result?.outcomes.map((outcome) => outcome.candidateId)).toEqual(candidateIds);
+    const ended = await pools.catalog.query(
+      "SELECT 1 FROM catalog_source_observation_bulk_review_job_events WHERE job_id = $1 AND snapshot->>'status' = 'completed'",
+      [job.jobId],
+    );
+    expect(ended.rows).toHaveLength(1);
+  });
+
   describe("operator cancel", () => {
     const conflictIds = range(4).map((index) => `cand_conflict_${pad(index)}`);
     const cancel = (jobId: string) => runtime.cancelCatalogMergeCandidateBulkJob({ jobId, context });
@@ -516,17 +655,12 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
           return eventStore.appendToStream(append);
         },
       } as EventStore;
-      const cancelledMidWork = createSourceObservationRuntime(
-        {
-          db: pools.catalog,
-          eventStore: cancellingStore,
-          checkpointStore: createPostgresProjectionStore({ db: pools.catalog }),
-        } as CatalogRuntimeDeps,
-        {} as CatalogItemServices,
-        {} as ReferenceDataServices,
-      );
-      await expect(processOne(cancelledMidWork)).resolves.toBe(1);
-      expect(duringWork).toMatchObject({ status: "cancelled", cancellation: { done: 1, left: 3 } });
+      await expect(processOne(runtimeWith(cancellingStore))).resolves.toBe(1);
+      expect(duringWork).toMatchObject({
+        status: "cancelled",
+        cancellation: { done: 1, left: 3 },
+        result: { requested: 4, deferred: 1, outcomes: [{ candidateId: conflictIds[0], status: "deferred" }] },
+      });
 
       const cancelled = await requireJob(runtime, job.jobId);
       expect(cancelled).toMatchObject({
@@ -609,6 +743,33 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
         cancellation: { done: 0, left: 4 },
       });
       expect(new Set(await statuses())).toEqual(new Set(["has-conflicts"]));
+    });
+
+    it("keeps every outcome when it comes while the last candidate is being written", async () => {
+      await conflictingCandidates();
+      const job = await deferScope();
+      for (const _ of range(3)) await expect(processOne(runtime)).resolves.toBe(1);
+
+      let cancelled = false;
+      const cancellingStore = {
+        ...eventStore,
+        async appendToStream(append: Parameters<EventStore["appendToStream"]>[0]) {
+          if (!cancelled) {
+            cancelled = true;
+            await cancel(job.jobId);
+          }
+          return eventStore.appendToStream(append);
+        },
+      } as EventStore;
+      await expect(processOne(runtimeWith(cancellingStore))).resolves.toBe(1);
+
+      const ended = await requireJob(runtime, job.jobId);
+      expect(ended).toMatchObject({
+        status: "cancelled",
+        cancellation: { done: 4, left: 0 },
+        result: { requested: 4, deferred: 4 },
+      });
+      expect(ended.result?.outcomes.map((outcome) => outcome.candidateId)).toEqual(conflictIds);
     });
 
     it("is refused to another operator", async () => {
@@ -836,7 +997,7 @@ function pad(index: number): string {
 }
 
 const applicationScopeId = "scope_application";
-type CrashPoint = "a" | "b" | "c" | "d" | "e";
+type CrashPoint = "a" | "b" | "bound" | "c" | "d" | "e";
 const crashPoints: readonly CrashPoint[] = ["a", "b", "c", "d", "e"];
 const lostLease = () => new Error("Lost lease (synthetic crash)");
 const bulkReviewJobTables = {
@@ -850,6 +1011,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
   let pool: PgTransactionalPool;
   let services: CatalogServices;
   let store: ReturnType<typeof createPostgresEventStore>;
+  const pictures = usePromotionPictures();
 
   useSeededCatalogDatabase(
     (prepare) =>
@@ -1085,6 +1247,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     input: Readonly<{
       crash?: CrashPoint;
       rollout?: Parameters<typeof createCatalogIntegrationRolloutControlPolicyFromEnv>[0];
+      assetStorage?: CatalogRuntimeDeps["assetStorage"];
     }>,
   ): Runtime {
     const has = (append: { events: readonly { eventType: string }[] }, eventType: string) =>
@@ -1108,16 +1271,17 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       detach: async () => {
         throw new Error("Synthetic promotion target exclusion does not detach references");
       },
+      sharedReferences: exclusion.sharedReferences,
       async acquire(request) {
         const session = await exclusion.acquire(request);
-        let committed = 0;
         return {
           ...session,
-          async commandHandler(command) {
-            const result = await session.commandHandler(command);
-            committed += 1;
-            if (input.crash === "c" && committed === 1) throw lostLease();
-            return result;
+          async applyCommands(commands, commandContext) {
+            if (input.crash === "bound") throw lostLease();
+            if (input.crash !== "c") return session.applyCommands(commands, commandContext);
+            // Earlier releases committed each command on its own, so their worker could die between two.
+            await session.applyCommands(commands.slice(0, 1), commandContext);
+            throw lostLease();
           },
         };
       },
@@ -1127,6 +1291,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       eventStore,
       checkpointStore: createPostgresProjectionStore({ db: pool }),
       promotionTargetExclusion,
+      assetStorage: input.assetStorage,
     } as CatalogRuntimeDeps;
     return createSourceObservationRuntime(
       deps,
@@ -1438,6 +1603,34 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect(refused?.reason).toMatch(/^promotion-application-target-history-conflict/);
     expect((await readItem(expectedTarget)).history.length).toBe(before);
     expect(await candidateEvents(candidateId)).toMatchObject({ planned: 1, applied: 0 });
+  });
+
+  it("keeps a candidate's bound plan when its member is promoted on its own before the candidate resumes", async () => {
+    await pictures.serve("#884422");
+    await record("obs_member_alone", "85", { imageBaseUrl: "https://assets.tcgdex.net/en/sv/sv01/085" });
+    const candidateId = await candidateFrom(["obs_member_alone"]);
+    const target = catalogMergeCandidateTargetId(candidateId);
+    const job = await submit();
+    const namesOfNow = pictures.otherNames();
+    await expect(processOne(runtimeWith({ crash: "bound", assetStorage: pictures.storage }))).resolves.toBe(0);
+    namesOfNow();
+    const stored = [...pictures.files];
+
+    await expect(
+      createCatalogServices(pool, { catalogAssetStorage: pictures.storage }).sourceObservations.promoteObservation({
+        observationId: "obs_member_alone",
+        context,
+      }),
+    ).rejects.toThrow("promotion-target-resume-conflict");
+    expect((await readItem(target)).history).toEqual([]);
+
+    await drainWorker(services.sourceObservations);
+    expect((await requireJob(services.sourceObservations, job.jobId)).result?.outcomes[0]).toMatchObject({
+      status: "promoted",
+      appliedCatalogItemId: target,
+    });
+    const [picture] = (await readItem(target)).state.productAssetSets;
+    expect([picture!.source, ...picture!.variants].map(({ storageKey }) => storageKey)).toEqual(stored);
   });
 
   it("AC3: revoking the pinned profile between interruption and resume refuses and keeps the checkpoint", async () => {

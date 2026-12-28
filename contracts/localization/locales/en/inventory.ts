@@ -29,6 +29,12 @@ export const inventoryEnglishTranslations = {
     "You can only do this when you're taking stock away.",
   "inventory.features.inventoryItems.api.route.honor.offline.confirmation.required":
     "Confirm that the affected orders will be cancelled and refunded, and that this can lower your reputation.",
+  "inventory.features.inventoryItems.api.route.offline.sale.unconfirmed":
+    "We couldn't confirm this sale, and it may already be recorded. Press Record sale again without changing anything. It won't be recorded twice. If you keep seeing this, wait 10 minutes after your last try, then look for the sale in the item's Stock history. If it isn't there, open the item again and enter the sale.",
+  "inventory.features.inventoryItems.api.route.offline.sale.stock.changing":
+    "The item's stock was still changing, so this try didn't go through. Press Record sale again without changing anything. The sale won't be recorded twice. If you keep seeing this, contact support. Before you enter the sale again, wait 10 minutes after your last try and look for it in the item's Stock history.",
+  "inventory.features.inventoryItems.api.route.offline.sale.sent.with.other.details":
+    "You already sent this form with different details, and that sale may be recorded. Wait 10 minutes after your last try, then look for it in the item's Stock history. If it isn't there, or this is another sale, open the item again and enter it.",
   "inventory.features.inventoryItems.api.route.adjustment.reason.code.invalid": "Choose why the quantity changed.",
   "inventory.features.inventoryItems.api.route.adjustment.note.invalid": "The note must be text.",
   "inventory.features.inventoryItems.api.route.honor.offline.reason.code.invalid":
@@ -46,6 +52,16 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.api.route.request.failed": "Request failed.",
   "inventory.features.importBatches.api.route.import.source.not.accepted":
     "We couldn't read this import. Check the file and where it is from, then try again.",
+  "inventory.features.importBatches.api.route.csv.encoding":
+    "We couldn't read some of the characters in this file. Save it again as CSV UTF-8, then upload it.",
+  "inventory.features.importBatches.api.route.csv.headers":
+    "The column names in row {row} need fixing. Give every column a name, and use each name only once.",
+  "inventory.features.importBatches.api.route.csv.columns":
+    "Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.",
+  "inventory.features.importBatches.api.route.csv.quotes":
+    "The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.",
+  "inventory.features.importBatches.api.route.csv.empty":
+    "There are no items in this file. It needs a row of column names, then one row for each item.",
   "inventory.features.importBatches.api.route.ebay.slab":
     "Rows {first} and {second} have the same grader and certificate number. Keep one row for this card.",
   "inventory.features.importBatches.api.route.ebay.listing":
@@ -173,7 +189,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.lookup.failed":
     "Catalog item lookup failed.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.not.active":
-    "This catalog item is not active. Choose an active catalog item.",
+    "This item isn't in the catalog right now. Choose another one.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.options.stale":
     "The saved product options no longer match this catalog item. Choose the catalog item again to set its options.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.choose.the.visible.catalog.item":
@@ -212,7 +228,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemListPage.seller": "Seller",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.storage.location": "Storage location",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.this.catalog.item.does.not.require":
-    "This catalog item does not require product options.",
+    "This item has no options to choose.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.total": "In stock",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.total.quantity": "Total quantity",
   "inventory.features.inventoryItems.ui.listFromInventoryDrawer.available": "{item} · {count} available to list",

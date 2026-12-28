@@ -24,6 +24,8 @@
 //! |---|---|
 //! | `GET /account/support?<ask>` | the page |
 //! | `POST /account/support?<ask>` | `open` (with the photos), `new-batch`, `check-status` |
+use std::time::SystemTime;
+
 use corten::{
     Upload, UploadError,
     http::{HeaderMap, StatusCode},
@@ -41,6 +43,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
+    clock::Clock,
     items::Raw,
     listing_new::first,
     support::{self, Recovery},
@@ -256,6 +259,9 @@ pub struct SupportListScreen {
     pub intake: Option<Intake>,
     pub lookup_error: Option<String>,
     pub said: Said,
+    /// When the page was read, which each case's deadline is counted down from.
+    #[serde(skip)]
+    pub now: SystemTime,
 }
 
 pub(crate) async fn page(
@@ -302,13 +308,15 @@ pub(crate) async fn page(
         intake,
         lookup_error,
         said: Said::default(),
+        now: SystemTime::now(),
     };
     draw(&req, &viewer, screen, StatusCode::OK)
 }
 
 fn draw(req: &Req, viewer: &Viewer, screen: SupportListScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: SupportMsg = req.t();
-    let view = html! { <views::SupportListPage t={t} screen={&screen} /> };
+    let view = html! { <views::SupportListPage t={t} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.list_route_support_marketplace()} head={()}>{view}</Layout>
     };
@@ -345,6 +353,7 @@ async fn again(req: &Req, viewer: &Viewer, api: &Api<'_>, ask: &Ask, again: Agai
         ask: ask.clone(),
         lookup_error: None,
         said,
+        now: SystemTime::now(),
     };
     draw(req, viewer, screen, status)
 }

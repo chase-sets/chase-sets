@@ -4,6 +4,11 @@ import { coerceLocalizedTextMap } from "@chase-sets/localization/core";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { AccountId, ListingId, OfferId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
+import {
+  normalizeProductSelection,
+  recordToProductSelectionEntries,
+  resolveProductSelection,
+} from "@chase-sets/product-selection";
 
 const DEFAULT_CANDIDATE_LIMIT = 50;
 const MAX_REPRESENTATIVE_OFFER_SUBMISSIONS_PER_BUYER = 5;
@@ -777,9 +782,9 @@ export function selectDefaultRepresentativeOptions(
     return [];
   }
 
-  return recordToSelectionEntries(
+  return recordToProductSelectionEntries(
     productSchema,
-    normalizeSelectedOptionsForSchema(productSchema, selectRepresentativePreferredOptions(productSchema)),
+    normalizeProductSelection(productSchema, selectRepresentativePreferredOptions(productSchema)),
   );
 }
 
@@ -1406,78 +1411,6 @@ function selectRepresentativePreferredOptions(
   };
 }
 
-function normalizeSelectedOptionsForSchema(
-  schema: CatalogRepresentativeProductSchema,
-  selections: Record<string, string>,
-): Record<string, string> {
-  const nextSelections = { ...selections };
-
-  for (const dimension of getOrderedDimensions(schema)) {
-    const active = isDimensionActive(dimension, nextSelections);
-
-    if (!active) {
-      delete nextSelections[dimension.dimensionId];
-      continue;
-    }
-
-    const allowedOptionIds = dimension.allowedOptions.map((option) => option.optionId);
-    const selectedOptionId = nextSelections[dimension.dimensionId];
-
-    if (selectedOptionId !== undefined && allowedOptionIds.includes(selectedOptionId)) {
-      continue;
-    }
-
-    const [firstAllowedOptionId] = allowedOptionIds;
-    if (dimension.required && firstAllowedOptionId !== undefined) {
-      nextSelections[dimension.dimensionId] = firstAllowedOptionId;
-      continue;
-    }
-
-    delete nextSelections[dimension.dimensionId];
-  }
-
-  return nextSelections;
-}
-
-function recordToSelectionEntries(
-  schema: CatalogRepresentativeProductSchema,
-  selections: Record<string, string>,
-): RepresentativeSelectedOptionEntry[] {
-  return getOrderedDimensions(schema)
-    .map((dimension) => {
-      const optionId = selections[dimension.dimensionId];
-      if (!optionId) {
-        return null;
-      }
-
-      return {
-        dimensionId: dimension.dimensionId,
-        optionId,
-      };
-    })
-    .filter((entry): entry is RepresentativeSelectedOptionEntry => entry !== null);
-}
-
-function getOrderedDimensions(
-  schema: CatalogRepresentativeProductSchema,
-): CatalogRepresentativeProductSchema["dimensions"][number][] {
-  return schema.canonicalDimensionOrder
-    .map((order) => schema.dimensions.find((dimension) => dimension.dimensionId === order.dimensionId))
-    .filter(
-      (dimension): dimension is CatalogRepresentativeProductSchema["dimensions"][number] => dimension !== undefined,
-    );
-}
-
-function isDimensionActive(
-  dimension: CatalogRepresentativeProductSchema["dimensions"][number],
-  selections: Record<string, string>,
-): boolean {
-  return dimension.appliesWhen.every((clause) => {
-    const selectedOptionId = selections[clause.dimensionId];
-    return selectedOptionId !== undefined && clause.optionIds.includes(selectedOptionId);
-  });
-}
-
 function isLikelyFormDimension(dimension: CatalogRepresentativeProductSchema["dimensions"][number]): boolean {
   const dimensionText = `${dimension.dimensionId} ${dimension.dimensionName}`;
   return matchesMeaning(dimensionText, "form") || dimension.allowedOptions.some(isGradedOption);
@@ -1665,51 +1598,19 @@ function createRepresentativeProductDescriptor(
     selection: readonly RepresentativeSelectedOptionEntry[];
   }>,
 ): Readonly<{ productId: string; selection: RepresentativeSelectedOptionEntry[] }> {
-  const catalogItemId = normalizeRequiredText(input.catalogItemId, "Catalog item id is required.");
-  const schema = input.productSchema;
-  const selection = normalizeSelectedOptions(input.selection);
-
-  if (!schema || schema.dimensions.length === 0) {
-    assert(selection.length === 0, "Selection is not allowed for this catalog item.");
-    return {
-      productId: `${catalogItemId}::`,
-      selection: [],
-    };
+  const product = resolveProductSelection({
+    catalogItemId: input.catalogItemId,
+    schema: input.productSchema,
+    selection: input.selection.map((entry) => ({
+      dimensionId: normalizeRequiredText(entry.dimensionId, "Selected options must include a dimension."),
+      optionId: normalizeRequiredText(entry.optionId, "Selected options must include an option."),
+    })),
+  });
+  if (product.problem !== null) {
+    throw new Error(product.problem);
   }
 
-  const selections = selectionEntriesToRecord(selection);
-
-  for (const dimension of getOrderedDimensions(schema)) {
-    const active = isDimensionActive(dimension, selections);
-    const selectedOptionId = selections[dimension.dimensionId];
-
-    if (!active) {
-      assert(selectedOptionId === undefined, "Selection cannot include inactive dimensions.");
-      continue;
-    }
-
-    if (selectedOptionId === undefined) {
-      assert(!dimension.required, `Selection must include ${dimension.dimensionName}.`);
-      continue;
-    }
-
-    assert(
-      dimension.allowedOptions.some((option) => option.optionId === selectedOptionId),
-      `Selection must use an allowed option for ${dimension.dimensionName}.`,
-    );
-  }
-
-  assert(
-    selection.every((entry) => schema.dimensions.some((dimension) => dimension.dimensionId === entry.dimensionId)),
-    "Selection cannot include unknown dimensions.",
-  );
-
-  return {
-    productId: `${catalogItemId}::${schema.canonicalDimensionOrder
-      .map((entry) => `${entry.dimensionId}:${selections[entry.dimensionId] ?? "-"}`)
-      .join("|")}`,
-    selection: recordToSelectionEntries(schema, selections),
-  };
+  return { productId: product.productId, selection: product.selection };
 }
 
 function summarizeRepresentativeSelectedOptions(
@@ -2114,31 +2015,6 @@ function toIsoText(value: string | Date): string {
 
 function toNullableIsoText(value: string | Date | null): string | null {
   return value === null ? null : toIsoText(value);
-}
-
-function normalizeSelectedOptions(
-  selection: readonly RepresentativeSelectedOptionEntry[],
-): RepresentativeSelectedOptionEntry[] {
-  const normalized = selection
-    .map((entry) => ({
-      dimensionId: normalizeRequiredText(entry.dimensionId, "Selection must include a dimension."),
-      optionId: normalizeRequiredText(entry.optionId, "Selection must include an option."),
-    }))
-    .sort(
-      (left, right) => left.dimensionId.localeCompare(right.dimensionId) || left.optionId.localeCompare(right.optionId),
-    );
-
-  const seen = new Set<string>();
-  for (const entry of normalized) {
-    assert(!seen.has(entry.dimensionId), "Selection cannot include duplicate dimensions.");
-    seen.add(entry.dimensionId);
-  }
-
-  return normalized;
-}
-
-function selectionEntriesToRecord(selection: readonly RepresentativeSelectedOptionEntry[]): Record<string, string> {
-  return Object.fromEntries(selection.map((entry) => [entry.dimensionId, entry.optionId]));
 }
 
 function assert(condition: unknown, message: string): asserts condition {

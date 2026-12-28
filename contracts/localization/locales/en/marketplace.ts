@@ -33,6 +33,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.listingRecovery.outcome.succeeded": "changed",
   "marketplace.listingRecovery.outcome.conflict": "not changed, it conflicts with an earlier change",
   "marketplace.listingRecovery.outcome.error": "not changed",
+  "marketplace.listingRecovery.outcome.pauseRefused":
+    "not changed. Only a listing that's on sale can be paused, so check its status.",
   "marketplace.listingRecovery.outcome.unknown": "not confirmed, you can try it again",
   "marketplace.listingRecovery.outcome.ambiguous": "not confirmed",
   "marketplace.listingRecovery.reenter":
@@ -44,8 +46,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.listingRecovery.failedSafe": "Your change wasn't saved. Check what you entered, then try again.",
   "marketplace.listingRecovery.ambiguous":
     "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
-  "marketplace.listingRecovery.partial":
-    "{succeeded} of {total} listings changed. Trying again sends only the ones we couldn't confirm.",
+  "marketplace.listingRecovery.partial": "{succeeded} of {total} listings changed.",
+  "marketplace.listingRecovery.retryNote": "Trying again sends only the ones we couldn't confirm.",
   "marketplace.listingRecovery.retryUnknown": "Try the unconfirmed ones again",
   "marketplace.listingRecovery.attemptInvalid": "Something was missing from this form. Reload the page and try again.",
   "marketplace.listingRecovery.attemptConflict":
@@ -142,14 +144,22 @@ export const marketplaceEnglishTranslations = {
     "Add a certification number before publishing this Listing.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid":
     "Enter a certification number in the format Chase Sets accepts for this grading company.",
+  "marketplace.features.listings.api.route.error.quantityExceedsStock":
+    "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
     "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
+  "marketplace.features.listings.api.route.error.photosBusy":
+    "Too many photos are being processed right now. Try again in a minute.",
+  "marketplace.features.listings.api.route.error.photosTooSlow":
+    "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "marketplace.features.listings.api.listingBatch.target.recorded":
     "The batch already recorded this target as {outcome}.",
   "marketplace.features.listings.api.listingBatch.target.unknown": "The target's outcome is unknown; retry the batch.",
+  "marketplace.features.listings.api.listingBatch.target.noTerms":
+    "We couldn't work out the sales fee for this price, so nothing was changed. Check the price or contact support.",
   "marketplace.features.listings.api.listingBatch.target.changed":
     "The batch already recorded a different request for this target.",
   "marketplace.features.listings.api.listingGatePolicyRoute.error.invalid":
@@ -755,7 +765,7 @@ export const marketplaceEnglishTranslations = {
     "\nCREATE TABLE IF NOT EXISTS marketplace_offer_pages (\n  offer_id text PRIMARY KEY,\n  buyer_account_id text NOT NULL,\n  catalog_catalog_item_id text NOT NULL,\n  product_id text NOT NULL,\n  item_title text NOT NULL,\n  item_subtitle text NULL,\n  selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,\n  product_summary text NULL,\n  shipping_destination_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb,\n  price_amount numeric(12,2) NOT NULL,\n  quantity_requested integer NOT NULL CHECK (quantity_requested > 0),\n  status text NOT NULL DEFAULT 'submitted',\n  accepted_seller_account_id text NULL,\n  accepted_at timestamptz NULL,\n  created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE INDEX IF NOT EXISTS marketplace_offer_pages_buyer_account_idx\n  ON marketplace_offer_pages (buyer_account_id, updated_at DESC);\n\nCREATE INDEX IF NOT EXISTS marketplace_offer_pages_catalog_catalog_item_idx\n  ON marketplace_offer_pages (catalog_catalog_item_id, status, updated_at DESC);\n\nCREATE INDEX IF NOT EXISTS marketplace_offer_pages_catalog_version_idx\n  ON marketplace_offer_pages (product_id, status, updated_at DESC);\n\nCREATE INDEX IF NOT EXISTS marketplace_offer_pages_selected_options_idx\n  ON marketplace_offer_pages USING gin (selected_options);\n\nALTER TABLE marketplace_offer_pages\n  ADD COLUMN IF NOT EXISTS shipping_destination_snapshot jsonb NOT NULL DEFAULT '{}'::jsonb;\n",
   "marketplace.features.offers.ui.offerMatchDetailPage.accept.offer.match": "Accept offer match",
   "marketplace.features.offers.ui.offerMatchDetailPage.accept.this.match.to.create.the.sale":
-    "Add it to your Sell List to review the final fees and payout. Nothing is sold until you confirm there.",
+    "Add it to your Sell List to review the final fees and what you get. Nothing is sold until you confirm there.",
   "marketplace.features.offers.ui.offerMatchDetailPage.active.supply.available": "Available to sell: ",
   "marketplace.features.offers.ui.offerMatchDetailPage.add.enough.available.supply.before.accepting":
     "You don't have enough available to fill this offer. Add stock or raise your listing's quantity first.",
@@ -800,8 +810,6 @@ export const marketplaceEnglishTranslations = {
     "Turn your listings back on to accept offers.",
   "marketplace.features.offers.ui.offerMatchListPage.accept.sell.list": "Accept Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.active.matches": "Offers",
-  "marketplace.features.offers.ui.offerMatchListPage.add.selected.offers.then.review":
-    "Add the offers you want to your Sell List, then review fees, payout and shipping before you confirm the sale.",
   "marketplace.features.offers.ui.offerMatchListPage.add.to.sell.list": "Add to Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.actions": "Actions",
   "marketplace.features.offers.ui.offerMatchListPage.at.or.above.ask": "At or above your price",

@@ -94,6 +94,23 @@ describe("payments refund domain", () => {
     });
   });
 
+  it("names the wallet part of an issued refund only when there is one", () => {
+    const requestedState = evolve(initialRefundState, requestRefund);
+
+    expect(decide(requestedState, { ...recordIssued, balanceCreditRefundAmount: "4" })[0]!.data).toMatchObject({
+      amount: "10.00",
+      balanceCreditRefundAmount: "4.00",
+    });
+    for (const balanceCreditRefundAmount of [undefined, null, "0.00"]) {
+      expect(decide(requestedState, { ...recordIssued, balanceCreditRefundAmount })[0]!.data).not.toHaveProperty(
+        "balanceCreditRefundAmount",
+      );
+    }
+    expect(() => decide(requestedState, { ...recordIssued, balanceCreditRefundAmount: "10.01" })).toThrow(
+      "Wallet balance refund cannot exceed the refund amount.",
+    );
+  });
+
   it("treats a duplicate issuance as idempotent", () => {
     const requestedState = evolve(initialRefundState, requestRefund);
     const issuedState = evolve(requestedState, recordIssued);
@@ -294,6 +311,19 @@ describe("payments refund domain", () => {
         causation: platformCausation,
         requestedAt: "2026-04-01T00:10:00.000Z",
       }),
+    ).toEqual([]);
+  });
+
+  it("treats a replay as idempotent when storage returned the causation's members in another order", () => {
+    const requestedState = evolve(initialRefundState, { ...requestRefund, causation: platformCausation });
+    const stored = requestedState.causation!;
+    const reorder = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).reverse()) as T;
+
+    expect(
+      decide(
+        { ...requestedState, causation: reorder({ ...stored, allocation: reorder(stored.allocation) }) },
+        { ...requestRefund, causation: platformCausation },
+      ),
     ).toEqual([]);
   });
 

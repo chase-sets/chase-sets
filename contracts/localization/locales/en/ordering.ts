@@ -23,6 +23,7 @@ export const orderingEnglishTranslations = {
   "ordering.routes.accountNotifications.notifications.description":
     "Review marketplace updates from orders and shipments.",
   "ordering.routes.accountNotifications.notifications.marketplace": "Notifications | Marketplace",
+  "ordering.features.orders.api.route.accepted.offers.count": "Ask about 1 to 100 offers at a time.",
   "ordering.features.orders.api.route.authentication.context.missing": "Authentication context missing.",
   "ordering.features.orders.api.route.authentication.context.missing.2": "Authentication context missing.",
   "ordering.features.orders.api.route.authentication.context.missing.3": "Authentication context missing.",
@@ -88,7 +89,7 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderDetailPage.payment.deadline.description":
     "Complete payment by {deadline} to keep this order.",
   "ordering.features.orders.ui.orderDetailPage.payment.state": "Payment State",
-  "ordering.features.orders.ui.orderDetailPage.payment.unresolved.title": "Payment is still being confirmed",
+  "ordering.features.orders.ui.orderDetailPage.payment.unresolved.title": "This payment isn't finished yet",
   "ordering.features.orders.ui.orderDetailPage.payment.unresolved.description":
     "A payment was started for this {projectionLabel}. Its items stay reserved until the payment succeeds or fails, so it cannot be cancelled yet.",
   "ordering.features.orders.ui.orderDetailPage.verify.email.to.cancel.title":
@@ -154,7 +155,8 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.moneyTimeline.refund.failed.support":
     "Support is on it. We’ll update this timeline when the refund is ready.",
   "ordering.features.orders.ui.moneyTimeline.refund.issued": "Refund issued",
-  "ordering.features.orders.ui.moneyTimeline.refund.issued.eta": "Your refund typically arrives in 5–10 business days.",
+  "ordering.features.orders.ui.moneyTimeline.refund.issued.eta":
+    "Refunds to a card or bank account typically arrive in 5–10 business days. Refunds to your wallet balance usually show within a few minutes.",
   "ordering.features.orders.ui.moneyTimeline.refund.outcome": "Refund outcome",
   "ordering.features.orders.ui.moneyTimeline.refund.requested": "Refund requested",
   "ordering.features.orders.ui.moneyTimeline.refunded": "Refunded",

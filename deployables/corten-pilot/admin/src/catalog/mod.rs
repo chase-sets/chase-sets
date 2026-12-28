@@ -23,6 +23,7 @@
 //! | `GET /catalog/jobs/{id}/live` | the job's status, again on each change until it is done (`<corten-live>`) |
 //! | `GET /catalog/scopes?search&status&product_domain&language&page` | the scopes list (`scopes`) |
 //! | `GET /catalog/scopes/{id}` and its writes | a scope's page (`scope`) |
+//! | `GET /catalog/scopes/proposed?...` and its write | the proposed sets, created in bulk (`scope_proposals`) |
 //! | `GET /catalog/categories?...` and its writes | the categories list and a category's page (`categories`) |
 //! | `GET /catalog/components?...` and its writes | the components list and a component's page with its rules (`components`) |
 //! | `GET /catalog/blueprints?...` and its writes | the blueprints list and a blueprint's page with its components and rules (`blueprints`) |
@@ -64,6 +65,7 @@ pub mod provider;
 pub mod reference_records;
 pub mod reference_types;
 pub mod scope;
+pub mod scope_proposals;
 pub mod scopes;
 pub mod sections;
 pub mod sync_batches;
@@ -76,9 +78,9 @@ use crate::{
     auth::{CatalogAccess, CatalogManage, Staff, Viewer},
     text::{Cat, Pilot},
 };
-use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Preview, Written, under};
+use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Named, Preview, Written, under};
 use form::{ActionInput, BulkInput, DimensionInput, FieldInput, OptionInput, ReorderInput};
-use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, ids};
+use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, Records, ids};
 
 pub const VIEW: &str = "catalog.view";
 pub const MANAGE: &str = "catalog.manage";
@@ -438,6 +440,7 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     let area = scopes::url::area(area, shared.clone());
     let area = scope::url::area(area, shared.clone());
     let area = coverage::url::area(area, shared.clone());
+    let area = scope_proposals::url::area(area, shared.clone());
     let area = observation::url::area(area, shared.clone());
     let area = integrations::url::area(area, shared.clone());
     let area = daily::url::area(area, shared.clone());
@@ -453,6 +456,28 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     let area = items::url::area(area, shared.clone());
     let area = previews::area(area, shared.clone());
     item::url::area(area, shared).components(views::COMPONENTS).components(crate::views::LIVE)
+}
+
+/// The records of `kind` a form offers by name: the active ones and the drafts, which say so. None
+/// when the API gives no list, or only the start of a long one, so that no record is out of
+/// reach: the form then takes a typed id.
+async fn records(caller: &Caller<'_>, kind: Kind, p: Pilot) -> Records {
+    let list = match caller.list::<Named>(kind, "limit=500").await {
+        Ok(list) if list.total as usize <= list.items.len() => list,
+        Ok(_) => return Records::new(),
+        Err(error) => {
+            tracing::warn!("a form's list of records could not be read: {error}");
+            return Records::new();
+        }
+    };
+    let label = |r: &Named| match r.status.as_str() {
+        "active" => Some(p.catalog_record(crate::text::pilot::CatalogRecord { name: &r.name, key: &r.key }).to_string()),
+        "draft" => {
+            Some(p.catalog_record_draft(crate::text::pilot::CatalogRecordDraft { name: &r.name, key: &r.key }).to_string())
+        }
+        _ => None,
+    };
+    list.items.into_iter().filter_map(|r| label(&r).map(|label| (r.id, label))).collect()
 }
 
 /// admin-web's catalog layout opens on the dimensions.
@@ -1422,12 +1447,13 @@ async fn job_live(
     _: corten::Caller<Staff<CatalogAccess>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: LiveSince,
     Params(route): Params<crate::catalog::url::JobLive<'_>>,
 ) -> LiveResponse {
     let id = route.id;
     let (t, p): (Cat, Pilot) = (req.t(), req.t());
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let updates = caller.watch_job::<Job<Value>>(&api::job_events(&id), api::CONTEXT, since.0, Job::done);
     let fragments = updates.map(move |update| match update {
         Update::Job(job, Some(event)) => Fragment::new(views::job_status(t, p, Some(&job)).to_html()).cursor(event),

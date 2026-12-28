@@ -1,4 +1,4 @@
-// corten ui 0.1.0: button d057506fed65eb6d
+// corten ui 0.7.0: button d057506fed65eb6d
 //! A button's look, as the classes of the `<button>` or `<a>` you write. The element is yours,
 //! so `html!` still checks everything it takes (`type`, `disabled`, `href={url::Home}`,
 //! `on:click`, `commandfor`), and the page has no element of the kit's around it:

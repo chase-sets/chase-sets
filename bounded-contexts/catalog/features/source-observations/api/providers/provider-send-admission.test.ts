@@ -195,6 +195,7 @@ describe("Catalog provider-send admission", () => {
         "asset",
         () =>
           normalizeLorcanaImageAsset({
+            shape: "pokemon-card",
             providerKey: "lorcanajson",
             imageUrls: ["https://synthetic.invalid/card.webp"],
             storageBaseKey: "synthetic",

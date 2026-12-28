@@ -101,14 +101,21 @@ export async function endEbayListingSales(
   );
 }
 
-/** Forgets a disconnected account's orders. Sales already in Inventory stay there. */
+/** Forgets a disconnected account's orders, finished or not. Sales already in Inventory stay there. */
 export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
-  for (const table of [
-    "channels_ebay_order_reads",
-    "channels_ebay_order_lines",
-    "channels_ebay_sale_links",
-    "channel_order_attention",
-  ])
+  // Ends a read in progress, so nothing changes after the count.
+  await db.query("DELETE FROM channels_ebay_order_reads WHERE connection_id=$1", [connectionId]);
+  const { rows } = await db.query<{ openOrders: number; unrecordedSales: number }>(
+    `SELECT (SELECT count(*)::int FROM channel_fulfillment_orders
+         WHERE connection_id=$1 AND ${openEbayOrderSql}) AS "openOrders",
+       (SELECT count(*)::int FROM channels_ebay_order_lines
+         WHERE connection_id=$1 AND checked_at IS NULL AND NOT cancelled AND state<>'recorded') AS "unrecordedSales"`,
+    [connectionId],
+  );
+  const unfinished = rows[0];
+  if (unfinished && (unfinished.openOrders || unfinished.unrecordedSales))
+    console.warn("[channels] a disconnect forgets unfinished eBay orders", { connectionId, ...unfinished });
+  for (const table of ["channels_ebay_order_lines", "channels_ebay_sale_links", "channel_order_attention"])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
   // Orders already handed to shipping keep their identity but are no longer work to do here.
   await db.query(
@@ -217,6 +224,7 @@ type LineRow = {
   unit_price_amount: string | null;
   cancelled: boolean;
   checked: boolean;
+  given_up: boolean;
 };
 const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
   JSON.stringify([line.orderId, line.lineItemId]);
@@ -246,26 +254,32 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
   const stored = new Map(
     (
       await db.query<LineRow>(
-        `SELECT order_id,line_item_id,state,detail,variation,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked
+        `SELECT order_id,line_item_id,state,detail,variation,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked,
+           EXISTS (SELECT 1 FROM channel_fulfillment_orders told WHERE told.connection_id=$1
+             AND told.order_reference=order_id AND told.status='refunded') AS given_up
          FROM channels_ebay_order_lines WHERE connection_id=$1 AND order_id=ANY($2::text[])`,
         [job.connectionId, [...new Set([...lines.values()].map((line) => line.orderId))]],
       )
-    ).rows.map((row): [string, StoredEbayOrderLine] => [
+    ).rows.map((row): [string, { line: StoredEbayOrderLine; givenUp: boolean }] => [
       lineKey({ orderId: row.order_id, lineItemId: row.line_item_id }),
       {
-        state: row.state,
-        detail: row.detail,
-        variation: row.variation,
-        quantity: row.quantity,
-        unitPriceAmount: row.unit_price_amount,
-        cancelled: row.cancelled,
-        checked: row.checked,
+        line: {
+          state: row.state,
+          detail: row.detail,
+          variation: row.variation,
+          quantity: row.quantity,
+          unitPriceAmount: row.unit_price_amount,
+          cancelled: row.cancelled,
+          checked: row.checked,
+        },
+        givenUp: row.given_up,
       },
     ]),
   );
   const changed: string[] = [];
   for (const [key, line] of lines) {
-    const plan = planEbayOrderLine(line, managed.get(line.listingId)!, stored.get(key) ?? null);
+    const prior = stored.get(key);
+    const plan = planEbayOrderLine(line, managed.get(line.listingId)!, prior?.line ?? null, prior?.givenUp);
     if (plan === null) continue;
     changed.push(line.orderId);
     const identity = [job.connectionId, line.orderId, line.lineItemId];
@@ -281,7 +295,7 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
          quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
-         cancelled=EXCLUDED.cancelled,checked_at=NULL`,
+         cancelled=EXCLUDED.cancelled,checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END`,
         [
           ...identity,
           job.accountId,
@@ -293,6 +307,7 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
           plan.state,
           plan.detail,
           plan.cancelled,
+          plan.checked,
         ],
       );
   }
@@ -362,7 +377,7 @@ export async function moveEbayOrderLine(
   // A change noticed while the sale was being recorded still needs the seller afterwards.
   const { rows } = await db.query(
     `UPDATE channels_ebay_order_lines
-     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END),
+     SET state=$4,detail=coalesce($5::text,CASE WHEN detail IN ('quantity-changed','refunded') THEN detail END),
        committed_sale=coalesce($6::jsonb,committed_sale)
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id`,
     [job.connectionId, line.orderId, line.lineItemId, state, detail, sale && JSON.stringify(sale)],

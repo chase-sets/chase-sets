@@ -5,7 +5,7 @@
 //! recommended action, the checklist, notes, offers, the audit trail with its photos, the full
 //! case context and the other actions. Read from and written to
 //! `/api/marketplace/support-requests/ops` as the signed-in staff member; every route needs
-//! `support.manage`, as the API's do.
+//! `support.platform.manage`, as the API's do.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -33,7 +33,7 @@ use super::views;
 use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
-    auth::{Staff, SupportManage, Viewer},
+    auth::{Staff, SupportPlatformManage, Viewer},
     text::Sup,
 };
 
@@ -42,7 +42,7 @@ const BASE: &str = "/api/marketplace/support-requests";
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 250;
 
-#[corten::routes(state = crate::app::Shared, area = crate::support::requests::url::Requests, caller = crate::auth::Staff<crate::auth::SupportManage>)]
+#[corten::routes(state = crate::app::Shared, area = crate::support::requests::url::Requests, caller = crate::auth::Staff<crate::auth::SupportPlatformManage>)]
 pub mod url {
     use corten::{Fields, Route};
     use serde::Deserialize;
@@ -472,7 +472,52 @@ pub struct Detail {
     pub remedy_approval: Option<RemedyWorkflow>,
     #[serde(default)]
     pub remedy_offer: RemedyOffer,
+    #[serde(default)]
+    pub return_shipping: Option<ReturnShipping>,
+    #[serde(default, rename = "returnEnding")]
+    pub return_ending: Option<ReturnEnding>,
     pub flow: Flow,
+}
+
+/// A return the refund waited for that ended without the item (`SupportOperationsReturnEnding`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReturnEnding {
+    pub reason: String,
+    pub ship_by_deadline_at: String,
+    /// What the buyer is told to do.
+    pub next_step: ReturnNextStep,
+    /// What support can do about it.
+    pub support_action: String,
+}
+
+/// The buyer's next step (`SupportReturnEndingNextStep`): its `kind` says which fields it has.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReturnNextStep {
+    pub kind: String,
+    pub support_request_id: Option<String>,
+    pub display_reference: Option<String>,
+    pub report_by: Option<String>,
+}
+
+/// A case's return shipment (`return_shipping`), as far as the sheet shows it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default)]
+pub struct ReturnShipping {
+    pub failure_reason: Option<String>,
+}
+
+impl ReturnShipping {
+    /// What support has to know or check about a label that stays paid for, or may.
+    pub fn unsettled_label(&self, t: Sup) -> Option<&'static str> {
+        match self.failure_reason.as_deref()? {
+            "unused-label-refund-refused" => Some(t.ops_return_label_refund_refused()),
+            "unused-label-account-changed" => Some(t.ops_return_label_account_changed()),
+            "label-purchase-unconfirmed" => Some(t.ops_return_label_unconfirmed()),
+            _ => None,
+        }
+    }
 }
 
 /// A remedy's approval workflow (`RemedyApprovalWorkflow`), as far as the panel shows it.
@@ -774,7 +819,7 @@ fn marketplace() -> Option<String> {
 
 async fn queue(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Requests>,
@@ -913,7 +958,7 @@ async fn draw(
 /// Escalate overdue: the API escalates up to 100 overdue requests, and the queue says how many.
 async fn escalate_overdue(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Requests>,
@@ -945,7 +990,11 @@ async fn escalate_overdue(
 }
 
 /// admin-web's request page is its sheet over the queue.
-async fn request(req: Req, Caller(_): Caller<Staff<SupportManage>>, Params(route): Params<url::Request<'_>>) -> HtmlResult {
+async fn request(
+    req: Req,
+    Caller(_): Caller<Staff<SupportPlatformManage>>,
+    Params(route): Params<url::Request<'_>>,
+) -> HtmlResult {
     let filters = Filters::read(&route.queue);
     let notice = url::Notice { request_id: Some(route.id.to_string()), ..url::Notice::default() };
     req.redirect(&url::Requests { queue: filters.at(None, None), notice })
@@ -1116,7 +1165,7 @@ impl ActionForm {
 
 async fn act(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Request<'_>>,
@@ -1168,7 +1217,7 @@ async fn act(
 /// An evidence photo, as the API sends it to staff.
 async fn attachment(
     _req: Req,
-    Caller(_): Caller<Staff<SupportManage>>,
+    Caller(_): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Attachment<'_>>,

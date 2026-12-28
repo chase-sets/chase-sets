@@ -1,0 +1,40 @@
+{
+  "dir": "bounded-contexts/catalog/support/authoring-support/catalog-api",
+  "holds": "The native Catalog authoring routes append to the streams of Dimensions, Fields, Components, Blueprints, Categories, Catalog items, display templates, reference data and product contents, read their pages, write the rows of the product contents they change, and store the display identity of an item they publish.",
+  "manifest": "3b0a23fe59767d243c8ed21b99ae09d6f6fe6b3a00679bdbc920c51a7efa42da",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-catalog-admin-item-runner",
+    "chase-sets-catalog-authoring-jobs-runner",
+    "chase-sets-catalog-product-contents-runner",
+    "chase-sets-catalog-product-selection",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/authored.rs": "789435aa7077e903b5ac7eed999b6cff25ac4e17a1eb06d8453001c316b1fde5",
+    "src/blueprints.rs": "a3163041304b9ceadb442b196b897dd5c6e69e83553a0ba94d14305f0c048e11",
+    "src/bulk.rs": "c9ea1d5ad54bb57bfecc88e8649cb7cec596f8be1a7070bc93a6e50b372518f9",
+    "src/categories.rs": "917a6618ec734de466ce87f0f37d9cd5dc8ebcab900f9de46040c3d497b7799d",
+    "src/command.rs": "27eb0a573ac051c9fab3d2d792d950f8ab10a2e9471777ba3e1de6a340c0865c",
+    "src/components.rs": "3695e7eac32a8c88abbec81fb79502736b43ca23dee72a866ea809917f4348b5",
+    "src/contents.rs": "5f9a7dd6037e7254d3362e07c902f572b724977f3d722a9435d910d81cd727ef",
+    "src/dimensions.rs": "705de487eb916c6d2833f680963522096128905fe7d3d1f054e38b2875194311",
+    "src/fields.rs": "8ed6384095691a1f1dc474fd0dc57036222602e6ff1d274edbb7816d4e57a22f",
+    "src/incumbent_tests.rs": "ef70b5f1a3f0e430246714068bdec632a21b959d7c87a8c775ec888b4bb16aaa",
+    "src/item.rs": "1721fff4afc37f54276c41d912da56b64c016f94f51d1698abbea11541dca9a8",
+    "src/items.rs": "926f127970090c0ddbc4831f81b723ea085d2a0e1c91c4b2505c4a7bb55cb19c",
+    "src/lib.rs": "b19edfb5c82882e0e5fc62fc0730d235fee182af1e75b0c14d33f8bc8eb72150",
+    "src/lines.rs": "4911afa78c215b10112538a89c5beba10d75f789dd4bdffb72e3e86af0b5d06e",
+    "src/order.rs": "964743c3d47f2e583318aaf3836770314d9c2cedff7806a40111db30c1bbf3bb",
+    "src/publishing.rs": "76d14c72fab6527d863177910fe54911fcb8eab2ee066ea7aaa74a6ca250b6f7",
+    "src/references.rs": "4e1f3f3d2754bec4764ba6d08ceb916bd5512e4505803d35d3fefcfde3ab04a1",
+    "src/routes.rs": "a25b60400562fda51fd9a15d9f34165b50026afdb3389d384fc1236a443c87e5",
+    "src/sent.rs": "17d95a7fdfa37ef2dda138fd8b3c4737e00d6f2f5eb0718e96646cc7a49295ed",
+    "src/structure.rs": "82a6073050c619ec61d83d4e0187e35e8db584429fb007f4796a2b168159b1cf",
+    "src/table.rs": "c17ee89aebb6dc9d7299696959ba72d6b94168ac1fc561f0f005e64e2cbd2fa2",
+    "src/templates.rs": "67dd1aecd218d108bbf6a4e26cec9ff492158dbc2fb0148caabfbdaf7ecdf098",
+    "src/text.rs": "cfce0247080c98228a9491876bade892500a454fc2172bfc5d6ec506c31ee4ed",
+    "src/uses.rs": "6ba600e480bf88348f4dc8d15f3552e5e6f1ba0fe200579c24838b9df10e5633"
+  }
+}

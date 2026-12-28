@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
-import type { ChannelCredentialEnvelope } from "../../credentials/domain/contracts";
+import { isDamagedCredential, type ChannelCredentialEnvelope } from "../../credentials/domain/contracts";
 import { recordEbayLink, readEbayMatchState } from "../../ebay-connection/api/listing-matches";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import type { EbayGrant } from "../../ebay-connection/domain/configuration";
@@ -464,7 +464,8 @@ export type EbayNewListingServices = ReturnType<typeof createEbayNewListings>;
 
 /** The seller's eBay access or setup cannot be used right now, which a later try may find fixed. */
 function unusable(error: unknown): null {
-  if (error instanceof EbaySetupError || error instanceof EbayConnectionError) return null;
+  if (error instanceof EbaySetupError || error instanceof EbayConnectionError || isDamagedCredential(error))
+    return null;
   throw error;
 }
 

@@ -17,7 +17,8 @@
     "@chase-sets/event-core": "workspace:*",
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "@chase-sets/product-measures": "workspace:*"
+    "@chase-sets/product-measures": "workspace:*",
+    "@chase-sets/product-selection": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^4.1.4"

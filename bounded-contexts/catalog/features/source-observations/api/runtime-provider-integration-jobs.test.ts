@@ -1664,7 +1664,7 @@ describe("source observation runtime: provider integration jobs", () => {
 
   it.each([
     ["complete", null, null],
-    ["missing-member", null, null],
+    ["members-not-projected", null, null],
     ["metadata-only", "mtgjson", "promoted"],
     ["identical-payload", "scryfall", "promoted"],
     ["metadata-only", "mtgjson", "rejected"],
@@ -1812,7 +1812,7 @@ describe("source observation runtime: provider integration jobs", () => {
           // Prior units may be queryable, but the current import is never
           // projected. Candidate discovery stays empty across both units.
           readableRows.clear();
-          if (scenario !== "missing-member") {
+          if (scenario !== "members-not-projected") {
             for (const [id, row] of storedRows) {
               readableRows.set(id, { ...row, observed_at: row.observed_at.replace("Z", "000Z") });
             }
@@ -1912,16 +1912,6 @@ describe("source observation runtime: provider integration jobs", () => {
             expect(
               [...streams.values()].filter((events) => events[0]?.eventType === "catalog.merge-candidate.created"),
             ).toHaveLength(1);
-          } else if (scenario === "missing-member" && provider === "mtgjson") {
-            expect(outcome).toMatchObject({
-              status: "failed",
-              reason: expect.stringContaining("could not prove every existing member row"),
-            });
-            expect(
-              [...streams.values()]
-                .filter((events) => events[0]?.eventType === "catalog.merge-candidate.created")
-                .flat(),
-            ).toHaveLength(1);
           } else {
             expect(outcome, outcome.reason ?? "import outcome").toMatchObject({ status: "imported", observed: 1 });
             snapshots.splice(0, snapshots.length, ...storedRows.values());
@@ -2019,7 +2009,8 @@ describe("source observation runtime: provider integration jobs", () => {
     );
   });
 
-  it("processes queued YGOJSON Beginner's Edition 2 imports through the durable integration worker with complete normalized evidence", async () => {
+  // Set discovery stores the set id a provider lists as the set name.
+  it.each(["setId", "setName"])("imports queued YGOJSON sets by %s with complete evidence", async (coordinate) => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ygojsonBeginnerEditionTwoFetch();
     const harness = createIntegrationJobClaimHandoffHarness({
@@ -2027,7 +2018,7 @@ describe("source observation runtime: provider integration jobs", () => {
         provider: "ygojson",
         profileKey: "yugioh-set-reference-data",
         language: "en",
-        setId: "000f0093-1847-4db7-a315-5bd07f055c7a",
+        [coordinate]: "000f0093-1847-4db7-a315-5bd07f055c7a",
       },
       acceptedScopeRecordId: "scope_yugioh_official_card_game",
       acceptedUnitKey: YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY,

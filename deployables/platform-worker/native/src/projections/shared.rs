@@ -21,9 +21,9 @@ pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 
 /// attests that it is one, and is served only with the worker's decision whether
 /// its appends notify the wake relay (`wakes_variable`); so is a projection that
 /// signals, which appends too but attests nothing more. A group whose runner
-/// opens further databases, to settle requests (`Terminals::Context`) or to read
-/// (`Projection::READS`), is served only with those contexts' bindings, which it
-/// attests after its target's in that order.
+/// opens further databases, to settle requests (`Terminals::Context`) or for its
+/// handlers (`Projection::READS`), is served only with those contexts' bindings,
+/// which it attests after its target's in that order.
 pub struct Group {
     pub name: &'static str,
     pub replay: &'static Replay,
@@ -376,6 +376,20 @@ groups! {
     "payment-source" => chase_sets_settlement_payment_source_runner,
         signals: PaymentSources,
         streams: &[];
+    "funding-source" => chase_sets_settlement_wallet_funding_source_runner,
+        signals: FundingSource,
+        streams: &[];
+    "buyer-instrument" => chase_sets_marketplace_payment_instrument_runner,
+        group: Mirror, replay: MIRROR_REPLAY,
+        signals: InstrumentMirror,
+        streams: &[];
+    "instrument-check" => chase_sets_marketplace_payment_instrument_runner,
+        group: Check, replay: CHECK_REPLAY,
+        reaction: InstrumentCheck,
+        streams: &[];
+    "account-closure" => chase_sets_channel_account_closure_runner,
+        reaction: AccountClosure,
+        streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;
     "forecast-ledger" => chase_sets_pricing_forecast_ledger_runner,
@@ -400,6 +414,8 @@ groups! {
         streams: chase_sets_settlement_payout_runner::STREAM_PREFIXES;
     "payout-email" => chase_sets_settlement_payout_email_runner,
         streams: chase_sets_settlement_payout_email_runner::STREAM_PREFIXES;
+    "wallets" => chase_sets_settlement_wallet_runner,
+        streams: chase_sets_settlement_wallet_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,
         streams: &[];
     "auth-capability" => chase_sets_auth_identity_account_capability_runner,
@@ -466,9 +482,13 @@ groups! {
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
         streams: &[];
+    "cart-picture" => chase_sets_checkout_catalog_picture_runner,
+        streams: &[];
     "list-catalog" => chase_sets_collections_catalog_product_runner,
         streams: &[];
     "listing-catalog" => chase_sets_marketplace_catalog_item_runner,
+        streams: &[];
+    "listing-picture" => chase_sets_marketplace_catalog_picture_runner,
         streams: &[];
     "policy-channels" => chase_sets_platform_policy_projection_runner,
         context: Channels,
@@ -500,6 +520,8 @@ groups! {
     "policy-settle" => chase_sets_platform_policy_projection_runner,
         context: Settlement,
         streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-terms" => chase_sets_commercial_terms_policy_document_runner,
+        streams: &chase_sets_commercial_terms_policy_document_runner::STREAM_PREFIXES;
     "turnaround-pub" => chase_sets_inventory_turnaround_publication_runner,
         streams: &[];
     "review-account" => chase_sets_marketplace_review_account_runner,
@@ -591,6 +613,8 @@ groups! {
         streams: chase_sets_identity_membership_runner::STREAM_PREFIXES;
     "identity-user" => chase_sets_identity_user_runner,
         streams: chase_sets_identity_user_runner::STREAM_PREFIXES;
+    "magic-link-email" => chase_sets_auth_magic_link_email_runner,
+        streams: chase_sets_auth_magic_link_email_runner::STREAM_PREFIXES;
     "auth-session" => chase_sets_auth_session_runner,
         streams: chase_sets_auth_session_runner::STREAM_PREFIXES;
     "csat-invitation" => chase_sets_customer_feedback_csat_invitation_runner,
@@ -638,7 +662,8 @@ pub struct Sources<'a> {
 /// (`wakes_variable`); so is a group a member of which signals, which attests
 /// nothing more. A group whose handlers read further databases
 /// (`Projection::READS`) is served only with those contexts' bindings, which it
-/// attests after its target's in that order.
+/// attests after its target's in that order. One that is also a member's source
+/// is attested once, as that source.
 pub struct MultiGroup {
     pub name: &'static str,
     pub members: &'static [Member],
@@ -697,11 +722,23 @@ macro_rules! sources {
 /// A multi-source runner's leased entry point. A runner that takes the indexing
 /// decision names its sources in its own `Sources` struct and takes the
 /// decision after the owner. One that takes no decision either names them the
-/// same way (`named`) or takes each source in member order.
+/// same way (`named`), takes each source in member order, or serves several groups
+/// (`group`) and takes which one first and its sources together.
 macro_rules! group_call {
     ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [], [] $(, $arg:expr)*) => {{
         let _ = $indexing;
         $runner::postgres::$f($($source,)+ $s.target, $s.control, $owner $(, $arg)*)
+    }};
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [group $group:ident], [] $(, $arg:expr)*) => {{
+        let _ = $indexing;
+        $runner::postgres::$f(
+            $runner::postgres::Group::$group,
+            [$($source),+],
+            $s.target,
+            $s.control,
+            $owner
+            $(, $arg)*
+        )
     }};
     ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [$named:ident], [] $(, $arg:expr)*) => {{
         let _ = $indexing;
@@ -726,23 +763,23 @@ macro_rules! group_call {
 }
 
 macro_rules! multi_groups {
-    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? $(signals: $signals:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(group: $group:ident,)? $(named: $named:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? $(signals: $signals:ident,)? $(reads: $reads:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
             #[inline(never)]
             fn run<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, GroupApplied> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?]))
+                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$(group $group)? $($named)?], [$($ty)?]))
             }
             #[inline(never)]
             fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, GroupRecovered> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], request))
+                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$(group $group)? $($named)?], [$($ty)?], request))
             }
             #[inline(never)]
             fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], checkpoint, stream))
+                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$(group $group)? $($named)?], [$($ty)?], checkpoint, stream))
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
             const REACTION: &[bool] = &[$(<runner::postgres::$reaction as Projection>::REACTION)?];
@@ -750,6 +787,7 @@ macro_rules! multi_groups {
             const READS: &[&[&str]] = &[
                 $(<runner::postgres::$reaction as Projection>::READS,)?
                 $(<runner::postgres::$signals as Projection>::READS,)?
+                $(runner::$reads,)?
             ];
             MultiGroup {
                 name: $name,
@@ -783,7 +821,8 @@ macro_rules! multi_groups {
 // one of the runner's subscriptions, in the order its runner replays them. A
 // reaction names one member's type, whose `REACTION` says so for every member (a
 // group is one kind) and whose `READS` are the group's, and a group that signals
-// names the member's type whose `SIGNALS` says so.
+// names the member's type whose `SIGNALS` says so. A group that appends nothing
+// but reads other contexts names its runner's list of them.
 multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
@@ -981,6 +1020,39 @@ multi_groups! {
             (CATALOG, CATALOG_ORDER, &[]),
             (INVENTORY, INVENTORY_ORDER, &[]),
             (CHANNELS, CHANNELS_ORDER, &[])
+        ];
+    "order-webhook" => chase_sets_auth_agent_order_webhook_runner,
+        sources: [ordering, fulfillment, payments],
+        named: Sources,
+        reads: READS,
+        members: [
+            (ORDERING, ORDERING_ORDER, &[]),
+            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
+            (PAYMENTS, PAYMENTS_ORDER, &[])
+        ];
+    "seller-evidence" => chase_sets_pricing_seller_market_evidence_runner,
+        sources: [channels, identity],
+        named: Sources,
+        reads: READS,
+        members: [
+            (CHANNELS, CHANNELS_ORDER, &[]),
+            (IDENTITY, IDENTITY_ORDER, &[])
+        ];
+    "cancel-refund" => chase_sets_payments_refund_effect_runner,
+        sources: [ordering, payments],
+        group: Cancellation,
+        signals: Cancellations,
+        members: [
+            (CANCELLED_REPLAY, CANCELLED_ORDER, &[]),
+            (CAPTURED_REPLAY, CAPTURED_ORDER, &[])
+        ];
+    "support-refund" => chase_sets_payments_refund_effect_runner,
+        sources: [platform_operations, fulfillment],
+        group: Support,
+        signals: Requests,
+        members: [
+            (REQUESTS_REPLAY, REQUESTS_ORDER, &[]),
+            (LABELS_REPLAY, LABELS_ORDER, &[])
         ];
 }
 

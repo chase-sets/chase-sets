@@ -77,6 +77,8 @@ export type BulkPublishCatalogItemRow = Readonly<{
   blueprint_name: string | null;
   blueprint_status: string | null;
   blueprint_field_rules: unknown;
+  /** The names of the fields its rules are about, by field id. */
+  blueprint_field_names: unknown;
   status: string;
   field_values: unknown;
   category_ids: unknown;
@@ -315,6 +317,12 @@ export async function listCatalogItemBulkRows(
   }));
 }
 
+const blueprintFieldNamesSql = `(
+         SELECT jsonb_object_agg(field.field_id, field.name)
+         FROM jsonb_path_query(blueprint.field_rules, '$[*].fieldId') AS rule(field_id)
+         JOIN catalog_fields AS field ON field.field_id = rule.field_id #>> '{}'
+       )`;
+
 export async function listCatalogItemsForBulkPublish(
   db: PgQueryable,
   itemIds: readonly string[],
@@ -334,6 +342,7 @@ export async function listCatalogItemsForBulkPublish(
        blueprint.name AS blueprint_name,
        blueprint.status AS blueprint_status,
        blueprint.field_rules AS blueprint_field_rules,
+       ${blueprintFieldNamesSql} AS blueprint_field_names,
        item.status,
        item.field_values,
        item.category_ids,
@@ -359,9 +368,12 @@ export async function listCatalogItemsForBulkPublish(
 }
 
 export async function getCatalogItemPublicationBlueprint(db: PgQueryable, blueprintId: string) {
-  const result = await db.query<Pick<BulkPublishCatalogItemRow, "blueprint_status" | "blueprint_field_rules">>(
+  const result = await db.query<
+    Pick<BulkPublishCatalogItemRow, "blueprint_status" | "blueprint_field_rules" | "blueprint_field_names">
+  >(
     `SELECT blueprint.status AS blueprint_status,
-       blueprint.field_rules AS blueprint_field_rules
+       blueprint.field_rules AS blueprint_field_rules,
+       ${blueprintFieldNamesSql} AS blueprint_field_names
      FROM catalog_blueprints AS blueprint
      WHERE blueprint.blueprint_id = $1`,
     [blueprintId],
@@ -646,6 +658,9 @@ function buildCatalogItemConditions(params: CatalogItemListParams): { where: str
     conditions.push(`item.status = $${paramIndex}`);
     values.push(params.status);
     paramIndex++;
+  } else {
+    // Archived records stay out of the list until someone filters for them.
+    conditions.push("item.status <> 'archived'");
   }
 
   if (params.search) {

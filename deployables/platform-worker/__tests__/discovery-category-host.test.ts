@@ -10,6 +10,7 @@ import {
   HOST_CASCADE_BUDGET,
   groupHostFingerprint,
   hostCascadeBudget,
+  idleHostFingerprint,
   ProjectionRequestNotRunError,
   type ProjectionBinding,
 } from "@chase-sets/platform-runtime/worker";
@@ -22,6 +23,7 @@ import {
 import {
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
   categoryHostEnvironment,
+  categoryHostPools,
   categoryHostTarget,
   categoryHostTargets,
   previewHostUrl,
@@ -49,7 +51,7 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
-import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode } from "../src/config";
+import { loadDiscoveryPickerHostMode, loadDiscoverySearchHostMode, loadNativeIdleCheckMode } from "../src/config";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -57,6 +59,7 @@ import {
   loadNativeProjectionGroups,
   NATIVE_HOST_CONTEXTS,
   NATIVE_SHARED_GROUPS,
+  projectionContexts,
   sharedGroupCascadeBudget,
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
@@ -64,6 +67,8 @@ import {
   sharedGroupFurtherContexts,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
+  sharedGroupReadsPrepaidSetting,
+  sharedGroupSocketVariable,
   sharedGroupSources,
   sharedGroupWakesVariable,
   type NativeSharedGroupName,
@@ -94,6 +99,15 @@ const ALLOCATION_BINDING = Object.freeze({
   eventTypes: Object.freeze(["inventory.channel-stock-allocation.set"]),
   streamPrefixes: Object.freeze(["inventory."]),
 });
+const POOLER = "private-db.example.ondigitalocean.com:25061";
+const pooledUrls = {
+  catalog: url("cs_production_catalog", "catalog-runtime", POOLER),
+  discovery: url("cs_production_discovery", "discovery-runtime", POOLER),
+  collections: url("cs_production_collections", "collections-runtime", POOLER),
+  inventory: url("cs_production_inventory", "inventory-runtime", POOLER),
+  // The worker has a query URL for every context; the check takes only those it reads.
+  identity: url("cs_production_identity", "identity-runtime", POOLER),
+};
 const build = "src-" + "a".repeat(40);
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 const temporary: string[] = [];
@@ -414,8 +428,8 @@ describe("Discovery category host configuration", () => {
       "pricing",
       "fulfillment",
       "settlement",
-      "public-presence",
       "auth",
+      "public-presence",
     ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
       inventory,
@@ -739,7 +753,11 @@ describe("Discovery category host configuration", () => {
 
   it("binds a multi-source reaction with the context its handlers read, as the host's test pins", () => {
     const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
-    expect(names.filter((name) => sharedGroupFurtherContexts(name).length)).toEqual(["listing-stock"]);
+    expect(names.filter((name) => sharedGroupFurtherContexts(name).length)).toEqual([
+      "listing-stock",
+      "order-webhook",
+      "seller-evidence",
+    ]);
     type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
     const members = multiSourceMembers("listing-stock");
     const group = {
@@ -784,6 +802,51 @@ describe("Discovery category host configuration", () => {
     expect(targets["commercial-terms"]?.database.role).toBe("cs_production_commercial_terms");
     const { "commercial-terms": _, ...without } = contexts;
     expect(() => categoryHostTargets({ ...urls, ...without }, false, ["listing-stock"])).toThrow("refused");
+  });
+
+  it("binds a multi-source group whose handlers read one of its sources, attested once as the host's test pins", () => {
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const members = multiSourceMembers("order-webhook");
+    const group = {
+      ...(projectionGroup(members[0]!) as Group),
+      sourceContextNames: members.map((b) => b.sourceContextName),
+      subscriptionRunners: members.map((b) => (projectionGroup(b) as Group).subscriptionRunners[0]),
+    } as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group], "order-webhook");
+    expect(binding).toEqual({
+      targetContextName: "auth",
+      projectionName: "auth-agent-order-webhook-projection",
+      projectionRevision: 1,
+      furtherContextNames: ["ordering", "identity"],
+      members,
+    });
+    // Byte for byte the line the native host attests for these bindings, which names Ordering once.
+    const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
+    const pinned = /"(fingerprint v1 build=build-1 target=auth [^"]*)\\n"/u.exec(rust);
+    const database = (name: string) => ({
+      database: `${name}_db`,
+      schema: name,
+      role: `${name}_role`,
+      server: "localhost:5433",
+    });
+    const contexts = ["ordering", "fulfillment", "payments", "auth", "identity"];
+    const databases = Object.fromEntries(
+      ["discovery", "control", ...contexts].map((name) => [name, database(name)]),
+    ) as Parameters<typeof groupHostFingerprint>[0]["databases"];
+    expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(
+      pinned![1]!.replace(/\\\n\s*/gu, "") + "\n",
+    );
+
+    // Its host is given each of them once, and is refused without any one.
+    const given = Object.fromEntries(
+      contexts.map((name) => [name, url(`cs_production_${name}`, `chase_sets_production_${name}`)]),
+    );
+    const targets = categoryHostTargets({ ...urls, ...given }, false, ["order-webhook"]);
+    expect(Object.keys(targets)).toEqual(["catalog", "discovery", "control", ...contexts]);
+    for (const name of contexts) {
+      const without = Object.fromEntries(Object.entries(given).filter(([context]) => context !== name));
+      expect(() => categoryHostTargets({ ...urls, ...without }, false, ["order-webhook"]), name).toThrow("refused");
+    }
   });
 
   it("dispatches every registered multi-source group within the socket's line and member limits", () => {
@@ -1309,11 +1372,17 @@ describe("Discovery category host configuration", () => {
       "channel-order",
       "label-postage",
       "payment-source",
+      "funding-source",
+      "buyer-instrument",
+      "instrument-check",
+      "account-closure",
       "listing-supply",
       "repricing-signal",
       "observe-retry",
       "listing-stock",
       "desired-state",
+      "cancel-refund",
+      "support-refund",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
@@ -1344,6 +1413,8 @@ describe("Discovery category host configuration", () => {
       ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
       ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
       ["payment-source", "NATIVE_HOST_PAYMENT_SOURCE", ""],
+      ["funding-source", "NATIVE_HOST_FUNDING_SOURCE", ""],
+      ["buyer-instrument", "NATIVE_HOST_BUYER_INSTRUMENT", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.
@@ -1393,6 +1464,9 @@ describe("Discovery category host configuration", () => {
           { [name]: "/tmp/x/group-0.sock" },
           undefined,
           wakes === undefined ? undefined : (contextName) => (asked.push(contextName), wakes),
+          undefined,
+          ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
+          sharedGroupReadsPrepaidSetting(name) ? true : undefined,
         );
       expect(environment(true)).toMatchObject({
         [variable + "_SOCKET"]: "/tmp/x/group-0.sock",
@@ -1466,6 +1540,38 @@ describe("Discovery category host configuration", () => {
     expect(environment(false).NATIVE_HOST_LISTING_SUPPLY_WAKES).toBe("off");
     expect(asked).toEqual(["ordering", "ordering"]);
     expect(() => environment()).toThrow("refused");
+  });
+
+  it("tells the host whether this worker holds added funds only with the group that works by it", () => {
+    const contexts = Object.fromEntries(
+      ["payments", "settlement"].map((c) => [c, url(`cs_production_${c}`, `chase_sets_production_${c}`)]),
+    );
+    const environment = (name: NativeSharedGroupName, prepaidBalance?: boolean) => {
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, ...contexts }, false, [name]),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { [name]: "/tmp/x/group-0.sock" },
+        undefined,
+        () => true,
+        undefined,
+        ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
+        prepaidBalance,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("PREPAID")));
+    };
+    expect(environment("funding-source", true)).toEqual({ NATIVE_PREPAID_BALANCE: "on" });
+    expect(environment("funding-source", false)).toEqual({ NATIVE_PREPAID_BALANCE: "off" });
+    expect(() => environment("funding-source")).toThrow("refused");
+    expect(environment("payment-source", true)).toEqual({});
+    // The one group the host reads it for.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    expect(registry).toContain('pub const FUNDING_GROUP: &str = "funding-source";');
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    expect(names.filter(sharedGroupReadsPrepaidSetting)).toEqual(["funding-source"]);
   });
 
   it("binds the allocation dispatcher to the allocation group the Inventory worker graph declares", () => {
@@ -1854,6 +1960,97 @@ describe("Discovery category host configuration", () => {
         catalog: url("cs_production_catalog", "catalog-runtime", "private-db.example.ondigitalocean.com:25061"),
       }),
     ).toThrow("refused");
+  });
+
+  it("gives the host the pooled URLs of the contexts its projections use only with the idle check", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const start = async (idle?: typeof pooledUrls) => {
+      const host = await startDiscoveryCategoryHost({
+        urls: { ...urls, collections, inventory },
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { DEPLOYMENT_ENVIRONMENT: "production" },
+        picker: true,
+        shared: ["allocation"],
+        ...(idle ? { idle } : {}),
+      });
+      const stopping = host.stop();
+      children.at(-1)!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      return { host, env: children.at(-1)!.env };
+    };
+    const without = await start();
+    expect(without.host.idle).toBeUndefined();
+    const { host, env } = await start(pooledUrls);
+    expect(host.idle!.socket).toBe(host.socket.replace(/host\.sock$/u, "idle.sock"));
+    expect(host.idle!.fingerprint).toContain(`@${POOLER}/inventory-runtime\n`);
+    expect(host.idle!.fingerprint).not.toContain("s3cret");
+    expect(Object.fromEntries(Object.entries(env).filter(([name]) => !(name in without.env)))).toEqual({
+      DISCOVERY_IDLE_SOCKET: host.idle!.socket,
+      DISCOVERY_CATEGORY_CATALOG_POOLED_URL: pooledUrls.catalog,
+      DISCOVERY_CATEGORY_DISCOVERY_POOLED_URL: pooledUrls.discovery,
+      DISCOVERY_CATEGORY_COLLECTIONS_POOLED_URL: pooledUrls.collections,
+      DISCOVERY_CATEGORY_INVENTORY_POOLED_URL: pooledUrls.inventory,
+    });
+  });
+
+  it("refuses a pooled URL the host would stop at, and a direct one in a deployed worker", () => {
+    const targets = categoryHostTargets(urls);
+    const pools = (catalog: string | undefined, environment = "production") =>
+      categoryHostPools({ ...pooledUrls, catalog }, targets, false, [], { DEPLOYMENT_ENVIRONMENT: environment });
+    expect(Object.keys(pools(pooledUrls.catalog))).toEqual(["catalog", "discovery"]);
+    for (const catalog of [
+      undefined,
+      " " + pooledUrls.catalog,
+      pooledUrls.catalog.replace("postgresql:", "https:"),
+      pooledUrls.catalog.replace(":s3cret-value", ""),
+      pooledUrls.catalog.replace("cs_production_catalog", "cs_production_discovery"),
+      pooledUrls.catalog.replace("catalog-runtime", "Catalog"),
+      pooledUrls.catalog.replace("catalog-runtime", "a/b"),
+      pooledUrls.catalog.replace("private-db", "private_db"),
+    ])
+      expect(() => pools(catalog, "test"), String(catalog)).toThrow();
+    // A direct session per context would stand outside the connection budget.
+    for (const environment of ["staging", "production"])
+      expect(() => pools(urls.catalog, environment)).toThrow("refused");
+    expect(pools(urls.catalog, "preview").catalog!.pool.pool).toBe("chase_sets_production_catalog");
+  });
+
+  it("reads the same contexts the host's projections do, with every registered group selected", () => {
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    const read = projectionContexts(true, names);
+    expect(new Set(read).size).toBe(read.length);
+    expect(read).not.toContain("control");
+    // Each has a direct binding to take its role from.
+    const bound = [...hostContexts(true, names), "catalog", "discovery"];
+    expect(read.filter((context) => !bound.includes(context))).toEqual([]);
+    const targets = categoryHostTargets(
+      Object.fromEntries(
+        [...bound, "control"].map((context) => {
+          const name = context.replaceAll("-", "_");
+          return [context, url(`cs_production_${name}`, `chase_sets_production_${name}`)];
+        }),
+      ),
+      true,
+      names,
+    );
+    // And their one line fits what the host may attest.
+    const pools = categoryHostPools(
+      Object.fromEntries(
+        read.map((context) => [
+          context,
+          url(`cs_production_${context.replaceAll("-", "_")}`, `${context}-runtime`, POOLER),
+        ]),
+      ),
+      targets,
+      true,
+      names,
+      { DEPLOYMENT_ENVIRONMENT: "production" },
+    );
+    expect(Object.keys(pools)).toHaveLength(read.length);
   });
 
   it("accepts only an image build id, never an unversioned host", async () => {
@@ -3608,66 +3805,72 @@ describe("Discovery category host supervisor", () => {
     await expect(stopping).resolves.toBe(true);
   });
 
-  it.each([undefined, false, true])(
-    "hosts offer acceptance only where zero-tax orders are allowed: %s",
-    async (allowed) => {
-      if (process.platform === "win32") return;
-      const root = await socketRoot();
-      const { children, spawnProcess } = fakeSpawn();
-      const errors: unknown[][] = [];
-      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
-      const { createServer } = await import("node:net");
-      const { startup } = await nativeStartup();
-      const reads = Object.fromEntries(
-        ["marketplace", "ordering"].map((context) => [
-          context,
-          url(`cs_production_${context}`, `chase_sets_production_${context}`),
-        ]),
-      );
-      const starting = startDiscoveryCategoryNative({
-        startup,
-        projectionGroups: [categoryGroup()],
-        urls: { ...urls, ...reads },
-        control: { query: async () => ({ rows: [] }) } as never,
-        logger: recording,
-        shared: ["offer-accept"],
-        commitWakes: () => false,
-        ...(allowed === undefined ? {} : { zeroTaxOrders: allowed }),
-        launch: {
-          spawnProcess,
-          socketRoot: root,
-          buildFile: await buildFile(root),
-          readyTimeoutMs: 5_000,
-          sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
-        },
-      });
-      await waitFor(() => children.length === 1, 5_000);
-      const offers = children[0]!.env.NATIVE_HOST_OFFER_ACCEPT_SOCKET;
-      expect(offers !== undefined).toBe(allowed === true);
-      const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(offers ? [offers] : [])].map((socket) => {
-        const server = createServer((client) => client.on("error", () => {}).end());
-        return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
-      });
-      await Promise.all(servers.map(({ listening }) => listening));
-      const native = await starting;
-      if (native.state !== "native") throw new Error("expected native");
-      expect(Object.keys(native.sharedDispatches)).toEqual([]);
-      // Where it is allowed the host is given the group, and only this fixture's silent socket refuses it.
-      expect(errors).toEqual([
-        [
-          expect.stringContaining("TypeScript runner keeps the group"),
-          expect.objectContaining({
-            type: "discovery-offer-accept-host.boot_refused",
-            stage: allowed ? "dispatcher" : "host",
-          }),
-        ],
-      ]);
-      for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
-      const stopping = native.host.stop();
-      children[0]!.exit(0);
-      await expect(stopping).resolves.toBe(true);
-    },
-  );
+  // Offer acceptance only where zero-tax orders are allowed, and added funds only once it is
+  // known whether this worker holds them.
+  it.each([
+    ["offer-accept", {}, false],
+    ["offer-accept", { zeroTaxOrders: false }, false],
+    ["offer-accept", { zeroTaxOrders: true }, true],
+    ["funding-source", {}, false],
+    ["funding-source", { prepaidBalance: false }, true],
+    ["funding-source", { prepaidBalance: true }, true],
+  ] as const)("hosts %s with the setting it works by: %o, %s", async (name, setting, hosted) => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+    const { createServer } = await import("node:net");
+    const { startup } = await nativeStartup();
+    const reads = Object.fromEntries(
+      [NATIVE_SHARED_GROUPS[name].sourceContextName, NATIVE_SHARED_GROUPS[name].targetContextName].map((context) => [
+        context,
+        url(`cs_production_${context}`, `chase_sets_production_${context}`),
+      ]),
+    );
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls: { ...urls, ...reads },
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: recording,
+      shared: [name],
+      commitWakes: () => false,
+      ...setting,
+      launch: {
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        readyTimeoutMs: 5_000,
+        sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+      },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    const own = children[0]!.env[sharedGroupSocketVariable(name)];
+    expect(own !== undefined).toBe(hosted);
+    const servers = [children[0]!.env.DISCOVERY_CATEGORY_SOCKET, ...(own ? [own] : [])].map((socket) => {
+      const server = createServer((client) => client.on("error", () => {}).end());
+      return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+    });
+    await Promise.all(servers.map(({ listening }) => listening));
+    const native = await starting;
+    if (native.state !== "native") throw new Error("expected native");
+    expect(Object.keys(native.sharedDispatches)).toEqual([]);
+    // With its setting the host is given the group, and only this fixture's silent socket refuses it.
+    expect(errors).toEqual([
+      [
+        expect.stringContaining("TypeScript runner keeps the group"),
+        expect.objectContaining({
+          type: `discovery-${name}-host.boot_refused`,
+          stage: hosted ? "dispatcher" : "host",
+        }),
+      ],
+    ]);
+    for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
+    const stopping = native.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
 
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;
@@ -3850,6 +4053,123 @@ describe("Discovery category host supervisor", () => {
       children[0]!.exit(0);
       await expect(stopping).resolves.toBe(true);
     });
+
+  for (const [attests, reason] of [
+    ["this worker's build and pools", undefined],
+    ["another build", "contract"],
+    ["nothing before its deadline", "unanswered"],
+  ] as const)
+    it(`rests groups on the idle check only when its socket attests ${attests}`, async () => {
+      if (process.platform === "win32") return;
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const logged: unknown[][] = [];
+      const record = (...args: unknown[]) => void logged.push(args);
+      const { createServer } = await import("node:net");
+      const servers: import("node:net").Server[] = [];
+      const held: import("node:net").Socket[] = [];
+      const { startup } = await nativeStartup();
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup()],
+        urls,
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: { info: () => {}, warn: record, error: record },
+        idle: pooledUrls,
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          environment: { DEPLOYMENT_ENVIRONMENT: "production" },
+          readyTimeoutMs: 5_000,
+          sharedAttest:
+            reason === "unanswered"
+              ? { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 }
+              : { attemptMs: 1_500, budgetMs: 30_000, leastMs: 50, retryMs: 10 },
+        },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const targets = categoryHostTargets(urls);
+      const line = idleHostFingerprint({
+        build: reason === "contract" ? "src-" + "b".repeat(40) : build,
+        pools: {
+          catalog: { server: POOLER, pool: "catalog-runtime" },
+          discovery: { server: POOLER, pool: "discovery-runtime" },
+        },
+        databases: {
+          catalog: targets.catalog.database,
+          discovery: targets.discovery.database,
+          control: targets.control.database,
+        },
+      });
+      for (const name of ["DISCOVERY_CATEGORY_SOCKET", "DISCOVERY_IDLE_SOCKET"]) {
+        const server = createServer({ allowHalfOpen: true }, (socket) => {
+          let request = "";
+          socket.on("data", (chunk) => void (request += chunk));
+          socket.on("error", () => {});
+          if (reason === "unanswered") return void held.push(socket);
+          socket.once("end", () => socket.end(request === "fingerprint\n" ? line : "head catalog 7\nend\n"));
+        });
+        await new Promise<void>((resolve) => server.listen(children[0]!.env[name], resolve));
+        servers.push(server);
+      }
+      const started = await starting;
+      if (started.state !== "native") throw new Error("expected native");
+      if (reason === undefined) {
+        expect(await started.idleCheck!.unchanged({ lines: ["head catalog 7"], forMs: 1 })).toBe(true);
+        expect(await started.idleCheck!.unchanged({ lines: ["head catalog 6"], forMs: 1 })).toBe(false);
+        expect(logged).toEqual([]);
+        await started.idleCheck!.stop();
+      } else {
+        expect(started).not.toHaveProperty("idleCheck");
+        expect(logged).toEqual([
+          [expect.any(String), expect.objectContaining({ type: "native-idle-check.boot_refused", reason })],
+        ]);
+      }
+      for (const socket of held) socket.destroy();
+      for (const server of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = started.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    });
+
+  it("starts the host without the idle check when a pooled URL is refused, never echoing it", async () => {
+    if (process.platform === "win32") return;
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const errors: unknown[][] = [];
+    const { createServer } = await import("node:net");
+    const { startup } = await nativeStartup();
+    const starting = startDiscoveryCategoryNative({
+      startup,
+      projectionGroups: [categoryGroup()],
+      urls,
+      control: { query: async () => ({ rows: [] }) } as never,
+      logger: { ...logger, error: (...args: unknown[]) => void errors.push(args) },
+      // Direct, which a deployed worker never reads through.
+      idle: urls,
+      launch: {
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { DEPLOYMENT_ENVIRONMENT: "production" },
+        readyTimeoutMs: 5_000,
+      },
+    });
+    await waitFor(() => children.length === 1, 5_000);
+    expect(Object.keys(children[0]!.env).filter((name) => /IDLE|POOLED/u.test(name))).toEqual([]);
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(children[0]!.env.DISCOVERY_CATEGORY_SOCKET, resolve));
+    const started = await starting;
+    expect(started).toMatchObject({ state: "native" });
+    expect(started).not.toHaveProperty("idleCheck");
+    expect(errors).toEqual([[expect.any(String), { type: "native-idle-check.boot_refused", reason: "binding" }]]);
+    await new Promise((resolve) => server.close(resolve));
+    if (started.state !== "native") throw new Error("expected native");
+    const stopping = started.host.stop();
+    children[0]!.exit(0);
+    await expect(stopping).resolves.toBe(true);
+  });
 
   it("refuses to start without a deployed build or with unusable bindings", async () => {
     const root = await socketRoot();
@@ -4118,6 +4438,22 @@ describe("platform-worker category host wiring", () => {
     expect(flat.indexOf("()=>pump.stop()")).toBeLessThan(flat.indexOf("()=>discoveryCategoryHost.stop()"));
   });
 
+  it("selects the idle check only beside a native category host, over the worker's own query URLs", () => {
+    expect(loadNativeIdleCheckMode(undefined, "native")).toBe("off");
+    expect(loadNativeIdleCheckMode(" native ", "native")).toBe("native");
+    expect(() => loadNativeIdleCheckMode("native", "off")).toThrow("requires WORKER_DISCOVERY_CATEGORY_HOST=native");
+    expect(() => loadNativeIdleCheckMode("on", "native")).toThrow("must be off or native");
+    const flat = mainSource.replace(/\s+/gu, "");
+    expect(flat).toContain(
+      '...(config.nativeIdleCheck==="native"?{idle:config.discoveryLocalHost?config.discoveryCategoryHostUrls:config.contextDatabaseUrls}:{}),',
+    );
+    // Every pump asks it (see dispatchRecovery), and it ends after them and before the host.
+    expect(flat).toContain("onStatus:recordProjectionStatus,idle:nativeIdleCheck,");
+    const stopped = flat.indexOf("awaitnativeIdleCheck?.stop();");
+    expect(stopped).toBeGreaterThan(flat.indexOf("()=>pump.stop()"));
+    expect(stopped).toBeLessThan(flat.indexOf("()=>discoveryCategoryHost.stop()"));
+  });
+
   it("holds the startup admission from before the Settlement bootstrap pool until the host is ready", () => {
     const flat = mainSource.replace(/\s+/gu, " ");
     const admitted = flat.indexOf("await admitDiscoveryCategoryStartup(");
@@ -4157,7 +4493,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission: { ...admission,",

@@ -35,6 +35,9 @@ import {
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
   normalizeProductAssetSet,
+  productAssetShape,
+  remakeProductAssetVariants,
+  type ProductAssetShape,
 } from "./seeding/product-asset-normalization";
 import { type PromotionAliasServices } from "./promotion/provider-promotion-alias-writer";
 import { createPromotionAliasReader } from "./promotion/provider-promotion-alias-reader";
@@ -120,7 +123,7 @@ export async function createCatalogDraftFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const productAssetSet = await normalizePromotionProductAssetSet(input);
+  const productAssetSet = pictureToPlan(input.targetSession, "create", await normalizePromotionProductAssetSet(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -211,7 +214,7 @@ export async function refreshCatalogItemFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const productAssetSet = await normalizePromotionProductAssetSet(input);
+  const productAssetSet = pictureToPlan(input.targetSession, "refresh", await normalizePromotionProductAssetSet(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -280,11 +283,14 @@ export async function previewCatalogItemPromotionPlan(input: {
   promoteAsDraft: boolean;
   productAssetSet?: ProductAssetSet | null;
   currentItem?: CatalogPromotionCurrentItem | null;
+  /** See `resolvePromotionReferenceHierarchyReadOnly`. */
+  projectedSetsOnly?: boolean;
 }): Promise<CatalogProviderPromotionCommandPlanResult> {
   const { targetReferenceRecordId } = await resolvePromotionReferenceHierarchyReadOnly({
     deps: input.deps,
     profile: input.providerProfile,
     normalized: input.normalized,
+    projectedSetsOnly: input.projectedSetsOnly,
   });
   const metadata = await formatCatalogItemPromotionMetadata({
     deps: input.deps,
@@ -337,6 +343,8 @@ export async function resolveDuplicatePreventionReference(input: {
   deps: CatalogRuntimeDeps;
   profile: CatalogProviderIntegrationProfile;
   normalized: CatalogItemPromotableSourceObservationNormalized;
+  /** See `resolvePromotionReferenceHierarchyReadOnly`. */
+  projectedSetsOnly?: boolean;
 }): Promise<CatalogProviderDuplicatePreventionResolvedReference | undefined> {
   const typeKey = promotionReferenceFieldKey(input.normalized.kind);
   if (!typeKey) {
@@ -485,26 +493,20 @@ async function executeCatalogItemPromotionCommandPlan(input: {
 /**
  * Every promotion writer's item-command boundary. The bound session folds the
  * complete target stream and its recorded executions, so a resumed plan in any
- * mode runs only the commands its exact suffix has not committed, each under a
- * version check; unrelated or partial suffixes refuse inside `preparePlan`.
+ * mode runs only the commands its exact suffix has not committed. Those commit
+ * together under one check of every guarded stream, so an interruption leaves
+ * all of them or none. Earlier releases committed each command on its own; a
+ * plan they left half-applied resumes the same way. Unrelated or partial
+ * suffixes refuse inside `preparePlan`.
  */
 export async function executeCatalogItemPromotionCommands(input: {
   targetSession: PromotionTargetSession;
   plan: PromotionTargetPlan;
   context: EventStoreContext;
 }): Promise<void> {
-  const streamId = `catalog.item-${input.plan.catalogItemId}`;
   const completedCommands = await input.targetSession.preparePlan(input.plan);
-  let expectedVersion: number | undefined;
-  for (const command of input.plan.commands.slice(completedCommands)) {
-    const result = await input.targetSession.commandHandler({
-      streamId,
-      command,
-      expectedVersion,
-      context: input.context,
-    });
-    expectedVersion = result.version;
-  }
+  const remaining = input.plan.commands.slice(completedCommands);
+  if (remaining.length > 0) await input.targetSession.applyCommands(remaining, input.context);
 }
 
 async function formatCatalogItemPromotionMetadata(input: {
@@ -552,8 +554,60 @@ export class CatalogAssetStorageError extends Error {
 export async function normalizePromotionProductAssetSet(
   input: Parameters<typeof storePromotionProductAssetSet>[0],
 ): Promise<ProductAssetSet | null> {
+  return withClassifiedPictureFailure(input, () => storePromotionProductAssetSet(input));
+}
+
+/**
+ * An interrupted plan resumes only with its own picture, and a later release can give the sizes of the same source
+ * other names. So a retry takes the picture of the plan it resumes, whose files were all stored before it was bound.
+ * A create is always a first promotion or its retry. A refresh whose events the Item already holds is finished.
+ */
+function pictureToPlan(
+  session: PromotionTargetSession | undefined,
+  mode: "create" | "refresh",
+  made: ProductAssetSet | null,
+): ProductAssetSet | null {
+  if (!session || !made) return made;
+  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
+  for (const binding of session.evidence.bindings.values()) {
+    if (!binding?.execution) continue;
+    const events = binding.execution.batches.flat();
+    if (mode === "refresh" && itemVersion >= binding.execution.baselineVersion + events.length) continue;
+    for (const { eventType, payload } of events) {
+      if (eventType !== "catalog.catalog-item.product-asset-sets-set") continue;
+      const planned = (payload as { productAssetSets: ProductAssetSet[] }).productAssetSets.find(
+        ({ sourceHash }) => sourceHash === made.sourceHash,
+      );
+      if (planned) return planned;
+    }
+  }
+  return made;
+}
+
+/** An Item's own picture with its sizes made again from its stored source. No provider is asked. */
+export async function remakePromotedPicture(input: {
+  deps: CatalogRuntimeDeps;
+  catalogItemId: CatalogItemId;
+  current: ProductAssetSet;
+  shape: ProductAssetShape;
+}): Promise<ProductAssetSet> {
+  const { catalogItemId, current, shape } = input;
+  return withClassifiedPictureFailure({ catalogItemId, providerKey: current.sourcePolicy.sourceProviderKey }, () =>
+    remakeProductAssetVariants({
+      current,
+      shape,
+      generatedAt: new Date().toISOString(),
+      assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
+    }),
+  );
+}
+
+async function withClassifiedPictureFailure<T>(
+  picture: Readonly<{ catalogItemId: CatalogItemId; providerKey: string }>,
+  prepare: () => Promise<T>,
+): Promise<T> {
   try {
-    return await storePromotionProductAssetSet(input);
+    return await prepare();
   } catch (error) {
     if (
       error instanceof CatalogAssetStorageError ||
@@ -562,7 +616,7 @@ export async function normalizePromotionProductAssetSet(
     ) {
       throw error;
     }
-    logPictureFailure(input, error);
+    logPictureFailure(picture, error);
     throw new CatalogAssetStorageError(error instanceof Error ? error.message : "Catalog asset processing failed.", {
       cause: error,
     });
@@ -572,7 +626,7 @@ export async function normalizePromotionProductAssetSet(
 // A promotion without its picture still counts as promoted, so this line is the only record of why.
 // Identifiers and codes only: messages can carry a source URL.
 function logPictureFailure(
-  { catalogItemId, providerKey }: Parameters<typeof storePromotionProductAssetSet>[0],
+  { catalogItemId, providerKey }: Readonly<{ catalogItemId: CatalogItemId; providerKey: string }>,
   error: unknown,
 ) {
   console.warn(
@@ -596,6 +650,7 @@ async function storePromotionProductAssetSet(input: {
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   currentProductAssetSets?: readonly ProductAssetSet[];
 }): Promise<ProductAssetSet | null> {
+  const shape = productAssetShape(input.normalized.kind);
   if (input.productAssetSource) {
     const existing = await findStoredProductAssetSetBySourceHash(
       input.deps.db,
@@ -608,6 +663,7 @@ async function storePromotionProductAssetSet(input: {
 
     return normalizeProductAssetSet({
       sourceBody: input.productAssetSource.body,
+      shape,
       preparedSource: input.productAssetSource.preparedSource,
       sourceContentType: input.productAssetSource.contentType,
       sourceProviderKey: input.providerKey,
@@ -639,6 +695,7 @@ async function storePromotionProductAssetSet(input: {
     }
 
     return normalizeLorcanaImageAsset({
+      shape,
       providerKey: input.providerKey,
       imageUrls: evidence.imageUrls,
       observedAt: input.observedAt,
@@ -652,6 +709,7 @@ async function storePromotionProductAssetSet(input: {
   if (!sourceUrl) return null;
   const storageBaseKey = catalogItemAssetObjectBaseKey(input.catalogItemId);
   return normalizePromotionImageAsset({
+    shape,
     providerKey: input.providerKey,
     sourceUrl,
     observedAt: input.observedAt,
@@ -755,8 +813,11 @@ export async function loadCatalogItemPromotionProfile(
       ...(profile.normalizedObservationMapping.kind === "lorcana-card-print"
         ? {
             inkColor: await requireCatalogIdByKey<FieldId>(deps, profile, "catalog_fields", "field_id", "ink-color"),
-            finish: await requireCatalogIdByKey<FieldId>(deps, profile, "catalog_fields", "field_id", "card-variant"),
           }
+        : {}),
+      ...(profile.normalizedObservationMapping.kind === "lorcana-card-print" ||
+      profile.normalizedObservationMapping.kind === "one-piece-card-print"
+        ? { finish: await requireCatalogIdByKey<FieldId>(deps, profile, "catalog_fields", "field_id", "card-variant") }
         : {}),
       ...(mapping.fieldKeys.set
         ? {

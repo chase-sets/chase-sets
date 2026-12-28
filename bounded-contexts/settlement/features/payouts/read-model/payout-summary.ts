@@ -3,6 +3,7 @@ import type { SettlementPayoutReadinessRow } from "../../payout-readiness/read-m
 import type { SettlementWalletRow } from "../../wallets/read-model/queries";
 import type { SettlementPayoutRiskSummaryRow, SettlementPayoutRow } from "./queries";
 import { payoutUnavailableReasonLabel } from "../domain/reason-codes";
+import { sellerPayoutFailureReason } from "../domain/seller-failure";
 
 export const PAYOUT_SUMMARY_HARD_CAP = 250;
 
@@ -89,8 +90,11 @@ export function selectNextPayoutSummary(payouts: readonly SettlementPayoutRow[])
     : null;
 }
 
+/** The `block_reason` of a failed payout that nothing gives a reason for. */
+export const unexplainedPayoutFailure = "recent-payout-failure";
+
 function failedReason(row: SettlementPayoutRow) {
-  return row.failure_reason ?? row.provider_failure_code ?? "recent-payout-failure";
+  return sellerPayoutFailureReason(row) ?? unexplainedPayoutFailure;
 }
 
 /**

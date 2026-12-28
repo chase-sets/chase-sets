@@ -16,6 +16,7 @@ export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, "c
   heading?: boolean;
 }
 
+/** Dashed panel that says there is nothing here yet and what to do next. */
 export function EmptyState({ title, description, actions, icon = "spark", heading = true, ...rest }: EmptyStateProps) {
   return (
     <div {...rest} className="rounded-tokenLg border border-dashed border-muted bg-background p-6 text-center">

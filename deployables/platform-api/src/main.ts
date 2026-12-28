@@ -109,7 +109,12 @@ import {
 import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiStartup } from "./database-pools";
 import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
-import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
+import {
+  createListingPhotoStorage,
+  createSupportEvidenceAttachmentStorage,
+  openPlatformSupportEvidenceCanonicalizer,
+} from "./bootstrap-storage";
+import { createImageWorkBudget } from "./image-work-budget";
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
 registerPostWriteConsistencyRecorder(recordPostWriteConsistencyEvent);
@@ -165,7 +170,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
   const webhookTelemetry = {
     record(
       event: Parameters<typeof recordProviderWebhookIngestion>[0] &
-        Pick<ProviderWebhookTelemetryEvent, "tokenMint" | "keyFetch" | "causeCode">,
+        Pick<ProviderWebhookTelemetryEvent, "tokenMint" | "keyFetch" | "signatureRefusal" | "causeCode">,
     ) {
       recordProviderWebhookIngestion(event);
       const fields = {
@@ -179,8 +184,10 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
         event_kind: event.eventKind ?? null,
         invariant_code: event.invariantCode ?? null,
         cause_code: event.causeCode ?? null,
-        token_mint: event.tokenMint ?? "not-attempted",
-        key_fetch: event.keyFetch ?? "not-attempted",
+        // The logger redacts any field whose name holds "token" or "key".
+        authority_grant: event.tokenMint ?? "not-attempted",
+        authority_lookup: event.keyFetch ?? "not-attempted",
+        signature_refusal: event.signatureRefusal ?? null,
       };
       if (event.outcome === "failed") {
         logger.error("Provider webhook ingestion failed.", fields);
@@ -191,7 +198,9 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       }
     },
   };
-  const postageLabelProvider = createPostageLabelProvider(config.postage);
+  const postageLabelProvider = createPostageLabelProvider(config.postage, {
+    liveChannelLabels: config.liveChannelLabelsEnabled,
+  });
   const postageWebhookGateway =
     config.postage.kind === "easypost"
       ? createEasyPostPostageWebhookGateway({
@@ -273,8 +282,10 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
   };
   const returnIntakeEvidenceStorage = createReturnIntakeEvidenceStorage(config.listingPhotoStorage);
   const supportEvidenceAttachmentStorage = createSupportEvidenceAttachmentStorage(config.listingPhotoStorage);
+  const imageWork = createImageWorkBudget();
   const supportEvidenceCanonicalizer = await openPlatformSupportEvidenceCanonicalizer(
     ["production", "staging", "preview"].includes(config.deploymentEnvironment ?? "dev"),
+    imageWork.evidenceRedraw,
   );
 
   if (config.paymentProcessor.kind === "fake") {
@@ -322,6 +333,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayAccountDeletionConfiguration: config.ebayAccountDeletionConfiguration,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
+      ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
       offerLifecycleAdmission: createOfferLifecycleAdmission({ open: config.offerLifecycleOpen, db: pools.control }),
       processorGateway: paymentProcessorGateway,
       paymentProcessorPublicConfiguration: paymentProcessorGateway.getPublicConfiguration(),
@@ -337,8 +349,11 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       checkoutObservabilityTelemetry,
       waitlistAnalyticsRecorder,
       listingPhotoStorage,
+      listingPhotoImageWork: imageWork.listingPhoto,
       listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
+      // One queue for both, so their photos together stay within the process's memory.
+      returnIntakeEvidenceCanonicalizer: supportEvidenceCanonicalizer,
       supportEvidenceAttachmentStorage,
       supportEvidenceCanonicalizer,
       ...createTaxQuoteHostPort(config),
@@ -760,12 +775,6 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     return {
       recordCheckoutEvent: recordCheckoutObservabilityEvent,
     };
-  }
-
-  function createListingPhotoStorage(storageConfig: PlatformApiListingPhotoStorageConfig): ObjectStorage {
-    return storageConfig.kind === "s3"
-      ? createS3ObjectStorage(storageConfig)
-      : createFilesystemObjectStorage(storageConfig);
   }
 
   function createReturnIntakeEvidenceStorage(storageConfig: PlatformApiListingPhotoStorageConfig): ObjectStorage {

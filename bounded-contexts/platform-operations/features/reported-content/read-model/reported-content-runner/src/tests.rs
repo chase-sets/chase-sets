@@ -490,7 +490,22 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
         cases.extend(each(key, vec![json!(""), json!(0), json!({})]));
     }
     cases.extend(each("submittedAt", times()));
+    cases.extend(each("recovery", vec![json!(null), json!([]), json!("x")]));
     refuses(REPORT_SUBMITTED, &listing_report(), cases);
+    // A report sent as an attempt carries Marketplace's recovery record, and is the same report.
+    let sent = with(
+        listing_report(),
+        "recovery",
+        Some(json!({ "mutationKind": "listing.report" })),
+    );
+    assert_eq!(
+        plan_of(REPORT_SUBMITTED, sent.clone()),
+        plan_of(REPORT_SUBMITTED, listing_report())
+    );
+    assert_eq!(
+        plan_of(REPORT_SUBMITTED, with(sent, "x", Some(json!(1)))),
+        Err(Stop::Poison)
+    );
 
     let mut cases: Vec<Case> = Vec::new();
     cases.extend(each("actionId", vec![json!(RPT), json!("rca_1")]));
@@ -1266,7 +1281,7 @@ fn the_statements_and_derivation_are_the_incumbent_text() {
             pin(&lf(include_str!("../../../api/acknowledgement.ts"))),
         ],
         [
-            (13434, 0xc935_1844_9e5a_8b59),
+            (14216, 0x490b_e2ae_1fc0_7a20),
             (5731, 0xd6d6_0ceb_666e_76e5),
             (8576, 0xc1ca_2971_0949_01cc),
             (1100, 0xfd67_e0e3_10b6_6f8c),
@@ -1294,7 +1309,7 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const marketplaceListingEnforcementSources",
             "export type MarketplaceListingPriceTarget",
-            (10902, 0x26a5_a847_a466_ad3b),
+            (11142, 0xbe9d_9b43_d67f_1a4e),
         ),
         (
             include_str!(
@@ -1467,6 +1482,14 @@ fn the_replays_match_the_worker_graph_contract() {
         types.sort_unstable();
         assert_eq!(handlers, types);
     }
+}
+
+/// The group runner stops after an order that leaves a stream blocked, so one
+/// order for all keeps a blocked report from holding back the operators' facts.
+#[test]
+fn a_blocked_report_halts_no_other_member() {
+    let orders = MEMBERS.map(|(_, order, ..)| order);
+    assert!(orders.iter().all(|order| *order == orders[0]), "{orders:?}");
 }
 
 /// Platform Operations declares a replay-only group over the one table,

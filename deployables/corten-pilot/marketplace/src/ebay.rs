@@ -63,6 +63,7 @@ use crate::{
     app::{ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, EbayReturn, Viewer},
     channels::refusal_status,
+    clock::Clock,
     text::ChannelsMsg,
     views::{self, Layout},
 };
@@ -462,6 +463,8 @@ pub struct EbayScreen {
     pub publication: bool,
     /// eBay is configured here, so consent can be given (again).
     pub authorization_available: bool,
+    /// Channels stopped renewing the connection's access.
+    pub renewal_needed: bool,
     /// Seller setup, for a connection pending setup or connected where eBay is configured.
     pub setup: Option<SetupScreen>,
     /// What the connection's eBay orders show, for a seller who may see orders.
@@ -475,10 +478,17 @@ impl EbayScreen {
     pub fn live(&self) -> Option<&str> {
         self.connection_id.as_deref().filter(|_| self.state != EbayState::Disconnected)
     }
+
+    /// The live connection whose access only the seller can renew, unless its sales already ask.
+    pub fn to_renew(&self) -> Option<&str> {
+        let asked = self.sales.as_ref().is_some_and(EbaySalesScreen::needs_access);
+        self.live().filter(|_| self.renewal_needed && self.authorization_available && !asked)
+    }
 }
 
 /// The journey at `place`, as `drawn` says.
 async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, place: &EbayPlace, drawn: Drawn) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: ChannelsMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
     let read_error = |error: ApiError| match error.status() {
@@ -491,6 +501,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         _ => EbayState::Consent,
     };
     let mut authorization_available = true;
+    let mut renewal_needed = false;
     let mut environment = None;
     let mut sales = None;
     if let Some(id) = place.connection_id() {
@@ -500,6 +511,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
             Err(error) => return read_error(error),
         };
         authorization_available = connection.authorization_available;
+        renewal_needed = connection.renewal_needed;
         sales = EbaySalesScreen::of(viewer, id, &connection, drawn.sales_failed);
         environment = connection.environment;
         state = match EbayState::of(&connection.status) {
@@ -557,13 +569,14 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         connection_id: place.connection_id().map(str::to_owned),
         publication: place.publication(),
         authorization_available,
+        renewal_needed,
         setup,
         sales,
         matches,
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.ebay_title()} head={html! { <meta name="robots" content="noindex"> }}>
-            <views::EbayPage t={t} p={req.t()} screen={&screen} place={place} />
+            <views::EbayPage t={t} p={req.t()} clock={clock} screen={&screen} place={place} />
         </Layout>
     };
     if drawn.status == StatusCode::OK { req.page(page) } else { req.page_with_status(drawn.status, page) }
@@ -684,6 +697,7 @@ pub(crate) async fn answer_order(
     Params(route): Params<url::ebay::EbayOrders<'_>>,
     Form(form): Form<EbayOrderForm>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     if !viewer.actor.can(ORDERS_MANAGE) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
@@ -719,7 +733,7 @@ pub(crate) async fn answer_order(
     };
     let t: ChannelsMsg = req.t();
     let panel = EbaySalesScreen::of(&viewer, id, &connection, failed);
-    script.patch_with_status(status, html! { <views::EbaySalesPanel t={t} p={req.t()} panel={panel.as_ref()} /> })
+    script.patch_with_status(status, html! { <views::EbaySalesPanel t={t} p={req.t()} clock={clock} panel={panel.as_ref()} /> })
 }
 
 /// `address` when it is eBay's consent, for real or test accounts, else `None`.

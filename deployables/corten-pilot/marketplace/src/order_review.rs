@@ -7,7 +7,7 @@
 //! issue, and a closed window says so. The form posts to the page. Marketplace asks a buyer who
 //! rates two stars or less, or ticks a problem, to resolve the order first before it submits; its
 //! script stops the form to ask. The pilot asks with the page: such a submit draws the form again
-//! with Resolve this order first? open (Open an order issue, the support page with the order and
+//! with Resolve this order first? open (Report a problem, the support page with the order and
 //! the problem's flow; or Continue with feedback only, once it is acknowledged; or Go back), so it
 //! works without a script. Problem with this order? opens it for anyone. What the API refuses is
 //! the form again with what was typed, the closed authoring codes saying how to fix it. A sent
@@ -18,7 +18,7 @@
 //! again, and one that cannot be confirmed, or whose attempt was another review's, keeps what was
 //! typed without Submit until the page is opened again (where a review written is its page).
 //!
-//! With JavaScript, following Open an order issue keeps the form in the tab's session storage and
+//! With JavaScript, following Report a problem keeps the form in the tab's session storage and
 //! the form takes it back the next time it opens, as marketplace's does, and the resolution
 //! funnel's events go to window listeners and `dataLayer` (`views/order_review_draft.js`).
 //!
@@ -125,12 +125,12 @@ impl OrderReviewScreen {
         self.refused.as_ref().and_then(|r| r.locked)
     }
 
-    /// The support page for the order (Track order issue).
+    /// The support page for the order (View support case).
     pub fn support(&self) -> String {
         support(&self.opportunity.order_id, None)
     }
 
-    /// Open an order issue: the support page for the order and the first problem's flow.
+    /// Report a problem: the support page for the order and the first problem's flow.
     pub fn resolve(&self) -> String {
         let flow = self.problems.first().and_then(|p| PROBLEMS.iter().find(|(key, _)| key == p)).map(|(_, flow)| *flow);
         support(&self.opportunity.order_id, flow)

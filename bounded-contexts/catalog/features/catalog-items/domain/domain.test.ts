@@ -582,6 +582,22 @@ describe("CatalogItem aggregate", () => {
       expect(archiveEvents[0].type).toBe("catalog.catalog-item.archived");
     });
 
+    it("archives a draft", () => {
+      const events = decide(decideCatalogItem, createdState(), { type: "ArchiveCatalogItem" as const });
+
+      expect(events).toEqual([{ type: "catalog.catalog-item.archived", data: {} }]);
+    });
+
+    it("rejects archiving an archived or a removed item", () => {
+      for (const type of ["catalog.catalog-item.archived", "catalog.catalog-item.draft-removed"]) {
+        const state = givenEvents(createdState(), evolveCatalogItem, [{ type, data: {} }] as CatalogItemEvent[]);
+        expectDomainError(
+          () => decide(decideCatalogItem, state, { type: "ArchiveCatalogItem" as const }),
+          "Only draft or active items can be archived.",
+        );
+      }
+    });
+
     it("replays historical retired events as archived", () => {
       const state = givenEvents(activeState(), evolveCatalogItem, [
         { type: "catalog.catalog-item.retired", data: {} },
@@ -621,6 +637,15 @@ describe("CatalogItem aggregate", () => {
   });
 
   describe("evolveCatalogItem", () => {
+    it("names an event it does not know without repeating its data", () => {
+      const unknown = { type: "catalog.catalog-item.repainted", data: { note: "private" } } as never;
+
+      expectDomainError(
+        () => evolveCatalogItem(createdState(), unknown),
+        "Unhandled variant: catalog.catalog-item.repainted",
+      );
+    });
+
     it("evolves created event", () => {
       const state = evolveCatalogItem(initialCatalogItemState, {
         type: "catalog.catalog-item.created",

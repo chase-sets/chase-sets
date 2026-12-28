@@ -19,6 +19,7 @@ const request = parseResolveEconomicsRequest({
   quantity: 1,
   effectiveAt: "2026-09-07T12:00:00Z",
 });
+const observedSince = "2026-03-11T12:00:00.000Z";
 
 function dbWithEvidence() {
   const calls: Array<Readonly<{ text: string; values: readonly unknown[] | undefined }>> = [];
@@ -91,7 +92,7 @@ function dbWithEvidence() {
 describe("Economics evidence queries", () => {
   it("reads account-qualified occurrence, sale, cost, and independent projection watermark evidence", async () => {
     const target = dbWithEvidence();
-    const snapshot = await createPostgresEconomicsEvidenceReader(target.value).resolve(request);
+    const snapshot = await createPostgresEconomicsEvidenceReader(target.value).resolve(request, observedSince);
 
     expect(snapshot.acquisitions).toEqual([
       {
@@ -135,12 +136,13 @@ describe("Economics evidence queries", () => {
 
   it("qualifies every shared SQL column and applies the one evaluation instant to every authority", async () => {
     const target = dbWithEvidence();
-    await createPostgresEconomicsEvidenceReader(target.value).resolve(request);
+    await createPostgresEconomicsEvidenceReader(target.value).resolve(request, observedSince);
 
     expect(target.calls).toHaveLength(4);
     expect(target.calls[0]?.text).toContain("acquisition.account_id = $1");
     expect(target.calls[0]?.text).toContain("acquisition.last_source_event_recorded_at <= $2::timestamptz");
-    expect(target.calls[0]?.values).toEqual([request.accountId, request.effectiveAt]);
+    expect(target.calls[0]?.text).toContain("acquisition.acquired_at BETWEEN $3::timestamptz AND $2::timestamptz");
+    expect(target.calls[0]?.values).toEqual([request.accountId, request.effectiveAt, observedSince]);
     expect(target.calls[1]?.text).toContain("trade.inventory_item_id");
     expect(target.calls[1]?.text).toContain("trade.sold_at <= $2::timestamptz");
     expect(target.calls[1]?.text).not.toMatch(/currency/i);
@@ -180,7 +182,7 @@ describe("Economics evidence queries", () => {
         : [];
       return { rows: rows.map((row) => row as unknown as Row) };
     };
-    const snapshot = await createPostgresEconomicsEvidenceReader({ query }).resolve(request);
+    const snapshot = await createPostgresEconomicsEvidenceReader({ query }).resolve(request, observedSince);
     expect(calls[0]).toContain("last_source_event_recorded_at <= $2::timestamptz");
     expect(snapshot.acquisitions[0]?.occurrence).toEqual({ kind: "unknown" });
     expect(snapshot.inventoryObservedAt).toBe("1970-01-01T00:00:00Z");
@@ -189,13 +191,16 @@ describe("Economics evidence queries", () => {
 
   it("keeps Inventory cost denomination authoritative and excludes null or mismatched evidence", async () => {
     const usdReader = createPostgresEconomicsEvidenceReader(costDatabase("USD"));
-    const sameCurrency = await usdReader.resolve(request);
+    const sameCurrency = await usdReader.resolve(request, observedSince);
     const eurRequest = parseResolveEconomicsRequest({
       ...request,
       marketUnitPrice: { ...request.marketUnitPrice, currency: "eur" },
     });
-    const mismatchedCurrency = await usdReader.resolve(eurRequest);
-    const legacyNullCurrency = await createPostgresEconomicsEvidenceReader(costDatabase(null)).resolve(request);
+    const mismatchedCurrency = await usdReader.resolve(eurRequest, observedSince);
+    const legacyNullCurrency = await createPostgresEconomicsEvidenceReader(costDatabase(null)).resolve(
+      request,
+      observedSince,
+    );
 
     expect(sameCurrency.costLots[0]?.acquisitionCostPerUnit).toEqual({ amount: "71.70", currency: "usd" });
     expect(costFacts(sameCurrency, request)).toMatchObject({ coveredQuantity: 1, selectedQuantity: 1 });
@@ -208,12 +213,13 @@ describe("Economics evidence queries", () => {
 
   it("carries no sale denomination and admits the same sales when only request currency changes", async () => {
     const reader = createPostgresEconomicsEvidenceReader(dbWithEvidence().value);
-    const usd = await reader.resolve(request);
+    const usd = await reader.resolve(request, observedSince);
     const eur = await reader.resolve(
       parseResolveEconomicsRequest({
         ...request,
         marketUnitPrice: { ...request.marketUnitPrice, currency: "eur" },
       }),
+      observedSince,
     );
 
     expect(usd.sales).toEqual(eur.sales);

@@ -1,9 +1,9 @@
-// The root Dockerfile's category-host-sources stage projects the native Discovery host's sources
-// out of the build context with this script: the platform worker's native crate and every crate in
-// its Cargo path-dependency closure (normal, dev and build, on every target), each directory copied
-// file for file as `COPY <crate>/ <crate>/` would. The host build and its build id then see exactly
-// those files, and a new path dependency needs only its Cargo.toml entry and its .dockerignore
-// allowlist, not another Dockerfile line.
+// The root Dockerfile's category-host-sources and api-host-sources stages project a native host's
+// sources out of the build context with this script: its root crate (the platform worker's unless
+// another is named) and every crate in its Cargo path-dependency closure (normal, dev and build, on
+// every target), each directory copied file for file as `COPY <crate>/ <crate>/` would. The host build
+// (and the worker host's build id) then sees exactly those files, and a new path dependency needs only
+// its Cargo.toml entry and its .dockerignore allowlist, not another Dockerfile line.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -85,8 +85,8 @@ function copyTree(source, destination) {
 }
 
 // Copies each crate in the closure from contextRoot into outRoot at the same relative path.
-export function projectNativeHostSources(contextRoot, outRoot, options = {}) {
-  const crates = nativeCrateClosure(contextRoot, nativeHostRootCrate, options);
+export function projectNativeHostSources(contextRoot, outRoot, rootCrate = nativeHostRootCrate, options = {}) {
+  const crates = nativeCrateClosure(contextRoot, rootCrate, options);
   for (const crate of crates) {
     copyTree(path.join(contextRoot, ...crate.split("/")), path.join(outRoot, ...crate.split("/")));
   }
@@ -94,10 +94,10 @@ export function projectNativeHostSources(contextRoot, outRoot, options = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [contextRoot, outRoot, ...rest] = process.argv.slice(2);
+  const [contextRoot, outRoot, rootCrate, ...rest] = process.argv.slice(2);
   if (!contextRoot || !outRoot || rest.length > 0) {
-    console.error("Usage: node scripts/native-host-sources.mjs <build-context> <output-directory>");
+    console.error("Usage: node scripts/native-host-sources.mjs <build-context> <output-directory> [<root-crate>]");
     process.exit(2);
   }
-  for (const crate of projectNativeHostSources(contextRoot, outRoot)) console.log(crate);
+  for (const crate of projectNativeHostSources(contextRoot, outRoot, rootCrate)) console.log(crate);
 }

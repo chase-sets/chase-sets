@@ -11,10 +11,21 @@
 //! and its one-time secret (never in an address). A refusal (4xx) is the page with the API's
 //! words.
 //!
+//! An invitation Identity saved or resent is then emailed by Auth. When Auth did not confirm it,
+//! the address carries a code (`?unsent=`) and the page says so: with Resend, or when to try again
+//! if Auth was asked for too many.
+//!
 //! Identity answers the first page of each list with how many there are in all, so an account with
 //! thousands of members stays quick. The record an address names (`?user=`, `?membership=`,
 //! `?invitation=`, `?apiKey=`) is read wherever it falls, and a form's write and refusal come back
 //! to the record it acted on.
+//!
+//! Whoever may close the account is told in the dialog what it still has to ship, which
+//! Fulfillment counts. The count only warns: the page is drawn and the account can be closed
+//! without it.
+//!
+//! A platform admin also sees and changes whether the account can ship what it sells. Fulfillment
+//! keeps that, audits each change with its reason, and never turns it on by itself.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -25,7 +36,7 @@ use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{
-    api::{self, Hub, Secret},
+    api::{self, Hub, Secret, Shipping, Unshipped},
     url, views,
 };
 use crate::{
@@ -117,7 +128,16 @@ pub fn at<'a>(
     pick: Option<Pick<'a>>,
     after_write: Option<String>,
 ) -> url::AccountHub<'a> {
-    let mut to = url::AccountHub { id: account, tab, user: None, membership: None, invitation: None, api_key: None, after_write };
+    let mut to = url::AccountHub {
+        id: account,
+        tab,
+        user: None,
+        membership: None,
+        invitation: None,
+        api_key: None,
+        unsent: None,
+        after_write,
+    };
     match pick {
         Some(Pick::User(id)) => to.user = Some(id),
         Some(Pick::Membership(id)) => to.membership = Some(id),
@@ -128,11 +148,10 @@ pub fn at<'a>(
     to
 }
 
-/// The badges a platform admin assigns and removes here (`accountBadgeKeys` but the founding
-/// account's, which Identity gives).
-pub const ASSIGNABLE_BADGES: [&str; 2] = ["manual-payout-review", "trusted-seller"];
-/// Every badge key Identity knows (`accountBadgeKeys`).
-const BADGES: [&str; 3] = ["founding-account", "manual-payout-review", "trusted-seller"];
+/// The badge a platform admin assigns and removes here. Identity gives the founding account's
+/// itself, and refuses to change `manual-payout-review`: that review is a payout review hold in
+/// Settlement now, and the badge only stays on accounts that had it.
+pub const ASSIGNABLE_BADGE: &str = "trusted-seller";
 /// The roles a membership or an invitation can have (`GRANTABLE_ROLE_KEYS`).
 pub const GRANTABLE_ROLES: [&str; 4] = ["owner", "manager", "fulfillment", "viewer"];
 /// A contact method's types (`contactMethodTypeSelectItems`).
@@ -141,6 +160,19 @@ pub const CONTACT_METHOD_TYPES: [&str; 2] = ["email", "phone"];
 pub const AUTH_METHODS: [&str; 5] = ["password", "magic-link", "passkey", "sms-code", "social-login"];
 /// How long an invitation is open (admin-web's seven days).
 const INVITATION_OPEN_FOR: Duration = Duration::days(7);
+/// Why an invitation's email was not confirmed, as the address says it (`?unsent=`): Auth refused
+/// it for now, having been asked for too many, or anything else.
+const UNSENT_LIMITED: &str = "limited";
+const UNSENT_UNCONFIRMED: &str = "unconfirmed";
+/// How long the page waits for the count of orders to ship.
+const UNSHIPPED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The label choices a seller's shipping setup can have, each turned on and off by itself.
+pub const LABEL_CHOICES: [&str; 2] = ["prepaid-label", "seller-label-later"];
+/// The change that first turns shipping on, with both label choices.
+pub const START_SHIPPING: &str = "initialize";
+/// The longest reason Fulfillment keeps with a change of an account's shipping.
+pub const SHIPPING_REASON_MAX: usize = 500;
 
 /// Whether the viewer may manage `user`'s access (`canManageUser`).
 pub fn manages_user(viewer: &Viewer, user: &str) -> bool {
@@ -159,7 +191,6 @@ pub struct HubForm {
     pub role_key: String,
     pub membership_id: String,
     pub invitation_id: String,
-    pub expires_at: String,
     pub user_id: String,
     pub given_name: String,
     pub family_name: String,
@@ -169,12 +200,26 @@ pub struct HubForm {
     pub auth_method: String,
     pub api_key_id: String,
     pub api_key_name: String,
+    /// `initialize`, or `enable:` or `revoke:` and a label choice.
+    pub shipping_change: String,
+    pub reason: String,
+    /// Names this change, so sending the same form twice makes it once.
+    pub operation_id: String,
 }
 
-/// A form's call: where it goes, and the tab it comes back to.
+/// A form's call: where it goes, and the tab it comes back to. `Invite` saves an invitation, whose
+/// link is then emailed.
 enum Call {
     Write { method: Method, rest: String, body: Option<Value>, tab: Tab },
+    Invite { invitation: String, rest: String, body: Value },
     Secret { rest: String, body: Value, created: bool },
+    Shipping { body: Value },
+}
+
+/// When an invitation sent or resent now stops working, to the millisecond, as Identity takes it.
+fn invitation_expiry() -> Option<String> {
+    let expires = OffsetDateTime::now_utc() + INVITATION_OPEN_FOR;
+    expires.replace_millisecond(expires.millisecond()).ok()?.format(&Rfc3339).ok()
 }
 
 /// The form's call, or `None` for an intent the workspace does not have; `Err` when the viewer
@@ -202,7 +247,7 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
         action @ ("suspend" | "reactivate" | "close") => {
             allow(accounts, write(Method::POST, format!("/accounts/{acc}/{action}"), empty, Tab::Overview))
         }
-        "assign-account-badge" | "remove-account-badge" if !BADGES.contains(&form.badge_key.as_str()) => {
+        "assign-account-badge" | "remove-account-badge" if form.badge_key != ASSIGNABLE_BADGE => {
             Some(Err(StatusCode::BAD_REQUEST))
         }
         "assign-account-badge" => allow(
@@ -212,15 +257,29 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
         "remove-account-badge" => {
             allow(admin, write(Method::DELETE, format!("/accounts/{acc}/badges/{}", s(&form.badge_key)), None, Tab::Overview))
         }
-        "create-invitation" => {
-            let expires = OffsetDateTime::now_utc() + INVITATION_OPEN_FOR;
-            let expires = expires.replace_millisecond(expires.millisecond()).ok()?.format(&Rfc3339).ok()?;
-            let role = if form.role_key.is_empty() { "viewer" } else { &form.role_key };
-            let body = json!({
-                "invitationId": crate::catalog::form::new_id("ivt"), "accountId": account, "email": form.email,
-                "roleKey": role, "expiresAt": expires,
+        "change-shipping" => {
+            let (action, choice) = match form.shipping_change.split_once(':') {
+                None if form.shipping_change == START_SHIPPING => (START_SHIPPING, None),
+                Some((action @ ("enable" | "revoke"), choice)) if LABEL_CHOICES.contains(&choice) => (action, Some(choice)),
+                _ => return Some(Err(StatusCode::BAD_REQUEST)),
+            };
+            let mut body = json!({
+                "owner": { "kind": "account", "accountId": account }, "action": action,
+                "reason": form.reason.trim(), "operationId": form.operation_id,
             });
-            allow(memberships, write(Method::POST, "/invitations".into(), Some(body), Tab::Team))
+            if let Some(choice) = choice {
+                body["labelPreference"] = choice.into();
+            }
+            allow(admin, Call::Shipping { body })
+        }
+        "create-invitation" => {
+            let role = if form.role_key.is_empty() { "viewer" } else { &form.role_key };
+            let invitation = crate::catalog::form::new_id("ivt");
+            let body = json!({
+                "invitationId": invitation, "accountId": account, "email": form.email,
+                "roleKey": role, "expiresAt": invitation_expiry()?,
+            });
+            allow(memberships, Call::Invite { invitation, rest: "/invitations".into(), body })
         }
         // The form offers only grantable roles; anything else (an untouched non-grantable current
         // role submits none) is refused before Identity is called.
@@ -243,12 +302,11 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
         ),
         "resend-invitation" => allow(
             memberships,
-            write(
-                Method::POST,
-                format!("/invitations/{}/resend", s(&form.invitation_id)),
-                Some(json!({ "expiresAt": form.expires_at })),
-                Tab::Team,
-            ),
+            Call::Invite {
+                invitation: form.invitation_id.clone(),
+                rest: format!("/invitations/{}/resend", s(&form.invitation_id)),
+                body: json!({ "expiresAt": invitation_expiry()? }),
+            },
         ),
         action @ ("cancel-invitation" | "decline-invitation") => {
             let action = action.trim_end_matches("-invitation");
@@ -327,6 +385,24 @@ pub struct HubScreen {
     pub refusal: Option<String>,
     /// Whether the page was read without the write it follows, which is not readable yet.
     pub catching_up: bool,
+    /// The invitation just saved whose email was not confirmed.
+    pub unsent: Option<UnsentInvitation>,
+    /// What the account still has to ship, for a viewer who may close it; none when it could not
+    /// be counted.
+    pub unshipped: Option<Unshipped>,
+    /// Whether the account can ship what it sells, for a platform admin; none when it could not be
+    /// read.
+    pub shipping: Option<Shipping>,
+    /// The reason typed in a shipping change that was refused.
+    pub reason: String,
+}
+
+/// An invitation that was saved, and may not have been emailed.
+#[derive(Serialize, ToJson)]
+pub struct UnsentInvitation {
+    pub invitation_id: String,
+    /// Whether Auth refused it for now, having been asked for too many.
+    pub limited: bool,
 }
 
 pub(crate) async fn page(
@@ -344,7 +420,12 @@ pub(crate) async fn page(
         invitation: named(route.invitation.as_deref()),
         api_key: named(route.api_key.as_deref()),
     };
-    let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, focus, ..Shown::default() };
+    let unsent = match route.unsent.as_deref() {
+        Some(UNSENT_LIMITED) => Some(true),
+        Some(UNSENT_UNCONFIRMED) => Some(false),
+        _ => None,
+    };
+    let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, focus, unsent, ..Shown::default() };
     draw(&req, &staff.viewer, &config, &headers, &route.id, shown).await
 }
 
@@ -355,15 +436,62 @@ struct Shown {
     tab: Tab,
     receipt: Option<Receipt>,
     focus: api::Focus,
+    /// Set when the invitation in `focus` was saved but its email was not confirmed: whether Auth
+    /// was asked for too many.
+    unsent: Option<bool>,
     secret: Option<Secret>,
     refusal: Option<String>,
+    reason: String,
     status: Option<StatusCode>,
+}
+
+/// What the account still has to ship, or none when Fulfillment does not answer in time.
+async fn unshipped(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str) -> Option<Unshipped> {
+    if !viewer.can("accounts.manage") {
+        return None;
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(UNSHIPPED_WAIT, api::unshipped(&caller, id)).await {
+        Ok(Ok(orders)) => Some(orders),
+        Ok(Err(error)) => {
+            tracing::warn!("an account's orders to ship could not be counted: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("an account's orders to ship were not counted in time");
+            None
+        }
+    }
+}
+
+/// Whether the account can ship what it sells, or none when Fulfillment does not answer in time.
+async fn shipping(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str) -> Option<Shipping> {
+    if viewer.role_key != "platform-admin" {
+        return None;
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(UNSHIPPED_WAIT, api::shipping(&caller, id)).await {
+        Ok(Ok(shipping)) => Some(shipping),
+        Ok(Err(error)) => {
+            tracing::warn!("an account's shipping could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("an account's shipping was not read in time");
+            None
+        }
+    }
 }
 
 async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, shown: Shown) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, shown.receipt.as_ref());
     let mut catching_up = false;
-    let hub = match api::hub(&caller, id, &shown.focus).await {
+    let (hub, unshipped, shipping) = tokio::join!(
+        api::hub(&caller, id, &shown.focus),
+        unshipped(viewer, config, headers, id),
+        shipping(viewer, config, headers, id)
+    );
+    let hub = match hub {
         Ok(hub) => hub,
         // admin-web's `onPending`: the write is not readable within the receipt's wait, so the
         // page is read without it and says so.
@@ -376,7 +504,19 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         }
         Err(error) => return read_failed(req, error, shown.receipt.is_some()),
     };
-    let screen = HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up };
+    let unsent =
+        shown.focus.invitation.zip(shown.unsent).map(|(invitation_id, limited)| UnsentInvitation { invitation_id, limited });
+    let screen = HubScreen {
+        hub,
+        tab: shown.tab.key(),
+        secret: shown.secret,
+        refusal: shown.refusal,
+        catching_up,
+        unsent,
+        unshipped,
+        shipping,
+        reason: shown.reason,
+    };
     let t: Acc = req.t();
     let view = html! { <views::AccountPage t={t} p={req.t()} viewer={viewer} screen={&screen} tab={shown.tab} /> };
     req.screen_with_status(
@@ -395,6 +535,7 @@ pub(crate) async fn write(
     Caller(staff): Caller<Staff<AccountsView>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<url::AccountHub<'_>>,
     Form(form): Form<HubForm>,
 ) -> HtmlResult {
@@ -416,6 +557,22 @@ pub(crate) async fn write(
             }
             Err(error) => (tab, error),
         },
+        Call::Invite { invitation, rest, body } => match api::write(&caller, Method::POST, &rest, Some(&body)).await {
+            Ok(receipt) => {
+                let after = config.platform.caller(&headers, config.proto, receipt.as_ref()).client(client);
+                let sent = api::invitation_link(&after, &invitation).await;
+                let after_write = receipt.as_ref().map(Receipt::param);
+                let mut to = at(&id, Some(Tab::Team.key()), pick, after_write);
+                if let Err(error) = sent {
+                    tracing::warn!("an invitation's acceptance link could not be asked for: {error}");
+                    to.invitation = Some(&invitation);
+                    let limited = error.status() == Some(StatusCode::TOO_MANY_REQUESTS);
+                    to.unsent = Some(if limited { UNSENT_LIMITED } else { UNSENT_UNCONFIRMED });
+                }
+                return req.redirect(&to);
+            }
+            Err(error) => (Tab::Team, error),
+        },
         Call::Secret { rest, body, created } => match api::with_secret(&caller, &rest, &body, created).await {
             Ok((secret, receipt)) => {
                 let status = if created { StatusCode::CREATED } else { StatusCode::OK };
@@ -425,6 +582,24 @@ pub(crate) async fn write(
             }
             Err(error) => (Tab::ApiAccess, error),
         },
+        Call::Shipping { body } => {
+            let p: crate::text::Pilot = req.t();
+            let length = form.reason.trim().encode_utf16().count();
+            let (status, words) = if length == 0 || length > SHIPPING_REASON_MAX {
+                (StatusCode::UNPROCESSABLE_ENTITY, p.access_shipping_reason_needed())
+            } else {
+                match api::change_shipping(&caller, &body).await {
+                    Ok(()) => return req.redirect(&at(&id, None, None, None)),
+                    Err(error) if error.status() == Some(StatusCode::CONFLICT) => {
+                        (StatusCode::CONFLICT, p.access_shipping_changed())
+                    }
+                    Err(error) => return refused(&req, viewer, &config, &headers, &id, Tab::Overview, focus, error).await,
+                }
+            };
+            let shown =
+                Shown { refusal: Some(words.to_owned()), reason: form.reason.clone(), status: Some(status), ..Shown::default() };
+            return draw(&req, viewer, &config, &headers, &id, shown).await;
+        }
     };
     refused(&req, viewer, &config, &headers, &id, tab, focus, error).await
 }

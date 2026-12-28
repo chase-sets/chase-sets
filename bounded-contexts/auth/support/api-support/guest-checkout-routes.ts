@@ -5,7 +5,12 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { t } from "@chase-sets/localization";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, ROLE_PERMISSIONS, type ResolvedActor } from "@chase-sets/auth-context";
+import {
+  AUTH_GUEST_CHECKOUT_COOKIE_NAME,
+  parseCookieHeader,
+  ROLE_PERMISSIONS,
+  type ResolvedActor,
+} from "@chase-sets/auth-context";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
 import { mapGuestCheckoutClaimLinkRequestedToNotification } from "../../features/sessions/integrations/notifications/notification-intents";
 import {
@@ -27,6 +32,7 @@ import {
   createIdentityMutations,
   createOwnedUserDisplayName,
   getBootstrapContext,
+  jsonWithMutationReceipts,
   readIdentityDisplayNameRejection,
   type AuthApiApp,
 } from "./support";
@@ -50,27 +56,6 @@ const guestCheckoutContactReadIpRateLimiter = createConfiguredInMemoryRateLimite
   "auth.guest-checkout.contact-read.ip",
   { max: 300, windowMs: 60 * 60 * 1000 },
 );
-
-function parseCookieHeader(cookieHeader: string | null) {
-  if (!cookieHeader) {
-    return new Map<string, string>();
-  }
-
-  return new Map(
-    cookieHeader
-      .split(";")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const separatorIndex = part.indexOf("=");
-        if (separatorIndex < 0) {
-          return [part, ""];
-        }
-
-        return [part.slice(0, separatorIndex), decodeURIComponent(part.slice(separatorIndex + 1))];
-      }),
-  );
-}
 
 function normalizeDisplayName(value: unknown, email: string) {
   const text = String(value ?? "").trim();
@@ -168,6 +153,7 @@ async function requireGuestCheckoutContext(services: AuthServices, request: Requ
   return { actor: guestActor, guestToken, tokenRecord };
 }
 
+/** The claiming person, and the Identity write that made them when the email had no account yet. */
 async function resolveClaimUser(
   services: AuthServices,
   identityMutations: ReturnType<typeof createIdentityMutations>,
@@ -178,16 +164,17 @@ async function resolveClaimUser(
 ) {
   const existingUser = await services.identity.getUserByEmail(params.email);
   if (existingUser) {
-    return existingUser.user_id;
+    return { userId: existingUser.user_id, created: null };
   }
 
   const created = await identityMutations.createUser({
     email: params.email,
     displayName: params.displayName,
   });
-  return created.userId;
+  return { userId: created.userId, created };
 }
 
+/** The session, and the Identity write that made the person the account's owner. */
 async function claimGuestAccountAndStartSession(
   services: AuthServices,
   identityMutations: ReturnType<typeof createIdentityMutations>,
@@ -204,7 +191,7 @@ async function claimGuestAccountAndStartSession(
     roleKey: "owner",
   });
 
-  return startInteractiveAuth(services, {
+  const authResult = await startInteractiveAuth(services, {
     userId: params.userId,
     accountId: params.accountId,
     authenticationMethod: params.authenticationMethod,
@@ -219,6 +206,7 @@ async function claimGuestAccountAndStartSession(
       },
     ],
   });
+  return { authResult, membership };
 }
 
 export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServices) {
@@ -473,12 +461,12 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     }
 
     const displayName = normalizeDisplayName(body.displayName, record.email);
-    const userId = await resolveClaimUser(services, identityMutations, {
+    const { userId, created } = await resolveClaimUser(services, identityMutations, {
       email: record.email,
       displayName,
     });
 
-    const authResult = await claimGuestAccountAndStartSession(services, identityMutations, {
+    const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: context.actor.accountId,
       userId,
       authenticationMethod: "magic-link",
@@ -486,7 +474,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     });
     await revokeGuestCheckoutTokenByHash(services.db, services.auth.hashSecret(context.guestToken));
 
-    return c.json(authResult);
+    return jsonWithMutationReceipts(c, authResult, 200, [created, membership]);
   });
 
   app.post("/guest-checkout/claim-with-continuation", async (c) => {
@@ -510,12 +498,12 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       return c.json({ error: t("auth.support.apiSupport.guestCheckoutRoutes.claim.link.is.invalid.or.expired") }, 401);
     }
 
-    const userId = await resolveClaimUser(services, identityMutations, {
+    const { userId, created } = await resolveClaimUser(services, identityMutations, {
       email: record.email,
       displayName: normalizeDisplayName(record.display_name, record.email),
     });
 
-    const authResult = await claimGuestAccountAndStartSession(services, identityMutations, {
+    const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: record.account_id,
       userId,
       authenticationMethod: "magic-link",
@@ -523,7 +511,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     });
     await revokeGuestCheckoutTokensForAccount(services.db, record.account_id);
 
-    return c.json(authResult);
+    return jsonWithMutationReceipts(c, authResult, 200, [created, membership]);
   });
 
   app.post("/guest-checkout/claim-with-passkey", async (c) => {
@@ -572,7 +560,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       );
     }
 
-    const userId = await resolveClaimUser(services, identityMutations, {
+    const { userId, created } = await resolveClaimUser(services, identityMutations, {
       email,
       displayName,
     });
@@ -584,7 +572,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     }
 
     const credentialId = createId("crd");
-    await identityMutations.registerPasskeyCredential({
+    const passkeyCredential = await identityMutations.registerPasskeyCredential({
       userId,
       credentialId,
     });
@@ -599,7 +587,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       credentialBackedUp: verifiedPasskey.credentialBackedUp,
     });
 
-    const authResult = await claimGuestAccountAndStartSession(services, identityMutations, {
+    const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: context.actor.accountId,
       userId,
       authenticationMethod: "passkey",
@@ -607,6 +595,6 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     });
     await revokeGuestCheckoutTokenByHash(services.db, services.auth.hashSecret(context.guestToken));
 
-    return c.json(authResult);
+    return jsonWithMutationReceipts(c, authResult, 200, [created, passkeyCredential, membership]);
   });
 }

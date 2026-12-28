@@ -9,6 +9,7 @@ import {
 import { createPostgresEventStore, createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { module as catalogModule } from "../index";
 import { createCatalogServices } from "../support/authoring-support";
@@ -21,6 +22,16 @@ import { createScopeSyncBatchMcpHandlers } from "../features/scope-sync-batches/
 import { createSourceObservationsMcpHandlers } from "../features/source-observations/api/mcp";
 import { catalogFixtureTransports } from "../features/source-observations/api/providers/catalog-fixture-transports";
 import { catalogProviderIntegrationProfileVersions } from "../features/source-observations/api/providers/registry";
+import { catalogProviderProfileVersionIngestionUnitKey } from "../features/source-observations/api/provider-integration-profiles";
+import { catalogMergeCandidateStreamId } from "../features/source-observations/api/source-observation-stream-identity";
+import {
+  decideCatalogMergeCandidate,
+  evolveCatalogMergeCandidate,
+  initialCatalogMergeCandidateState,
+  type CatalogMergeCandidateCommand,
+  type CatalogMergeCandidateEvent,
+  type CatalogMergeCandidateReviewSnapshot,
+} from "../features/source-observations/domain/catalog-merge-candidate";
 
 const actor = {
   sessionId: "sess_new_set",
@@ -36,9 +47,9 @@ const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the new-set MCP journey.");
 
 const context = {
-  tenantId: actor.tenantId as `tnt_${string}`,
+  tenantId: actor.tenantId,
   audit: { performedByUserId: actor.userId, forAccountId: actor.accountId },
-};
+} as EventStoreContext;
 const MTGJSON_SET_UNIT = "mtgjson:mtg:set:reference-data";
 const mtgjsonSetProfile = catalogProviderIntegrationProfileVersions.find(
   (version) => version.providerKey === "mtgjson" && version.profileKey === "mtg-set-reference-data",
@@ -131,6 +142,9 @@ describe("new set over MCP journey", () => {
         }),
         providerScopeMappingCommandHandler: services.providerScopeMappings.commandHandler,
         referenceRecordCommandHandler: services.referenceData.referenceRecordCommandHandler,
+        readTcgdexSetFacts: async () => {
+          throw new Error("unexpected TCGdex set read");
+        },
       },
     );
     const discoveryHandlers = createProviderScopeDiscoveryMcpHandlers(discovery).toolHandlers;
@@ -230,4 +244,192 @@ describe("new set over MCP journey", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("asks a settled set's free providers again while it holds a blocked candidate", async () => {
+    const eventStore = createPostgresEventStore({ pool });
+    const services = createCatalogServices(pool);
+    const scopeRecordId = "ref_time_spiral";
+    const cardUnits = ["mtgjson", "scryfall"].map((providerKey) => `${providerKey}:mtg:single-card:reference-data`);
+    const cardProfiles = catalogProviderIntegrationProfileVersions.filter((version) =>
+      cardUnits.includes(catalogProviderProfileVersionIngestionUnitKey(version)),
+    );
+    expect(cardProfiles).toHaveLength(2);
+    await services.providerIntegrationProfiles.seedProfileVersions(cardProfiles);
+    await pool.query(
+      `INSERT INTO catalog_scope_records
+         (scope_record_id, product_domain, scope_kind, reference_type_key, reference_record_id,
+          reference_record_key, name, lifecycle_status)
+       VALUES ($1, 'magic', 'set', 'set', $1, 'time-spiral', 'Time Spiral', 'active')`,
+      [scopeRecordId],
+    );
+    for (const [providerKey, setId] of [
+      ["mtgjson", "TSP"],
+      ["scryfall", "tsp"],
+    ]) {
+      await pool.query(
+        `INSERT INTO catalog_provider_scope_mappings
+           (mapping_id, scope_record_id, provider_key, unit_key, set_id, set_name, confidence, review_status, policy_version)
+         VALUES ($1, $2, $3, $4, $5, 'Time Spiral', 'exact', 'accepted', 'v1')`,
+        [`mapping_${providerKey}`, scopeRecordId, providerKey, `${providerKey}:mtg:single-card:reference-data`, setId],
+      );
+    }
+
+    async function sync() {
+      const input = { selection: { mode: "ids" as const, scopeRecordIds: [scopeRecordId] }, context };
+      const plan = await services.scopeSyncBatches.preview(input);
+      expect(plan).toMatchObject({ status: "ready", counts: { scopes: 1, providerUnits: 2 } });
+      const { batchId } = await services.scopeSyncBatches.confirm({ ...input, planFingerprint: plan.planFingerprint });
+      await expect
+        .poll(
+          async () => {
+            const batch = await services.scopeSyncBatches.get({ batchId, context });
+            if (batch?.status === "completed") return batch.status;
+            await services.sourceObservations.processNextIntegrationJob({
+              claimOwnerId: "recheck-worker",
+              // A batch unit whose providers are still importing is looked at again when its claim runs out.
+              claimTtlMs: 1_000,
+            });
+            await projectEvents();
+            return batch?.status;
+          },
+          { interval: 100, timeout: 20_000 },
+        )
+        .toBe("completed");
+      return batchId;
+    }
+    const candidates = async () =>
+      (
+        await pool.query<{ candidate_id: string; status: string; name: string; release_date: string }>(
+          `SELECT candidate_id, status, proposed_catalog_item_facts_json->>'name' AS name,
+                  proposed_catalog_item_facts_json->>'releaseDate' AS release_date
+             FROM catalog_merge_candidates WHERE scope_record_id = $1 ORDER BY name`,
+          [scopeRecordId],
+        )
+      ).rows;
+    const history = (candidateId: string) =>
+      eventStore.readStream({ streamId: catalogMergeCandidateStreamId(candidateId) });
+    async function decide(
+      candidateId: string,
+      command: (snapshot: CatalogMergeCandidateReviewSnapshot) => CatalogMergeCandidateCommand,
+    ) {
+      const stored = await history(candidateId);
+      const state = stored.reduce(
+        (current, event) =>
+          evolveCatalogMergeCandidate(current, {
+            type: event.eventType,
+            data: event.payload,
+          } as CatalogMergeCandidateEvent),
+        initialCatalogMergeCandidateState,
+      );
+      await eventStore.appendToStream({
+        streamId: catalogMergeCandidateStreamId(candidateId),
+        expectedVersion: stored.length,
+        context,
+        events: decideCatalogMergeCandidate(state, command(state.snapshot!)).map((event) => ({
+          eventType: event.type,
+          payload: event.data,
+        })),
+      });
+      await projectEvents();
+    }
+
+    const originalFetch = globalThis.fetch;
+    const asked: string[] = [];
+    // Scryfall dates the first card later than its set; the second card came out with the set.
+    globalThis.fetch = async (input) => {
+      const { hostname } = new URL(String(input));
+      asked.push(hostname);
+      if (hostname === "mtgjson.com") {
+        const body = await (await catalogFixtureTransports.mtgjson(input)).json();
+        const card = { ...body.data.cards[0], finishes: ["nonfoil"] };
+        body.data.cards = [
+          card,
+          {
+            ...card,
+            uuid: "13fd9d47-9aa7-5f7c-8f47-second-sliver",
+            name: "Second Sliver",
+            number: "158",
+            identifiers: { scryfallId: "0000579f-7b35-4ed3-b44c-db2a538066ff" },
+          },
+        ];
+        return Response.json(body);
+      }
+      const body = await (await catalogFixtureTransports.scryfall(input)).json();
+      const card = { ...body.data[0], finishes: ["nonfoil"] };
+      body.data = [
+        { ...card, released_at: "2006-12-01" },
+        {
+          ...card,
+          id: "0000579f-7b35-4ed3-b44c-db2a538066ff",
+          oracle_id: "44623693-51d6-49ad-8cd7-140505caf030",
+          name: "Second Sliver",
+          collector_number: "158",
+          tcgplayer_id: 14241,
+        },
+      ];
+      return Response.json(body);
+    };
+    try {
+      const firstBatch = await sync();
+      expect(await candidates()).toMatchObject([
+        { name: "Fury Sliver", status: "ready", release_date: "2006-12-01" },
+        { name: "Second Sliver", status: "ready" },
+      ]);
+      const [held, promoted] = await candidates();
+      asked.length = 0;
+
+      // Nothing is held, so the settled batch still answers.
+      expect(await sync()).toBe(firstBatch);
+      expect(asked).toEqual([]);
+
+      await decide(promoted!.candidate_id, () => ({
+        type: "PromoteCatalogMergeCandidate",
+        reason: "Reviewed",
+        promotedAt: new Date().toISOString(),
+        actor: { userId: actor.userId, accountId: actor.accountId },
+      }));
+      // The snapshot an earlier release stored, when any two different dates were a conflict.
+      await decide(held!.candidate_id, (snapshot) => ({
+        type: "RefreshCatalogMergeCandidate",
+        refreshedAt: new Date().toISOString(),
+        snapshot: {
+          ...snapshot,
+          proposedCatalogItemFacts: { ...snapshot.proposedCatalogItemFacts, releaseDate: "2006-10-06" },
+          conflicts: [
+            {
+              code: "releaseDate-mismatch",
+              severity: "blocking",
+              message: "Observations disagree on releaseDate.",
+              fieldPath: "catalogItem.releaseDate",
+              observationIds: snapshot.membership.map((member) => member.observationId),
+              existingValue: ["2006-12-01"],
+              proposedValue: "2006-10-06",
+            },
+          ],
+        },
+      }));
+      expect(await candidates()).toMatchObject([
+        { name: "Fury Sliver", status: "has-conflicts", release_date: "2006-10-06" },
+        { name: "Second Sliver", status: "promoted" },
+      ]);
+      const promotedHistory = await history(promoted!.candidate_id);
+
+      const secondBatch = await sync();
+
+      expect(secondBatch).not.toBe(firstBatch);
+      expect([...new Set(asked)].sort()).toEqual(["api.scryfall.com", "mtgjson.com"]);
+      expect(await candidates()).toMatchObject([
+        { candidate_id: held!.candidate_id, status: "ready", release_date: "2006-12-01" },
+        { candidate_id: promoted!.candidate_id, status: "promoted" },
+      ]);
+      expect(await history(promoted!.candidate_id)).toEqual(promotedHistory);
+
+      // The set holds nothing any more, so it is settled again.
+      asked.length = 0;
+      expect(await sync()).toBe(secondBatch);
+      expect(asked).toEqual([]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }, 60_000);
 });

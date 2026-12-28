@@ -32,7 +32,10 @@ import {
 } from "./governance/catalog-integration-rollout-controls";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import { createReferenceCardsProviderAdapter } from "./provider-adapters/reference-cards";
-import { createTcgdexProviderAdapter } from "./provider-adapters/tcgdex";
+import {
+  createTcgdexProviderAdapter,
+  TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+} from "./provider-adapters/tcgdex";
 import { createTcgplayerProviderAdapter } from "./provider-adapters/tcgplayer";
 import { createMtgjsonProviderAdapter } from "./provider-adapters/mtgjson";
 import { createLorcanajsonProviderAdapter } from "./provider-adapters/lorcanajson";
@@ -42,6 +45,8 @@ import { createYgoprodeckProviderAdapter } from "./provider-adapters/ygoprodeck"
 import { createYgojsonProviderAdapter } from "./provider-adapters/ygojson";
 import { createScrydexOnePieceProviderAdapter } from "./provider-adapters/scrydex-one-piece";
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
+import { runProviderSendRequest } from "./providers/provider-send-admission";
+import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
 import { normalizeCatalogControlPlaneTelemetryEvent } from "./governance/catalog-integration-observability";
 import { staticCatalogProviderIntegrationProfileVersions } from "./source-observation-runtime-contracts";
 import type {
@@ -93,7 +98,7 @@ import {
   integrationProfileSnapshotKey,
 } from "./source-observation-promotion-execution";
 import { createSetNameRequestRuntime } from "./source-observation-set-name-requests";
-import { sealedRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
+import { setProductsRequestLine } from "./providers/tcgplayer/sealed-request-coordinates";
 import {
   createCatalogProviderIntegrationProfileVersionStore,
   lockActiveCatalogProviderProfileVersion,
@@ -479,7 +484,7 @@ export function createSourceObservationRuntime(
         const sealed = job.payload.scope.execution === "extension-sealed-products";
         if (
           !unit ||
-          String(sealed ? sealedRequestProductLine(unit) : catalogSetNamesProductLineId(unit)) !==
+          String(sealed ? setProductsRequestLine(unit) : catalogSetNamesProductLineId(unit)) !==
             job.payload.scope.productLineId
         )
           return false;
@@ -591,16 +596,30 @@ export function createSourceObservationRuntime(
       ...mergeCandidates.services,
       providerAdapterRegistry,
       listTcgdexLanguages: () => {
-        rolloutControlPolicy.assertAllowed({ capability: "provider-option-query", providerKey: "tcgdex" });
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexLanguagesThroughAdapter(providerAdapterRegistry);
       },
       listTcgdexSeries: ({ languageCode }) => {
-        rolloutControlPolicy.assertAllowed({ capability: "provider-option-query", providerKey: "tcgdex" });
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexSeriesThroughAdapter(providerAdapterRegistry, { languageCode });
       },
       listTcgdexExpansions: ({ languageCode, seriesId }) => {
-        rolloutControlPolicy.assertAllowed({ capability: "provider-option-query", providerKey: "tcgdex" });
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexExpansionsThroughAdapter(providerAdapterRegistry, { languageCode, seriesId });
+      },
+      readTcgdexSetFacts: async ({ languageCode, setId }) => {
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
+        const { profile } = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
+        return runProviderSendRequest(
+          {
+            provider: "tcgdex",
+            category: "discovery",
+            unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+            language: languageCode,
+            coordinate: setId,
+          },
+          () => fetchTcgdexSetFacts({ profile, languageCode, setId }),
+        );
       },
       queryIntegrationOptions: (input) =>
         queryProviderIntegrationOptions(
@@ -616,7 +635,7 @@ export function createSourceObservationRuntime(
           capability: "provider-option-query",
           providerKey: input.providerKey,
         });
-        return listProviderIntegrationOptions(input, profileVersions, providerAdapterRegistry);
+        return listProviderIntegrationOptions(input, profileVersions, providerAdapterRegistry, rolloutControlPolicy);
       },
       getSelectedOptionAuthoringSchema: async () => loadSelectedOptionAuthoringSchema(deps.db),
       getPromotionTargetAuthoringSchema: async () => loadPromotionTargetAuthoringSchema(deps.db),
@@ -664,6 +683,14 @@ export function createSourceObservationRuntime(
     answerTcgplayerSetNameRequest: setNames?.answer,
     answerTcgplayerSealedRequest: setNames?.answerSealed,
   };
+}
+
+function assertTcgdexOptionListAllowed(rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy): void {
+  rolloutControlPolicy.assertAllowed({
+    capability: "provider-option-query",
+    providerKey: "tcgdex",
+    unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+  });
 }
 
 function shouldInvalidateSourceObservationEvent(eventType: string, event: { data: unknown }): boolean {

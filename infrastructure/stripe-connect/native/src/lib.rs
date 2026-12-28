@@ -1,14 +1,18 @@
-//! What native jobs ask Stripe, as `createStripeConnectMoneyMovementGateway` asks
-//! it. An error never carries the key, the address or anything Stripe wrote.
-use reqwest::{Client, Url, redirect::Policy};
+//! What native jobs ask Stripe, as `createStripeConnectMoneyMovementGateway` and, for
+//! `payments`, `createStripePaymentProcessorGateway` ask it. An error never carries the
+//! key, the address or anything Stripe wrote.
+use reqwest::{Client, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
+pub mod creation;
+pub mod payments;
+pub mod refunds;
 #[cfg(test)]
 mod tests;
 
 /// `STRIPE_API_VERSION` of infrastructure/stripe-config.
-const VERSION: &str = "2026-10-28.endive";
+pub const VERSION: &str = "2026-10-28.endive";
 const LIVE: &str = "https://api.stripe.com";
 
 /// The longest a call may take, connecting and reading its reply included. A
@@ -64,26 +68,39 @@ impl Stripe {
 
     async fn get(&self, path: &str) -> Result<Value, Error> {
         let url = self.base.join(path).map_err(|_| Error::Unreachable)?;
-        let mut reply = self
-            .client
-            .get(url)
+        self.send(self.client.get(url)).await
+    }
+
+    /// Sends a request with the account's key and reads the whole reply.
+    async fn send(&self, request: RequestBuilder) -> Result<Value, Error> {
+        let reply = self.ask(request).await?;
+        if !reply.status().is_success() {
+            return Err(Error::Refused(reply.status().as_u16()));
+        }
+        whole(reply).await
+    }
+
+    /// Sends a request with the account's key. The reply, not yet read.
+    async fn ask(&self, request: RequestBuilder) -> Result<Response, Error> {
+        request
             .basic_auth(&self.key, Some(""))
             .header("Stripe-Version", VERSION)
             .send()
             .await
-            .map_err(|_| Error::Unreachable)?;
-        if !reply.status().is_success() {
-            return Err(Error::Refused(reply.status().as_u16()));
-        }
-        let mut body = Vec::new();
-        while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
-            if body.len() + part.len() > LARGEST_REPLY {
-                return Err(Error::Unreadable);
-            }
-            body.extend_from_slice(&part);
-        }
-        serde_json::from_slice(&body).map_err(|_| Error::Unreadable)
+            .map_err(|_| Error::Unreachable)
     }
+}
+
+/// Reads a reply to its end.
+async fn whole(mut reply: Response) -> Result<Value, Error> {
+    let mut body = Vec::new();
+    while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
+        if body.len() + part.len() > LARGEST_REPLY {
+            return Err(Error::Unreadable);
+        }
+        body.extend_from_slice(&part);
+    }
+    serde_json::from_slice(&body).map_err(|_| Error::Unreadable)
 }
 
 fn origin(text: &str) -> Option<Url> {

@@ -265,7 +265,7 @@ const resolverAllowanceFallback = `${commercialTermsResolver}:349-352`;
 type Citation = readonly [ref: string, ...patterns: RegExp[]];
 const quoteChain: Citation[] = [
   [
-    `${listingRuntime}:1491-1511`,
+    `${listingRuntime}:1535-1555`,
     /async function quoteListingTerms\(accountId: string, priceAmount: string\)\s*\{\s*return quoteMarketplaceTerms\(deps.commercialTermsResolver,/,
     /providedFingerprint !== currentQuote.fee_quote_fingerprint/,
   ],
@@ -294,7 +294,7 @@ const creationChain: Citation[] = [
     /feeLocks: event.data.feeLocks/,
   ],
   [
-    `${listingRuntime}:2092-2160`,
+    `${listingRuntime}:2167-2236`,
     /params.publicationScope === "channel-only" \? null : await quoteListingTerms\(params.accountId, params.priceAmount\)/,
     /type: "CreateListing"/,
     /feeLock: quote \? feeLockFromMarketplaceTermsQuote\(quantityCap, quote\) : null/,
@@ -373,8 +373,8 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:304-354",
         /getActiveSchedule\(db, effectiveAt\)/,
         /getActiveAgreement\(db, params.accountId, effectiveAt\)/,
-        /founders_window_started_at <= effectiveAt/,
-        /founders_window_ends_at > effectiveAt/,
+        /instantOf\(account\.founders_window_started_at, params\.accountId\) <= instantOf\(effectiveAt, params\.accountId\)/,
+        /instantOf\(account\.founders_window_ends_at, params\.accountId\) > instantOf\(effectiveAt, params\.accountId\)/,
         /agreement\?\.marketplace_sales_fee_percentage_bps === 0/,
         /agreement.marketplace_sales_fee_fixed_amount === "0.00"/,
         /Founders window agreement is not ready/,
@@ -403,18 +403,18 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "Single and bulk",
     [
       [
-        `${listingRuntime}:2767-2800`,
+        `${listingRuntime}:2869-2902`,
         /updateListingPrice: async/,
         /listing.feeLocks.map\(\(lock\) => requoteMarketplaceListingFeeLock\(lock, params.priceAmount\)\)/,
         /type: "UpdateListingPrice"/,
       ],
       [
-        `${listingRuntime}:2801-2891`,
+        `${listingRuntime}:2903-2997`,
         /applyBulkListingPriceUpdates: async/,
         /driveBulkPriceUpdates\(params.accountId, /,
       ],
       [
-        `${listingRuntime}:2211-2317`,
+        `${listingRuntime}:2289-2399`,
         /async function driveBulkPriceUpdates\(/,
         /assertConfirmedFeeQuote\(update.feeQuoteFingerprint, quote\)/,
         /listing.feeLocks.map\(\(lock\) => requoteMarketplaceListingFeeLock\(lock, update.priceAmount\)\)/,
@@ -488,7 +488,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /const latest = resized.pop\(\)/,
       ],
       [
-        `${listingRuntime}:2923-2996`,
+        `${listingRuntime}:3029-3102`,
         /addedUnitCount = Math.max\(0, quantityCap - listing.quantityCap\)/,
         /addedUnitCount > 0 \? await quoteListingTerms\(params.accountId, listing.priceAmount\) : null/,
         /assertConfirmedFeeQuote\(params.feeQuoteFingerprint, quote\)/,
@@ -678,38 +678,43 @@ describe("founders clause-level source authority", () => {
       expect(() => assertCitations(artifact, { [path]: mutant })).toThrow("Current standard schedule:");
     }
   });
-  it("preserves all three Pricing callers through the shared client and the real bulk route", () => {
+  it("preserves all three Pricing callers through Marketplace's own bulk price service, which the bulk route shares", () => {
     const callers: Citation[] = [
       [
-        "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:764-764",
+        "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:860-860",
         /marketplaceGatewayForAccount\(accountId\).applyBulkListingPriceUpdates\(\{ updates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/features/recommendations/api/runtime.ts:748-765",
-        /marketplaceListings.applyBulkListingPriceUpdates/,
+        "bounded-contexts/pricing/features/recommendations/api/runtime.ts:1021-1039",
+        /marketplaceListings\s*\.applyBulkListingPriceUpdates/,
         /updates: bulkUpdates.map/,
       ],
       [
-        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts:776-776",
+        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts:1025-1025",
         /applyBulkRepriceWaveUpdates\(marketplaceGateway, \{ batchId, updates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts:8-15",
+        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts:10-17",
         /gateway.applyBulkListingPriceUpdates\(batch\)/,
         /\.applyBulkListingPriceUpdates\(\{ \.\.\.batch, updates: unknownUpdates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/support/request-support/marketplace-listings.ts:31-31",
-        /applyBulkListingPriceUpdates: \(body, options\) => marketplaceApi.applyBulkListingPriceUpdates\(body, options\)/,
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:198-213",
+        /marketplaceListingGatewayForAccount: \(accountId\)/,
+        /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/marketplace/client.ts:735-767",
-        /async applyBulkListingPriceUpdates/,
-        /"\/account\/listings\/prices\/bulk"/,
-        /method: "POST"/,
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:265-284",
+        /marketplaceGatewayForAccount: \(accountId\)/,
+        /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/marketplace/features/listings/api/route.ts:1644-1676",
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:342-357",
+        /marketplaceListingGatewayForAccount: \(accountId\)/,
+        /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
+      ],
+      [
+        "bounded-contexts/marketplace/features/listings/api/route.ts:1671-1703",
         /"\/listings\/prices\/bulk"/,
         /const batch = parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
         /services.applyBulkListingPriceUpdates/,

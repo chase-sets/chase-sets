@@ -36,10 +36,11 @@ use crate::{
     },
     app::{LISTINGS_VIEW, Shared, read_failed, sign_in},
     auth::{ListingSeller, Viewer},
+    card_title::Card,
     items::{self, Picks, Raw},
     listing::{ANONYMOUS_LISTING_DRAFT_COOKIE, listing_id},
     recovery::valid_attempt,
-    text::{ListingNewMsg, Pilot},
+    text::{InventoryMsg, ListingNewMsg, Pilot},
     uploads::{self, Limits, Over},
     views::{self, Layout},
 };
@@ -294,12 +295,9 @@ impl Draft {
 pub fn with_defaults(schema: &Schema, picks: &Picks) -> Picks {
     let mut next = picks.clone();
     for dimension in items::ordered_dimensions(schema) {
-        let applies = dimension
-            .applies_when
-            .iter()
-            .all(|clause| next.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)));
-        let allowed = |o: &String| dimension.allowed_options.iter().any(|a| &a.option_id == o);
-        match (applies, next.get(&dimension.dimension_id).is_some_and(allowed), dimension.allowed_options.first()) {
+        let applies = items::applies(&dimension.applies_when, &next);
+        let first = items::applicable_options(dimension, &next).next();
+        match (applies, items::has_option(dimension, &next), first) {
             (false, ..) => {
                 next.remove(&dimension.dimension_id);
             }
@@ -328,9 +326,7 @@ pub fn resolve(schema: &Schema, given: &Picks, chosen: bool) -> (Picks, bool) {
 
 /// Every required option that applies is chosen (`listingOptionsComplete`).
 pub fn complete(schema: &Schema, picks: &Picks) -> bool {
-    items::active_dimensions(schema, picks)
-        .iter()
-        .all(|d| !d.required || picks.get(&d.dimension_id).is_some_and(|o| d.allowed_options.iter().any(|a| &a.option_id == o)))
+    items::active_dimensions(schema, picks).iter().all(|d| !d.required || items::has_option(d, picks))
 }
 
 /// The options as the API takes them, in the order a product id names them
@@ -359,14 +355,21 @@ pub enum Catalog {
 }
 
 impl Catalog {
-    /// The chosen item, with every option it needs.
+    /// The chosen item, when the catalog still offers it and it has every option it needs.
     pub fn ready(&self) -> Option<(&CatalogItem, &Picks)> {
         match self {
-            Catalog::Chosen { item, picks, .. } if item.product_schema.as_ref().is_none_or(|s| complete(s, picks)) => {
+            Catalog::Chosen { item, picks, .. }
+                if item.status == "active" && item.product_schema.as_ref().is_none_or(|s| complete(s, picks)) =>
+            {
                 Some((item, picks))
             }
             _ => None,
         }
+    }
+
+    /// Whether the chosen item is one the catalog no longer offers: Inventory refuses to stock it.
+    pub fn inactive(&self) -> bool {
+        matches!(self, Catalog::Chosen { item, .. } if item.status != "active")
     }
 }
 
@@ -431,21 +434,37 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     let words = draft.q.as_str();
     if exact(words) {
         return match caller.catalog_item(words).await {
-            Ok(Some(item)) => Catalog::Matches(vec![Suggestion {
+            // Only an item the catalog still offers is a match to choose.
+            Ok(Some(item)) if item.status == "active" => Catalog::Matches(vec![Suggestion {
                 catalog_item_id: item.catalog_item_id,
                 title: item.title,
                 subtitle: item.subtitle,
                 category: None,
+                card_variant: None,
                 slug: None,
             }]),
-            Ok(None) => Catalog::NoMatch,
+            Ok(_) => Catalog::NoMatch,
             Err(_) => Catalog::Failed,
         };
     }
     if words.chars().count() < 2 {
         return Catalog::Idle;
     }
-    match caller.suggest(words).await {
+    let found = async {
+        let found = caller.suggest(words).await?;
+        // A listing's title says more than the catalog's names do, so one that finds nothing is searched
+        // again by the card's number and the words near it, for the cards it can name.
+        let Some(card) = Card::read(words).filter(|_| found.is_empty()) else { return Ok(found) };
+        for search in card.searches() {
+            let mut found = caller.suggest(&search).await?;
+            found.retain(|result| card.may_be(result));
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        Ok::<_, ApiError>(Vec::new())
+    };
+    match found.await {
         Ok(found) if found.is_empty() => Catalog::NoMatch,
         Ok(found) => Catalog::Matches(found),
         Err(error) => {
@@ -453,6 +472,27 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
             Catalog::Failed
         }
     }
+}
+
+/// A draft listing of all of a new inventory item, by the attempt that made the item, so the same
+/// form sent again is the same listing. `caller` reads after the item's receipt: Marketplace lists
+/// only what its own read of the inventory has reached.
+pub(crate) async fn save_draft(
+    caller: &crate::api::Caller<'_>,
+    item: &str,
+    price: &str,
+    quantity: u64,
+    attempt: &str,
+) -> Result<(), ApiError> {
+    let id = listing_id(attempt).expect("a valid attempt");
+    let draft = Draft {
+        inventory_item_id: item.to_owned(),
+        price_amount: price.to_owned(),
+        quantity_cap: quantity.to_string(),
+        ..Draft::default()
+    };
+    caller.supply_items(Some(item)).await?;
+    caller.create_listing_with(&create_fields(&draft, None, &id), &[]).await.map(|_| ())
 }
 
 /// What the page reads besides the catalog: the seller's inventory (and the one the address
@@ -530,15 +570,15 @@ async fn screen(
 
 /// The page, or with JavaScript after one of the form's own `GET`s, its parts.
 fn answer(req: &Req, viewer: &Viewer, screen: &NewListingScreen, status: StatusCode) -> HtmlResult {
-    let (t, p): (ListingNewMsg, Pilot) = (req.t(), req.t());
+    let (t, p, m): (ListingNewMsg, Pilot, InventoryMsg) = (req.t(), req.t(), req.t());
     if let Some(script) = req.action()
         && (screen.draft.redraw || status != StatusCode::OK)
     {
-        return script.patch_with_status(status, html! { <views::NewListingParts t={t} p={p} screen={screen} /> });
+        return script.patch_with_status(status, html! { <views::NewListingParts t={t} p={p} m={m} screen={screen} /> });
     }
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_create_listing()} head={()}>
-            <views::NewListingPage t={t} p={p} screen={screen} />
+            <views::NewListingPage t={t} p={p} m={m} screen={screen} />
         </Layout>
     };
     req.page_with_status(status, page)
@@ -614,7 +654,7 @@ fn failed(error: ApiError) -> Failed {
 /// A price as the page writes money (`t.parse_money`, todd-skelton/corten#208: `$1,299.50` in en) as
 /// the API takes an amount (`1299.50`); text that is not money is sent as typed, for the API to
 /// refuse in its own words.
-fn typed_money(p: Pilot, text: &str) -> String {
+pub(crate) fn typed_money(p: Pilot, text: &str) -> String {
     match p.parse_money(text.trim(), corten::i18n::Currency::new("USD")) {
         Some(cents) => format!("{}.{:02}", cents.0 / 100, cents.0 % 100),
         None => text.to_owned(),
@@ -690,6 +730,11 @@ pub(crate) async fn create(
     let product = match draft.inventory_item_id.is_empty() {
         false => None,
         true => match caller.catalog_item(&draft.catalog_item_id).await {
+            Ok(Some(item)) if item.status != "active" => {
+                // Said with the refusal at the top, so not again beside the item.
+                errors.add_form(req.t::<InventoryMsg>().list_catalog_item_not_active());
+                None
+            }
             Ok(Some(item)) => {
                 let picks = item.product_schema.as_ref().map(|s| items::normalize(s, &draft.options)).unwrap_or_default();
                 match &item.product_schema {
@@ -848,7 +893,14 @@ mod tests {
     }
 
     fn option(id: &str) -> DimensionOption {
-        DimensionOption { option_id: id.into(), code: id.into(), label: None, display_order: 0, numeric_value: None }
+        DimensionOption {
+            option_id: id.into(),
+            code: id.into(),
+            label: None,
+            display_order: 0,
+            numeric_value: None,
+            applies_when: Vec::new(),
+        }
     }
 
     /// A card: its form (graded first, as the sandbox's schema lists it), a raw card's condition
@@ -926,6 +978,27 @@ mod tests {
         assert!(complete(&s, &picks(&[("form", "raw"), ("condition", "lp")])));
         let sent = entries(&s, &picks(&[("condition", "lp"), ("form", "raw")]));
         assert_eq!(sent.iter().map(|e| e.dimension_id.as_str()).collect::<Vec<_>>(), ["form", "condition"]);
+    }
+
+    #[test]
+    fn an_option_is_offered_filled_and_kept_only_while_it_applies() {
+        let mut s = schema();
+        // A tenth grade only for a graded slab, a ninth for either.
+        s.dimensions[1].allowed_options.push(option("slab"));
+        s.dimensions[2].applies_when[0].option_ids.push("slab".into());
+        s.dimensions[2].allowed_options[0].applies_when =
+            vec![Clause { dimension_id: "form".into(), option_ids: vec!["slab".into()] }];
+        let shown = |form: &str| -> Vec<String> {
+            items::ordered_options(&s.dimensions[2], &picks(&[("form", form)])).iter().map(|o| o.option_id.clone()).collect()
+        };
+        assert_eq!(shown("slab"), ["10", "9"]);
+        assert_eq!(shown("graded"), ["9"]);
+        assert_eq!(with_defaults(&s, &picks(&[("form", "slab")])), picks(&[("form", "slab"), ("grade", "10")]));
+        assert_eq!(with_defaults(&s, &picks(&[("form", "graded")])), picks(&[("form", "graded"), ("grade", "9")]));
+        let stale = picks(&[("form", "graded"), ("grade", "10")]);
+        assert!(!complete(&s, &stale));
+        assert_eq!(resolve(&s, &stale, false), (picks(&[("form", "graded")]), true));
+        assert!(complete(&s, &picks(&[("form", "slab"), ("grade", "10")])));
     }
 
     #[test]

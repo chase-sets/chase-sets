@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { heavySlotScriptBatteryGlobalSetupPath } from "./scripts/lib/heavy-slot-script-battery.mjs";
 import { scriptBatteryTempCensusGlobalSetupPath } from "./scripts/lib/script-battery-temp-census.mjs";
@@ -10,6 +11,12 @@ import { resolveVitestLaneProfile } from "./vitest.shared.mjs";
 // here automatically and must not become their own chain entries.
 export function defineScriptsTestConfig(env = process.env) {
   return defineConfig({
+    // The Corten pilot's browser scripts import their runtime by this name.
+    resolve: {
+      alias: [
+        { find: /^corten$/, replacement: fileURLToPath(new URL("./scripts/lib/corten-page.mjs", import.meta.url)) },
+      ],
+    },
     test: {
       // Same CI-sized budget as the canonical workspace shape and test:structure;
       // script tests spawn real Git, compiler and CLI subprocesses.

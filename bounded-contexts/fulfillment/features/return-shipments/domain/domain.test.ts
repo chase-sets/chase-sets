@@ -303,6 +303,7 @@ describe("ReturnShipment aggregate", () => {
     expect(state.receivedAt).toBeNull();
     state = apply(state, {
       type: "CompleteReturnShipmentFacilityIntake",
+      completedAt: "2026-06-07T00:00:00.000Z",
       metadata: milestoneMeta,
       intake: facilityIntake(),
     });
@@ -403,6 +404,7 @@ describe("ReturnShipment aggregate", () => {
     });
     state = apply(state, {
       type: "CompleteReturnShipmentFacilityIntake",
+      completedAt: "2026-06-07T00:00:00.000Z",
       metadata: milestoneMeta,
       intake: facilityIntake({ receivedAt: "2026-06-07T00:00:00.000Z" }),
     });
@@ -432,6 +434,7 @@ describe("ReturnShipment aggregate", () => {
     expect(() =>
       decideReturnShipment(requestedState(), {
         type: "CompleteReturnShipmentFacilityIntake",
+        completedAt: "2026-06-07T00:00:00.000Z",
         metadata: milestoneMeta,
         intake: facilityIntake({ evidence: [] }),
       }),
@@ -440,6 +443,7 @@ describe("ReturnShipment aggregate", () => {
     expect(() =>
       decideReturnShipment(requestedState(), {
         type: "CompleteReturnShipmentFacilityIntake",
+        completedAt: "2026-06-07T00:00:00.000Z",
         metadata: milestoneMeta,
         intake: facilityIntake({
           discrepancies: [
@@ -464,6 +468,7 @@ describe("ReturnShipment aggregate", () => {
     expect(() =>
       decideReturnShipment(requestedState(), {
         type: "CompleteReturnShipmentFacilityIntake",
+        completedAt: "2026-06-07T00:00:00.000Z",
         metadata: milestoneMeta,
         intake: facilityIntake({ facilityId: "fac_west" }),
       }),
@@ -471,11 +476,13 @@ describe("ReturnShipment aggregate", () => {
 
     const completed = apply(requestedState(), {
       type: "CompleteReturnShipmentFacilityIntake",
+      completedAt: "2026-06-07T00:00:00.000Z",
       metadata: milestoneMeta,
       intake: facilityIntake(),
     });
     const duplicateEvents = decideReturnShipment(completed, {
       type: "CompleteReturnShipmentFacilityIntake",
+      completedAt: "2026-06-07T00:00:00.000Z",
       metadata: milestoneMeta,
       intake: facilityIntake({ idempotencyKey: "intake-duplicate" }),
     });
@@ -487,9 +494,34 @@ describe("ReturnShipment aggregate", () => {
     expect(afterDuplicate.duplicateIntakeScanCount).toBe(1);
   });
 
+  it("bounds a photo by when the intake was completed, not by when the package was received", () => {
+    const receivedAt = "2026-06-04T09:30:00.000Z";
+    const intake = facilityIntake({ receivedAt });
+    const complete = (completedAt: string) =>
+      decideReturnShipment(requestedState(), {
+        type: "CompleteReturnShipmentFacilityIntake",
+        completedAt,
+        metadata: milestoneMeta,
+        intake,
+      });
+
+    const [completed] = complete(intake.evidence[0]!.uploadedAt);
+    expect(completed).toMatchObject({ data: { intake: { receivedAt, evidence: intake.evidence } } });
+    expect(Object.keys(completed!.data).sort()).toEqual([
+      "intake",
+      "metadata",
+      "remedyId",
+      "returnShipmentId",
+      "supportRequestId",
+    ]);
+    expect(() => complete("2026-06-05T23:58:59.999Z")).toThrow("Evidence cannot be uploaded after intake completion.");
+    expect(() => complete("soon")).toThrow("Facility intake must record a completion timestamp.");
+  });
+
   it("records intake corrections append-only with a reason", () => {
     const completed = apply(requestedState(), {
       type: "CompleteReturnShipmentFacilityIntake",
+      completedAt: "2026-06-07T00:00:00.000Z",
       metadata: milestoneMeta,
       intake: facilityIntake(),
     });
@@ -520,6 +552,7 @@ describe("ReturnShipment aggregate", () => {
     });
     const events = decideReturnShipment(cancelled, {
       type: "CompleteReturnShipmentFacilityIntake",
+      completedAt: "2026-06-07T00:00:00.000Z",
       metadata: milestoneMeta,
       intake: facilityIntake({ disposition: "manual-review" }),
     });
@@ -694,6 +727,56 @@ describe("ReturnShipment aggregate", () => {
     expect(state.labelFailureReason).toBeNull();
   });
 
+  it("records once that the carrier would not refund a label the return never used", () => {
+    const refused = {
+      type: "RecordReturnShipmentUnusedLabelNotRefunded",
+      reason: "unused-label-refund-refused",
+      failureDetail: "The carrier would not refund it.",
+      postageProviderName: "sandbox-usps",
+      postageProviderMode: "test",
+      metadata: milestoneMeta,
+      recordedAt: "2026-06-04T00:00:00.000Z",
+    } as const;
+    const cancel = {
+      type: "CancelReturnShipment",
+      reason: null,
+      metadata: milestoneMeta,
+      cancelledAt: "2026-06-03T00:00:00.000Z",
+    } as const;
+    expect(() => decideReturnShipment(requestedState(), refused)).toThrow("awaits a label");
+
+    const state = apply(apply(requestedState(), cancel), refused);
+    expect(state).toMatchObject({
+      status: "cancelled",
+      labelStatus: "failed",
+      labelFailureReason: "unused-label-refund-refused",
+      labelFailureDetail: "The carrier would not refund it.",
+    });
+    expect(decideReturnShipment(state, refused)).toEqual([]);
+    expect(
+      apply(state, { ...refused, reason: "unused-label-account-changed", failureDetail: null }).labelFailureReason,
+    ).toBe("unused-label-account-changed");
+
+    // A purchase nobody can look up any more is told whether or not the return still waits for its label.
+    const unconfirmed = { ...refused, reason: "label-purchase-unconfirmed" } as const;
+    for (const before of [requestedState(), apply(requestedState(), cancel)]) {
+      const told = apply(before, unconfirmed);
+      expect(told).toMatchObject({ labelStatus: "failed", labelFailureReason: "label-purchase-unconfirmed" });
+      expect(decideReturnShipment(told, unconfirmed)).toEqual([]);
+    }
+    expect(decideReturnShipment(readyState(), unconfirmed)).toEqual([]);
+
+    // The return's own label keeps its status.
+    expect(decideReturnShipment(readyState(), refused)).toEqual([]);
+    const voided = apply(readyState(), {
+      type: "VoidReturnShipmentLabel",
+      refundStatus: "submitted",
+      metadata: milestoneMeta,
+      voidedAt: "2026-06-02T12:00:00.000Z",
+    });
+    expect(decideReturnShipment(apply(voided, cancel), refused)).toEqual([]);
+  });
+
   it("voids an unused ready label idempotently and records the refund", () => {
     const state = apply(readyState(), {
       type: "VoidReturnShipmentLabel",
@@ -760,7 +843,12 @@ describe("ReturnShipment aggregate", () => {
       { type: "RecordReturnShipmentCarrierAccepted", metadata: milestoneMeta, occurredAt: "2026-06-03T00:00:00.000Z" },
       { type: "RecordReturnShipmentInTransit", metadata: milestoneMeta, occurredAt: "2026-06-04T00:00:00.000Z" },
       { type: "RecordReturnShipmentDelivered", metadata: milestoneMeta, occurredAt: "2026-06-05T00:00:00.000Z" },
-      { type: "CompleteReturnShipmentFacilityIntake", metadata: milestoneMeta, intake: facilityIntake() },
+      {
+        type: "CompleteReturnShipmentFacilityIntake",
+        completedAt: "2026-06-07T00:00:00.000Z",
+        metadata: milestoneMeta,
+        intake: facilityIntake(),
+      },
     ];
     const events: ReturnShipmentEvent[] = [];
     let live = initialReturnShipmentState;

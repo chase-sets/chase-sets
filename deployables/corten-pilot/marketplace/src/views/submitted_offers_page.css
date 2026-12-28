@@ -1,42 +1,19 @@
-/* The buyer's offers: the list's filter, its cards and the bar for the chosen ones, then one offer's
+/* The buyer's offers: its cards and the bar for the chosen ones, then one offer's
    page. The cards, facts and actions are the shared ones. */
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
-/* The status filter: the choices wrap on a phone. */
-.filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
-}
-.choice {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  font-weight: 600;
-  text-decoration: none;
-}
-.choice[aria-current] {
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-primary);
-}
 .status {
   margin-block-end: var(--space-4);
 }
-.hidden {
-  margin-block: var(--space-4);
-}
 .status:focus {
   outline: none;
+}
+/* What stands between the filter and the cards, or in their place. */
+.apart {
+  margin-block: var(--space-4);
 }
 .bulk {
   min-width: 0;
@@ -135,11 +112,6 @@
 }
 .part[data-standing="held"] {
   border-color: var(--color-warning);
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-  overflow-wrap: anywhere;
 }
 @media (min-width: 64rem) {
   .overview {

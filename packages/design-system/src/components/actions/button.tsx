@@ -7,7 +7,6 @@ import { AnchorLink, useLinkComponent } from "../../theme/link-adapter";
 import { useChaseMotion } from "../../theme/provider";
 import { cx } from "../../utils/cx";
 import { toMotionDomProps } from "../../utils/motion-props";
-import { controlSquareSizeClasses } from "../control-sizing";
 import type { ButtonTone, ButtonSize } from "./shared";
 import { buttonBaseClass, buttonToneClasses, buttonSizeClasses, resolveInteractiveMotion } from "./shared";
 import { useFormContext } from "../forms/form";
@@ -46,6 +45,7 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   trailingIcon?: IconName;
 }
 
+/** Native button with the shared tones, sizes and icons; `loading` disables it, keeps its width and marks it busy. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
     children,
@@ -101,43 +101,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
-export interface IconButtonProps extends Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  "className" | "style" | "children"
-> {
-  label: string;
-  icon: IconName;
-  tone?: ButtonTone;
-  size?: ButtonSize;
-}
-
-export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, icon, tone = "ghost", size = "md", type = "button", ...rest },
-  ref,
-) {
-  const motionSettings = useChaseMotion();
-  const isAriaDisabled = rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
-  const interactiveMotion = resolveInteractiveMotion(
-    motionSettings.reducedMotion,
-    motionSettings.interactiveScale,
-    motionSettings.interactiveLift,
-  );
-  const nativeProps = toMotionDomProps(rest);
-
-  return (
-    <motion.button
-      {...nativeProps}
-      ref={ref}
-      type={type}
-      aria-label={label}
-      {...(rest.disabled || isAriaDisabled ? undefined : interactiveMotion)}
-      className={cx(buttonBaseClass, buttonToneClasses[tone], controlSquareSizeClasses[size], "p-0")}
-    >
-      <Icon name={icon} size="sm" tone={iconTone(tone)} />
-    </motion.button>
-  );
-});
-
 export interface LinkButtonProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "className" | "style"> {
   tone?: ButtonTone;
   size?: ButtonSize;
@@ -147,6 +110,7 @@ export interface LinkButtonProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEle
   reloadDocument?: boolean;
 }
 
+/** Link that looks like a button, using the link component of `ChaseRoot` unless `reloadDocument` asks for a full page load. */
 export const LinkButton = forwardRef<HTMLAnchorElement, LinkButtonProps>(function LinkButton(
   { children, tone = "secondary", size = "md", leadingIcon, trailingIcon, block = false, reloadDocument, ...rest },
   ref,
@@ -185,6 +149,7 @@ export interface ButtonGroupProps extends Omit<HTMLAttributes<HTMLDivElement>, "
   children?: ReactNode;
 }
 
+/** Wrapping row of related buttons, exposed to assistive technology as one group. */
 export function ButtonGroup({ children, ...rest }: ButtonGroupProps) {
   return (
     <div {...rest} role="group" className="inline-flex flex-wrap items-center gap-3">

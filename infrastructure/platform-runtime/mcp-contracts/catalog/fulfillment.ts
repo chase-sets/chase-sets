@@ -65,9 +65,10 @@ const fulfillmentTrackingOutputSchema = objectSchema(
     exceptionRaisedAt: stringProperty("Exception timestamp when present."),
     currentExceptionType: stringProperty("Current exception type when present."),
     currentExceptionNotes: stringProperty("Current exception notes when present."),
-    providerEvents: arrayProperty("Provider tracking events.", {
+    providerEvents: arrayProperty("Carrier scans for a purchase, or postage provider events for a sale.", {
       type: "object",
-      description: "Postage provider event.",
+      description:
+        "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
       additionalProperties: true,
       properties: {},
     }),
@@ -216,7 +217,7 @@ const returnIntakeEvidenceArray = arrayProperty("Evidence attachments.", returnI
 const returnIntakeMutationFields = {
   facilityId: stringProperty("Platform facility identifier."),
   stationId: stringProperty("Intake station identifier."),
-  receivedAt: stringProperty("Package receipt timestamp."),
+  receivedAt: stringProperty("When the package arrived at the facility, even if the intake is entered later."),
   packageCondition: stringProperty("Observed package condition."),
   sealCondition: stringProperty("Observed seal condition."),
   measuredWeightOunces: { type: "number", description: "Measured package weight in ounces." } as McpJsonSchemaProperty,

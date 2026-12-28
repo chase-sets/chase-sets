@@ -31,6 +31,8 @@ async function compare(
     listings?: string[];
     reviews?: string[];
     total?: number;
+    count?: number | null;
+    next?: string | null;
   },
 ) {
   const observed: Statement[] = [];
@@ -54,7 +56,8 @@ async function compare(
     expect(body).toMatchObject({
       account_id: expected.account,
       status: expected.state ?? "active",
-      active_listing_count: expected.listings?.length ?? 0,
+      active_listing_count: expected.count === undefined ? (expected.listings?.length ?? 0) : expected.count,
+      next_listing_cursor: expected.next ?? null,
       reviews: { total: expected.total ?? 0 },
     });
     expect(body.listings.map((l: { listing_id: string }) => l.listing_id)).toEqual(expected.listings ?? []);
@@ -83,16 +86,25 @@ async function compare(
   } else expect(body).toStrictEqual({ error: { code: "not_found", message: "Account not found." } });
 
   const query = new URL(route, "http://localhost").searchParams;
-  const request = { reference, role: query.get("role"), limit: query.get("limit"), offset: query.get("offset") };
+  const request = {
+    reference,
+    role: query.get("role"),
+    limit: query.get("limit"),
+    offset: query.get("offset"),
+    listings_after: query.get("listingsAfter"),
+    listing_count: query.get("listingCount"),
+  };
   const first = probe(path, { step: "lookup", request }) as Statement;
   expect(first).toStrictEqual(observed[0]);
   const account = (await db.query(first.sql, first.params)).rows[0] ?? null;
   const plan = probe(path, { step: "followups", request, account }) as Statement[];
-  expect(plan).toHaveLength(expected.account && (!expected.state || expected.state === "active") ? 3 : 0);
+  expect(plan).toHaveLength(expected.account && (!expected.state || expected.state === "active") ? 4 : 0);
   expect([first, ...plan], route).toStrictEqual(observed);
   const batches = [];
   for (const { sql, params } of plan) batches.push((await db.query(sql, params)).rows);
-  const details = batches.length ? { listings: batches[0], count: batches[1], reviews: batches[2] } : null;
+  const details = batches.length
+    ? { listings: batches[0], count: batches[1], reviews: batches[2], listing_count: batches[3] }
+    : null;
   expect(probe(path, { step: "response", account, details }), route).toStrictEqual({
     status: response.status,
     body,
@@ -145,6 +157,7 @@ it.skipIf(binary === undefined)(
         ('primary','shop',NULL,'active','available'), ('shop','another',NULL,'active','available'),
         ('closed','closed-shop',NULL,'closed','available'), ('sleep','sleep-shop',NULL,'suspended','available'),
         ('away','away-shop',NULL,'active','unavailable'),('encoded','a/b +',NULL,'active','available'),
+        ('bulk','bulk-shop',NULL,'active','available'),
         ('author','author-shop','Public reviewer','active','available');
       UPDATE discovery_market_accounts SET badges='["founder",42]',average_rating_as_seller=4.5,founder_number=7,
         created_at='2026-01-02T00:00:00Z',review_count_as_seller=13 WHERE account_id IN ('primary','closed');
@@ -161,6 +174,10 @@ it.skipIf(binary === undefined)(
           ('paused','primary','1','USD',1,1,0,'{}','inactive'),('unpublished','primary','1','USD',0,1,0,'{}','active'),
           ('no-measure','primary','1','USD',1,1,0,NULL,'active'),('no-currency','primary','1',NULL,1,1,0,'{}','active'))
           AS l(id,actor,price,currency,version,cap,held,measure,state);
+      INSERT INTO discovery_market_listings (listing_id,account_id,listing_slug,inventory_item_id,catalog_catalog_item_id,product_id,
+        price_amount,price_currency_code,listing_stream_version,quantity_cap,product_measure_snapshot,status,updated_at)
+        SELECT 'bulk-' || lpad(n::text, 4, '0'),'bulk','bulk-' || n,'stock','card','bulk','1.00','USD',1,1,'{}','active',
+          '2026-05-01'::timestamptz FROM generate_series(1, 1001) AS n;
       INSERT INTO discovery_market_account_reviews (review_id,subject_account_id,author_account_id,author_role,rating,status,held,
         updated_at,revealed_at,reply_feedback,reply_status,order_id)
         SELECT id,actor,author,role,4,state,held,'2026-05-02'::timestamptz,CASE WHEN revealed THEN now() END,reply,reply_state,'private-order'
@@ -187,9 +204,27 @@ it.skipIf(binary === undefined)(
       await check("sleep-shop", "sleep-shop", { account: "sleep", state: "suspended" });
       await check("another", "another", { account: "shop" });
       await check("a%2Fb%20%2B", "a/b +", { account: "encoded" });
+      const after = (id: string, price: string) => `1777593600000000~USD~${price}~${id}`;
+      const link = (cursor: string) => "listingsAfter=" + encodeURIComponent(cursor);
+      const dear = { ...full, listings: ["dear"], count: 2 };
+      await check("shop?" + link(after("cheap", "2.00")), "shop", dear);
+      await check("shop?listingCount=bounded&" + link(after("cheap", "2.00")), "shop", dear);
+      await check("shop?" + link(after("dear", "10.00")), "shop", { ...full, listings: [], count: 2 });
+      await check("shop?listingsAfter=nonsense&listingCount=other", "shop", full);
+      const bulk = (from: number) =>
+        Array.from({ length: 24 }, (_, index) => "bulk-" + String(from + index).padStart(4, "0"));
+      const page = { account: "bulk", listings: bulk(1), next: after("bulk-0024", "1.00") };
+      await check("bulk", "bulk", { ...page, count: 1001 });
+      await check("bulk?listingCount=bounded", "bulk", { ...page, count: null });
+      await check("bulk?" + link(page.next), "bulk", {
+        account: "bulk",
+        listings: bulk(25),
+        count: 1001,
+        next: after("bulk-0048", "1.00"),
+      });
       await check("missing", "missing", {});
       await check("wrong-kind", "wrong-kind", {});
-      expect(comparisons).toBe(16);
+      expect(comparisons).toBe(23);
     } finally {
       await closeMultiContextTestPools(pools);
     }

@@ -28,7 +28,7 @@ and quarantine. Each fact does what
 
 A refresh resolves each item's display identity (`src/identity.rs`: the best
 active template, rendered over the item, its fields and the records they
-name, with an accepted alias in front), stores it in
+name, with an accepted alias in front; the authoring jobs and the API resolve it there too), stores it in
 `catalog_item_display_identities`, and writes the list and detail page rows
 (`src/pages.rs`). A page that already holds a later stream version keeps it.
 `display-identity-native-parity.fixture.json` holds one set of items,

@@ -81,7 +81,13 @@ function terminalEventTypes(kind: MarketplaceListingMutationKind): readonly stri
     case "listing.withdraw":
       return ["marketplace.listing.withdrawn"];
     case "seller.availability":
-      return ["marketplace.seller-listing-availability.disabled", "marketplace.seller-listing-availability.enabled"];
+      // Time away can cover listings, offers or both, and each side records its own fact.
+      return [
+        "marketplace.seller-listing-availability.disabled",
+        "marketplace.seller-listing-availability.enabled",
+        "marketplace.seller-listing-availability.offers-disabled",
+        "marketplace.seller-listing-availability.offers-enabled",
+      ];
     case "seller.away":
       return [
         "marketplace.seller-listing-availability.away-window-scheduled",
@@ -184,8 +190,8 @@ async function readRecordedAttempt(store: Pick<EventStore, "readStream">, attemp
     // Listing attempts live on ordinary owner streams, so they must retain the
     // complete-stream contiguity checks without the bounded S1 attempt-stream cap.
     history = await readCompleteStream(store, { streamId: attempt.streamId });
-  } catch {
-    return { complete: false as const, reason: "history-incomplete" as const };
+  } catch (cause) {
+    return { complete: false as const, reason: "history-incomplete" as const, cause };
   }
   return {
     complete: true as const,
@@ -212,7 +218,9 @@ export async function readListingAttemptReceipt(
   if (!attempt) return null;
   const history = await readRecordedAttempt(store, attempt);
   if (!history.complete)
-    throw new MarketplaceAttemptError("history_incomplete", "Marketplace recovery history is incomplete.");
+    throw new MarketplaceAttemptError("history_incomplete", "Marketplace recovery history is incomplete.", undefined, {
+      cause: history.cause,
+    });
   if (!history.state) return null;
   if (!history.state.matches)
     throw new MarketplaceAttemptError(

@@ -1,0 +1,22 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-orders/api/orders-runner",
+  "holds": "Binds the job that reads sellers' eBay orders to the shared runner. It keeps each order's lines and records their sales in Inventory through the channel sale recorder, hands open orders to Fulfillment, records what eBay was told of shipments and sends failed listings again.",
+  "manifest": "da078ead8fedf28c7ebd8bb4d78217b7e8759fbc5cfdea8fec86f36df2e16be1",
+  "consumers": {
+    "examples/channels_ebay_orders_parity.rs": "a87ac74363d8f0d9a2e4d7084dc095e8db8ac5bb994bf9c06c37f4e5ca63ebd9",
+    "src/lib.rs": "1878ba5a669125b441ead53b6227477f6d8824013fbd7178e8d3a30c1ba80795",
+    "src/money.rs": "e3202606390ffa502b43022f7bd7d26ef91712684046d23d7a8992769daae596",
+    "src/orders.rs": "12e45825ae3772da02faaed7ef4bd91054da6c62fa73372e28c0ca9bdc9fd48f",
+    "src/postgres.rs": "79ce9a28ae3827ef46f7f3daa3a9181eb66b3a91b8f1a03ae87c57d2d5616cc7",
+    "src/postgres/lanes.rs": "1d10bfb1a3d2388cc88c1a07074dbbbf5fd94edd552969c6ff6d41926b330c3d",
+    "src/postgres/open.rs": "de71f402be3c2541958e274b50bed73861d5c08eb537ea3b503669daa66c762c",
+    "src/postgres/reads.rs": "c2f90b1e66b168aa0c80d28fd0b1461559e92c3b9fd12db36aa7a4b507ca33ec",
+    "src/postgres/shipments.rs": "78ec54e4a9f798255a6c0412bddf54d6bc9d97adfe9003f33c42c5225863509a",
+    "src/provider.rs": "b3da742391a8b0344a40ee32b5527f8957b9b7104f2b7b17cc7e19219ef960e0",
+    "src/refunds.rs": "5bf10c1c72b3ac3ca97ce77e6a71ee67caaa970a758fbadf84ae19da005b90d9",
+    "src/shipped.rs": "3b0f111103ff6ea59469548bd9ea19cd0f00fc154a5c9d79e5dffce55e59ee91",
+    "src/shipping.rs": "157d794eeeef27178f7a25052ac8fdce87b6aeb2045c288bc33339ad2f4cd137",
+    "src/tests.rs": "91be733d8251aedb55db13bde6a0e8b42805acab2737136114dfb4d63c2d648c",
+    "src/totals.rs": "8921db7cdb7798caa0ed50e8da657b84e48a29c13982f6d144fe511b0788b41a"
+  }
+}

@@ -1,4 +1,5 @@
 import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { t } from "@chase-sets/localization";
 import { createListingTargetRuntime } from "./target-runtime";
 import type { ListingTargetServices } from "./target-contracts";
 import { createHash } from "node:crypto";
@@ -35,6 +36,7 @@ import {
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
+import { CommercialTermsDomainError } from "../../../support/request-support/commercial-terms-fee-quote";
 import {
   feeLockFromMarketplaceTermsQuote,
   openMarketplaceListingTermsSession,
@@ -103,6 +105,7 @@ import {
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { createListingPhotoLines, type ListingPhotoImageWork } from "./listing-photo-line";
 import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
@@ -166,7 +169,7 @@ import {
   listSellerListings,
 } from "../read-model/queries";
 
-const MARKETPLACE_SYSTEM_TENANT_ID = "tnt_marketplace_system" as TenantId;
+const SELLER_LISTING_TENANT_ID = "tnt_identity" as TenantId;
 const MARKETPLACE_SYSTEM_USER_ID = "usr_marketplace_system" as UserId;
 const LISTING_PHOTO_UPLOAD_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const LISTING_PHOTO_JPEG_BACKGROUND = { r: 255, g: 255, b: 255 };
@@ -191,7 +194,7 @@ const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
 
 function createMarketplaceSystemContext(accountId: string): EventStoreContext {
   return {
-    tenantId: MARKETPLACE_SYSTEM_TENANT_ID,
+    tenantId: SELLER_LISTING_TENANT_ID,
     audit: {
       performedByUserId: MARKETPLACE_SYSTEM_USER_ID,
       forAccountId: accountId as AccountId,
@@ -199,7 +202,22 @@ function createMarketplaceSystemContext(accountId: string): EventStoreContext {
   };
 }
 
+/** A check made before any write that says why the command cannot go ahead. */
+class ListingPreconditionError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "ListingPreconditionError";
+  }
+}
+
 function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new ListingPreconditionError(message);
+  }
+}
+
+/** A capability the host must supply. Its absence is a fault of the deployment, never a reason to give a seller. */
+function assertSupplied(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new Error(message);
   }
@@ -215,28 +233,43 @@ const listingBatchUnknownDecision: ListingBatchDecision = {
 };
 
 /**
- * A failed batch target is terminal only when the failure provably wrote nothing: a changed request or a stale
- * stream version is `conflict`, a domain or request rejection is `error`. Anything else (infrastructure, an
- * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives.
+ * A failure is terminal only when it provably wrote nothing: a changed request or a stale stream version is
+ * `conflict`, a rejection by a known rule is `error` and carries its reason. Anything else (infrastructure, an
+ * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives; its text is
+ * for operators and is not repeated here.
  */
-function listingBatchFailure(error: unknown, version = 0): ListingBatchDecision {
-  const message = error instanceof Error ? error.message : "Listing batch target failed.";
+function classifyListingFailure(error: unknown, version = 0): ListingBatchDecision {
+  const unknown = { ...listingBatchUnknownDecision, version };
+  if (!(error instanceof Error)) return unknown;
+  const { message } = error;
   if (error instanceof MarketplaceAttemptError) {
-    const outcome =
-      error.code === "attempt_conflict" ? "conflict" : error.code === "invalid_attempt" ? "error" : "unknown";
-    return { outcome, version, message };
+    if (error.code === "history_incomplete") return unknown;
+    return { outcome: error.code === "attempt_conflict" ? "conflict" : "error", version, message };
   }
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if ((error as { code?: unknown }).code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if (error instanceof CommercialTermsDomainError)
+    // Its own text names the account.
+    return { outcome: "error", version, message: t("marketplace.features.listings.api.listingBatch.target.noTerms") };
   const rejected =
     error instanceof MarketplaceListingDomainError ||
     error instanceof MarketplaceListingRequestError ||
     error instanceof TypedIdBoundaryDomainError ||
     error instanceof MarketplaceSalesFeeQuoteStaleError ||
     error instanceof MarketplaceListingEvidenceIncompleteError ||
-    // The runtime's own precondition asserts throw plain errors before any append.
-    (error instanceof Error && error.constructor === Error && code === undefined);
-  return { outcome: rejected ? "error" : "unknown", version, message };
+    error instanceof ListingPreconditionError;
+  return rejected ? { outcome: "error", version, message } : unknown;
+}
+
+/** The decision for one failed target, with a cause the seller is not shown logged for operators. */
+function listingBatchFailure(listingId: string, error: unknown, version = 0): ListingBatchDecision {
+  const decision = classifyListingFailure(error, version);
+  if (decision.outcome === "unknown" || error instanceof CommercialTermsDomainError)
+    logListingFailure([listingId], error);
+  return decision;
+}
+
+function logListingFailure(targetIds: readonly string[], error: unknown): void {
+  console.warn("[marketplace] a listing command failed for a reason the seller is not shown", { targetIds, error });
 }
 
 export class MarketplaceSalesFeeQuoteStaleError extends Error {
@@ -307,6 +340,8 @@ type MarketplaceCreateListingParams = MarketplaceListingAttemptParams &
     purchaseLimits?: Partial<MarketplaceListingPurchaseLimits> | null;
     listingPhotoUploads?: readonly MarketplaceListingPhotoUpload[] | null;
     listingIdOverride?: ListingId;
+    /** Aborted when nobody waits for the answer: no further photo is started. */
+    signal?: AbortSignal;
   }>;
 type MarketplaceCreateListingResult<Fingerprint extends string | null = string | null> = Readonly<{
   listingId: ListingId;
@@ -436,6 +471,7 @@ type MarketplaceListingCoreServices = Readonly<{
         listingPhotoUploads?: readonly MarketplaceListingPhotoUpload[] | null;
         publicationScope?: "native" | "channel-only";
         listingIdOverride?: ListingId;
+        signal?: AbortSignal;
       }>,
     context: EventStoreContext,
   ) => Promise<{
@@ -449,6 +485,7 @@ type MarketplaceListingCoreServices = Readonly<{
       accountId: string;
       listingId: string;
       listingPhotoUploads: readonly MarketplaceListingPhotoUpload[];
+      signal?: AbortSignal;
     }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
@@ -475,6 +512,7 @@ type MarketplaceListingCoreServices = Readonly<{
       slotId?: string | null;
       viewKind?: string | null;
       capturedAt?: string | null;
+      signal?: AbortSignal;
     }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
@@ -586,7 +624,8 @@ type MarketplaceListingCoreServices = Readonly<{
       accountId: string;
       /**
        * The batch identity whose terminal vector Marketplace persists; each update's attempt defaults to it.
-       * Omitted only by the exempt repricing engine (`repricing:` keys) and keyless internal callers.
+       * Omitted only by the exempt repricing engine (`repricing:` keys), by callers that judge every Listing again
+       * before each send and key each update themselves, and by keyless internal callers.
        */
       batchId?: string;
       updates: readonly MarketplaceBulkListingPriceUpdateInput[];
@@ -799,6 +838,10 @@ type MarketplaceListingCoreServices = Readonly<{
   listItemListings: (productId: string, listingId?: string) => ReturnType<typeof listItemListings>;
   getInventoryItemSupply: (itemId: string, accountId?: string) => ReturnType<typeof getInventoryItemSupply>;
   loadListingState: (listingId: string) => Promise<MarketplaceListingState>;
+  /** This seller's Listing and the version a command can name to apply only over it, or null when it has none. */
+  loadOwnedListing: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<Readonly<{ state: MarketplaceListingState; version: number }> | null>;
   reconcileInventoryCapacity: (inventoryItemId: string) => Promise<void>;
   /** Raises an active Listing that offers everything in stock to the stock its item has now. */
   raiseListingFollowingStock: (listingId: string) => Promise<void>;
@@ -915,6 +958,7 @@ function normalizeAnonymousOwnerId(value: string) {
 }
 
 export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): MarketplaceListingServices {
+  const photoLines = createListingPhotoLines(deps.listingPhotoImageWork);
   const listingCodec = createPassthroughDomainEventCodec<MarketplaceListingEvent>();
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
@@ -999,7 +1043,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     recordCommittedEvents(storedEvents);
     const state = applyEvents(loaded.state, owner.evolve, newEvents);
     const version = storedEvents.at(-1)?.streamVersion ?? loaded.version;
-    owner.repository.scheduleSnapshot?.({ streamId: input.streamId, priorVersion: loaded.version, version, state });
+    owner.repository.scheduleSnapshot?.({ streamId: input.streamId, loaded, storedEvents, state });
     return { state, version, newEvents };
   }
   function assertExpectedListingVersion(streamId: string, expected: number | undefined, actual: number) {
@@ -1098,7 +1142,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     earlierListingIds?: readonly string[],
   ): Promise<{ version: number; state: MarketplaceListingState }> {
     const appendToStreams = deps.eventStore.appendToStreams;
-    assert(appendToStreams, "Atomic inventory listing registration is unavailable.");
+    assertSupplied(appendToStreams, "Atomic inventory listing registration is unavailable.");
     const capacityStreamId = inventoryListingCapacityStreamId(inventoryItemId);
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1168,7 +1212,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     expectedListingVersion?: number,
   ): Promise<number> {
     const appendToStreams = deps.eventStore.appendToStreams;
-    assert(appendToStreams, "Atomic inventory listing capacity writes are unavailable.");
+    assertSupplied(appendToStreams, "Atomic inventory listing capacity writes are unavailable.");
     const listingStreamId = `marketplace.listing-${listingId}`;
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1281,8 +1325,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         recordCommittedEvents(results.flatMap((result) => result.storedEvents));
         repository.scheduleSnapshot?.({
           streamId: listingStreamId,
-          priorVersion: listing.version,
-          version: listing.version + listingEvents.length,
+          loaded: listing,
+          storedEvents: results.find((result) => result.streamId === listingStreamId)?.storedEvents ?? [],
           state: nextListing,
         });
         return listing.version + listingEvents.length;
@@ -1467,8 +1511,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         priceAmount,
         evaluatedAt,
       });
-    } catch {
-      throw new Error("Listing evidence requirements are unavailable.");
+    } catch (cause) {
+      throw new Error("Listing evidence requirements are unavailable.", { cause });
     }
   }
 
@@ -1715,12 +1759,26 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return normalizeAnonymousListingDraftRow(result.rows[0]);
   }
 
+  /** No Listing records the photos of an upload that failed part way, so nothing would remove their files later. */
+  async function removeStoredPhotos(photos: readonly MarketplaceListingPhoto[]) {
+    const keys = photos.flatMap(({ assetSet }) =>
+      [assetSet.source, ...assetSet.variants].map(({ storageKey }) => storageKey),
+    );
+    if (keys.length === 0) return;
+    try {
+      await deps.listingPhotoStorage?.deleteObjects?.(keys);
+    } catch {
+      // What stopped the upload is what the caller has to hear about.
+    }
+  }
+
   async function normalizePhotoUploads(
     params: Readonly<{
       accountId: string;
       listingId: string;
       listingPhotoUploads: readonly MarketplaceListingPhotoUpload[];
       existingEvidence?: readonly MarketplaceListingPhoto[];
+      signal?: AbortSignal;
     }>,
   ): Promise<MarketplaceListingPhoto[]> {
     if (params.listingPhotoUploads.length === 0) {
@@ -1731,7 +1789,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     for (const upload of params.listingPhotoUploads) {
       assertSafeAuthoredText("listing-evidence-alt-text", upload.altText?.trim());
     }
-    assert(deps.listingPhotoStorage, "Listing photo storage is not configured.");
+    assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
 
     const gatePolicy = await resolveListingGatePolicy();
     const maxListingEvidenceUploadMb = gatePolicy.maxListingEvidenceUploadBytes / (1024 * 1024);
@@ -1744,36 +1802,52 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       `A listing can carry at most ${gatePolicy.maxListingEvidenceCount} evidence images.`,
     );
     const generatedAt = new Date().toISOString();
+    const photoStorage = deps.listingPhotoStorage;
     const photos: MarketplaceListingPhoto[] = [];
-    for (const [index, upload] of params.listingPhotoUploads.entries()) {
-      const contentType = upload.contentType.toLowerCase();
-      assert(
-        LISTING_PHOTO_UPLOAD_CONTENT_TYPES.has(contentType),
-        "Listing evidence must be JPEG, PNG, or WebP images.",
-      );
-      assert(upload.body.byteLength > 0, "Listing photo uploads cannot be empty.");
-      assert(
-        upload.body.byteLength <= gatePolicy.maxListingEvidenceUploadBytes,
-        `Listing photo uploads cannot exceed ${maxListingEvidenceUploadMb} MB.`,
-      );
+    const storeAll = async (imageWork: ListingPhotoImageWork) => {
+      for (const [index, upload] of params.listingPhotoUploads.entries()) {
+        const contentType = upload.contentType.toLowerCase();
+        assert(
+          LISTING_PHOTO_UPLOAD_CONTENT_TYPES.has(contentType),
+          "Listing evidence must be JPEG, PNG, or WebP images.",
+        );
+        assert(upload.body.byteLength > 0, "Listing photo uploads cannot be empty.");
+        assert(
+          upload.body.byteLength <= gatePolicy.maxListingEvidenceUploadBytes,
+          `Listing photo uploads cannot exceed ${maxListingEvidenceUploadMb} MB.`,
+        );
 
-      const photoId = createId("lpho");
-      photos.push(
-        await normalizeListingPhoto({
-          sourceBody: upload.body,
-          storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
-          photoId,
-          originalFilename: upload.originalFilename,
-          altText: upload.altText ?? null,
-          slotId: upload.slotId ?? null,
-          viewKind: upload.viewKind ?? null,
-          capturedAt: upload.capturedAt ?? null,
-          sortOrder: existingActiveCount + index,
-          generatedAt,
-          photoStorage: deps.listingPhotoStorage,
-        }),
-      );
-    }
+        const photoId = createId("lpho");
+        photos.push(
+          await normalizeListingPhoto({
+            sourceBody: upload.body,
+            storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
+            photoId,
+            originalFilename: upload.originalFilename,
+            altText: upload.altText ?? null,
+            slotId: upload.slotId ?? null,
+            viewKind: upload.viewKind ?? null,
+            capturedAt: upload.capturedAt ?? null,
+            sortOrder: existingActiveCount + index,
+            generatedAt,
+            photoStorage,
+            imageWork,
+          }),
+        );
+      }
+    };
+    await photoLines.upload(
+      params.accountId,
+      async (imageWork) => {
+        try {
+          await storeAll(imageWork);
+        } catch (error) {
+          await removeStoredPhotos(photos);
+          throw error;
+        }
+      },
+      params.signal,
+    );
 
     assertEvidenceCountAndBytesWithinBudget({
       existingEvidence,
@@ -2070,6 +2144,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             accountId: params.accountId,
             listingId,
             listingPhotoUploads: params.listingPhotoUploads,
+            signal: params.signal,
           },
           context,
         );
@@ -2098,6 +2173,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       accountId: params.accountId,
       listingId,
       listingPhotoUploads: params.listingPhotoUploads ?? [],
+      signal: params.signal,
     });
     const evaluatedAt = new Date().toISOString();
     const native = params.publicationScope !== "channel-only";
@@ -2115,8 +2191,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           priceAmount: params.priceAmount,
           evaluatedAt,
         });
-      } catch {
-        throw new Error("Listing evidence requirements are unavailable.");
+      } catch (cause) {
+        throw new Error("Listing evidence requirements are unavailable.", { cause });
       }
     }
     const evidenceRequirements =
@@ -2177,6 +2253,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       accountId: string;
       listingId: string;
       listingPhotoUploads: readonly MarketplaceListingPhotoUpload[];
+      signal?: AbortSignal;
     }>,
     context: EventStoreContext,
   ) {
@@ -2186,6 +2263,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       listingId: params.listingId,
       listingPhotoUploads: params.listingPhotoUploads,
       existingEvidence: listing.evidence,
+      signal: params.signal,
     });
 
     const result = await commandHandler({
@@ -2258,7 +2336,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             context,
           });
         } catch (error) {
-          decided.set(update.listingId, listingBatchFailure(error));
+          decided.set(update.listingId, listingBatchFailure(update.listingId, error));
         }
       }
 
@@ -2279,9 +2357,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         let laneOutcomes: Awaited<ReturnType<typeof lane>>;
         try {
           laneOutcomes = await lane(laneItems);
-        } catch {
+        } catch (error) {
           // The chunk's one transaction may have committed: every target in it is unknown.
           laneOutcomes = [];
+          logListingFailure(
+            laneItems.map((item) => item.streamId.slice("marketplace.listing-".length)),
+            error,
+          );
         }
         for (const laneOutcome of laneOutcomes) {
           const listingId = laneOutcome.streamId.slice("marketplace.listing-".length);
@@ -2303,7 +2385,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               version: laneOutcome.version,
               message: laneOutcome.error?.message ?? "The Listing changed before this price update applied.",
             });
-          else decided.set(listingId, listingBatchFailure(laneOutcome.error, laneOutcome.version));
+          else decided.set(listingId, listingBatchFailure(listingId, laneOutcome.error, laneOutcome.version));
         }
       }
 
@@ -2474,7 +2556,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       };
     },
     createListingFromInventorySnapshot: async (params, context) => {
-      attemptFor("listing.create", params, { ...params }, params.inventoryItemId, params.listingIdOverride);
+      attemptFor(
+        "listing.create",
+        params,
+        { ...params, signal: undefined },
+        params.inventoryItemId,
+        params.listingIdOverride,
+      );
       const prepare = async () => {
         const { gradedCard, selectedOptions } = await resolveInventoryRecordedItem(params);
         const current = await resolveInventoryCurrentItem(params, context);
@@ -2524,6 +2612,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           purchaseLimits: params.purchaseLimits,
           listingIdOverride: params.listingIdOverride,
           listingPhotoUploads: params.listingPhotoUploads,
+          signal: params.signal,
           idempotencyKey: params.idempotencyKey,
           requestHash: params.requestHash,
         },
@@ -2542,13 +2631,19 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       }
       const photo = listing.evidence.find((entry) => entry.photoId === params.photoId && entry.status === "active");
       if (!photo) return null;
-      assert(deps.listingPhotoStorage, "Listing photo storage is not configured.");
-      const source = await deps.listingPhotoStorage.getObject(photo.assetSet.source.storageKey);
-      if (!source) return null;
-      const body = await sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
-        .flatten({ background: LISTING_PHOTO_JPEG_BACKGROUND })
-        .jpeg({ quality: LISTING_PHOTO_JPEG_QUALITY })
-        .toBuffer();
+      assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
+      const photoStorage = deps.listingPhotoStorage;
+      const body = await photoLines.download(params.accountId, (imageWork) =>
+        imageWork(async () => {
+          const source = await photoStorage.getObject(photo.assetSet.source.storageKey);
+          if (!source) return null;
+          return sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
+            .flatten({ background: LISTING_PHOTO_JPEG_BACKGROUND })
+            .jpeg({ quality: LISTING_PHOTO_JPEG_QUALITY })
+            .toBuffer();
+        }),
+      );
+      if (!body) return null;
       assert(body.byteLength <= LISTING_PHOTO_JPEG_MAX_BYTES, "Listing photo JPEG exceeds the byte budget.");
       return { body, etag: `"${createHash("sha256").update(body).digest("hex")}"` };
     },
@@ -2575,7 +2670,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       );
       assert(target, "Listing evidence entry was not found.");
       assertSafeAuthoredText("listing-evidence-alt-text", params.upload.altText?.trim(), target.altText);
-      assert(deps.listingPhotoStorage, "Listing photo storage is not configured.");
+      assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
       const gatePolicy = await resolveListingGatePolicy();
       const contentType = params.upload.contentType.toLowerCase();
       assert(
@@ -2589,20 +2684,27 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       );
 
       const photoId = createId("lpho");
-      const replacement = await normalizeListingPhoto({
-        sourceBody: params.upload.body,
-        storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
-        photoId,
-        originalFilename: params.upload.originalFilename,
-        altText: params.upload.altText ?? target.altText,
-        slotId: params.slotId ?? target.slotId,
-        viewKind: params.viewKind ?? target.viewKind,
-        capturedAt: params.capturedAt ?? null,
-        replacesPhotoId: target.photoId,
-        sortOrder: target.sortOrder,
-        generatedAt: new Date().toISOString(),
-        photoStorage: deps.listingPhotoStorage,
-      });
+      const photoStorage = deps.listingPhotoStorage;
+      const replacement = await photoLines.upload(
+        params.accountId,
+        (imageWork) =>
+          normalizeListingPhoto({
+            sourceBody: params.upload.body,
+            storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
+            photoId,
+            originalFilename: params.upload.originalFilename,
+            altText: params.upload.altText ?? target.altText,
+            slotId: params.slotId ?? target.slotId,
+            viewKind: params.viewKind ?? target.viewKind,
+            capturedAt: params.capturedAt ?? null,
+            replacesPhotoId: target.photoId,
+            sortOrder: target.sortOrder,
+            generatedAt: new Date().toISOString(),
+            photoStorage,
+            imageWork,
+          }),
+        params.signal,
+      );
 
       // Governance is evaluated against the post-replacement active set: the
       // demoted target no longer counts, the replacement does.
@@ -2825,7 +2927,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           );
           return { kind: "runnable", target: { targetId: update.listingId, update, attempt } };
         } catch (error) {
-          return { kind: "rejected", targetId: update.listingId, decision: listingBatchFailure(error) };
+          return {
+            kind: "rejected",
+            targetId: update.listingId,
+            decision: listingBatchFailure(update.listingId, error),
+          };
         }
       });
       const runnable = prepared.flatMap((entry) => (entry.kind === "runnable" ? [entry.target] : []));
@@ -2840,7 +2946,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       });
 
       if (params.batchId === undefined) {
-        // Exempt engine and keyless internal callers carry no batch vector.
+        // These callers carry no batch vector; a keyed update still replays its own receipt.
         const decided = await driveBulkPriceUpdates(params.accountId, runnable, context);
         return prepared.map((entry) =>
           entry.kind === "rejected"
@@ -2892,7 +2998,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 ...(result.noOp ? { noOp: true as const } : {}),
               });
             } catch (error) {
-              decided.set(target.targetId, listingBatchFailure(error));
+              decided.set(target.targetId, listingBatchFailure(target.targetId, error));
             }
           }
           return decided;
@@ -3457,7 +3563,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
       return { checked: candidates.length, started, skipped };
     },
-    listSellerListings: (params) => listSellerListings(deps.db, params),
+    listSellerListings: (params) =>
+      listSellerListings(deps.db, { ...params, photoDelivery: deps.listingPhotoStorage?.publicDelivery }),
     getSellerListingStatusCounts: (accountId) => getSellerListingStatusCounts(deps.db, accountId),
     listSellerInventoryItemSupply: (params) => listSellerInventoryItemSupply(deps.db, params),
     hasSellerSupplyLocationNamed: (params) => hasSellerSupplyLocationNamed(deps.db, params),
@@ -3546,6 +3653,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     getInventoryItemSupply: (itemId, accountId) => getInventoryItemSupply(deps.db, itemId, accountId),
     ...createListingTargetRuntime({ eventStore: deps.eventStore, authority: deps.listingTargetAuthority }),
     loadListingState: async (listingId) => (await repository.load(`marketplace.listing-${listingId}`)).state,
+    loadOwnedListing: async ({ listingId, accountId }) => {
+      const { state, version } = await repository.load(`marketplace.listing-${listingId}`);
+      return state.listingId !== null && state.accountId === accountId ? { state, version } : null;
+    },
     reconcileInventoryCapacity,
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
@@ -3567,3 +3678,9 @@ const decideUnfencedMarketplaceListing: typeof decideMarketplaceListing = (state
   );
   return decideMarketplaceListing(state, command);
 };
+
+/** Why a Listing command provably wrote nothing, or null when it may have been applied or may pass when sent again. */
+export function listingCommandRefusal(error: unknown): string | null {
+  const decision = classifyListingFailure(error);
+  return decision.outcome === "error" ? (decision.message ?? null) : null;
+}

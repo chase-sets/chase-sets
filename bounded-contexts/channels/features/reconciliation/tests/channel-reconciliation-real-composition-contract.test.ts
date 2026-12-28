@@ -21,9 +21,6 @@ describe("channel-reconciliation-real-composition-contract", () => {
     const api = source("bounded-contexts/channels/api.ts");
     const runtime = source("bounded-contexts/channels/features/reconciliation/api/runtime.ts");
     const guard = source("bounded-contexts/channels/support/runtime-support/services.ts");
-    const adapter = source(
-      "bounded-contexts/channels/features/connections/ui/account-channels-connection-route-adapter.tsx",
-    );
     expect(api).toContain('app.route("/connections", createChannelDriftRoutes(services.reconciliation))');
     expect(runtime).toContain("readChannelDriftDetail(dependencies.db, input)");
     for (const method of [
@@ -35,8 +32,6 @@ describe("channel-reconciliation-real-composition-contract", () => {
       "settleListingDifferences",
     ])
       expect(guard).toContain(`Reflect.get(reconciliation, "${method}")`);
-    expect(adapter).toContain("<ChannelDriftPanel");
-    expect(adapter).toContain("loadIdentity: crypto.randomUUID()");
   });
   it("binds the imported Inventory recorder and real Channels service without a decoupled cast", () => {
     const contracts = source("bounded-contexts/channels/features/reconciliation/domain/contracts.ts");

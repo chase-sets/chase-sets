@@ -38,6 +38,7 @@ import {
   normalizeReturnShipmentLabelFailureReason,
   returnShipmentDeliveryStageRank,
   type ReturnShipmentCostPayer,
+  type UnsettledReturnLabelReason,
   type ReturnShipmentExceptionType,
   type ReturnShipmentLabelFailureReason,
   type ReturnShipmentLabelStatus,
@@ -237,6 +238,16 @@ export type VoidReturnShipmentLabelCommand = Readonly<{
   voidedAt: string;
 }>;
 
+export type RecordReturnShipmentUnusedLabelNotRefundedCommand = Readonly<{
+  type: "RecordReturnShipmentUnusedLabelNotRefunded";
+  reason: UnsettledReturnLabelReason;
+  failureDetail: string | null;
+  postageProviderName: string;
+  postageProviderMode: string;
+  metadata: ReturnShipmentFactMetadata;
+  recordedAt: string;
+}>;
+
 export type RecordReturnShipmentCarrierAcceptedCommand = Readonly<{
   type: "RecordReturnShipmentCarrierAccepted";
   detail?: string | null;
@@ -261,6 +272,8 @@ export type RecordReturnShipmentDeliveredCommand = Readonly<{
 export type CompleteReturnShipmentFacilityIntakeCommand = Readonly<{
   type: "CompleteReturnShipmentFacilityIntake";
   intake: ReturnShipmentFacilityIntake;
+  /** When the operator finished the intake. The event's own time keeps it. */
+  completedAt: string;
   metadata: ReturnShipmentFactMetadata;
 }>;
 
@@ -296,6 +309,7 @@ export type ReturnShipmentCommand =
   | RequestReturnShipmentCommand
   | MarkReturnShipmentLabelReadyCommand
   | RecordReturnShipmentLabelPurchaseFailedCommand
+  | RecordReturnShipmentUnusedLabelNotRefundedCommand
   | VoidReturnShipmentLabelCommand
   | RecordReturnShipmentCarrierAcceptedCommand
   | RecordReturnShipmentInTransitCommand
@@ -721,6 +735,35 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
         },
       ];
     }
+    case "RecordReturnShipmentUnusedLabelNotRefunded": {
+      assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
+      assert(
+        state.status !== "requested" || command.reason === "label-purchase-unconfirmed",
+        "A return shipment that awaits a label can still use this one.",
+      );
+      // The return's own label, bought or given back, says more about it than one it never used.
+      if (
+        state.labelStatus === "ready" ||
+        state.labelStatus === "voided" ||
+        state.labelFailureReason === command.reason
+      ) {
+        return [];
+      }
+      return [
+        {
+          type: "fulfillment.return-shipment.label-purchase-failed.v1",
+          data: {
+            returnShipmentId: state.returnShipmentId,
+            failureReason: command.reason,
+            failureDetail: normalizeOptionalText(command.failureDetail),
+            postageProviderName: normalizeOptionalText(command.postageProviderName),
+            postageProviderMode: normalizeOptionalText(command.postageProviderMode),
+            metadata: normalizeMetadata(state.remedyId!, command.metadata),
+            failedAt: ensureIsoTimestamp(command.recordedAt, "An unused label must record a timestamp."),
+          },
+        },
+      ];
+    }
     case "VoidReturnShipmentLabel": {
       assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
       assert(state.remedyId !== null, "Return shipment must reference a remedy.");
@@ -813,7 +856,7 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
     case "CompleteReturnShipmentFacilityIntake": {
       assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
       assert(state.remedyId !== null, "Return shipment must reference a remedy.");
-      const intake = normalizeReturnShipmentFacilityIntake(command.intake);
+      const intake = normalizeReturnShipmentFacilityIntake(command.intake, command.completedAt);
       const metadata = normalizeMetadata(state.remedyId!, command.metadata);
       assert(
         state.destinationSnapshot?.destinationType === "platform-facility",
@@ -874,7 +917,7 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
       const correction = normalizeReturnShipmentIntakeCorrection(command.correction);
       assert(
         Date.parse(correction.correctedAt) >= Date.parse(state.facilityIntake.receivedAt),
-        "An intake correction cannot predate intake completion.",
+        "An intake correction cannot be earlier than the package's receipt.",
       );
       return [
         {

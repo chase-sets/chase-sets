@@ -218,6 +218,9 @@ impl Projection for Inventory {
                 self.terminal(handler, row, "released", "releasedAt").await
             }
             "inventory.hold.expired" => self.terminal(handler, row, "expired", "expiredAt").await,
+            "inventory.hold.consumed" => {
+                self.terminal(handler, row, "consumed", "consumedAt").await
+            }
             _ => Err(Error::State),
         }
     }

@@ -39,7 +39,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
-import { withProjectionTransaction } from "./projection-transactions";
+import { createProjectionAwarePool, withProjectionTransaction } from "./projection-transactions";
 import { createProjectionGroupWorkerRunner } from "../platform-runtime/worker";
 import { createApiHost, seedApiHostIfEmpty, type ApiContextRegistry } from "../platform-runtime/api";
 
@@ -776,6 +776,55 @@ describeDb("projection operations Postgres integration", () => {
       fencingToken: null,
     });
     await expect(readSubscriptionApplicationRows("synthetic-local:target:v1")).resolves.toEqual([]);
+  });
+
+  it("a local rebuild advances the group's active generation and leaves an unfinished rebuild alone", async () => {
+    const key = { targetContextName: "target", projectionName: "synthetic-local" };
+    const generations: (string | undefined)[] = [];
+    // Reads on the replay's own transaction while that is open.
+    const readGeneration = () => loadProjectionGroupGeneration(createProjectionAwarePool(pools.target), key);
+    const sets = [
+      {
+        projectionName: key.projectionName,
+        handlers: {
+          "target.recorded": async () => {
+            generations.push((await readGeneration())?.activeGeneration);
+          },
+        },
+      },
+    ];
+    await createPostgresEventStore({ pool: pools.target }).appendToStream({
+      streamId: "target.item-local",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "target.recorded", payload: {} }],
+    });
+    // Without a group sync there is no generation to advance.
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toBeNull();
+
+    await pools.target.query(
+      `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+       VALUES ('target', 'synthetic-local', 'active', now()), ('target', 'items', 'active', now())`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    // Once before the reset, for a rebuild that dies halfway, and once after the replay.
+    expect(generations).toEqual([undefined, "2"]);
+    await expect(readGeneration()).resolves.toMatchObject({ activeGeneration: "3", state: "active" });
+    await expect(
+      loadProjectionGroupGeneration(pools.target, { ...key, projectionName: "items" }),
+    ).resolves.toMatchObject({ activeGeneration: "1" });
+
+    await pools.target.query(
+      `UPDATE event_projection_group_generations SET state = 'rebuilding', rebuilding_generation = 4
+       WHERE projection_name = 'synthetic-local'`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toEqual({
+      activeGeneration: "3",
+      rebuildingGeneration: "4",
+      state: "rebuilding",
+    });
   });
 
   it.each([false, true])(
@@ -2257,6 +2306,52 @@ describeDb("projection operations Postgres integration", () => {
     await expect(syncProjectionGroup(group)).resolves.toBeUndefined();
     expect(group.getStatus().blockedStreamCount).toBe(1);
     await expect(readGeneration()).resolves.toEqual(active);
+  });
+
+  it("reads a subscription's backlog from the databases, counting only the events it handles", async () => {
+    const mount = () =>
+      createMountedContextTestRuntime([
+        { contextName: "source", module: sourceModule, pool: pools.source, ports: {} },
+        { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
+      ]);
+    // A runner of another process: it has not run, so whatever it knows comes from the databases.
+    const backlog = () => mount().subscriptionRunners[0].readBacklog!();
+    const append = (streamId: string, eventType: string) =>
+      createPostgresEventStore({ pool: pools.source }).appendToStream({
+        streamId,
+        expectedVersion: "no_stream",
+        context: createEventStoreContext(),
+        events: [{ eventType, payload: { itemId: streamId } }],
+      });
+
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "0" });
+    await append("source.item-1", "source.item-recorded");
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "1" });
+    await syncProjectionGroup(mount().projectionGroups[0]);
+    await append("source.item-2", "source.item-ignored");
+    await append("source.scope-1", "source.item-recorded");
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "0" });
+
+    // A blocked stream is passed over, so its event no longer counts as unapplied.
+    await append("source.item-3", "source.item-recorded");
+    targetPorts.failProjectionOnce = () => true;
+    await syncProjectionGroup(mount().projectionGroups[0]);
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
+
+    // A worker reads the same of a subscription that only the native host applies.
+    const native = createSubscriptionRunner("target", pools.target, pools.source, {
+      ...createItemsSubscription(),
+      eventTypes: ["source.item-recorded"],
+      handlers: {},
+      nativeHost: true,
+    });
+    await expect(native.readBacklog!()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
+
+    // Without its recovery marker the checkpoint proves nothing.
+    await pools.target.query("DELETE FROM event_projection_recovery_markers");
+    await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: "2" });
+    await pools.source.query("ALTER TABLE event_store_events RENAME TO event_store_events_away");
+    await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: null });
   });
 
   it("load-projection-group-generation qualified folded query captures absence and active idle sync issues no marker statement", async () => {

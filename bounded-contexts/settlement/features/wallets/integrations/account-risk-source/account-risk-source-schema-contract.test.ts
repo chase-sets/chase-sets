@@ -61,18 +61,24 @@ const migrationIds = [
 
 // Fixed Settlement lifecycle evidence at abb4857e, plus the Settlement hold projection wiring in index.ts and the
 // unlogged projection migration without the dropped velocity source table, and the policy document stream version
-// column with its ledger, which index.ts spreads last.
+// column with its ledger, which index.ts spreads last. Prepaid Balance adds the wallet funding source handlers and
+// their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
+// additive wallet read-model columns with boot expansions and a migration,
+// the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
+// liability sum. The shared durable job work units gain an index of each job's open units. The shared bootstrap runs
+// the event store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted
+// index build; no Settlement statement or its order changes.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "c5c8f0fec3c66f4c69372e88b89eb49af2f1eef54e6a046c63d07bd54b41fcf1",
+  "bounded-contexts/settlement/index.ts": "1fc4bb2c0e4dc96e4e30f5e2d676d4ee5dfdc6241f0fc09e2f800e428e19d9ba",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
     "56108e18c26ef81dd582536493c83cdbec04befc41751cddb08e88d64f9f155b",
   "bounded-contexts/settlement/support/runtime-support/retention-policy.ts":
-    "26eeeb90a1a35cc56857dc8f2ab5bcc7cfdf9fd5a080b3e27ed9a861023e9380",
+    "d9924993b21b35995fb5528778173465ecb7e762c869635de184d03c64c129e2",
   "bounded-contexts/settlement/features/wallets/read-model/schema.ts":
-    "92ebd2e79e8db4eab53b591782abbd6b53ce1648fffda74b4e8b781650e01ef6",
+    "0a028581be9d530e14d968554499b9f8b366ae813980b7d37d1abb739bf0bfe0",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-adjustment-schema.ts":
     "824578ded8157062918cab45d3d456f61f819ec6337df52979ce647f6311eb7d",
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
@@ -88,19 +94,19 @@ const composedSources = {
   "bounded-contexts/settlement/features/liability-allocation/read-model/liability-allocation-schema.ts":
     "cefa38d290c93a4f58fe0f998eb0a07b0010d1d80623ee7b69283836923150d2",
   "bounded-contexts/settlement/features/liability-reconciliation/read-model/liability-reconciliation.ts":
-    "a26c692a86936b80f95347e6039a7ca7ebece7433ba3fe10a54bdb35a2946658",
+    "d0c343e60f54121d430df50768199f30d6d26848595b24e4b7671e77cfd34489",
   "bounded-contexts/settlement/features/payout-readiness/read-model/schema.ts":
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",
-  "infrastructure/event-core-postgres/schema.ts": "8fb05cb27f304dc5c43b0992f3b3ad1e98e2891407d15abec8139c63048551dc",
+  "infrastructure/event-core-postgres/schema.ts": "4b4cad979615a6d930b1e4ac7b1679c349256c95c63b24e78880a5cc618674f6",
   "infrastructure/notification-outbox/index.ts": "ddadf606f9bb6d8f12dd30f7b8247ca0fd8e0544364c2ae7060f40881a23ff29",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
-    "f7c0a3c8f42a182aac99187ae3b1426a0cb662784da59ca2b778a5369414fa45",
+    "51dabbce483a122308ce884ff628ea50c681e48063524b8fa183ddc99cba8b84",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "c8033519e2f585ce1c025d864803a3ce5eae21f132ffac9a4f20bdedfce55f1d",
+    "012a1431d9cbdb9f6463cdda9bbae79284c7362f30186bd1ea4d71ebc212197b",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "2eaaf3d28eaf69c7f8f7323aa17cc05af533ff8ac00f66e1a8a9373804c2e016",
+    "b2fb05660e40432e11e8d5fb7a7f7708d5f43da69a6917d057299bdc08753ba5",
 } as const;
 
 function declarations(text: string) {

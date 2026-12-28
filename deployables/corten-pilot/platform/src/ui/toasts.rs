@@ -1,4 +1,4 @@
-// corten ui 0.1.0: toasts 5e7873fcf1318a05
+// corten ui 0.7.0: toasts 5e7873fcf1318a05
 //! The look and place of corten-ui's `Toaster` written inside it: a box at the bottom right of
 //! the window while there is a message, with its close button. The app lists
 //! `corten_ui::COMPONENTS` too, and puts it in the layout once:

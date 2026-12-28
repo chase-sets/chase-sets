@@ -300,7 +300,7 @@ async fn items_live(
                 None => Fragment::new(html),
             }
         });
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// What a reconnecting browser had counted, and the realtime cursor to go on from.

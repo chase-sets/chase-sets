@@ -7,7 +7,11 @@ use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
-use tokio_postgres::{Client, Row, Statement, error::SqlState, types::ToSql};
+use tokio_postgres::{
+    Client, Row, Statement,
+    error::SqlState,
+    types::{ToSql, Type},
+};
 
 // Same cursor protocol as bounded-context-runtime/subscription-store.ts.
 // Runtime ledger completion clears all sites on this same transaction.
@@ -175,6 +179,8 @@ pub struct Handler<'a> {
     on_rejection: Option<OnRejection>,
     /// The owner keys a write could not close.
     unsettled: Vec<String>,
+    /// Whether it left work for after its rollback.
+    pub(super) deferred: bool,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -244,6 +250,7 @@ impl<'a> Handler<'a> {
             signals: false,
             on_rejection: None,
             unsettled: Vec::new(),
+            deferred: false,
         }
     }
 
@@ -267,6 +274,7 @@ impl<'a> Handler<'a> {
             signals: true,
             on_rejection: None,
             unsettled: Vec::new(),
+            deferred: false,
         }
     }
 
@@ -377,6 +385,36 @@ impl<'a> Handler<'a> {
             Err(error) if error.code() == Some(&SqlState::T_R_SERIALIZATION_FAILURE) => Ok(None),
             Err(error) => Err(rejection(error)),
         }
+    }
+
+    /// `query` for SQL put together from constants, each parameter with the type
+    /// it is sent as: a text the statement casts itself goes as text, as the
+    /// incumbent's driver sends it.
+    pub(super) async fn query_typed(
+        &self,
+        sql: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<Vec<Row>, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .query_typed(sql, params)
+            .await
+            .map_err(rejection)
+    }
+
+    /// `query_typed` for how many rows the statement changed.
+    pub(super) async fn execute_typed(
+        &self,
+        sql: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<u64, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .execute_typed(sql, params)
+            .await
+            .map_err(rejection)
     }
 
     /// A text-bound write an incumbent handler makes outside its transaction
@@ -500,13 +538,19 @@ impl<'a> Handler<'a> {
     /// the incumbent's throw is. Any failed read, or a handler with no source
     /// session, is transient, so the group retries the fact.
     pub async fn source_stream(&self) -> Result<Vec<Fact>, Error> {
+        let (_, fact) = self.source.ok_or(Error::State)?;
+        self.source_history(&fact.stream).await
+    }
+
+    /// `source_stream` of another stream of the source context.
+    pub async fn source_history(&self, stream: &str) -> Result<Vec<Fact>, Error> {
         self.guard()?;
-        let (source, fact) = self.source.ok_or(Error::State)?;
+        let (source, _) = self.source.ok_or(Error::State)?;
         let read = async {
             let mut history = Vec::new();
             loop {
                 let from = next_version(&history)?;
-                let page = source.stream(&fact.stream, from, STREAM_PAGE).await?;
+                let page = source.stream(stream, from, STREAM_PAGE).await?;
                 let full = page.len() as i64 == STREAM_PAGE;
                 history.extend(page);
                 if !full {

@@ -24,7 +24,11 @@ import {
   createMobileMessageAdapters,
   createPlatformEmailNotificationAdapter,
 } from "@chase-sets/notifications/server";
-import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
+import {
+  createPaymentProcessorGateway,
+  type PrepaidBalanceSwitch,
+  type PrepaidRefundAuthority,
+} from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
 import {
   aliasSearchContributionEnabled,
@@ -53,10 +57,14 @@ import {
 } from "@chase-sets/identity/server";
 import {
   activateMarketplaceLabelPostage,
+  applyKeptSettlementWalletFundingFacts,
   createMoneyMovementGateway,
+  createMountedWalletFundingRefundAttentionPort,
   createSettlementOperationsRecorder,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidRefundAuthority,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
 import {
@@ -154,7 +162,7 @@ import {
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
-import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
+import { createAgentWebhookOrderResolvers, createMountedConnectorPairingRevocation } from "@chase-sets/auth/server";
 import {
   createTaxQuoteHostPort,
   getActivePolicy,
@@ -176,11 +184,14 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
+import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import {
+  composedNativeJobs,
   nativeEmail,
-  nativeJobIncumbent,
+  nativeEvidence,
   nativeJobRunsApart,
   nativeJobSchedules,
+  placeNativeJobs,
   type NativeJobName,
 } from "./native-jobs";
 
@@ -343,6 +354,7 @@ const readCommittedManualPayoutReviewBadge: SettlementServices["readCommittedMan
   ? createCommittedManualPayoutReviewBadgeReader(pools.identity)
   : undefined;
 const supportEvidenceCleanupHostPort = createSupportEvidenceCleanupHostPort(config, logger);
+const walletFundingRefundAttention = createMountedWalletFundingRefundAttentionPort(() => runtime?.services.payments);
 // Accepted offers become orders here, so the worker refuses an untaxed order the way the API does.
 const taxQuoteHostPort = createTaxQuoteHostPort(config);
 const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation) =>
@@ -391,6 +403,20 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
             channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
         : {}),
+      // The worker settles refunds of added funds that an API request left unfinished, so it needs
+      // the same Settlement authority the API binds.
+      ...(pools.settlement
+        ? ({
+            prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
+            prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+          } satisfies Readonly<{
+            prepaidRefundAuthority: PrepaidRefundAuthority;
+            prepaidBalanceSwitch: PrepaidBalanceSwitch;
+          }>)
+        : {}),
+      // Before Settlement returns a failed refund to the balance from its fact, it asks Payments
+      // whether a report that the refund was paid stands against the failure.
+      ...(pools.settlement && pools.payments ? { walletFundingRefundAttention } : {}),
       ...({
         postagePolicyResolver: () => getActivePolicy(pools.ordering),
         productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(pools.catalog, ids),
@@ -423,6 +449,9 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       marketplaceChannelInboundClamp,
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
+      ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
+      // Closing an account here ends its TCGplayer extension's grant in Auth.
+      connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),
@@ -460,10 +489,56 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(marketplaceLabelPostageActivation ? { marketplaceLabelPostageActivation } : {}),
     },
   });
+const notificationOutboxContextNames = collectNotificationOutboxContextNames(workerContextRegistry);
+// Every job this worker runs, each on its TypeScript runner.
+const composeJobs = (runtime: WorkerHostRuntime) =>
+  createPlatformWorkerJobComposition(
+    {
+      services: runtime.services,
+      runtime,
+      ports: {
+        googleShoppingMerchantClientForMode: (mode) =>
+          createGoogleShoppingMerchantClient(
+            config.googleMerchant,
+            mode,
+            logger,
+            (secretName) => process.env[secretName],
+          ),
+      },
+      config,
+      controlPlane,
+      logger,
+      notification: platformWorkerGroupsEnabled
+        ? {
+            emailAdapter: emailNotificationAdapter,
+            mobileMessageAdapters: () => createMobileMessageAdapters(config.mobileMessaging),
+            outboxContextNames: notificationOutboxContextNames,
+          }
+        : undefined,
+    },
+    {
+      workSignalCleanup: () => ({
+        workSignalStore,
+        intervalMs: config.workSignalCleanupIntervalMs,
+        observer: createProjectionWakeSchedulerLogObserver(),
+      }),
+      retentionSweep: () => ({
+        targets: collectRetentionSweepTargets(runtime, pools.control),
+        observer: createRetentionSweepLogObserver(logger),
+      }),
+    },
+  );
 
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
-const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
+const listedNativeJobs = nativeJobSchedules(config.nativeJobs, config);
 const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
+const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
+const nativeJobGoogleShopping = nativeGoogleShopping(config);
+const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
+const nativeJobEvidence = nativeEvidence(
+  supportEvidenceCleanupHostPort.supportEvidenceCleanup,
+  config.supportEvidenceStorage,
+);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -474,6 +549,7 @@ const discoveryCategoryStartup = await admitDiscoveryCategoryStartup({
   ownerId: config.workerId,
   logger,
 });
+let jobComposition: ReturnType<typeof createPlatformWorkerJobComposition>;
 try {
   if (config.runtimeProfile === "landing") {
     runtime = constructWorkerRuntime();
@@ -498,11 +574,19 @@ try {
     });
     runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
   }
+  jobComposition = composeJobs(runtime);
 } catch (error) {
   // A failed startup frees the admission now rather than at its expiry.
   await discoveryCategoryStartup.end();
   throw error;
 }
+// The host takes the place of a runner this worker composed and is told of no other job.
+const nativeJobs = composedNativeJobs(listedNativeJobs, jobComposition);
+for (const job of config.nativeJobs.filter((name) => !nativeJobs.some((native) => native.name === name)))
+  logger.warn("Native job not started; this worker does not run the job.", {
+    type: "native-job-host.not_composed",
+    job,
+  });
 
 const discoveryCategory = await startDiscoveryCategoryNative({
   // Native in every worker but a landing one, which runs no Discovery
@@ -536,6 +620,13 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // served by the same host on its own socket, binding the context it works on.
   // A job that refuses at boot stays on TypeScript.
   ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
+  // Default off. When native, the same host also reads every context its projections use
+  // once a second, through this worker's own query pools, and caught-up groups rest on it.
+  // A development stack has no pooler; there the host reads over its verified URLs. A check
+  // that refuses at boot leaves every group polled as without it.
+  ...(config.nativeIdleCheck === "native"
+    ? { idle: config.discoveryLocalHost ? config.discoveryCategoryHostUrls : config.contextDatabaseUrls }
+    : {}),
   // The marketplace indexing decision this worker's TypeScript market and feed
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
@@ -544,9 +635,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the host of a reaction or a job appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
-  // The account this worker moves money on; the host is given it only with a job
-  // that asks Stripe. Without one such a job stays here, on the stand-in gateway.
-  ...(config.moneyMovement.kind === "stripe"
+  // The account this worker moves money and takes payments on; the host is given it only with
+  // a job that asks Stripe. While either is a stand-in, such a job stays here.
+  ...(config.moneyMovement.kind === "stripe" && config.paymentProcessor.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),
   // The account this worker buys labels on, likewise only with a job that asks
@@ -560,13 +651,58 @@ const discoveryCategory = await startDiscoveryCategoryNative({
         },
       }
     : {}),
+  // The account this worker embeds search texts with, likewise only with the job that
+  // asks Voyage. While this worker embeds none itself, no host does.
+  ...(nativeJobVoyage ? { voyage: nativeJobVoyage } : {}),
+  // What this worker's Google Shopping schedules queue, only with a job that queues it.
+  // While this worker schedules neither, no host does.
+  ...(nativeJobGoogleShopping ? { googleShopping: nativeJobGoogleShopping } : {}),
+  // The merchant account this worker syncs with and how far it may go, only with a lane that
+  // asks Google. A dry run is given nothing to send with.
+  ...(nativeJobGoogleMerchant ? { googleMerchant: nativeJobGoogleMerchant } : {}),
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
+  // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
+  // host is told only with the job that takes its place. Without them that job stays here.
+  ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
+  // This worker's application at eBay and the keys of sellers' credentials, or that it has none;
+  // the host is told only with a job that works with sellers' eBay accounts.
+  ebay: { application: config.ebayOAuthConfiguration, keyring: config.channelCredentialKeyring },
+  // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
+  // only with the job that settles wallet fundings.
+  prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
+// Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
+// on; with it off this reads nothing. The worker does not wait for it: every step is safe to run
+// beside the schedule and arriving facts, which apply the same facts again. A failure leaves them
+// kept and does not stop the worker.
+if (config.runtimeProfile !== "landing") {
+  void applyKeptSettlementWalletFundingFacts(pools.settlement, walletFundingRefundAttention, (accountId, error) =>
+    logger.warn("Could not apply an account's kept wallet funding facts; they stay kept.", {
+      type: "settlement.prepaid_balance.kept_facts_account_failed",
+      accountId,
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  )
+    .then((result) => {
+      if (result.applied > 0 || result.held > 0 || result.failed > 0) {
+        logger.info("Applied wallet funding facts kept while Prepaid Balance was off.", {
+          type: "settlement.prepaid_balance.kept_facts_applied",
+          ...result,
+        });
+      }
+    })
+    .catch((error: unknown) => {
+      logger.error("Wallet funding facts kept while Prepaid Balance was off could not be applied.", {
+        type: "settlement.prepaid_balance.kept_facts_failed",
+        error,
+      });
+    });
+}
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;
@@ -578,6 +714,7 @@ const sharedGroupDispatches = (discoveryCategory.state === "native" ? config.nat
   },
 );
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
+const nativeIdleCheck = discoveryCategory.state === "native" ? discoveryCategory.idleCheck : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
 const nativeDispatches = [
   discoveryCategoryDispatch,
@@ -613,62 +750,8 @@ const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   workSignalStore,
   observer: createWorkerObserver(logger, workerKind, undefined, recordProjectionStatus),
 });
-const notificationOutboxContextNames = collectNotificationOutboxContextNames(workerContextRegistry);
-const jobComposition = createPlatformWorkerJobComposition(
-  {
-    services: runtime.services,
-    runtime,
-    ports: {
-      googleShoppingMerchantClientForMode: (mode) =>
-        createGoogleShoppingMerchantClient(
-          config.googleMerchant,
-          mode,
-          logger,
-          (secretName) => process.env[secretName],
-        ),
-    },
-    config,
-    controlPlane,
-    logger,
-    notification: platformWorkerGroupsEnabled
-      ? {
-          emailAdapter: emailNotificationAdapter,
-          mobileMessageAdapters: () => createMobileMessageAdapters(config.mobileMessaging),
-          outboxContextNames: notificationOutboxContextNames,
-        }
-      : undefined,
-  },
-  {
-    workSignalCleanup: () => ({
-      workSignalStore,
-      intervalMs: config.workSignalCleanupIntervalMs,
-      observer: createProjectionWakeSchedulerLogObserver(),
-    }),
-    retentionSweep: () => ({
-      targets: collectRetentionSweepTargets(runtime, pools.control),
-      observer: createRetentionSweepLogObserver(logger),
-    }),
-  },
-);
-const bulkJobRunners = jobComposition.jobs;
 const hostedJobRunners = discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : [];
-// A notification dispatcher the host took over runs in its incumbent's place in the
-// dispatch lane: a pass can wait a minute on the mail provider, which must not hold
-// back the other native jobs.
-const dispatchRunners = jobComposition.dispatch.map(
-  (incumbent) => hostedJobRunners.find((native) => native.name === incumbent.name) ?? incumbent,
-);
-// Each other job the host took over leaves the scheduled lane or Inventory's. Its runner takes
-// the place of one this worker composed, never adds a job this worker would not run.
-const nativeJobRunners = hostedJobRunners.filter((runner) =>
-  [...jobComposition.scheduled, ...jobComposition["inventory-jobs"]].some(
-    (incumbent) => incumbent.name === nativeJobIncumbent(runner.name),
-  ),
-);
-const remainsInTypeScript = (runner: Readonly<{ name: string }>) =>
-  !nativeJobRunners.some((native) => nativeJobIncumbent(native.name) === runner.name);
-const scheduledJobRunners = jobComposition.scheduled.filter(remainsInTypeScript);
-const inventoryJobRunners = jobComposition["inventory-jobs"].filter(remainsInTypeScript);
+const { groups: jobRunners, native: nativeJobRunners } = placeNativeJobs(jobComposition, hostedJobRunners);
 // Projection-group-level wake kill switch (WORKER_WAKE_DISABLED_PROJECTIONS):
 // disabled `<target-context>:<projection-name>` keys are removed from the wake
 // scheduler's hosted groups and marked disabled in the relay interest index,
@@ -795,6 +878,7 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   return {
     onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
     onStatus: recordProjectionStatus,
+    idle: nativeIdleCheck,
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
@@ -877,11 +961,11 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
-  createRunnerGroup("jobs", bulkJobRunners, config.jobMaxConcurrentRunners),
-  createRunnerGroup("inventory-jobs", inventoryJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
-  createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
-  createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
-  // Apart from the scheduled lane: a native job can wait more than a minute for one of
+  createRunnerGroup("jobs", jobRunners.jobs, config.jobMaxConcurrentRunners),
+  createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
+  createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
+  createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
+  // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
   // the host's two admissions, which must not hold back the TypeScript jobs. Each
   // admission lets one pass in at a time, so one slot serves the jobs under it.
   createRunnerGroup(
@@ -918,8 +1002,8 @@ const runnerLoops = runnerGroups.map((group) => ({
     leaseTtlMs: config.leaseTtlMs,
     leaseRenewIntervalMs: config.leaseRenewIntervalMs,
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
-    // These lanes finish one unit of a long job per pass.
-    skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
+    // These lanes finish one unit of a long job per pass, or one slice of it natively.
+    skipIdleWaitAfterWork: ["jobs", "inventory-jobs", APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),
     observer: observeProjectionPasses(
       createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
       recordProjectionPass,
@@ -1218,7 +1302,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", fallback: true },
       ]),
     ),
-    // Each configured job: native, on TypeScript as a fallback when it refused, or off when it has no interval.
+    // Each configured job: native, on TypeScript as a fallback when it refused, or off when this worker does not run it.
     nativeJobs: Object.fromEntries(
       config.nativeJobs.map((name) => [
         name,
@@ -1227,6 +1311,10 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
       ]),
     ),
+    // Selected but refused at boot: caught-up groups are polled as with the check off.
+    nativeIdleCheck: nativeIdleCheck
+      ? { mode: "native" }
+      : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
@@ -1387,6 +1475,7 @@ startGracefulHttpServer({
           }
         }),
       ]);
+      await nativeIdleCheck?.stop();
       if (discoveryCategoryHost) {
         // Covers the host's own drain; the pod's termination grace must cover the whole drain sequence.
         const stopped = await runWithRuntimeLifecycleTimeout(

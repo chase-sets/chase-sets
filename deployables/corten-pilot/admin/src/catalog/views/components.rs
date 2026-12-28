@@ -3,12 +3,12 @@
 //! values, status change, edit dialog, and its field and dimension rules with their add dialogs
 //! and Remove buttons.
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, Bar, Bulk, BulkRows, CatalogDialog, ComponentForm, ComponentRow, DetailPage, DimensionRuleForm, Draft, Empty,
-    FieldRuleForm, Filters, KeyValues, LifecycleForm, ListPage, ListScreen, Pager, Part, Pick, RemoveForm, Search, Table, Toasts,
-    Trigger, bulk_actions, bulk_dialogs, ids, pages_around, statuses, transitions, value,
+    FieldRuleForm, Filters, KeyValues, LifecycleForm, ListPage, ListScreen, Opens, Pager, Part, Pick, Records, RemoveForm,
+    Search, Table, Toasts, Trigger, bulk_actions, bulk_dialogs, ids, pages_around, statuses, transitions, value,
 };
 use crate::{
     catalog::{
@@ -19,14 +19,15 @@ use crate::{
     text::{Cat, Pilot},
 };
 
-/// A component page's forms that came back from a submit, drawn in their open dialog; a rule's
-/// refused Remove is keyed by its form (`ids::rule`).
+/// A component page's forms that came back from a submit, or a rule's add dialog opened, drawn in
+/// their open dialog; a rule's refused Remove is keyed by its form (`ids::rule`).
 #[derive(Default)]
 pub struct ComponentForms {
     pub edit: Option<Draft<ComponentInput>>,
     pub lifecycle: Option<Errors>,
-    pub field_rule: Option<Draft<FieldRuleInput>>,
-    pub dimension_rule: Option<Draft<DimensionRuleInput>>,
+    /// A rule's add form, with the fields or dimensions it picks from.
+    pub field_rule: Option<(Draft<FieldRuleInput>, Records)>,
+    pub dimension_rule: Option<(Draft<DimensionRuleInput>, Records)>,
     pub removal: Option<(String, Errors)>,
 }
 
@@ -127,7 +128,6 @@ pub fn component_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -138,7 +138,7 @@ pub fn component_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -177,10 +177,8 @@ pub fn component_page<'a>(
     let ComponentForms { edit, lifecycle, field_rule, dimension_rule, removal } = forms;
     let id = component.component_id.as_str();
     let editable = component.status != "archived";
-    let (edit_open, field_open, dimension_open) = (edit.is_some(), field_rule.is_some(), dimension_rule.is_some());
+    let edit_open = edit.is_some();
     let edit = edit.unwrap_or_else(|| Draft::new(ComponentInput::of(component)));
-    let field_rule = field_rule.unwrap_or_else(|| Draft::new(FieldRuleInput::default()));
-    let dimension_rule = dimension_rule.unwrap_or_else(|| Draft::new(DimensionRuleInput::default()));
     let lifecycle = lifecycle.unwrap_or_default();
     let steps = transitions(&component.status, t.component_activate(), t.component_deprecate(), t.component_archive());
     let items = [
@@ -188,7 +186,7 @@ pub fn component_page<'a>(
         (t.component_name(), component.name.clone()),
         (t.component_description(), component.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "\u{2014}".into())),
         (t.component_status(), component.status.clone()),
-        (t.component_updated(), component.updated_at.clone()),
+        (t.component_updated(), super::when(t, &component.updated_at)),
     ];
     let list = url::Components::default().href();
     let (edit_action, lifecycle_action) = (url::ComponentEdit { id }.href(), url::ComponentLifecycle { id }.href());
@@ -212,7 +210,7 @@ pub fn component_page<'a>(
             <Part title={t.component_field_rules()} description="">
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_FIELD_RULE_DIALOG} label={t.component_add_field_rule()} secondary={false} />
+                        <Opens action={&field_action} fields={&[]} label={t.component_add_field_rule()} secondary />
                     </ActionBar>
                 }
                 {field_rules(t, component, editable, removal.clone())}
@@ -220,10 +218,11 @@ pub fn component_page<'a>(
             <Part title={t.component_dimension_rules()} description="">
                 if editable {
                     <ActionBar>
-                        <Trigger
-                            dialog={ids::ADD_DIMENSION_RULE_DIALOG}
+                        <Opens
+                            action={&dimension_action}
+                            fields={&[]}
                             label={t.component_add_dimension_rule()}
-                            secondary={false}
+                            secondary
                         />
                     </ActionBar>
                 }
@@ -241,28 +240,73 @@ pub fn component_page<'a>(
             >
                 <ComponentForm t={t} id={ids::EDIT} action={&edit_action} create={false} form={&edit} />
             </CatalogDialog>
-            <CatalogDialog
-                p={p}
-                id={ids::ADD_FIELD_RULE_DIALOG}
-                title={t.component_add_field_rule_2()}
-                description={None}
-                open={field_open}
-                close={p.catalog_close()}
-            >
-                <FieldRuleForm t={t} id={ids::ADD_FIELD_RULE} action={&field_action} form={&field_rule} />
-            </CatalogDialog>
-            <CatalogDialog
-                p={p}
-                id={ids::ADD_DIMENSION_RULE_DIALOG}
-                title={t.component_add_dimension_rule_2()}
-                description={None}
-                open={dimension_open}
-                close={p.catalog_close()}
-            >
-                <DimensionRuleForm t={t} id={ids::ADD_DIMENSION_RULE} action={&dimension_action} form={&dimension_rule} />
-            </CatalogDialog>
+            if let Some((form, fields)) = &field_rule {
+                <FieldRuleDialog t={t} p={p} id={id} form={form} fields={fields} />
+            } else {
+                <dialog id={ids::ADD_FIELD_RULE_DIALOG}></dialog>
+            }
+            if let Some((form, dimensions)) = &dimension_rule {
+                <DimensionRuleDialog t={t} p={p} id={id} form={form} dimensions={dimensions} />
+            } else {
+                <dialog id={ids::ADD_DIMENSION_RULE_DIALOG}></dialog>
+            }
         }
         <Toasts p={p} notice={notice.as_ref()} />
+    }
+}
+
+/// Add Field Rule, drawn open with its form when it is opened.
+#[component]
+pub fn FieldRuleDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<FieldRuleInput>,
+    fields: &'a [(String, String)],
+) -> impl Patch {
+    let action = url::FieldRules { id }.href();
+    html! {
+        <CatalogDialog
+            p={p}
+            id={ids::ADD_FIELD_RULE_DIALOG}
+            title={t.component_add_field_rule_2()}
+            description={None}
+            open
+            close={p.catalog_close()}
+        >
+            <FieldRuleForm t={t} p={p} id={ids::ADD_FIELD_RULE} action={&action} form={form} fields={fields} />
+        </CatalogDialog>
+    }
+}
+
+/// Add Dimension Rule, drawn open with its form when it is opened.
+#[component]
+pub fn DimensionRuleDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<DimensionRuleInput>,
+    dimensions: &'a [(String, String)],
+) -> impl Patch {
+    let action = url::DimensionRules { id }.href();
+    html! {
+        <CatalogDialog
+            p={p}
+            id={ids::ADD_DIMENSION_RULE_DIALOG}
+            title={t.component_add_dimension_rule_2()}
+            description={None}
+            open
+            close={p.catalog_close()}
+        >
+            <DimensionRuleForm
+                t={t}
+                p={p}
+                id={ids::ADD_DIMENSION_RULE}
+                action={&action}
+                form={form}
+                dimensions={dimensions}
+            />
+        </CatalogDialog>
     }
 }
 
@@ -302,7 +346,7 @@ fn field_rules<'a>(
         if component.field_rules.is_empty() {
             <Empty title={t.component_no_field_rules()} description="" />
         } else {
-            <Table label={t.component_field_rules()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.component_field_rules()} head={&head} all={None} layout={TableLayout::Stack}>
                 for row in rows {
                     {row}
                 }
@@ -317,8 +361,14 @@ fn field_rule_row<'a>(t: Cat, id: &'a str, rule: &'a FieldRule, editable: bool, 
     let name = if rule.field_name.is_empty() { &rule.field_id } else { &rule.field_name };
     html! {
         <tr>
-            <td>{name}</td>
-            <td>{if rule.required { t.component_yes() } else { t.component_no() }}</td>
+            <td>
+                <CellLabel>{t.component_field()}</CellLabel>
+                {name}
+            </td>
+            <td>
+                <CellLabel>{t.component_required()}</CellLabel>
+                {if rule.required { t.component_yes() } else { t.component_no() }}
+            </td>
             <td>
                 if editable {
                     <RemoveForm id={ids::RuleId(&key)} action={&action} label={t.component_remove()} errors={&errors} />
@@ -354,7 +404,7 @@ fn dimension_rules<'a>(
         if component.dimension_rules.is_empty() {
             <Empty title={t.component_no_dimension_rules()} description="" />
         } else {
-            <Table label={t.component_dimension_rules()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.component_dimension_rules()} head={&head} all={None} layout={TableLayout::Stack}>
                 for row in rows {
                     {row}
                 }
@@ -374,10 +424,22 @@ fn dimension_rule_row<'a>(t: Cat, id: &'a str, rule: &'a DimensionRule, editable
     };
     html! {
         <tr>
-            <td>{name}</td>
-            <td>{if rule.required { t.component_yes_2() } else { t.component_no_2() }}</td>
-            <td>{allowed}</td>
-            <td>{applicability(t, &rule.applies_when)}</td>
+            <td>
+                <CellLabel>{t.component_dimension()}</CellLabel>
+                {name}
+            </td>
+            <td>
+                <CellLabel>{t.component_required_2()}</CellLabel>
+                {if rule.required { t.component_yes_2() } else { t.component_no_2() }}
+            </td>
+            <td>
+                <CellLabel>{t.component_allowed_options()}</CellLabel>
+                {allowed}
+            </td>
+            <td>
+                <CellLabel>{t.component_applies_when()}</CellLabel>
+                {applicability(t, &rule.applies_when)}
+            </td>
             <td>
                 if editable {
                     <RemoveForm id={ids::RuleId(&key)} action={&action} label={t.component_remove_2()} errors={&errors} />

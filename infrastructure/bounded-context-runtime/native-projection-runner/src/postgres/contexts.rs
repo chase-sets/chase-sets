@@ -3,7 +3,7 @@
 //! (`Terminals::Context`), and those its handler reads
 //! (`Projection::READS`). The host names them once, before its first pass, and
 //! each session opens only when a handler needs it.
-use super::{Endpoint, Error, Handler, Session};
+use super::{Endpoint, Error, Handler, Session, sources_read_only};
 use std::{sync::OnceLock, time::Duration};
 use tokio_postgres::{Row, types::ToSql};
 
@@ -40,20 +40,25 @@ pub fn keep<'a>(endpoints: impl IntoIterator<Item = (&'a str, Endpoint<'a>)>) ->
     !repeated && KEPT.set(kept).is_ok()
 }
 
-/// A session on `context`, which the host must have named.
+/// A session on `context`, which the host must have named. In a census it refuses
+/// writes, as a source's does.
 pub(super) async fn open(context: &str) -> Result<Session, Error> {
     let kept = KEPT
         .get()
         .and_then(|kept| kept.iter().find(|kept| kept.context == context))
         .ok_or(Error::Session)?;
-    Session::open(Endpoint {
+    let session = Session::open(Endpoint {
         url: &kept.url,
         database: &kept.database,
         role: &kept.role,
         schema: &kept.schema,
         database_comment: kept.comment.as_deref(),
     })
-    .await
+    .await?;
+    if sources_read_only() {
+        session.read_only().await?;
+    }
+    Ok(session)
 }
 
 /// The longest one context's reads may take, connecting included.

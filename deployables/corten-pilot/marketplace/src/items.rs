@@ -13,12 +13,13 @@
 //! | `book=listings\|offers\|sales\|details` | the market book's tab; the pilot's own, marketplace keeps it in state |
 //! | `range=30d\|90d\|1y\|all` | the Sales chart's time range |
 //!
-//! Marketplace reads the same parameters (`readInitialSelectedOptions`, `readExplicitMarketSelectionId`)
-//! and keeps later choices in React state; the pilot reads every choice from the address. The
-//! rules that turn the address into a selection are marketplace's page model
-//! (`use-item-detail-page-model.tsx`, `item-detail-market.ts`, `product-resolution.ts`), which
-//! the scope decision on chase-sets/chase-sets#10558 (item-detail Listings and Offers in canonical
-//! order) leaves in the web layer as presentation.
+//! A guest who set an alert or pressed Add to List comes back from registering with
+//! `claimProductAlertIntent` or `claimSavedListIntent`, which the page finishes (`watching::claim`,
+//! `saving::returned`).
+//!
+//! Every choice is read from the address. The rules that turn the address into a selection are kept
+//! here: the scope decision on chase-sets/chase-sets#10558 (item-detail Listings and Offers in
+//! canonical order) left them out of the API, as presentation.
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -37,15 +38,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::{
-        AccountOfferMatch, ApiError, Caller, Dimension, DimensionOption, Discovery, Item, Listing, MarketHistory as _,
+        AccountOfferMatch, ApiError, Caller, Clause, Dimension, DimensionOption, Discovery, Item, Listing, MarketHistory as _,
         MarketStats, Marketplace as _, Money, Offer, RollupPoint, Schema, Selected, SellerOverlay, SeriesWindow, SimilarItem,
         StandardTerms,
     },
     app::{Shared, marketplace_origin, url},
     auth::Session,
     buying::{self, ADDED, BuyNotice},
-    listing, saving, selling,
-    text::ItemMsg,
+    category_names::{self, CategoryName, NamedCategory},
+    clock::Clock,
+    listing, saving, search, selling,
+    text::{ItemMsg, Pilot},
     views, watching,
 };
 
@@ -412,34 +415,47 @@ pub fn ordered_dimensions(schema: &Schema) -> impl Iterator<Item = &Dimension> {
         .filter_map(|order| schema.dimensions.iter().find(|d| d.dimension_id == order.dimension_id))
 }
 
-/// Whether a dimension applies to `picks` (a grade only once the form is graded).
-fn is_active(dimension: &Dimension, picks: &Picks) -> bool {
-    dimension.applies_when.iter().all(|clause| picks.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)))
+/// Whether what a dimension or an option depends on is chosen (a grade only once the form is
+/// graded).
+pub fn applies(clauses: &[Clause], picks: &Picks) -> bool {
+    clauses.iter().all(|clause| picks.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)))
+}
+
+/// A dimension's options that apply to `picks`, as the schema lists them
+/// (`getApplicableProductSelectionOptions`).
+pub fn applicable_options<'a>(dimension: &'a Dimension, picks: &Picks) -> impl Iterator<Item = &'a DimensionOption> {
+    dimension.allowed_options.iter().filter(|o| applies(&o.applies_when, picks))
+}
+
+/// Whether `picks` names one of the dimension's options that apply.
+pub fn has_option(dimension: &Dimension, picks: &Picks) -> bool {
+    picks.get(&dimension.dimension_id).is_some_and(|o| applicable_options(dimension, picks).any(|a| &a.option_id == o))
 }
 
 /// The dimensions that apply to `picks`, in order (`getOrderedActiveDimensions`).
 pub fn active_dimensions<'a>(schema: &'a Schema, picks: &Picks) -> Vec<&'a Dimension> {
-    ordered_dimensions(schema).filter(|d| is_active(d, picks)).collect()
+    ordered_dimensions(schema).filter(|d| applies(&d.applies_when, picks)).collect()
 }
 
-/// `picks` without the options of dimensions that do not apply or do not have them
+/// `picks` without the options that do not apply, or whose dimension does not apply or have them
 /// (`normalizeProductSearchOptionsForSchema`), dropped in order so a dropped form drops its grade.
 pub fn normalize(schema: &Schema, picks: &Picks) -> Picks {
     let mut next = picks.clone();
     for dimension in ordered_dimensions(schema) {
-        let keep = is_active(dimension, &next)
-            && next.get(&dimension.dimension_id).is_some_and(|o| dimension.allowed_options.iter().any(|a| &a.option_id == o));
-        if !keep {
+        if !(applies(&dimension.applies_when, &next) && has_option(dimension, &next)) {
             next.remove(&dimension.dimension_id);
         }
     }
     next
 }
 
-/// Every required dimension that applies has an option (`isProductSelectionComplete`).
+/// Every required dimension that applies has an option, and every chosen option still applies
+/// (`isProductSelectionComplete`).
 fn is_complete(schema: &Schema, picks: &Picks) -> bool {
     let picks = normalize(schema, picks);
-    active_dimensions(schema, &picks).iter().all(|d| !d.required || picks.contains_key(&d.dimension_id))
+    active_dimensions(schema, &picks)
+        .iter()
+        .all(|d| if picks.contains_key(&d.dimension_id) { has_option(d, &picks) } else { !d.required })
 }
 
 /// The product id the options name (`createDiscoveryProductDescriptor`):
@@ -464,10 +480,11 @@ pub fn option_label(option: &DimensionOption) -> &str {
     option.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&option.code)
 }
 
-/// A dimension's options in the order the selector shows them (`getOrderedDimensionOptions`):
+/// A dimension's options that apply to `picks`, in the order the selector shows them
+/// (`getOrderedDimensionOptions`):
 /// ordered by their order, numeric highest first, unordered as the schema lists them.
-pub fn ordered_options(dimension: &Dimension) -> Vec<&DimensionOption> {
-    let mut options: Vec<&DimensionOption> = dimension.allowed_options.iter().collect();
+pub fn ordered_options<'a>(dimension: &'a Dimension, picks: &Picks) -> Vec<&'a DimensionOption> {
+    let mut options: Vec<&DimensionOption> = applicable_options(dimension, picks).collect();
     let by_order = |a: &&DimensionOption, b: &&DimensionOption| {
         a.display_order
             .cmp(&b.display_order)
@@ -562,6 +579,8 @@ pub type OptionMarkets = BTreeMap<String, BTreeMap<String, Option<OptionMarket>>
 #[derive(Serialize, ToJson)]
 pub struct ItemScreen {
     pub item: Item,
+    /// The item's categories, each told apart from others with its name when the page read them.
+    pub categories: Vec<CategoryName>,
     pub market: Market,
     pub picks: Picks,
     /// The product the options name, when they name one, or the chosen listing's or offer's.
@@ -602,6 +621,8 @@ pub struct ItemScreen {
     /// The viewer may list at a price (`canUseListingFeatures`: `listings.view` and
     /// `listings.manage`).
     pub listing_features: bool,
+    /// The viewer may list as soon as their email is verified (`listing::listing_unverified`).
+    pub listing_unverified: bool,
     /// The viewer has no account sell list (a guest), so a listing is a draft they register to
     /// claim (`canUseGuestListingDraft`).
     pub guest_listing_draft: bool,
@@ -735,6 +756,7 @@ impl ItemScreen {
             None => BTreeMap::new(),
         };
         ItemScreen {
+            categories: category_names::of_item(&item.categories, &[]),
             market: address.market,
             complete,
             product_id,
@@ -757,6 +779,7 @@ impl ItemScreen {
             seller_features: false,
             seller_matches: seller_matches.into_iter().cloned().collect(),
             listing_features: false,
+            listing_unverified: false,
             guest_listing_draft: false,
             listing_pending: None,
             listing_setup: ListingSetup::NotApplicable,
@@ -922,11 +945,12 @@ pub(crate) async fn page(
     let saved = first(saving::SAVED).and_then(|r| Receipt::from_param(Some(r)));
     let waited = config.platform.caller(&headers, config.proto, saved.as_ref());
     let saved_list = first(saving::SAVED_LIST).map_or("", String::as_str);
-    let (read, overlay, similar, save) = tokio::join!(
+    let (read, overlay, similar, save, categories) = tokio::join!(
         caller.item(&id),
         read_overlay(session, &caller, &id, &address),
         similar_items(&unwaited, &id),
-        saving::state_after(session, &unwaited, &waited, saved_list)
+        saving::state_after(session, &unwaited, &waited, saved_list),
+        search::category_names(&config)
     );
     let (item, behind) = match read {
         Ok(Some(item)) => (Some(item), false),
@@ -961,6 +985,39 @@ pub(crate) async fn page(
         .map(|receipt| BuyNotice::Added(buying::cart_href(receipt)))
         .or_else(|| first(watching::WATCHED).map(|receipt| BuyNotice::Watched(watching::alerts_href(receipt))))
         .or_else(|| saving::saved(|key| first(key).cloned(), &save).map(BuyNotice::Saved));
+    // What a guest left to finish with an account: their alert is created and the page says so at
+    // its own address; Add to List opens for the product they picked.
+    let (mut address, mut notice) = (address, notice);
+    if let Some(intent) = first(watching::CLAIM).filter(|intent| !intent.is_empty()) {
+        match watching::claim(req.t(), session, &unwaited, &headers, intent).await {
+            Ok(receipt) => {
+                let after = After { watched: Some(receipt), ..Default::default() };
+                return req.redirect(&url::Item { slug: &id, state: address.with_market(Market::Watch), after });
+            }
+            Err(why) => {
+                address = address.with_market(Market::Watch);
+                notice = Some(watching::unclaimed(why));
+            }
+        }
+    } else if let Some(returned) = saving::returned(session, &unwaited, &headers, &raw, "").await {
+        let (input, lost) = match returned {
+            saving::Returned::Added => {
+                return req.redirect(&url::Item { slug: &id, state: address, after: Default::default() });
+            }
+            saving::Returned::Waiting(kept) if kept.item == item.catalog_item_id => {
+                let options = kept.options;
+                address = Address { listing: None, offer: None, filtered: !options.is_empty(), options, ..address };
+                (kept.input, false)
+            }
+            // Nothing kept to finish: the dialog says so and opens for the product the address names.
+            saving::Returned::Waiting(_) | saving::Returned::Lost => (saving::SaveInput::blank(), true),
+        };
+        notice = Some(if lost {
+            BuyNotice::SaveRefused { message: req.t::<Pilot>().item_saved_lost().to_owned(), input }
+        } else {
+            BuyNotice::SaveOpen { input }
+        });
+    }
     let (terms, history) =
         tokio::join!(offer_terms(session, &caller, &item, &address), market_history(&unwaited, &item, &address));
     if !behind {
@@ -970,7 +1027,7 @@ pub(crate) async fn page(
     // The listing the address names was just published and the item's read is behind it.
     let listing_pending = address.listing.clone().filter(|_| behind && receipt.is_some());
     let behind = behind || setup == ListingSetup::Recovering;
-    let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save };
+    let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save, categories };
     render(&req, session, item, &address, notice.as_ref(), StatusCode::OK, reads)
 }
 
@@ -988,10 +1045,9 @@ pub(crate) async fn selected_evidence(caller: &Caller<'_>, item: &mut Item, addr
     }
 }
 
-/// The Sales tab's market history (`market-history-loader.ts`), when it is the tab shown: the
-/// product's market stats, then for each currency it has sold in, its sale prices over the
-/// address's range. Marketplace's panel fetches it after the page loads; the pilot reads it with
-/// the page, so the tab works without a script. Any read failing is the tab's error.
+/// The Sales tab's market history, when it is the tab shown: the product's market stats, then for
+/// each currency it has sold in, its sale prices over the address's range. It is read with the
+/// page, so the tab works without a script. Any read failing is the tab's error.
 async fn market_history(caller: &Caller<'_>, item: &Item, address: &Address) -> Option<History> {
     if address.book() != Book::Sales {
         return None;
@@ -1067,6 +1123,9 @@ pub struct PageReads {
     pub history: Option<History>,
     /// Add to List's state; a page that answers another form leaves it unread.
     pub save: saving::SaveState,
+    /// The marketplace's categories, to tell the item's from others with the same name; none for a
+    /// page that answers another form.
+    pub categories: Vec<NamedCategory>,
 }
 
 /// Whether a seller who may list can list now (marketplace's `ListingSetupLoadState`): their
@@ -1109,6 +1168,7 @@ pub async fn sell_reads(
         similar: Vec::new(),
         history: None,
         save: saving::SaveState::Unread,
+        categories: Vec::new(),
     }
 }
 
@@ -1245,6 +1305,7 @@ struct Viewing {
     viewer: Option<String>,
     seller_features: bool,
     listing_features: bool,
+    listing_unverified: bool,
     guest_listing_draft: bool,
 }
 
@@ -1255,6 +1316,7 @@ impl Viewing {
             viewer,
             seller_features: selling::seller_features(session),
             listing_features: listing::listing_features(session),
+            listing_unverified: listing::listing_unverified(session),
             guest_listing_draft: !selling::account_sell_list(session),
         }
     }
@@ -1263,6 +1325,7 @@ impl Viewing {
         let mut screen = ItemScreen::with_matches(item, address, self.viewer.clone(), matches);
         screen.seller_features = self.seller_features;
         screen.listing_features = self.listing_features;
+        screen.listing_unverified = self.listing_unverified;
         screen.guest_listing_draft = self.guest_listing_draft;
         screen
     }
@@ -1304,20 +1367,23 @@ impl MarketRedraw {
 /// did not ask for. Each fragment carries the realtime stream's cursor, so a reconnect goes on
 /// from there. Marketplace also listens to `public:market`, every change in the marketplace;
 /// the item's own topic carries every change the page shows.
+#[allow(clippy::too_many_arguments, reason = "each is an extractor of the request")]
 pub(crate) async fn live(
     req: Req,
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<url::ItemLive<'_>>,
     Form(raw): Form<Raw>,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let id = route.id;
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
     let topic = format!("item:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
     let mut redraw = MarketRedraw::default();
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
@@ -1349,17 +1415,22 @@ pub(crate) async fn live(
                         }
                     }
                 };
-                let (history, (matches, selected)) = tokio::join!(market_history(&caller, &item, &address), overlay);
+                // Only the Details tab names the item's categories.
+                let categories =
+                    async { if address.book() == Book::Details { search::category_names(&config).await } else { Vec::new() } };
+                let (history, (matches, selected), categories) =
+                    tokio::join!(market_history(&caller, &item, &address), overlay, categories);
                 selected_evidence(&caller, &mut item, &address).await;
                 let slug = item.slug.clone().unwrap_or_else(|| item.catalog_item_id.clone());
                 let mut screen = viewing.screen(with_selected(item, selected), &address, &matches);
                 screen.history = history;
-                Some((cursor, change.sync, views::item_live_parts(t, &screen, &address, &slug)))
+                screen.categories = category_names::of_item(&screen.item.categories, &categories);
+                Some((cursor, change.sync, views::item_live_parts(clock, t, &screen, &address, &slug)))
             }
         })
         .filter_map(std::future::ready)
         .map(move |(cursor, sync, parts)| redraw.fragment(cursor, sync, parts));
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The page for `item` at `address`, with what a buy or sell write came to, and what the Sell tab
@@ -1374,6 +1445,7 @@ pub fn render(
     status: StatusCode,
     reads: PageReads,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let mut screen = Viewing::of(session).screen(with_selected(item, reads.selected), address, &reads.matches);
     screen.offer_terms = reads.terms;
     screen.listing_setup = reads.setup;
@@ -1383,6 +1455,7 @@ pub fn render(
     screen.similar = reads.similar;
     screen.history = reads.history;
     screen.save = reads.save;
+    screen.categories = category_names::of_item(&screen.item.categories, &reads.categories);
     let behind = reads.behind;
     let t: ItemMsg = req.t();
     let item = &screen.item;
@@ -1394,8 +1467,8 @@ pub fn render(
     // Social previews use the same Catalog-owned rendition as the page. Do not publish a
     // synthetic placeholder as if it were product imagery.
     let image = views::item_picture(item).map(|image| image.src);
-    let product = views::product_json_ld(item, &canonical);
-    let breadcrumb = views::breadcrumb_json_ld(t, item, &canonical);
+    let product = views::product_json_ld(item, &screen.categories, &canonical);
+    let breadcrumb = views::breadcrumb_json_ld(t, item, &screen.categories, &canonical);
     let og_title = title.as_str();
     let head = html! {
         <meta name="description" content={description}>
@@ -1418,7 +1491,7 @@ pub fn render(
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = views::item_page(t, &screen, address, slug, notice);
+    let view = views::item_page(clock, t, &screen, address, slug, notice);
     req.screen_with_status(
         status,
         &screen,
@@ -1428,4 +1501,60 @@ pub fn render(
             </views::Layout>
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Picks, Schema, is_complete, normalize, ordered_dimensions, ordered_options};
+
+    fn picks(chosen: &[(&str, &str)]) -> Picks {
+        chosen.iter().map(|(d, o)| ((*d).to_owned(), (*o).to_owned())).collect()
+    }
+
+    /// Discovery's schema for a slab: only PSA grades to 10, and only a 10 has a gold label, which
+    /// comes before the grade.
+    fn slab() -> Schema {
+        let option = |id: &str| json!({ "optionId": id, "code": id, "label": id, "displayOrder": 0, "numericValue": null });
+        let only_with = |id: &str, dimension: &str, other: &str| {
+            let mut option = option(id);
+            option["appliesWhen"] = json!([{ "dimensionId": dimension, "optionIds": [other] }]);
+            option
+        };
+        let dimension = |id: &str, required: bool, options: serde_json::Value| {
+            json!({ "dimensionId": id, "dimensionName": id, "valueKind": "unordered", "required": required,
+                    "appliesWhen": [], "allowedOptions": options })
+        };
+        serde_json::from_value(json!({
+            "canonicalDimensionOrder": [{ "dimensionId": "company" }, { "dimensionId": "label" }, { "dimensionId": "grade" }],
+            "dimensions": [
+                dimension("company", true, json!([option("psa"), option("cgc")])),
+                dimension("label", false, json!([only_with("gold", "grade", "10")])),
+                dimension("grade", false, json!([only_with("10", "company", "psa"), option("9")])),
+            ],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_option_is_offered_kept_and_complete_only_while_it_applies() {
+        let slab = slab();
+        let grades = |chosen: &[(&str, &str)]| -> Vec<String> {
+            let grade = ordered_dimensions(&slab).last().unwrap();
+            ordered_options(grade, &picks(chosen)).iter().map(|o| o.option_id.clone()).collect()
+        };
+        assert_eq!(grades(&[("company", "psa")]), ["10", "9"]);
+        assert_eq!(grades(&[("company", "cgc")]), ["9"]);
+
+        let chosen = picks(&[("company", "psa"), ("label", "gold"), ("grade", "10")]);
+        assert_eq!(normalize(&slab, &chosen), chosen);
+        assert!(is_complete(&slab, &chosen));
+        // Another company takes the 10 away; a 9 stays.
+        let other = |grade| picks(&[("company", "cgc"), ("grade", grade)]);
+        assert_eq!(normalize(&slab, &other("10")), picks(&[("company", "cgc")]));
+        assert_eq!(normalize(&slab, &other("9")), other("9"));
+        // The gold label outlives the 10 it depends on in one pass, but names no product.
+        assert!(!is_complete(&slab, &picks(&[("company", "cgc"), ("label", "gold"), ("grade", "10")])));
+    }
 }

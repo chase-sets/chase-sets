@@ -1,11 +1,10 @@
-//! marketplace-web's host files (`app/routes.ts`): `robots.txt`, the sitemap index and its pages
-//! (`sitemap.ts`, `sitemap-entity.ts`: the static pages, then Discovery's public pages of each kind
-//! in pages of 5,000), the favicon at both addresses (`favicon-svg.ts`, `favicon.ts`, the design
-//! system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which scripts/export.mjs writes),
-//! marketplace's fallback pictures under `/fake-cdn/assets/` (committed in `fake-cdn/assets`, as
-//! marketplace-web's `public/fake-cdn/assets`), Chrome's devtools probe, and the offline page the service worker
-//! keeps (`offline.tsx`). The web app manifest and the service worker are Corten's (`App::pwa`,
-//! see `app::pwa`); `/health/live` and `/health/ready` are Corten's own.
+//! The site's own files: `robots.txt`, the sitemap index and its pages (the static pages, then
+//! Discovery's public pages of each kind in pages of 5,000), the favicon at both addresses (the
+//! design system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which scripts/export.mjs
+//! writes), marketplace's fallback pictures under `/fake-cdn/assets/` (committed in
+//! `fake-cdn/assets`), Chrome's devtools probe, and the offline page the service worker keeps. The
+//! web app manifest and the service worker are Corten's (`App::pwa`, see `app::pwa`);
+//! `/health/live` and `/health/ready` are Corten's own.
 //!
 //! Each is the same for everyone (`Public`): the handlers read no session, and call the API with
 //! none, for marketplace's own host.
@@ -29,13 +28,16 @@ use corten::{
     prelude::*,
     seo,
 };
-use platform::telemetry::{Counter, KeyValue};
+use platform::{
+    telemetry::{Counter, KeyValue},
+    ui::recovery_state::RecoveryState,
+};
 use serde_json::{Map, Value};
 
 use crate::{
     api::Sitemaps as _,
     app::{Shared, marketplace_origin, url},
-    text::SiteMsg,
+    text::{Pilot, SiteMsg},
     views,
 };
 
@@ -275,10 +277,19 @@ pub(crate) async fn offline(req: Req) -> Public<HtmlResult> {
 
 fn offline_page<For>(req: &Req) -> corten::Result<corten::HtmlResponse<For>> {
     let t: SiteMsg = req.t();
+    let p: Pilot = req.t();
     let head = html! { <meta name="robots" content="noindex"> };
     req.page(html! {
         <views::Frame req={req} viewer={None} shell={false} title={t.offline_title()} head={head}>
-            <views::OfflinePage t={t} />
+            // The service worker answers under the address asked for, so Try again loads that one.
+            <RecoveryState
+                title={t.offline_heading()}
+                text={t.offline_description()}
+                brand={Some(p.shell_brand())}
+                retry={Some(t.offline_retry())}
+            >
+                {""}
+            </RecoveryState>
         </views::Frame>
     })
 }

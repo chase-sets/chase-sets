@@ -47,6 +47,7 @@ import {
 } from "./promotion/catalog-merge-candidate-promotion-planner";
 import {
   type TcgdexExpansionOption,
+  type TcgdexSetFacts,
   type TcgdexLanguageOption,
   type TcgdexSeriesOption,
 } from "./providers/tcgdex-client";
@@ -163,6 +164,8 @@ export type BulkSourceObservationProgress = Readonly<{
     | BulkSourceObservationReapplyOutcome["status"]
     | "imported"
     | null;
+  /** What a running Catalog Merge Candidate job's finished candidates came to; its result says so once it ends. */
+  counts?: CatalogMergeCandidateBulkJobCounts;
 }>;
 
 export type SourceObservationProgressHandler = (progress: BulkSourceObservationProgress) => void | Promise<void>;
@@ -297,6 +300,8 @@ export type CatalogMergeCandidateBulkUnitResult = Readonly<{
   displayIdentity?: CatalogPromotionDisplayIdentityFailureEvidence;
 }>;
 
+export type CatalogMergeCandidateBulkJobCounts = Omit<CatalogMergeCandidateBulkJobResult, "requested" | "outcomes">;
+
 export type CatalogMergeCandidateBulkJobResult = Readonly<{
   requested: number;
   promoted: number;
@@ -421,6 +426,8 @@ export type SourceObservationIntegrationJobOutcome = Readonly<{
   providerUsageEvidence?: SourceObservationProviderUsageEvidence | null;
   /** Why an operator-extension child failed, value-free; absent on other jobs. */
   extensionFailure?: SourceObservationExtensionFailureDetail | null;
+  /** The marketplace cards a finished card request could not give to an Item, and why. */
+  unlinkedProducts?: readonly Readonly<{ productId: number; label: string; code: string }>[];
 }>;
 
 // The value-free detail an operator-extension child closes with: which path
@@ -875,6 +882,7 @@ export type ProviderOptionQueryServices = Readonly<{
     languageCode: string;
     seriesId?: string | null;
   }) => Promise<readonly TcgdexExpansionOption[]>;
+  readTcgdexSetFacts: (input: { languageCode: string; setId: string }) => Promise<TcgdexSetFacts>;
   queryIntegrationOptions: (input: {
     providerKey: string;
     profileKey?: string | null;

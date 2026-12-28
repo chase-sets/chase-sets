@@ -36,6 +36,11 @@ test.describe("commerce admin commercial terms", () => {
 // with the created term selected (and a fresh-write receipt token), so the
 // sheet reopens on the new record's revision history.
 
+/** A time as the form's date and time fields hold it: UTC, to the minute, without a zone. */
+function utcMinute(at: number) {
+  return new Date(at).toISOString().slice(0, 16);
+}
+
 async function openCommercialTermsHome(page: Page) {
   await expectPageOk(page, "/commerce/terms");
   await expectAdminPageReady(page, { heading: "Commercial Terms" });
@@ -44,16 +49,17 @@ async function openCommercialTermsHome(page: Page) {
 async function expectScheduleOverlapValidation(page: Page, suffix: string) {
   await openCommercialTermsHome(page);
 
-  const effectiveFrom = new Date(Date.now() + 365 * 24 * 60 * 60 * 1_000 + Math.random() * 10_000_000_000);
-  const effectiveUntil = new Date(effectiveFrom.getTime() + 1_000);
+  const from = Date.now() + 365 * 24 * 60 * 60 * 1_000 + Math.random() * 10_000_000_000;
+  const effectiveFrom = utcMinute(from);
+  const effectiveUntil = utcMinute(from + 60_000);
   const activeLabel = `E2E overlap baseline ${suffix}`;
 
   const baselineForm = await openCreateScheduleSheet(page);
   await baselineForm.getByLabel("Account type").selectOption("business");
   await baselineForm.getByLabel("Label").fill(activeLabel);
   await baselineForm.getByLabel("Status").selectOption("active");
-  await baselineForm.getByLabel("Effective from").fill(effectiveFrom.toISOString());
-  await baselineForm.getByLabel("Effective until").fill(effectiveUntil.toISOString());
+  await baselineForm.getByLabel("Effective from").fill(effectiveFrom);
+  await baselineForm.getByLabel("Effective until").fill(effectiveUntil);
   await baselineForm.getByRole("button", { name: "Save schedule", exact: true }).click();
 
   const createUrl = await waitForCommercialTermsWrite(page, "schedule");
@@ -67,11 +73,11 @@ async function expectScheduleOverlapValidation(page: Page, suffix: string) {
   await overlapForm.getByLabel("Account type").selectOption("business");
   await overlapForm.getByLabel("Label").fill(`E2E overlapping business schedule ${suffix}`);
   await overlapForm.getByLabel("Status").selectOption("active");
-  await overlapForm.getByLabel("Effective from").fill(effectiveFrom.toISOString());
-  await overlapForm.getByLabel("Effective until").fill(effectiveUntil.toISOString());
+  await overlapForm.getByLabel("Effective from").fill(effectiveFrom);
+  await overlapForm.getByLabel("Effective until").fill(effectiveUntil);
   await overlapForm.getByRole("button", { name: "Save schedule", exact: true }).click();
 
-  await expect(page.getByText(/already covers that account type and effective window/i)).toBeVisible();
+  await expect(page.getByText(/already covers this account type on some of these dates/i)).toBeVisible();
 }
 
 async function createInactiveScheduleAndInspectHistory(page: Page, suffix: string) {
@@ -87,8 +93,8 @@ async function createInactiveScheduleAndInspectHistory(page: Page, suffix: strin
     shippingAllowancePercentageBps: "450",
   });
   await form.getByLabel("Status").selectOption("inactive");
-  await form.getByLabel("Effective from").fill("2027-01-01T00:00:00.000Z");
-  await form.getByLabel("Effective until").fill("2027-12-31T00:00:00.000Z");
+  await form.getByLabel("Effective from").fill("2027-01-01T00:00");
+  await form.getByLabel("Effective until").fill("2027-12-31T00:00");
   await form.getByRole("button", { name: "Save schedule", exact: true }).click();
 
   const createUrl = await waitForCommercialTermsWrite(page, "schedule");
@@ -124,8 +130,8 @@ async function createInactiveAgreementAndInspectHistory(page: Page, suffix: stri
     shippingAllowancePercentageBps: "425",
   });
   await form.getByLabel("Status").selectOption("inactive");
-  await form.getByLabel("Effective from").fill("2027-01-01T00:00:00.000Z");
-  await form.getByLabel("Effective until").fill("2027-12-31T00:00:00.000Z");
+  await form.getByLabel("Effective from").fill("2027-01-01T00:00");
+  await form.getByLabel("Effective until").fill("2027-12-31T00:00");
   await form.getByRole("button", { name: "Save account override", exact: true }).click();
 
   const createUrl = await waitForCommercialTermsWrite(page, "agreement");

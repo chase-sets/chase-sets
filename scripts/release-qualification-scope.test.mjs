@@ -1055,17 +1055,24 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // admin-web. A seller's listing differences add their rules and their reads, both under
       // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
       // six source and manifest files, and the native GMV and liability reconciliation
-      // runners six each.
-      discovered: 181,
-      persistentCount: 177,
+      // runners six each. The script that seeds staging commerce after a deploy is persistent too. The
+      // native runner that compares sellers' TCGplayer listings added fourteen, all persistent.
+      // The restock recovery browser seed left with the React page it was for.
+      // So did the React panel that listed a channel's differences, under features/reconciliation/.
+      // The script that ends the staging advisory's scenario seed is persistent too.
+      // So is the native read of the wallet adjustment reconciliation report.
+      // The native runner that asks what became of a payment added sixteen, all persistent, and the one that asks
+      // what became of a wallet funding seven.
+      // Pricing's server entry point left when it stopped exporting a browser test's price seed.
+      discovered: 218,
+      persistentCount: 214,
       ruledCount: 4,
     });
   });
 
-  it("classifies Catalog card rules, the Inventory browser seed and feature seed IDs as persistence-sensitive", () => {
+  it("classifies Catalog card rules and feature seed IDs as persistence-sensitive", () => {
     for (const filePath of [
       "bounded-contexts/catalog/features/dimensions/api/seed.ts",
-      "bounded-contexts/inventory/support/seed-support/restock-recovery-browser.ts",
       "bounded-contexts/inventory/features/restock-decisions/integrations/seed/ids.ts",
     ]) {
       expect(discovered).toContain(filePath);
@@ -1126,10 +1133,8 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect(meetsInventory(bootstrap, persistent)).toBe(true);
   });
 
-  it.each([
-    "bounded-contexts/identity/support/seed-support/market-following-verification.ts",
-    "bounded-contexts/pricing/server.ts",
-  ])("discovers and classifies the retained market-following seed caller %s as persistent_required", (filePath) => {
+  it("discovers and classifies the retained market-following seed caller as persistent_required", () => {
+    const filePath = "bounded-contexts/identity/support/seed-support/market-following-verification.ts";
     expect(discovered).toContain(filePath);
     const record = classifyReleaseQualificationScope({
       base: DUMMY_BASE,

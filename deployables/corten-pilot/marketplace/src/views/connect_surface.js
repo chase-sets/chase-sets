@@ -107,7 +107,9 @@ export async function mount(target, parts, key, session, couldNotLoad, noSession
       parts.step_up.hidden = false;
       return;
     }
-    parts.error_text.textContent = error instanceof Error && error.message ? error.message : couldNotLoad;
+    // Only our own refusal is written for the seller; any other is a script's.
+    if (!(error instanceof Refused)) console.error(error);
+    parts.error_text.textContent = error instanceof Refused && error.message ? error.message : couldNotLoad;
     parts.error.hidden = false;
   };
   const deadline = setTimeout(() => fail(new Error(couldNotLoad)), DEADLINE_MS);

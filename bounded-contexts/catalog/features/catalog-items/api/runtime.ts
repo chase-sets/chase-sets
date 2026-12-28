@@ -4,6 +4,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repository";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { withDraftArchiveCheck } from "../../../support/authoring-support/draft-archive";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import {
   CatalogDomainError,
@@ -275,7 +276,7 @@ export type CatalogItemServices = Readonly<{
   ) => Promise<BulkRemoveDraftResult>;
   processDisplayIdentityRecomputeBatch: (
     context: EventStoreContext,
-    options?: Readonly<{ limit?: number }>,
+    options?: Readonly<{ limit?: number; maxDurationMs?: number; sourcesAreCurrent?: () => Promise<boolean> }>,
   ) => Promise<DisplayIdentityRecomputeBatchResult>;
   getDisplayIdentityRecomputeHealth: () => Promise<DisplayIdentityRecomputeHealth>;
   purgeCompletedDisplayIdentityRecomputeWork: (options?: DisplayIdentityRecomputeRetentionOptions) => Promise<number>;
@@ -294,7 +295,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
   const commandHandler = createCatalogItemCommandHandler(
     deps,
     aggregateRuntime.repository,
-    aggregateRuntime.commandHandler,
+    withDraftArchiveCheck({ ...aggregateRuntime, db: deps.db, kind: "item", archive: "ArchiveCatalogItem" }),
   );
   const detachPromotionTargetReferences = async (input: {
     itemId: string;
@@ -330,7 +331,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
         readyStatus: "active",
         command: { type: "ArchiveCatalogItem" },
         streamId: (id) => `catalog.item-${id}`,
-        blockedReason: (status) => `Only active Catalog Items can be archived. Current status: ${status}.`,
+        blockedReason: (status) => `Only active Catalog Items can be archived in bulk. Current status: ${status}.`,
       },
     ],
     commandHandler,
@@ -419,6 +420,7 @@ function createCatalogItemCommandHandler(
       blueprint_id: blueprintId,
       blueprint_status: blueprint?.blueprint_status ?? null,
       blueprint_field_rules: blueprint?.blueprint_field_rules ?? null,
+      blueprint_field_names: blueprint?.blueprint_field_names ?? null,
       field_values: loaded.state.fieldValues,
     });
     if (precondition) {
@@ -867,7 +869,7 @@ function classifyBulkPublishCandidate(
 function publicationPreconditionForRow(
   row: Pick<
     BulkPublishCatalogItemRow,
-    "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "field_values"
+    "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "blueprint_field_names" | "field_values"
   >,
 ): Readonly<{ reason: string; missingFieldIds: readonly string[] }> | null {
   const requiredFieldIds = requiredFieldIdsFromBlueprint(row.blueprint_field_rules);
@@ -888,9 +890,16 @@ function publicationPreconditionForRow(
     return { reason: "Catalog Item blueprint must be active before publish.", missingFieldIds: [] };
   }
   if (missingFieldIds.length > 0) {
-    return { reason: `Missing required field values: ${missingFieldIds.join(", ")}.`, missingFieldIds };
+    const missingFields = missingFieldIds.map((fieldId) => fieldName(row.blueprint_field_names, fieldId));
+    return { reason: `Missing required field values: ${missingFields.join(", ")}.`, missingFieldIds };
   }
   return null;
+}
+
+/** What a person calls a field. One that has no name, or is gone, keeps its id. */
+function fieldName(names: unknown, fieldId: string): string {
+  const name = (names as Readonly<Record<string, unknown>> | null)?.[fieldId];
+  return (typeof name === "string" && name.trim()) || `unnamed field (${fieldId})`;
 }
 
 function requiredFieldIdsFromBlueprint(fieldRules: unknown): string[] {
@@ -1070,7 +1079,7 @@ async function editBulk(
       candidates.push({
         ...candidate,
         outcome: "failed",
-        reason: error instanceof Error ? error.message : "Bulk edit failed.",
+        reason: error instanceof CatalogDomainError ? error.message : "Bulk edit failed.",
       });
       completed += 1;
       await options.onProgress?.({
@@ -1207,8 +1216,10 @@ function commandForBulkEdit(
         type: "RemoveCatalogItemFromCategory",
         categoryId: operation.categoryId as CategoryId,
       };
-    case "setTags":
     case "mergeTags":
+      // Merged with the tags the item has when it is written, not those read when the job began.
+      return { type: "MergeCatalogItemTags", tags: operation.tags };
+    case "setTags":
     case "clearTags":
       return {
         type: "SetCatalogItemTags",

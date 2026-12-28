@@ -1,0 +1,604 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{CONTEXT, attempts, offer_match, payments, routes, sell_list};
+use chase_sets_api_mounts::Waits;
+use http::Method;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+const API: &str = include_str!("../../../../../api.ts");
+const GUARD: &str = include_str!("../../../../../support/request-support/checkout-route-guard.ts");
+const SESSION_ROUTES: &str = include_str!("../../route.ts");
+const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
+const SUMMARIES: &str = include_str!("../../../integrations/payments/payment-summary-queries.ts");
+const CONFIRMATIONS: &str =
+    include_str!("../../../integrations/payments/payment-confirmation-queries.ts");
+const AFFORDANCES: &str =
+    include_str!("../../../integrations/payments/payment-affordance-queries.ts");
+const LIST_ROUTES: &str = include_str!("../../../../sell-list/api/route.ts");
+const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/queries.ts");
+const OWNER_READS: &str =
+    include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
+const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
+const ADDRESSES: &str = include_str!("../../../../cart/integrations/identity/identity-queries.ts");
+const ATTEMPT_ROUTES: &str = include_str!("../../../../command-attempts/api/route.ts");
+const ATTEMPTS: &str = include_str!("../../../../command-attempts/api/contracts.ts");
+const HISTORY: &str = include_str!("../../../../command-attempts/api/attempt-history.ts");
+const CART_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/cart-attempt.ts");
+const LIST_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/sell-list-attempt.ts");
+const ENTRY_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/entry-attempt.ts");
+const WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/checkout.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            GUARD,
+            "export function createCheckoutAccessGuard(",
+            "",
+            0x3da1_3eaf_e914_7932,
+        ),
+        (
+            SESSION_ROUTES,
+            "function requireCheckoutAccess(",
+            "\n}\n",
+            0x6651_c6de_f7a4_9e01,
+        ),
+        (
+            SESSION_ROUTES,
+            "app.get(\"/checkout-payment-summaries/:paymentId\"",
+            "\n  });\n",
+            0x5bd5_62dc_6f0d_b7f7,
+        ),
+        (
+            SESSION_ROUTES,
+            "app.get(\"/checkout-sessions/:sessionId/payment-confirmation\"",
+            "\n  });\n",
+            0xae6f_c3c1_b181_f76c,
+        ),
+        (
+            SESSION_ROUTES,
+            "app.get(\"/checkout-payment-affordances\"",
+            "\n  });\n",
+            0x92bc_f034_7ec9_a8e3,
+        ),
+        (
+            SESSION_RUNTIME,
+            "getPaymentSummary: (paymentId, buyerAccountId) =>",
+            "\n    },\n",
+            0xe25d_1ea0_9d1c_fee4,
+        ),
+        (
+            SUMMARIES,
+            "export async function getCheckoutPaymentSummary(",
+            "",
+            0x2810_af04_44f3_2f98,
+        ),
+        (
+            CONFIRMATIONS,
+            "export function exposeCheckoutPaymentConfirmation(",
+            "",
+            0x05bc_690f_11f5_9814,
+        ),
+        (
+            AFFORDANCES,
+            "export async function listCheckoutSavedPaymentInstruments(",
+            "",
+            0xa8e7_3aca_ba9c_0017,
+        ),
+        (
+            LIST_ROUTES,
+            "const requireSellListAccess",
+            "\n});\n",
+            0x3795_29de_1508_a6ae,
+        ),
+        (
+            LIST_ROUTES,
+            "function requireAnonymousSellListId(",
+            "\n}\n",
+            0xee8f_a1c1_2e6a_d95f,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list\", async (c) => {\n    const access",
+            "\n  });\n\n  app.get(\"/sell-list/composite-review\"",
+            0x8380_91e4_d52f_9028,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/offer-matches/:offerId\"",
+            "\n  });\n",
+            0x4a26_6941_8fb9_eee0,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0xf50d_a7ef_3bdb_7695,
+        ),
+        (
+            LIST_QUERIES,
+            "function offersNotAwaySql(",
+            "\nexport type ",
+            0x20e8_c3f0_5ac7_ec05,
+        ),
+        (
+            LIST_QUERIES,
+            "function streamVersion(",
+            "\nfunction mapRecord(",
+            0x25f6_0690_1bee_a9d8,
+        ),
+        (
+            LIST_QUERIES,
+            "function mapSellOfferRow(",
+            "\nfunction mapInventoryItem(",
+            0xa1ab_d2d1_2366_055e,
+        ),
+        (
+            LIST_QUERIES,
+            "function normalizePayoutReadinessStatus(",
+            "\nfunction toSellListLineEvidenceReadiness(",
+            0xca97_a676_4288_6817,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function listSellListLines(",
+            "\n}\n",
+            0x3876_5f3f_91b3_d6ef,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function getLatestSellListConfirmation(",
+            "\nexport async function getSellListConfirmation(",
+            0x26de_74c8_eb07_bac2,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function getSellPayoutReadiness(",
+            "\n}\n",
+            0xd967_e670_dd0e_9ca7,
+        ),
+        (
+            LIST_QUERIES,
+            "const offerMatchSelectSql",
+            "\nexport async function listCheckoutSellOfferMatches(",
+            0x2913_ae75_5bed_0dcf,
+        ),
+        (
+            OWNER_READS,
+            "export function realTimestamp(",
+            "\n}\n",
+            0x1d67_585d_e79f_70e5,
+        ),
+        (
+            ADDRESSES,
+            "export async function listCheckoutShipFromAddresses(",
+            "",
+            0xeb01_6401_c17b_29ed,
+        ),
+        (
+            ATTEMPT_ROUTES,
+            "const requireLookupAccess",
+            "",
+            0x1a80_a4bb_e58e_67fc,
+        ),
+        (
+            ATTEMPTS,
+            "export const CHECKOUT_COMMAND_ATTEMPT_ID_PATTERN",
+            ";",
+            0x499a_d5f4_ddda_58cb,
+        ),
+        (
+            ATTEMPTS,
+            "export function isCheckoutCommandAttemptId(",
+            "\nfunction base64Url(",
+            0x8b61_7953_3355_3e54,
+        ),
+        (ATTEMPTS, "const HEX_DIGEST", "", 0xde77_cb3d_4aba_282e),
+        (
+            HISTORY,
+            "export function checkoutCommandAttemptActorBinding(",
+            "\n}\n",
+            0xa9b6_ffd2_ef8e_7da3,
+        ),
+        (
+            HISTORY,
+            "export function checkoutCommandAttemptFingerprint(",
+            "\n}\n",
+            0x55d1_ed1b_a148_7eab,
+        ),
+        (
+            HISTORY,
+            "export function checkoutCommandAttemptStreamId(",
+            "\n}\n",
+            0x9dbd_8bd0_3b5a_c950,
+        ),
+        (
+            HISTORY,
+            "export async function readCheckoutCommandAttemptHistory(",
+            "\n}\n",
+            0x8053_6bb8_8055_3560,
+        ),
+        (
+            CART_ATTEMPTS,
+            "function baseResult(",
+            "\n  function appendAll(",
+            0x1b3d_e868_d926_fb85,
+        ),
+        (
+            CART_ATTEMPTS,
+            "async function lookupCartAttempt(",
+            "\n  }\n",
+            0xd209_86c1_72de_d22c,
+        ),
+        (
+            LIST_ATTEMPTS,
+            "function base(",
+            "\n  async function executeSellListAttempt(",
+            0x4728_191b_4f5f_de73,
+        ),
+        (
+            ENTRY_ATTEMPTS,
+            "function entryFingerprint(",
+            "\n/**\n",
+            0x6f4a_4584_a39f_1dd3,
+        ),
+        (
+            ENTRY_ATTEMPTS,
+            "export async function lookupCheckoutEntryAttempt(",
+            "\n}\n",
+            0x8892_52e1_3969_c7b0,
+        ),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+/// A statement without what is written about it, on one line.
+fn squeezed(sql: &str) -> String {
+    let told = sql.lines().filter(|line| !line.trim().starts_with("--"));
+    let words: Vec<&str> = told.flat_map(str::split_whitespace).collect();
+    words.join(" ")
+}
+
+#[test]
+fn a_read_asks_the_same_of_the_database() {
+    for (source, function, sql) in [
+        (LIST_QUERIES, "listSellListLines(", sell_list::LINES),
+        (
+            LIST_QUERIES,
+            "getLatestSellListConfirmation(",
+            sell_list::CONFIRMATION,
+        ),
+        (
+            LIST_QUERIES,
+            "getSellPayoutReadiness(",
+            sell_list::READINESS,
+        ),
+        (
+            ADDRESSES,
+            "listCheckoutShipFromAddresses(",
+            sell_list::ADDRESSES,
+        ),
+        (SUMMARIES, "getCheckoutPaymentSummary(", payments::SUMMARY),
+        (
+            CONFIRMATIONS,
+            "getCheckoutPaymentConfirmationProjection(",
+            payments::CONFIRMATION,
+        ),
+        (
+            AFFORDANCES,
+            "listCheckoutSavedPaymentInstruments(",
+            payments::SAVED,
+        ),
+    ] {
+        let asked = part(
+            source,
+            &format!("export async function {function}"),
+            "\n}\n",
+        );
+        let asked = asked.split('`').nth(1).unwrap();
+        assert_eq!(squeezed(sql), squeezed(asked), "{function}");
+    }
+    let asked = squeezed(offer_match::MATCH);
+    for from in [
+        "const offerMatchSelectSql",
+        "function offerMatchListingJoinSql(",
+    ] {
+        let told = part(LIST_QUERIES, from, "`;");
+        let told = squeezed(told.split('`').nth(1).unwrap()).replace("${sellerAccountSql}", "$1");
+        assert!(asked.contains(&told), "{from}");
+    }
+}
+
+/// The words of a list that is written once, between two marks.
+fn listed(source: &str, from: &str, to: &str) -> Vec<String> {
+    let list = part(source, from, to);
+    let words = list.split('"').skip(1).step_by(2);
+    words.map(str::to_owned).collect()
+}
+
+#[test]
+fn an_attempt_is_named_in_the_same_words() {
+    let mut kinds = listed(ATTEMPTS, "export type CheckoutSellListAttemptKind", ";");
+    kinds.extend(listed(
+        ATTEMPTS,
+        "export const CHECKOUT_CART_ATTEMPT_KINDS",
+        "]",
+    ));
+    assert_eq!(kinds, attempts::LINE_KINDS);
+    assert_eq!(
+        listed(ATTEMPTS, "const LINE_COMMANDS", ";"),
+        attempts::COMMANDS
+    );
+    assert_eq!(
+        listed(ATTEMPTS, "const LINE_STATUSES", ";"),
+        attempts::STATUSES
+    );
+    for (source, name, value) in [
+        (
+            ATTEMPTS,
+            "CHECKOUT_ENTRY_ATTEMPT_KIND",
+            format!("\"{}\"", attempts::ENTRY),
+        ),
+        (
+            ATTEMPTS,
+            "CHECKOUT_ENTRY_ATTEMPT_TARGET",
+            format!("\"{}\"", attempts::ENTRY_TARGET),
+        ),
+        (
+            ATTEMPTS,
+            "CHECKOUT_CART_ATTEMPT_MAX_COMMANDS",
+            attempts::MOST_COMMANDS.to_string(),
+        ),
+        (
+            HISTORY,
+            "CHECKOUT_COMMAND_ATTEMPT_COMPLETED",
+            format!("\"{}\"", attempts::COMPLETED),
+        ),
+    ] {
+        let line = format!("export const {name} = {value};");
+        assert_eq!(source.matches(&line).count(), 1, "{name}");
+    }
+    for word in [
+        routes::LIST_OWNER,
+        routes::CART_OWNER,
+        attempts::SELL_LIST,
+        attempts::ANONYMOUS,
+    ] {
+        assert!(ATTEMPT_ROUTES.contains(&format!("\"{word}\"")), "{word}");
+    }
+    assert!(GUARD.contains(&format!("\"{}\"", routes::GUEST)));
+}
+
+const BASE: &str = "/api/marketplace";
+
+/// These still answer from the TypeScript: what a cart, a session or a review comes to is asked of
+/// more than Checkout's own tables.
+const NOT_HERE: [&str; 8] = [
+    "/api/marketplace/account/cart",
+    "/api/marketplace/account/cart/delivered-quote",
+    "/api/marketplace/account/checkout-sessions/{sessionId}",
+    "/api/marketplace/account/sell-list/composite-review",
+    "/api/marketplace/account/sell-list/confirmations/{confirmationId}",
+    "/api/marketplace/guest/cart",
+    "/api/marketplace/guest/sell-list/composite-review",
+    "/api/marketplace/guest/sell-list/offer-reviews",
+];
+
+/// The paths a function registers a `GET` for under a mount, with its parameters as a rule writes
+/// them.
+fn reads(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split(".get(\"/").skip(1);
+    registered
+        .map(|rest| {
+            let (path, _) = rest.split_once('"').unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            format!("{BASE}{under}/{path}")
+        })
+        .collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
+    let mounts = part(API, "export function buildCheckoutApi(", "\n}\n");
+    let mounts: String = mounts.split_whitespace().collect();
+    let mounted: Vec<(&str, &str)> = mounts
+        .split("app.route(\"")
+        .skip(1)
+        .map(|rest| {
+            let (under, rest) = rest.split_once("\",").unwrap();
+            (under, rest.split_once('(').unwrap().0)
+        })
+        .collect();
+    let sources = [
+        ("/account", "createAccountCartRoutes", CART_ROUTES),
+        (
+            "/account",
+            "createAccountCommandAttemptRoutes",
+            ATTEMPT_ROUTES,
+        ),
+        ("/account", "createAccountSellListRoutes", LIST_ROUTES),
+        (
+            "/account",
+            "createAccountCheckoutSessionRoutes",
+            SESSION_ROUTES,
+        ),
+        ("/guest", "createGuestCartRoutes", CART_ROUTES),
+        ("/guest", "createGuestCommandAttemptRoutes", ATTEMPT_ROUTES),
+        ("/guest", "createGuestSellListRoutes", LIST_ROUTES),
+    ];
+    let mut known: Vec<(&str, &str)> = sources.map(|(under, name, _)| (under, name)).into();
+    known.push(("/support", "createCheckoutSupportLookupRoutes"));
+    assert_eq!(mounted, known);
+    let mut offered = Vec::new();
+    for (under, name, source) in sources {
+        let code = part(source, &format!("export function {name}("), "\n}\n");
+        offered.extend(reads(under, &code));
+    }
+    offered.sort_unstable();
+    let here = CONTEXT.mount.rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut here: Vec<&str> = here.chain(NOT_HERE).collect();
+    here.sort_unstable();
+    assert_eq!(here, offered);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, its reactions included. The
+/// cart alone may be applied inside the request that changes it: TypeScript then takes a receipt
+/// whose events are applied for read before the checkpoint has passed them. This host waits for the
+/// checkpoint, as both do for every other projection, so a read is never answered from less.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let run: BTreeSet<[&str; 4]> = list(&graph["runners"])
+        .iter()
+        .map(|runner| {
+            assert_eq!(
+                runner["inlineApply"],
+                runner["projectionName"] == "checkout.cart-projection"
+            );
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: BTreeSet<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// Whether a path is one a route stands for, whose parameters begin with a colon.
+fn takes(route: &str, path: &str) -> bool {
+    let (wanted, given) = (route.split('/'), path.split('/'));
+    wanted.clone().count() == given.clone().count()
+        && wanted
+            .zip(given)
+            .all(|(wanted, given)| wanted.starts_with(':') || wanted == given)
+}
+
+/// A read waits for the projections that `context.json` names for its path by a table, and for all
+/// of them where it names none.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let mut mounts = list(&context["apiMounts"]).iter();
+    let mount = mounts.find(|mount| mount["mountPath"] == BASE).unwrap();
+    let routes = list(&mount["readFreshnessRoutes"]);
+    let owner = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    let mut named = 0;
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let mut routes = routes.iter();
+        let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
+        let Some(route) = route else {
+            assert_eq!(rule.waits, Waits::All, "{path}");
+            continue;
+        };
+        named += 1;
+        let Waits::On(on) = rule.waits else {
+            panic!("{path}");
+        };
+        let mut owners = Vec::new();
+        for one in list(&route["dependencies"]) {
+            assert!(one["targetContextName"].is_null(), "{path}");
+            let owner = owner(&one["readModelTable"]);
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        assert_eq!(on, owners, "{path}");
+    }
+    assert_eq!(named, 2);
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let words = squeezed(WORDS);
+    let said = |key: &str, told: &str| {
+        let line = format!("\"checkout.features.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    };
+    said("cart.api.route.authentication.required", routes::SIGNED_OUT);
+    said(
+        "sessions.api.route.authentication.required",
+        routes::SIGNED_OUT,
+    );
+    said("cart.api.route.forbidden", routes::FORBIDDEN);
+    said("cart.api.route.request.failed", attempts::INVALID);
+    said(
+        "sellList.api.route.sell.list.review.requires.seller.account",
+        routes::NOT_A_SELLER,
+    );
+    said(
+        "sellList.api.route.offer.match.not.found",
+        offer_match::NOT_FOUND,
+    );
+    said(
+        "sessions.api.route.payment.summary.not.found",
+        payments::NOT_FOUND,
+    );
+}
