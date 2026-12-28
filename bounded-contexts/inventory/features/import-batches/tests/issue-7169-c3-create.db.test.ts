@@ -576,6 +576,62 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
     expect((await pools.inventory.query("SELECT row_id FROM inventory_import_batch_rows")).rows).toEqual([]);
   });
 
+  it("checks every row of a file whose worker stopped while it was still listing them", async () => {
+    const inventory = services();
+    const rowCount = 101;
+    const job = await inventory.importBatches.enqueueCreateBatchJob(
+      {
+        accountId,
+        csvText: [
+          "catalogItemId,storageLocationId,totalQuantity",
+          ...Array.from({ length: rowCount }, () => "cat_c3_synthetic,loc_c3_synthetic,1"),
+        ].join("\n"),
+      },
+      withInventoryMutationAttempt(authority, randomUUID()),
+    );
+    // A job converted from a legacy source has no work units until a worker lists its rows.
+    await pools.inventory.query("DELETE FROM inventory_import_batch_work_units WHERE job_id = $1", [job.jobId]);
+    let stop!: () => void;
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    const stoppedWorker = createInventoryImportBatchRuntime({
+      db: {
+        connect: () => pools.inventory.connect(),
+        query: ((sql: string, values?: readonly unknown[]) => {
+          const nextPage = sql.includes("FROM inventory_import_snapshot_rows") && Number(values?.[1]) > 0;
+          if (!nextPage) return pools.inventory.query(sql, values);
+          stop();
+          return new Promise(() => undefined);
+        }) as PgQueryFunction,
+      } as PgTransactionalPool,
+      items: inventory.items,
+      catalogItems: inventory.catalogItems,
+    });
+    void stoppedWorker.processNextImportBatchJob({ ...claim, claimOwnerId: "c3-stopped-synthetic" });
+    await stopped;
+    // Its claim and the wait before another worker may try again are over.
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_jobs
+       SET claimed_until = now() - interval '1 second', next_eligible_at = now() WHERE job_id = $1`,
+      [job.jobId],
+    );
+
+    while ((await inventory.importBatches.processNextImportBatchJob(claim)) > 0);
+
+    expect(await inventory.importBatches.getImportBatchJob(job.jobId)).toMatchObject({
+      status: "completed",
+      errorMessage: null,
+    });
+    expect(await inventory.importBatches.getBatch(job.payload.batchId!, accountId, { limit: 0 })).toMatchObject({
+      total_count: rowCount,
+      accepted_count: rowCount,
+    });
+    const units = await pools.inventory.query(
+      "SELECT count(*)::integer AS units FROM inventory_import_batch_work_units WHERE job_id = $1",
+      [job.jobId],
+    );
+    expect(units.rows).toEqual([{ units: rowCount }]);
+  }, 60_000);
+
   it("issue-7169-ac4-safe-import-create: concurrency, replay and response loss return one immutable private acceptance", async () => {
     const inventory = services();
     const id = randomUUID();

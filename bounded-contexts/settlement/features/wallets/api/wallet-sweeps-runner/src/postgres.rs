@@ -2,6 +2,7 @@ use crate::{LIMIT, clearance, expire, mature};
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
+    sweeps::Done,
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -9,7 +10,9 @@ use chase_sets_projection_runner::{
         Handler,
         append::now,
         job::{Job, Write, run_job_fenced},
+        sweeps::Failed,
     },
+    time::{self, Parsed},
 };
 use chase_sets_settlement_clearance_window::POLICY_KEY;
 use chase_sets_settlement_fulfillment_source_runner::{
@@ -19,8 +22,11 @@ use chase_sets_settlement_fulfillment_source_runner::{
 };
 use serde_json::Value;
 use std::num::NonZeroU32;
+use std::sync::{OnceLock, atomic::AtomicU32};
 use std::time::Duration;
 
+pub(crate) mod holds;
+pub use holds::FURTHER;
 pub(crate) mod linkage;
 pub use linkage::{AccountLinkage, run_account_linkage};
 
@@ -33,12 +39,25 @@ pub(crate) const EXPIRED: &str = "SELECT
        currency_code,
        placed_at,
        expires_at
-     FROM settlement_wallet_spend_holds
-     WHERE status = 'active'
-       AND expires_at IS NOT NULL
-       AND expires_at <= $1::text::timestamptz
-     ORDER BY expires_at ASC, hold_id ASC
+     FROM settlement_wallet_spend_holds hold
+     WHERE hold.status = 'active'
+       AND hold.expires_at IS NOT NULL
+       AND hold.expires_at <= $1::text::timestamptz
+       AND (
+         hold.expires_at <= $3::text::timestamptz
+         OR NOT EXISTS (
+           SELECT 1
+           FROM settlement_payment_sources payment
+           WHERE payment.payment_id = hold.payment_id
+             AND payment.status = 'pending-confirmation'
+         )
+       )
+     ORDER BY hold.expires_at ASC, hold.hold_id ASC
      LIMIT $2";
+
+/// `WAITING_PAYMENT_HOLD_EXTENSION_MS`: how long past its time limit a hold is
+/// kept while its payment waits for confirmation.
+pub(crate) const WAITING_PAYMENT_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
 /// `listPendingCreditEntriesMaturedBy` without a claim owner.
 pub(crate) const MATURED: &str = "SELECT
@@ -189,14 +208,40 @@ pub async fn run_spend_holds(
     run_job_fenced(&SpendHolds, interval_ms, target, control, owner).await
 }
 
-/// One leased pass of `settlement.seller-funds-release`.
+/// The passes in a row, of this process, that `holds::reasons` kept from releasing.
+static HELD: AtomicU32 = AtomicU32::new(0);
+
+/// One leased pass of `settlement.seller-funds-release`. The host must have
+/// named the contexts in `FURTHER`.
+///
+/// One that has to wait for the support hold projection releases nothing. Its
+/// `due` counts the reasons, and from the third such pass in a row it names them
+/// as failed items.
 pub async fn run_seller_funds(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
-) -> Result<JobPass, Error> {
-    run_job_fenced(&SellerFunds, interval_ms, target, control, owner).await
+) -> Result<Done, Error> {
+    let job = SellerFunds::default();
+    let pass = run_job_fenced(&job, interval_ms, target, control, owner).await;
+    // Unset when the pass did not get as far as asking.
+    let Some(reasons) = job.held.into_inner() else {
+        return Ok(pass?.into());
+    };
+    let failed = holds::named(&HELD, &reasons);
+    let pass = match pass? {
+        JobPass::Ran { .. } if !reasons.is_empty() => JobPass::Ran {
+            due: reasons.len() as u64,
+            ran: 0,
+            acted: 0,
+        },
+        pass => pass,
+    };
+    Ok(Done {
+        failed,
+        ..pass.into()
+    })
 }
 
 /// A hold or a ledger entry that is due, and the wallet it is in.
@@ -215,8 +260,12 @@ impl Job for SpendHolds {
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
         let now = now()?;
+        let Parsed::Ms(ms) = time::parse(&now) else {
+            return Err(Error::State);
+        };
+        let waited = time::iso(ms - WAITING_PAYMENT_MS).ok_or(Error::State)?;
         let statement = handler.prepare(EXPIRED).await?;
-        let rows = handler.query(&statement, &[&now, &LIMIT]).await?;
+        let rows = handler.query(&statement, &[&now, &LIMIT, &waited]).await?;
         rows.iter()
             .map(|row| {
                 Ok(Due {
@@ -234,12 +283,22 @@ impl Job for SpendHolds {
 }
 
 /// Public so the host's registry reads its schedule.
-pub struct SellerFunds;
+#[derive(Default)]
+pub struct SellerFunds {
+    /// Why this pass releases nothing, once it has asked; none when it may.
+    held: OnceLock<Vec<Failed>>,
+}
 impl Job for SellerFunds {
     const SCHEDULE: Schedule = schedule("settlement.seller-funds-release");
     type Item = Due;
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
+        let reasons = holds::reasons(handler).await?;
+        let held = !reasons.is_empty();
+        self.held.set(reasons).map_err(|_| Error::State)?;
+        if held {
+            return Ok(Vec::new());
+        }
         let now = now()?;
         let statement = handler.prepare(POLICY).await?;
         let documents = handler.query(&statement, &[&POLICY_KEY, &now]).await?;

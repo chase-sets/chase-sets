@@ -629,6 +629,38 @@ mod closer {
         assert_eq!(blend(sales, &widest), "10.00 9.99 15.00 low 2 1 1");
     }
 
+    /// Three trades of one age, a cent apart. The estimate lies halfway between two
+    /// prices, so the last bit of a weight moves it by a cent.
+    #[test]
+    fn a_blend_on_half_a_cent_is_the_incumbents() {
+        for (half_life_days, hours, expected) in [
+            (9.0, 200, "10.01 10.00 10.01 low 3 0 0"),
+            (11.0, 626, "10.00 10.00 10.01 low 3 0 0"),
+        ] {
+            let policy = Policy {
+                half_life_days,
+                ..Policy::LAUNCH
+            };
+            let trades = [(10.0, "b0"), (10.01, "b1"), (10.02, "b2")];
+            let sales = trades.map(|(price, buyer)| sale(('v', price, hours, buyer, "s")));
+            assert_eq!(blend(sales.to_vec(), &policy), expected, "{half_life_days}");
+        }
+    }
+
+    /// The C libraries this crate is linked against answer some of these with
+    /// another last bit than Node.
+    #[test]
+    fn the_c_library_computes_no_answer() {
+        for source in [
+            include_str!("postgres/curve.rs"),
+            include_str!("postgres/estimate.rs"),
+        ] {
+            for call in [".powf(", ".exp(", ".ln(", ".log"] {
+                assert!(!source.contains(call), "{call}");
+            }
+        }
+    }
+
     /// 500 generated blends, 324 of them above the gates, against the hash of
     /// the incumbent's answers to the same ones.
     #[test]

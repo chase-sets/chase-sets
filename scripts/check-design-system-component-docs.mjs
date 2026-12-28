@@ -16,8 +16,8 @@ function readBaseline(rootDir, readFile) {
   } catch (error) {
     throw new Error(`${baselineRelativePath} is not valid JSON: ${error.message}`);
   }
-  if (!value || value.version !== 1 || !Array.isArray(value.exports) || !Array.isArray(value.undocumentedPurpose)) {
-    throw new Error(`${baselineRelativePath} must contain version 1 exports and undocumentedPurpose arrays`);
+  if (!value || value.version !== 1 || !Array.isArray(value.exports)) {
+    throw new Error(`${baselineRelativePath} must contain a version 1 exports array`);
   }
   return value;
 }
@@ -39,14 +39,10 @@ export function checkDesignSystemComponentDocs(options = {}) {
   const surface = options.publicSurface ?? collectDesignSystemPublicSurface({ repoRoot: rootDir, readFile });
   const currentBySymbol = new Map(surface.map((record) => [record.symbol, record]));
   const baselineExports = new Set(baseline.exports);
-  const baselineLegacy = new Set(baseline.undocumentedPurpose);
   const violations = [];
 
   for (const duplicate of duplicateValues(baseline.exports)) {
     violations.push(`${baselineRelativePath}: duplicate export ${duplicate}`);
-  }
-  for (const duplicate of duplicateValues(baseline.undocumentedPurpose)) {
-    violations.push(`${baselineRelativePath}: duplicate legacy purpose entry ${duplicate}`);
   }
   for (const symbol of baseline.exports) {
     if (!currentBySymbol.has(symbol)) {
@@ -57,7 +53,7 @@ export function checkDesignSystemComponentDocs(options = {}) {
   }
   for (const record of surface) {
     if (baselineExports.has(record.symbol)) {
-      if (!baselineLegacy.has(record.symbol) && !record.purpose) {
+      if (!record.purpose) {
         violations.push(`${record.sourceRelativePath}: ${record.symbol} has no purpose comment.`);
       }
       continue;
@@ -65,10 +61,6 @@ export function checkDesignSystemComponentDocs(options = {}) {
     violations.push(
       `${record.sourceRelativePath}: ${record.symbol} is a new public export; add it to ${baselineRelativePath} with a purpose comment in the same change.`,
     );
-  }
-  for (const symbol of baselineLegacy) {
-    if (!baselineExports.has(symbol))
-      violations.push(`${baselineRelativePath}: legacy purpose entry ${symbol} is not an export.`);
   }
   return {
     passed: violations.length === 0,
@@ -85,8 +77,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const violation of result.violations) console.error(`- ${violation}`);
     process.exitCode = 1;
   } else {
-    console.log(
-      `Design-system component documentation is current (${result.currentExports.length} exports; ${result.baseline.undocumentedPurpose.length} legacy entries under review).`,
-    );
+    console.log(`Design-system component documentation is current (${result.currentExports.length} exports).`);
   }
 }

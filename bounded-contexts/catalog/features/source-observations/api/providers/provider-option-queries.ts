@@ -15,6 +15,7 @@ import {
 import {
   CatalogIntegrationRolloutControlError,
   type CatalogIntegrationRolloutControlPolicy,
+  type CatalogIntegrationRolloutDecision,
 } from "../governance/catalog-integration-rollout-controls";
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import { createReferenceCardsProviderAdapter } from "../provider-adapters/reference-cards";
@@ -98,16 +99,14 @@ import type {
   SourceObservationIntegrationProfileSnapshot,
   CatalogProviderIntegrationProfileVersionReader,
   SourceObservationIntegrationOption,
+  SourceObservationBulkJob,
 } from "../source-observation-runtime-contracts";
 import {
   isActiveProviderOptionQueryProfileVersion,
   normalizeIntegrationKey,
   isActiveSourceObservationImportProfileVersion,
 } from "../governance/catalog-integration-control-plane-readiness";
-import type {
-  ClaimedSourceObservationIntegrationJob,
-  ClaimedSourceObservationBulkJob,
-} from "../source-observation-job-serialization";
+import type { ClaimedSourceObservationIntegrationJob } from "../source-observation-job-serialization";
 
 export function recordIntegrationJobTelemetry(
   telemetry: SourceObservationTelemetry | undefined,
@@ -154,7 +153,7 @@ export function recordIntegrationJobControlPlaneTelemetry(
 
 export function recordBulkReviewControlPlaneTelemetry(
   telemetry: SourceObservationTelemetry | undefined,
-  job: ClaimedSourceObservationBulkJob,
+  job: SourceObservationBulkJob,
   outcome: SourceObservationBulkWorkUnitResult,
 ): void {
   if (job.action !== "promote") {
@@ -217,6 +216,89 @@ export function integrationProfileTelemetryRef(
   return profile ? `${profile.profileKey}:${profile.profileVersion}` : null;
 }
 
+type ProviderOptionQueryAdmission = Readonly<{
+  /** Set when a control lets the query read stored options only. */
+  cacheOnly: CatalogIntegrationRolloutDecision | null;
+}>;
+
+function admitProviderOptionQuery(
+  rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy | null,
+  scope: Readonly<{ providerKey: string; unitKey?: string }>,
+): ProviderOptionQueryAdmission {
+  const decision = rolloutControlPolicy?.decide({ capability: "provider-option-query", ...scope });
+  if (!decision || decision.allowed) {
+    return { cacheOnly: null };
+  }
+  const cacheOnly =
+    decision.controls.length > 0 &&
+    decision.controls.every((control) => control.controlId === "provider-option-queries-cache-only");
+  if (!cacheOnly) {
+    throw new CatalogIntegrationRolloutControlError(decision);
+  }
+  return { cacheOnly: decision };
+}
+
+/**
+ * Admits the ingestion units a query would use. A control scoped to units never
+ * matches a question that names only the provider, so each unit is asked about
+ * itself, before any cache read or request.
+ */
+function admitProviderOptionQueryUnits(
+  rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy | null,
+  input: Readonly<{
+    providerKey: string;
+    queryKind: string;
+    selectedVersion: CatalogProviderIntegrationProfileVersionRecord | null;
+    activeVersions: readonly CatalogProviderIntegrationProfileVersionRecord[];
+  }>,
+): ProviderOptionQueryAdmission & Readonly<{ versions: readonly CatalogProviderIntegrationProfileVersionRecord[] }> {
+  const admit = (version: CatalogProviderIntegrationProfileVersionRecord) =>
+    admitProviderOptionQuery(rolloutControlPolicy, {
+      providerKey: input.providerKey,
+      unitKey: catalogProviderProfileVersionIngestionUnitKey(version),
+    });
+  if (input.selectedVersion) {
+    return { ...admit(input.selectedVersion), versions: [input.selectedVersion] };
+  }
+
+  // No profile was resolved: stopped units are left out of what the query may use.
+  const providerKey = input.providerKey.trim().toLowerCase();
+  const versions: CatalogProviderIntegrationProfileVersionRecord[] = [];
+  let cacheOnly: CatalogIntegrationRolloutDecision | null = null;
+  let refusal: CatalogIntegrationRolloutControlError | null = null;
+  let providerUnitAdmitted = false;
+  for (const version of input.activeVersions) {
+    const ofProvider = version.providerKey.trim().toLowerCase() === providerKey;
+    try {
+      const admission = admit(version);
+      versions.push(version);
+      if (ofProvider) {
+        providerUnitAdmitted = true;
+        cacheOnly ??= admission.cacheOnly;
+      }
+    } catch (error) {
+      if (!(error instanceof CatalogIntegrationRolloutControlError)) {
+        throw error;
+      }
+      if (ofProvider) {
+        refusal ??= error;
+      }
+    }
+  }
+  // The provider list is read from the profiles themselves and sends nothing.
+  if (isProviderListQueryKind(input.queryKind)) {
+    return { cacheOnly: null, versions };
+  }
+  if (refusal && !providerUnitAdmitted) {
+    throw refusal;
+  }
+  return { cacheOnly, versions };
+}
+
+function isProviderListQueryKind(queryKind: string): boolean {
+  return ["providers", "provider"].includes(queryKind.trim().toLowerCase());
+}
+
 export async function listProviderIntegrationOptions(
   input: {
     providerKey: string;
@@ -243,6 +325,7 @@ export async function listProviderIntegrationOptions(
     createYgojsonProviderAdapter(),
     createScrydexOnePieceProviderAdapter({ credentials: scrydexOnePieceCredentialsFromEnv(), profileVersions }),
   ]),
+  rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy | null = null,
 ): Promise<readonly SourceObservationIntegrationOption[]> {
   const versions = await profileVersions.listProfileVersions();
   const activeOptionQueryVersions = versions.filter(isActiveProviderOptionQueryProfileVersion);
@@ -252,9 +335,19 @@ export async function listProviderIntegrationOptions(
     profileKey: input.profileKey,
     ingestionUnitKey: input.ingestionUnitKey,
   });
+  const admitted = admitProviderOptionQueryUnits(rolloutControlPolicy, {
+    providerKey: input.providerKey,
+    queryKind: input.queryKind,
+    selectedVersion,
+    activeVersions: activeOptionQueryVersions,
+  });
+  if (admitted.cacheOnly) {
+    // These lists have no cache to read from.
+    throw new CatalogIntegrationRolloutControlError(admitted.cacheOnly);
+  }
   const selectedOptionUnitKey = selectedVersion ? catalogProviderProfileVersionIngestionUnitKey(selectedVersion) : null;
   return listCatalogProviderIntegrationOptionsFromProfiles({
-    profiles: (selectedVersion ? [selectedVersion] : activeOptionQueryVersions).map((version) => version.profile),
+    profiles: admitted.versions.map((version) => version.profile),
     providerKey: input.providerKey,
     queryKind: input.queryKind,
     languageCode: input.languageCode,
@@ -354,18 +447,7 @@ export async function queryProviderIntegrationOptions(
   ]),
   telemetry?: SourceObservationTelemetry,
 ): Promise<CatalogProviderOptionQueryPage> {
-  const decision = rolloutControlPolicy?.decide({
-    capability: "provider-option-query",
-    providerKey: input.providerKey,
-  });
-  const blockingControls = decision?.controls ?? [];
-  const rolloutCacheOnly =
-    blockingControls.length > 0 &&
-    blockingControls.every((control) => control.controlId === "provider-option-queries-cache-only");
-  if (decision && !decision.allowed && !rolloutCacheOnly) {
-    throw new CatalogIntegrationRolloutControlError(decision);
-  }
-  const cacheOnly = input.cacheOnly === true || rolloutCacheOnly;
+  const providerAdmission = admitProviderOptionQuery(rolloutControlPolicy, { providerKey: input.providerKey });
 
   const versions = await profileVersions.listProfileVersions();
   const activeOptionQueryVersions = versions.filter(isActiveProviderOptionQueryProfileVersion);
@@ -378,14 +460,13 @@ export async function queryProviderIntegrationOptions(
     ingestionUnitKey: input.ingestionUnitKey,
   });
   const selectedOptionUnitKey = profileVersion ? catalogProviderProfileVersionIngestionUnitKey(profileVersion) : null;
-  const liveVersions = profileVersion
-    ? activeOptionQueryVersions.filter(
-        (version) =>
-          version.providerKey === profileVersion.providerKey &&
-          version.profileKey === profileVersion.profileKey &&
-          version.profileVersion === profileVersion.profileVersion,
-      )
-    : activeOptionQueryVersions;
+  const admitted = admitProviderOptionQueryUnits(rolloutControlPolicy, {
+    providerKey: input.providerKey,
+    queryKind,
+    selectedVersion: profileVersion,
+    activeVersions: activeOptionQueryVersions,
+  });
+  const cacheOnly = input.cacheOnly === true || Boolean(providerAdmission.cacheOnly ?? admitted.cacheOnly);
 
   let validatedPagination: ProviderOptionQueryResult["validatedPagination"] = null;
   const onValidatedPagination = (pagination: ProviderOptionQueryResult["validatedPagination"]) => {
@@ -398,7 +479,7 @@ export async function queryProviderIntegrationOptions(
         profileKey: profileVersion?.profileKey ?? "catalog-providers",
         profileVersion:
           profileVersion?.profileVersion ??
-          `catalog-providers:${activeOptionQueryVersions
+          `catalog-providers:${admitted.versions
             .map(
               (version) =>
                 `${version.providerKey}/${version.profileKey}@${version.profileVersion}:${catalogProviderProfileVersionIngestionUnitKey(
@@ -420,7 +501,7 @@ export async function queryProviderIntegrationOptions(
       validatedPagination: () => validatedPagination ?? null,
       loadLive: () =>
         listCatalogProviderIntegrationOptionsFromProfiles({
-          profiles: liveVersions.map((version) => version.profile),
+          profiles: admitted.versions.map((version) => version.profile),
           providerKey: input.providerKey,
           queryKind: input.queryKind,
           languageCode: input.languageCode,
@@ -531,7 +612,7 @@ export function profileVersionForProviderOptionQuery(
 ): CatalogProviderIntegrationProfileVersionRecord | null {
   const providerKey = input.providerKey.trim().toLowerCase();
   const queryKind = input.queryKind.trim().toLowerCase();
-  if (queryKind === "providers" || queryKind === "provider") {
+  if (isProviderListQueryKind(queryKind)) {
     return null;
   }
   const selector = {

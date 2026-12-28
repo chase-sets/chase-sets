@@ -5,6 +5,7 @@ import {
   type SecondaryProduct,
   type TcgplayerMarketObservationRequest,
 } from "@chase-sets/tcgplayer-market-observations";
+import { tcgplayerProductKeyPattern } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type {
   ChannelSellerMarketEvidenceAdmittedPayload,
   ChannelSellerMarketEvidenceWithdrawnPayload,
@@ -16,6 +17,7 @@ import {
   deleteTcgplayerSellerBindings,
   lockTcgplayerSellerAccount,
   readTcgplayerSellerBinding,
+  tcgplayerSellerAccountClosed,
 } from "../../tcgplayer-orders/read-model/seller-binding";
 import {
   buildSellerMarketEvidenceRequest,
@@ -101,7 +103,7 @@ export async function claimSellerMarketEvidence(
   now: Date,
 ): Promise<SellerMarketEvidenceWork | "permission" | null> {
   // Read-only here: issuance takes the account's seller lock and checks again before inserting.
-  if (await accountClosed(db, scope.accountId)) return null;
+  if (await tcgplayerSellerAccountClosed(db, scope.accountId)) return null;
   if (access === "granted") {
     const [last] = (
       await db.query<{ issued_at: Date; expires_at: Date; admitted_digest: string | null }>(
@@ -138,7 +140,7 @@ const dueProductSkus = marketSkusSql({
 /**
  * The seller's in-stock catalog items with a linked TCGplayer product and at least one TCGplayer
  * SKU to read, least recently requested on this connection first. A request names one Item per
- * product, so a card and its foil listed under the same product take turns.
+ * product, so the printings of a card listed under the same product take turns.
  */
 async function readDueProducts(
   db: PgQueryable,
@@ -151,7 +153,7 @@ async function readDueProducts(
        FROM channels_inventory_item_facts item
        JOIN channels_external_catalog_item_reference_facts ref
          ON ref.provider_key='tcgplayer' AND ref.catalog_item_id=item.catalog_item_id AND ref.link_state='linked'
-        AND ref.external_key ~ '^product:[1-9][0-9]{0,9}(:foil)?$'
+        AND ref.external_key ~ '${tcgplayerProductKeyPattern}'
        WHERE item.account_id=$2 AND item.total_quantity > 0
          AND item.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
      ), requested AS (
@@ -243,14 +245,6 @@ export async function admitSellerMarketEvidence(
     currencyCode: row.currency_code,
   });
   return "admitted";
-}
-
-async function accountClosed(db: PgQueryable, accountId: string) {
-  const closed = await db.query(
-    "SELECT 1 FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 AND closed_at IS NOT NULL",
-    [accountId],
-  );
-  return closed.rows.length > 0;
 }
 
 /** The connection's pseudonym in evidence events, created with its first admission. */

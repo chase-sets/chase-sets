@@ -309,15 +309,15 @@ export function groupHostFingerprint(
   }
   const named = (name: string) => namedDatabase(databases, name);
   const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
-  // Each further context is a database of its own beside them, named once.
-  for (const context of binding.furtherContextNames ?? []) {
+  // Each further context is named once and is not the target. One that is a member's source is attested as that.
+  for (const [i, context] of (binding.furtherContextNames ?? []).entries()) {
     if (
       !CONTEXT.test(context) ||
-      [...contexts, "discovery", "control"].includes(context) ||
+      [target, "discovery", "control", ...binding.furtherContextNames!.slice(0, i)].includes(context) ||
       !Object.hasOwn(databases, context)
     )
       throw unavailable();
-    contexts.push(context);
+    if (!contexts.includes(context)) contexts.push(context);
   }
   const line =
     [
@@ -343,8 +343,9 @@ export function groupHostFingerprint(
   return line;
 }
 
-// A scheduled job's name, as the host's registry accepts it.
-const JOB_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
+// A scheduled job's name, as the host's registry accepts it. A lane of durable work has its
+// TypeScript runner's, `job:<workflow>.lane-<n>`.
+const JOB_NAME = /^(?:job:)?[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
 // The host reads the interval as a signed 32-bit number of milliseconds.
 const MAX_INTERVAL_MS = 2_147_483_647;
 
@@ -391,6 +392,35 @@ export function jobHostFingerprint(
       ...contexts.map((context) => namedDatabase(databases, context)),
       namedDatabase(databases, "control"),
     ].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
+// A transaction pool's name, which unlike a database's may have hyphens.
+const POOL = /^[a-z0-9_-]{1,63}$/u;
+
+/** Where the host's idle check reads a context: its pooler, and the pool that stands for the database there. */
+export type HostPool = Readonly<{ server: string; pool: string }>;
+
+/**
+ * The exact fingerprint line the idle check's socket must attest: the build, then each
+ * context it reads, in name order, as the database of the context's own binding and the
+ * pool it is read through.
+ */
+export function idleHostFingerprint(
+  input: Readonly<{ build: string; pools: Readonly<Record<string, HostPool>>; databases: HostDatabases }>,
+) {
+  const { build, pools, databases } = input;
+  const contexts = Object.keys(pools).sort();
+  if (!BUILD.test(build) || !contexts.length || !contexts.every((name) => CONTEXT.test(name) && name !== "control"))
+    throw unavailable();
+  const named = contexts.map((name) => {
+    const { server, pool } = pools[name]!;
+    const bound = Object.hasOwn(databases, name) ? databases[name] : undefined;
+    if (!bound || !POOL.test(pool)) throw unavailable();
+    return `${namedDatabase({ ...databases, [name]: { ...bound, server } }, name)}/${pool}`;
+  });
+  const line = ["fingerprint v1", `build=${build}`, "check=idle", ...named].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
   return line;
 }
@@ -790,6 +820,41 @@ export function createJobSocket(path: string | (() => string), job: string): Job
           replyLimit: JOB_REPLY_LIMIT,
         }),
       );
+    },
+  };
+}
+
+/** The native host's idle check, which only reads. */
+export type IdlePort = Readonly<{
+  attest: (signal: AbortSignal) => Promise<string>;
+  /**
+   * What is stored of every group the host serves, as its lines (see restingLines), or
+   * `unread <context>` for a context it could not read. Only while the host still attests
+   * exactly `fingerprint`.
+   */
+  check: (fingerprint: string, signal: AbortSignal) => Promise<readonly string[]>;
+}>;
+
+// The host gives each context 800 ms, all at once. A line has the names of one group or
+// checkpoint, so hundreds of groups take well under the limit.
+const IDLE_REQUEST: HostRequest = Object.freeze({ deadlineMs: 2_500, replyLimit: 262_144 });
+// Whole only with its last line.
+const IDLE_REPLY = /^(?:(?:head|group|member|unread) [\x21-\x7e]+(?: [\x21-\x7e]+)*\n)*end\n$/u;
+
+/** A client for the idle check's socket on the native host. */
+export function createIdleSocket(path: string | (() => string)): IdlePort {
+  const request = hostConnection(path);
+  return {
+    attest: async (signal) => {
+      const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    check: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      const frame = await request(`idle.check ${fingerprint}`, signal, IDLE_REQUEST);
+      if (!IDLE_REPLY.test(frame)) throw unavailable();
+      return frame.split("\n").slice(0, -2);
     },
   };
 }

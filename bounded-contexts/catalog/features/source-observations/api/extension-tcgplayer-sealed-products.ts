@@ -6,6 +6,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { TcgplayerSealedProductObservationRecorder } from "../../operator-session/api/sealed-product-observations";
+import { isCardProductsPost } from "../../operator-session/domain/extension/sealed-products/answer-contract";
 import { listAcceptedProviderScopeMappingsForProviders } from "../../provider-scope-mapping/read-model/queries";
 import { createCatalogProviderIntegrationProfileVersionStore } from "./providers/provider-integration-profile-store";
 import {
@@ -14,10 +15,14 @@ import {
   initialSourceObservationState,
   type SourceObservationEvent,
 } from "../domain/domain";
+import { linkTcgplayerCardProducts } from "./extension-tcgplayer-card-products";
 import { buildTcgplayerAutomationSourceObservationPayload } from "./providers/tcgplayer/adapter";
 import { requireCatalogProviderSourceObservation } from "./promotion/provider-source-observation-normalizer";
 import { requireSourceObservationMappingContract } from "./source-observation-promotion-execution";
-import { createSourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+import {
+  createSourceObservationMergeCandidateRuntime,
+  recordedSourceObservationRow,
+} from "./source-observation-merge-candidate-runtime";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
 
 // All appends use the route's serialized backend and one transaction, including admission.
@@ -29,6 +34,25 @@ export function createExtensionTcgplayerSealedProductRecorder(
   }>,
 ): TcgplayerSealedProductObservationRecorder {
   return async function recordExtensionTcgplayerSealedProducts(request, backend = input.pool, transaction) {
+    const store = createPostgresEventStore({ pool: backend });
+    const eventStore: EventStore = {
+      ...store,
+      readStream: (read) => store.readStreamInTransaction(transaction, read),
+      appendToStream: (append) => store.appendToStreamInTransaction(transaction, append),
+      appendToStreams: (appends) => store.appendToStreamsInTransaction(transaction, appends),
+    };
+    const { post } = request;
+    if (isCardProductsPost(post)) {
+      if (!request.scopeMapping) throw new Error("mapping-unavailable");
+      return linkTcgplayerCardProducts({
+        post,
+        unitKey: request.unitKey,
+        scopeRecordId: request.scopeMapping.scope_record_id,
+        context: request.context,
+        db: transaction,
+        eventStore,
+      });
+    }
     const profileVersions = createCatalogProviderIntegrationProfileVersionStore(transaction);
     const profile = await profileVersions.getActiveProfileVersion("tcgplayer", {
       ingestionUnitKey: request.unitKey,
@@ -38,7 +62,7 @@ export function createExtensionTcgplayerSealedProductRecorder(
     if (!selectedOptionMapping) throw new Error("mapping-unavailable");
     const contract = requireSourceObservationMappingContract(profile);
     // Normalize the complete post before the first write; no partial admission on mapping failure.
-    const observations = request.post.products.map((detail) =>
+    const observations = post.products.map((detail) =>
       requireCatalogProviderSourceObservation({
         contract,
         payload: buildTcgplayerAutomationSourceObservationPayload({
@@ -46,16 +70,9 @@ export function createExtensionTcgplayerSealedProductRecorder(
           externalReferenceRules: profile.profile.externalReferenceExtractionRules.rules,
           selectedOptionMapping,
         }),
-        observedAt: request.post.observedAt,
+        observedAt: post.observedAt,
       }),
     );
-    const store = createPostgresEventStore({ pool: backend });
-    const eventStore: EventStore = {
-      ...store,
-      readStream: (read) => store.readStreamInTransaction(transaction, read),
-      appendToStream: (append) => store.appendToStreamInTransaction(transaction, append),
-      appendToStreams: (appends) => store.appendToStreamsInTransaction(transaction, appends),
-    };
     const { commandHandler, repository } = createAggregateCommandHandler({
       eventStore,
       codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
@@ -78,23 +95,9 @@ export function createExtensionTcgplayerSealedProductRecorder(
           const rows = [];
           for (const id of ids) {
             const { state } = await repository.load(sourceObservationStreamId(id));
-            if (!state.id || !state.normalized || !state.observedAt) throw new Error("observation-unavailable");
-            rows.push({
-              ...mergeCandidates.sourceObservationRecordToCandidateRow({
-                ...state,
-                observationId: state.id,
-                normalized: state.normalized,
-                observedAt: state.observedAt,
-              }),
-              status: state.status,
-              status_reason: state.statusReason,
-              promoted_catalog_item_id: state.promotedCatalogItemId,
-              promoted_reference_record_id: state.promotedReferenceRecordId,
-              promoted_at: state.promotedAt,
-              promotion_profile_key: state.promotionProfileKey,
-              promotion_profile_version: state.promotionProfileVersion,
-              promotion_plan_fingerprint: state.promotionPlanFingerprint,
-            });
+            const row = recordedSourceObservationRow(state);
+            if (!row) throw new Error("observation-unavailable");
+            rows.push(row);
           }
           return rows;
         },
@@ -147,7 +150,7 @@ export function createExtensionTcgplayerSealedProductRecorder(
     });
     recordCommittedEvents(admission);
     const productIds = new Map(
-      observations.map((observation, index) => [observation.observationId, request.post.products[index]!.productId]),
+      observations.map((observation, index) => [observation.observationId, post.products[index]!.productId]),
     );
     return {
       recorded,

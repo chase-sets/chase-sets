@@ -1977,6 +1977,7 @@ describe("source observation runtime: promotion and reapply", () => {
             publicUrl: `https://assets.chasesets.test/${input.key}`,
           };
         },
+        getObject: async () => null,
       },
     });
     const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);

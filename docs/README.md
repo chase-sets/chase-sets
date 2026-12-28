@@ -87,7 +87,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Projection Interest Index](./architecture/projection-interest-index.md): the versioned source-to-projection wake mapping — coarse-payload lookup semantics, safe over-wake invariant, stale-index policy, and operator surfaces.
 - [Push-First Projection Migration Inventory](./architecture/push-first-projection-migration.md): migration report with a push-first disposition for every projection group and read-after-write route entry, opt-out evidence policy, and rollout-wave timeline.
 - [Projection Wake-Intent Scheduler](./architecture/projection-wake-scheduler.md): worker-side consumer that claims durable wake intents by lane, runs projection groups under existing leases, and completes only on durable checkpoint advancement.
-- [Push-Wake Connection Budget](./architecture/push-wake-connection-budget.md): per-environment DigitalOcean connection ledger, listener/channel inventory, PgBouncer-vs-direct semantics, topology parity contract, and plan-time Terraform budget checks.
+- [Push-Wake Connection Budget](./architecture/push-wake-connection-budget.md): per-environment DigitalOcean connection ledger, listener/channel inventory, PgBouncer-vs-direct semantics, topology parity contract, and script-enforced budget checks.
 - [Platform Work-Signal Composite](./architecture/work-signal-composite.md): internal wake-notification envelope contract, emitter/waiter primitives, adapter channels, rolling-deploy compatibility, and the tracked origin disposition inventory.
 
 ### Environment
@@ -194,14 +194,10 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 ## Design System and Shared Contracts
 
 - [Design System](../packages/design-system/README.md): foundations, props vocabulary, spacing/type scales, composition rules, forms, and motion.
-- [Marketplace Design Direction](../packages/design-system/MARKETPLACE_SYSTEM.md)
-- [Dense Admin Workbench Pattern](../packages/design-system/DENSE_ADMIN_WORKBENCH.md)
-- [Progressive Disclosure](../packages/design-system/PROGRESSIVE_DISCLOSURE.md)
-- [Reference Info Popup](../packages/design-system/REFERENCE_INFO.md)
-- [Panel Interaction Patterns](../packages/design-system/PANEL_INTERACTIONS.md)
-- [Section Navigation](../packages/design-system/SECTION_NAVIGATION.md)
-- [Checkout Primitives](../packages/design-system/CHECKOUT_PRIMITIVES.md)
-- [Operational Workflows](../packages/design-system/OPERATIONAL_WORKFLOWS.md)
+- [Ink & Foil Language](../packages/design-system/INK_FOIL_LANGUAGE.md): the surface roles, type, imagery and claims every page shares.
+- [Marketplace Design Direction](../packages/design-system/MARKETPLACE_SYSTEM.md): what a marketplace screen shows, in what order, and in which words.
+- [Progressive Disclosure](../packages/design-system/PROGRESSIVE_DISCLOSURE.md): what stays in view and what may be folded.
+- [Panel Interaction Patterns](../packages/design-system/PANEL_INTERACTIONS.md): when something is a page, a fold, a sheet, or a dialog.
 - [Default Embedded Stripe Appearance](./architecture/embedded-stripe-appearance.md)
 - [Design System Milestones](../packages/design-system/DESIGN_SYSTEM_MILESTONES.md): completed form-system (#10) and legacy-eradication (#12) traceability and verification commands.
 - [Localization Contract](../contracts/localization/README.md)
@@ -242,6 +238,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [ADR 0032: Order Groups And Shipment Groups](./adr/0032-order-groups-and-shipment-groups.md)
 - [ADR 0033: Capability-First Provider Integrations](./adr/0033-capability-first-provider-integrations.md)
 - [ADR 0034: Money Representation And Arithmetic](./adr/0034-money-representation-and-arithmetic.md)
+- [ADR 0035: Prepaid Balance](./adr/0035-prepaid-balance.md)
 
 ## Generated Markdown
 

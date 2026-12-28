@@ -7,7 +7,7 @@ This runbook covers the kill switches and rollout controls for the push-first pr
 No switch in this runbook removes durable correctness. Disabling any push path leaves intact:
 
 - Exact read-after-write waits: the read-consistency middleware's bounded durable polls against projection checkpoints run unconditionally; wake-before-wait only accelerates them.
-- Fallback polling: the worker `projections` runner group keeps draining every projection group on its poll interval regardless of wake configuration.
+- Fallback polling: the worker keeps polling every projection group regardless of wake configuration. Without wakes, a quiet group can take up to about 5s to notice a new event; see [Push-Wake Operations](./push-wake-operations.md).
 - Durable job and realtime SSE replay: both replay from durable rows/cursors and never depend on a wake being delivered.
 - Recovery: wake intents that nothing consumes are bounded by `expires_at` TTLs and reaped by the `work-signals.cleanup` runner; durable event rows remain the source of truth.
 
@@ -121,7 +121,7 @@ READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED is also off. Before turning it 
    - Relay: `projection-wake-relay.session.ended` (status `no-enabled-sources` once idle), `projection-wake-relay.fan_out.*`, `projection-wake-relay.listener.*`, `projection-wake-relay.catch_up.*`.
    - Scheduler: `projection-wake.intent.claimed/completed/not_ready/deferred/unknown_target/run_failed/attempts_exhausted`, `work-signals.cleanup.completed`.
    - Controls: `projection-wake.controls.projections_disabled` (worker startup, includes `unknownDisabledProjectionKeys`).
-4. Confirm the invariant: run the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) (`pnpm run guest-buy-now:freshness-probe`) against the affected environment and verify it still reaches pay-ready checkout within the readiness budget on polling alone; cross-check the route audit via the [Projection Freshness Audit runbook](./projection-freshness-audit.md). A rollback that leaves the probe failing is not a completed rollback — keep the release held and escalate per [Push-Wake Operations](./push-wake-operations.md).
+4. Confirm the invariant: run the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) (`pnpm run guest-buy-now:freshness-probe`) against the affected environment and verify it still reaches pay-ready checkout within the readiness budget on polling alone; cross-check the route audit via the [Projection Freshness Audit runbook](./projection-freshness-audit.md). The probe cannot pass in production while checkout is closed; follow its [Production Decision](./guest-buy-now-freshness-probe.md#production-decision-proof-mode) there. Otherwise, a rollback that leaves the probe failing is not a completed rollback — keep the release held and escalate per [Push-Wake Operations](./push-wake-operations.md).
 
 ## Related Documents
 

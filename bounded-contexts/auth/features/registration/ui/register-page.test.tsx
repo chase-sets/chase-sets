@@ -5,14 +5,7 @@ import { RouterLinkAdapter } from "@chase-sets/design-system/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RegisterPage } from "./register-page";
 import { createPasskeyCredential } from "../../../support/ui-support/passkey-browser";
-import { expectDocumentNavigation, safeFailure } from "../../../tests/auth-form-route-test-support";
 import { MemoryRouter } from "react-router";
-
-vi.mock("../../../support/route-support/auth-host.server", async () => {
-  const { defineAuthHost } = await import("../../../support/route-support/auth-host");
-  const { marketplaceAuthHostConfig } = await import("../../../support/route-support/host-config");
-  return { marketplaceAuthHost: defineAuthHost(marketplaceAuthHostConfig) };
-});
 
 vi.mock("../../../support/ui-support/passkey-browser", () => ({
   createPasskeyCredential: vi.fn(),
@@ -24,6 +17,17 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+function expectDocumentNavigation(link: HTMLElement) {
+  const afterReact = vi.fn((event: Event) => {
+    const intercepted = event.defaultPrevented;
+    event.preventDefault(); // jsdom cannot perform the document navigation.
+    return intercepted;
+  });
+  document.addEventListener("click", afterReact, { once: true });
+  fireEvent.click(link);
+  expect(afterReact).toHaveReturnedWith(false);
+}
 
 it.each(["Google", "Facebook"])("opens marketplace %s registration as a document", (provider) => {
   render(
@@ -144,11 +148,17 @@ describe("registration page", () => {
 
   it("preserves registration notice, error, and native phone verification payload", () => {
     const action = "/register?returnTo=%2Faccount%2Fsell-list";
+    const refused = "Phone code is invalid or has expired.";
     render(
       <RegisterPage
         action={action}
         hiddenFields={[{ name: "returnTo", value: "/account/sell-list" }]}
-        actionError={safeFailure("phone-code-consume")}
+        actionError={{
+          error: refused,
+          errors: { fieldErrors: {}, formErrors: [refused] },
+          classification: "FORM",
+          intent: "phone-code-consume",
+        }}
         notice={{
           status: "phone-code-sent",
           tokenId: "synthetic-registration-token",
@@ -158,7 +168,7 @@ describe("registration page", () => {
         }}
       />,
     );
-    expect(screen.getByRole("alert").textContent).toContain("Phone code is invalid or has expired.");
+    expect(screen.getByRole("alert").textContent).toContain(refused);
     expect(screen.getByText("Phone code sent")).toBeTruthy();
     expect(screen.queryByText("Recommended")).toBeNull();
     expect(screen.queryByText("Fastest")).toBeNull();

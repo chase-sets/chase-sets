@@ -1,11 +1,13 @@
 import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { SupportApiEnv } from "./http";
 import { accountRoleForSupportRequest, type SupportRequestServices } from "./runtime";
 import { normalizeFlowType } from "../domain/common";
 import { projectSupportFlow, projectSupportParticipantPolicy } from "./support-flow-projection";
 import { platformRemedyCapabilities, type PlatformRemedyCapability } from "../domain/platform-remedy-policy";
+import { REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH } from "../domain/remedy-offer";
 import { SupportEvidenceAttachmentError } from "./attachments";
 import { EvidenceAccessError } from "./evidence-access-audit";
 import { SupportDomainError } from "../domain/common";
@@ -102,6 +104,12 @@ function errorMessage(error: unknown) {
 
 function isUploadedFile(value: FormDataEntryValue): value is File {
   return typeof value !== "string" && typeof value.arrayBuffer === "function";
+}
+
+function remedyCommandKey(value: unknown, maxLength?: number): string {
+  const { key, error } = readCommandKey(value, { maxLength });
+  if (error !== null) throw new Error(error);
+  return key;
 }
 
 function remedyTerms(body: Record<string, unknown>) {
@@ -716,7 +724,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           terms: remedyTerms(body),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -753,7 +761,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -786,7 +794,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           effect: c.req.param("effect"),
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey, REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -818,7 +826,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -853,7 +861,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           "Owning-context effects must arrive as correlated facts; operators may only record an operator release.",
         );
       }
-      const idempotencyKey = String(body.idempotencyKey ?? "");
+      const idempotencyKey = remedyCommandKey(body.idempotencyKey);
       const result = await services.recordRemedyEffect(
         {
           supportRequestId: c.req.param("id"),
@@ -907,7 +915,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: String(body.idempotencyKey ?? ""),
+          idempotencyKey: remedyCommandKey(body.idempotencyKey, REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH),
         },
         contextResult.context,
       );

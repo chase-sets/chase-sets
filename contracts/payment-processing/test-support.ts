@@ -165,6 +165,8 @@ export function createFakePaymentProcessorGateway(
         outcome: processorStatus === "succeeded" ? "captured" : "pending",
         occurredAt: new Date().toISOString(),
         internalPaymentId: input.paymentId,
+        amount: input.amount,
+        currencyCode: input.currencyCode,
       };
       paymentResults.set(processorPaymentReference, result);
       paymentResultsByPaymentId.set(input.paymentId, result);
@@ -201,6 +203,16 @@ export function createFakePaymentProcessorGateway(
     },
     async retrievePaymentResultByPaymentId(paymentId) {
       return paymentResultsByPaymentId.get(paymentId) ?? null;
+    },
+    async closePayment(processorPaymentReference) {
+      const existing = paymentResults.get(processorPaymentReference);
+      if (!existing) return null;
+      const result =
+        existing.outcome === "pending"
+          ? { ...existing, processorStatus: "canceled", outcome: "cancelled" as const }
+          : existing;
+      paymentResults.set(processorPaymentReference, result);
+      return { closed: result.outcome === "cancelled", result };
     },
     async createRefund(input) {
       if (input.reason.trim().toLowerCase().includes("fail")) {

@@ -109,7 +109,16 @@ The active TCGdex profile version carries an executable mapping contract for Sou
 
 The real-provider proof exercises this profile-backed unit with a redacted proof packet keyed to `tcgdex:pokemon:single-card:source-observation-import`. The packet runs through bounded option queries, TCGdex ProviderAdapter import planning/fetch, the Catalog Integration Engine, Source Observation review summaries, and promotion-preview counts before any Catalog Item write. CI keeps deterministic adapter-response coverage for the same contract; staging/local operator proof uses live or staging TCGdex transport through `pnpm run catalog:real-provider-proof`. Neither path may add provider-specific runtime/API/Admin/promotion branches, raw payload shortcuts, compatibility redirects, support-only retired routes, or retired admin patterns. The current adapter provenance does not include a payload content hash, so readiness and proof evidence document `sourceHash: null` until hash material is implemented against the governed payload and retention policy.
 
-TCGdex variant expansion, marketplace reference extraction, Pokemon Reference Record hierarchy provisioning, and Pokemon Catalog Item promotion planning use reviewed named semantic helpers referenced by the executable mapping contract and provider profile data where generic profile interpretation cannot yet express the behavior safely. These helpers are clean launch extension points only when they are deterministic, fixture-backed, free of live provider calls, and covered by profile contract evidence; they are not retained compatibility branches.
+TCGdex variant expansion, corrections to facts TCGdex records wrongly for whole sets, marketplace reference extraction, Pokemon Reference Record hierarchy provisioning, and Pokemon Catalog Item promotion planning use reviewed named semantic helpers referenced by the executable mapping contract and provider profile data where generic profile interpretation cannot yet express the behavior safely. These helpers are clean launch extension points only when they are deterministic, fixture-backed, free of live provider calls, and covered by profile contract evidence; they are not retained compatibility branches.
+
+TCGdex records some printings wrongly for whole sets. The corrections, in `card-corrections.ts`, are:
+
+- Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
+- EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
+- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name.
+- A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
+
+The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport
@@ -293,6 +302,19 @@ provider semantic profile:
 - `scrydex:one-piece:set:reference-data`
 - `scrydex:one-piece:sealed-product:source-observation-import`
 
+Scrydex returns a One Piece card once, with its printings as variants. The
+adapter records one observation for each variant that came out in the card's own
+set, and each becomes its own Catalog Item. The ordinary printing (nonfoil, else
+foil, else the first one listed) keeps the card's plain key, such as `card:OP01-001`. Any other printing
+adds its Scrydex variant name, as in `card:OP01-001:altArt`. The label a buyer
+sees ("Nonfoil", "Foil", "Alternate Art") goes to the Item's Card Variant field.
+A printing without its own picture has none; it never borrows the ordinary
+printing's. A variant came out in the first set Scrydex lists for it. That order
+is what the imported cards show; the importer cannot check it. Variants that
+came out in another set, such as promos, reprints and a later set's special
+cards under an old number, are not imported with the card. A card with no
+variant of its own set still gets one record, without a label.
+
 No active Scrydex One Piece price-history profile version is seeded for this
 milestone. Price-history evidence stays source-authority-gated because Scrydex
 exposes it as per-card data and One Piece policy excludes unapproved
@@ -300,6 +322,13 @@ price-history bodies from Catalog truth. If a future source-authority decision
 approves a bounded price/freshness evidence class, it must add a separate
 ingestion unit, bulk/call-budget proof or documented operator-visible fallback,
 and tests before runtime import can enable it.
+
+A One Piece sealed product's form comes from its printed name, by the rules
+TCGplayer sealed products use: a booster box or booster display is `booster-box`,
+a booster pack `booster-pack` and a deck `deck`. A case, a bundle, several packs or
+decks sold together (`[Set of 3]`, `3x Booster Packs`), or a name that says none of
+these stays `sealed-product`. The form is what gives a product its
+shipping measure, so an unclear name gets none instead of a wrong size.
 
 Every Scrydex One Piece unit must follow the bulk-first policy in the One Piece
 signoff. Normal imports use paginated list/search or filtered bulk calls with

@@ -165,7 +165,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
   const webhookTelemetry = {
     record(
       event: Parameters<typeof recordProviderWebhookIngestion>[0] &
-        Pick<ProviderWebhookTelemetryEvent, "tokenMint" | "keyFetch" | "causeCode">,
+        Pick<ProviderWebhookTelemetryEvent, "tokenMint" | "keyFetch" | "signatureRefusal" | "causeCode">,
     ) {
       recordProviderWebhookIngestion(event);
       const fields = {
@@ -179,8 +179,10 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
         event_kind: event.eventKind ?? null,
         invariant_code: event.invariantCode ?? null,
         cause_code: event.causeCode ?? null,
-        token_mint: event.tokenMint ?? "not-attempted",
-        key_fetch: event.keyFetch ?? "not-attempted",
+        // The logger redacts any field whose name holds "token" or "key".
+        authority_grant: event.tokenMint ?? "not-attempted",
+        authority_lookup: event.keyFetch ?? "not-attempted",
+        signature_refusal: event.signatureRefusal ?? null,
       };
       if (event.outcome === "failed") {
         logger.error("Provider webhook ingestion failed.", fields);
@@ -191,7 +193,9 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       }
     },
   };
-  const postageLabelProvider = createPostageLabelProvider(config.postage);
+  const postageLabelProvider = createPostageLabelProvider(config.postage, {
+    liveChannelLabels: config.liveChannelLabelsEnabled,
+  });
   const postageWebhookGateway =
     config.postage.kind === "easypost"
       ? createEasyPostPostageWebhookGateway({

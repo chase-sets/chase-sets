@@ -29,8 +29,9 @@ pub const HOLD_CONVERTED: &str = "inventory.hold.converted";
 pub const HOLD_EXTENDED: &str = "inventory.hold.extended";
 pub const HOLD_RELEASED: &str = "inventory.hold.released";
 pub const HOLD_EXPIRED: &str = "inventory.hold.expired";
+pub const HOLD_CONSUMED: &str = "inventory.hold.consumed";
 /// The manifest subscription's order, which the event page binds.
-pub const EVENT_TYPES: [&str; 9] = [
+pub const EVENT_TYPES: [&str; 10] = [
     CREATED,
     ADJUSTED,
     EXTERNAL_SALE,
@@ -40,6 +41,7 @@ pub const EVENT_TYPES: [&str; 9] = [
     HOLD_EXTENDED,
     HOLD_RELEASED,
     HOLD_EXPIRED,
+    HOLD_CONSUMED,
 ];
 /// The group's `ownedTables`. Its reset is replay-only.
 pub const OWNED_TABLES: &[&str] = &[
@@ -122,7 +124,7 @@ pub const HOLD_TOUCH: &str = r#"UPDATE pricing_inventory_hold_inputs
              last_stream_version = $3
          WHERE hold_id = $1
            AND last_stream_version < $3"#;
-/// `markPricingInventoryHoldTerminal`, for a released or expired hold.
+/// `markPricingInventoryHoldTerminal`, for a released, expired or consumed hold.
 pub const HOLD_TERMINAL: &str = r#"UPDATE pricing_inventory_hold_inputs
      SET status = $2,
          released_at = $3,
@@ -334,11 +336,11 @@ pub fn plan(row: &Fact, audit_account: Option<&str>) -> Result<Option<Vec<Step>>
                 }));
             }
         }
-        HOLD_RELEASED | HOLD_EXPIRED => {
-            let (status, at) = if kind == HOLD_RELEASED {
-                ("released", "releasedAt")
-            } else {
-                ("expired", "expiredAt")
+        HOLD_RELEASED | HOLD_EXPIRED | HOLD_CONSUMED => {
+            let (status, at) = match kind {
+                HOLD_RELEASED => ("released", "releasedAt"),
+                HOLD_EXPIRED => ("expired", "expiredAt"),
+                _ => ("consumed", "consumedAt"),
             };
             if let Some(mut values) = binds(data, &["holdId", at], &mut steps) {
                 // The literal status binds between the hold and its time.

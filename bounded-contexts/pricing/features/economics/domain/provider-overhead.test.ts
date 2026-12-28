@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChannelProviderIdentity } from "@chase-sets/channels";
+import { quoteLockedMarketplaceFeeTerms } from "@chase-sets/commercial-terms/server";
 import type { MoneyAmount } from "@chase-sets/primitives/money";
+import { netProceedsInMillionths } from "../../repricing-policies/domain/goals/curve-math";
 import { createEconomicsProviderRegistry } from "./provider-registry";
 import { quoteSellerOverhead } from "./overhead";
 import { ChannelConnectionNotFoundError, resolveSourceEconomics } from "./source-resolution";
@@ -223,6 +225,63 @@ describe("seller overhead", () => {
     const quote = quoteSellerOverhead(money(unitPrice), quantity, terms);
     expect(quote.orderOverheadAmount.amount).toBe(overhead);
     expect(quote.netProceedsAmount.amount).toBe(net);
+  });
+
+  it("caps the whole platform fee, and only the relative part of seller handling", () => {
+    const fixedPart = { ...terms, platformFeeFixedPerUnitAmount: money("0.30") };
+    // 5% of 494.00 is 24.70, so its fixed 0.30 is the last cent under the cap.
+    for (const [price, fee] of [
+      ["493.00", "24.95"],
+      ["494.00", "25.00"],
+      ["494.01", "25.00"],
+      ["1000.00", "25.00"],
+    ] as const)
+      expect(quoteSellerOverhead(money(price), 1, fixedPart).platformFeePerUnitAmount.amount, price).toBe(fee);
+    const handling = {
+      ...terms,
+      sellerHandlingRelativeBps: 500,
+      sellerHandlingCapPerUnitAmount: money("25.00"),
+    };
+    expect(quoteSellerOverhead(money("1000.00"), 1, handling).sellerHandlingPerUnitAmount.amount).toBe("25.30");
+  });
+
+  it.each([
+    { bps: 500, fixed: "0.00", cap: "25.00" },
+    { bps: 500, fixed: "0.30", cap: "25.00" },
+    { bps: 1_075, fixed: "0.35", cap: "50.00" },
+    { bps: 5_000, fixed: "0.30", cap: "5.70" },
+    { bps: 0, fixed: "0.30", cap: "0.20" },
+    { bps: 1_325, fixed: "0.45", cap: null },
+  ])("matches the fee Commercial Terms charges at $bps bps plus $fixed, capped at $cap", ({ bps, fixed, cap }) => {
+    const none = { ...terms, sellerHandlingFixedPerUnitAmount: money("0.00") };
+    const charged = {
+      ...none,
+      platformFeeRelativeBps: bps,
+      platformFeeFixedPerUnitAmount: money(fixed),
+      platformFeeCapPerUnitAmount: cap === null ? null : money(cap),
+    };
+    const cents = (amount: string) => BigInt(amount.replace(".", ""));
+    // Every cent for two dollars either side of where the cap begins, and prices well away from it.
+    const capBegins =
+      cap === null || bps === 0 ? 500_00 : Math.round(((Number(cap) - Number(fixed)) * 1_000_000) / bps);
+    const around = Array.from({ length: 401 }, (_, index) => capBegins - 200 + index);
+    for (const price of [100, 999, 12_345, ...around, 999_999].filter((value) => value >= 100)) {
+      const amount = (price / 100).toFixed(2);
+      const commercial = quoteLockedMarketplaceFeeTerms(
+        {
+          marketplaceSalesFeePercentageBps: bps,
+          marketplaceSalesFeeFixedAmount: fixed,
+          marketplaceSalesFeeCapAmount: cap,
+        },
+        amount,
+      );
+      const quote = quoteSellerOverhead(money(amount), 1, charged);
+      expect(quote.platformFeePerUnitAmount.amount, amount).toBe(commercial.marketplaceSalesFeeUnitAmount);
+      expect(quote.netProceedsAmount.amount, amount).toBe(commercial.sellerNetUnitAmount);
+      // Goals keep parts of a cent; rounded up to the cent, theirs is the same fee.
+      const exactFee = BigInt(price) * 10_000n - netProceedsInMillionths(BigInt(price), charged);
+      expect((exactFee + 9_999n) / 10_000n, amount).toBe(cents(commercial.marketplaceSalesFeeUnitAmount));
+    }
   });
 
   it("rejects an order total outside the shared Money magnitude", () => {

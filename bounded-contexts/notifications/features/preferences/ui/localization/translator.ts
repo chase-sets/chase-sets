@@ -29,3 +29,7 @@ export function getNotificationPreferenceCopy(key: NotificationPreferenceKey) {
 export function invalidNotificationPreferenceMessage() {
   return t("notifications.api.preference.invalid");
 }
+
+export function unreadableNotificationPreferenceMessage() {
+  return t("notifications.api.preference.unreadable");
+}

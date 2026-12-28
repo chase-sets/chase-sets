@@ -1,13 +1,11 @@
-//! Save this order (Auth's `guest-payment-claim`, marketplace's
-//! `auth/routes/marketplace/guest-payment-claim.tsx`): `/checkout/claim/{id}`, where a paid guest
-//! checkout's payment page sends the guest (Save this order) and a claim link lands.
+//! Save this order: `/checkout/claim/{id}`, where a paid guest checkout's payment page sends the
+//! guest (Save this order) and a claim link lands.
 //!
-//! The page reads the payment after the write whose receipt it carries (Payments'
-//! `readGuestPaymentClaimability`). A paid one (`captured`) offers to save the order to an account:
-//! with a passkey for the guest's contact email (the shared passkey step, as registration creates
-//! one), or with a claim link Auth emails there. One not paid yet says it can be saved after payment,
-//! with a link back to its payment. Its forms post to the page, and each reads the payment again
-//! first:
+//! The page reads the payment after the write whose receipt it carries. A paid one (`captured`)
+//! offers to save the order to an account: with a passkey for the guest's contact email (the shared
+//! passkey step, as registration creates one), or with a claim link Auth emails there. One not paid
+//! yet says it can be saved after payment, with a link back to its payment. Its forms post to the
+//! page, and each reads the payment again first:
 //!
 //! | intent | Auth's call | then |
 //! | --- | --- | --- |
@@ -96,7 +94,7 @@ impl ClaimForm {
 #[serde(rename_all = "camelCase")]
 pub struct ClaimScreen {
     pub payment_id: String,
-    /// Paid (`isClaimablePayment`): the order can be saved.
+    /// Paid: the order can be saved.
     pub paid: bool,
     /// The prompt, for a paid order whose contact Auth reports bound.
     pub claim: Option<Claim>,
@@ -106,7 +104,7 @@ pub struct ClaimScreen {
     pub sent: Option<String>,
 }
 
-/// The prompt (`GuestClaimPrompt`): the guest's bound contact, and what the last claim form left.
+/// The prompt: the guest's bound contact, and what the last claim form left.
 #[derive(Clone, Debug, Default, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Claim {
@@ -170,9 +168,19 @@ fn claim_refusal(req: &Req, intent: &str, error: &crate::api::ApiError) -> Strin
     }
 }
 
-/// A claim that signed the guest in (`completeBrowserAuthentication` to `/account/payments/{id}`):
-/// the account's payment, read after the claim, with the guest checkout's cookie cleared.
-fn claimed(req: &Req, config: &Shared, id: &str, result: Authenticated, receipt: Option<&Receipt>) -> HtmlResult {
+/// A claim that signed the guest in: the account's payment (`/account/payments/{id}`), read after
+/// the claim, with the guest checkout's cookie cleared. A first claim makes the account, so the
+/// browser goes on once Auth can read it: before that the payment sends its owner to sign in, with
+/// a link that is spent.
+async fn claimed(
+    req: &Req,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    result: Authenticated,
+    receipt: Option<&Receipt>,
+) -> HtmlResult {
+    platform::auth::settle(&config.platform, headers, config.proto, &result, receipt).await;
     let to = url::BuyerPayment { id, place: Place { after_write: receipt.map(Receipt::param) } }.href();
     crate::sign_in::complete_claim(req, config, &to, result)
 }
@@ -256,7 +264,7 @@ async fn claim_with_link(
     let body = json!({ "continuation": continuation, "paymentId": id });
     let path = "/api/auth/guest-checkout/claim-with-continuation";
     let error = match call_internal::<Authenticated>(&caller, client, path, body).await {
-        Ok((result, receipt)) => return claimed(req, config, id, result, receipt.as_ref()),
+        Ok((result, receipt)) => return claimed(req, config, headers, id, result, receipt.as_ref()).await,
         Err(error) => error,
     };
     let viewer = match session {
@@ -405,7 +413,7 @@ pub(crate) async fn write(
         }
     };
     match claim {
-        Ok((result, receipt)) => claimed(&req, &config, &id, result, receipt.as_ref()),
+        Ok((result, receipt)) => claimed(&req, &config, &headers, &id, result, receipt.as_ref()).await,
         Err(error) => failed(claim_refusal(&req, &form.intent, &error)).await,
     }
 }

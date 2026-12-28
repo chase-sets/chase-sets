@@ -23,6 +23,7 @@
 //! | `GET /catalog/jobs/{id}/live` | the job's status, again on each change until it is done (`<corten-live>`) |
 //! | `GET /catalog/scopes?search&status&product_domain&language&page` | the scopes list (`scopes`) |
 //! | `GET /catalog/scopes/{id}` and its writes | a scope's page (`scope`) |
+//! | `GET /catalog/scopes/proposed?...` and its write | the proposed sets, created in bulk (`scope_proposals`) |
 //! | `GET /catalog/categories?...` and its writes | the categories list and a category's page (`categories`) |
 //! | `GET /catalog/components?...` and its writes | the components list and a component's page with its rules (`components`) |
 //! | `GET /catalog/blueprints?...` and its writes | the blueprints list and a blueprint's page with its components and rules (`blueprints`) |
@@ -64,6 +65,7 @@ pub mod provider;
 pub mod reference_records;
 pub mod reference_types;
 pub mod scope;
+pub mod scope_proposals;
 pub mod scopes;
 pub mod sections;
 pub mod sync_batches;
@@ -438,6 +440,7 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     let area = scopes::url::area(area, shared.clone());
     let area = scope::url::area(area, shared.clone());
     let area = coverage::url::area(area, shared.clone());
+    let area = scope_proposals::url::area(area, shared.clone());
     let area = observation::url::area(area, shared.clone());
     let area = integrations::url::area(area, shared.clone());
     let area = daily::url::area(area, shared.clone());
@@ -1422,12 +1425,13 @@ async fn job_live(
     _: corten::Caller<Staff<CatalogAccess>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: LiveSince,
     Params(route): Params<crate::catalog::url::JobLive<'_>>,
 ) -> LiveResponse {
     let id = route.id;
     let (t, p): (Cat, Pilot) = (req.t(), req.t());
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let updates = caller.watch_job::<Job<Value>>(&api::job_events(&id), api::CONTEXT, since.0, Job::done);
     let fragments = updates.map(move |update| match update {
         Update::Job(job, Some(event)) => Fragment::new(views::job_status(t, p, Some(&job)).to_html()).cursor(event),

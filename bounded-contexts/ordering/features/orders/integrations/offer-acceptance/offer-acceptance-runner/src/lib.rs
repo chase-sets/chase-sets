@@ -2,8 +2,9 @@
 //! and the operator's blocked-stream retry. No bootstrap, readiness or serving
 //! change. An accepted offer is recorded in `ordering_offer_acceptance_inputs`,
 //! then the offer, or its batch once every row of it has arrived, becomes the
-//! orders the incumbent's `CreateOrder` commands decide. See the README for
-//! what it does not cover.
+//! orders the incumbent's `CreateOrder` commands decide. An offer whose batch
+//! ended without it is ordered alone. See the README for what it does not
+//! cover.
 use chase_sets_ordering_order_page_runner as order_page;
 use chase_sets_projection_runner::{
     Cascades, Fact, Replay, js,
@@ -41,6 +42,18 @@ pub const SOURCE_TYPE: &str = "offer-acceptance";
 /// `acceptedOfferInputWaitMs`: how long after a fact its supply inputs may
 /// still be on their way.
 pub const INPUT_WAIT_MS: i64 = 15 * 60 * 1000;
+/// `lockAcceptedOfferBatch`: held until the transaction ends by everything
+/// that decides whether a batch is ordered, the TypeScript reaction that orders
+/// a batch whose sale ended among them.
+pub const BATCH_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+/// The lock's key, followed by the batch id.
+pub const BATCH_LOCK_KEY: &str = "ordering.accepted-offer-batch:";
+/// `findEndedOfferBatchSize`: how many offers a batch whose sale ended early is
+/// ordered with. No row while its sale has not ended early. Read under the
+/// batch's lock.
+pub const ENDED_SQL: &str = "SELECT offer_count
+     FROM ordering_ended_offer_batches
+     WHERE acceptance_batch_id = $1";
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -265,19 +278,56 @@ pub struct Supply {
     pub version: Option<i64>,
 }
 
+/// An offer ordered on its own: its id, which the orders are sourced from,
+/// when it was recorded, and the supply it waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alone {
+    pub id: String,
+    pub recorded_ms: i64,
+    pub supply: Supply,
+}
+
+/// What a batch fact does once it holds its batch: `onOfferAccepted`'s rule
+/// over the rows of the batch here, the count an early end of its sale
+/// recorded, and the fact's own size.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Turn {
+    /// The sale ended early with fewer offers than are here: the offer is
+    /// ordered alone.
+    Alone,
+    /// Fewer offers are here than the batch is ordered with.
+    Wait,
+    /// The batch is ordered, unless the order pages already show it.
+    Order,
+}
+
+pub fn turn(rows: usize, ended: Option<i32>, size: Option<f64>) -> Turn {
+    let count = rows as f64;
+    if ended.is_some_and(|ended| count > f64::from(ended)) {
+        return Turn::Alone;
+    }
+    if count < ended.map(f64::from).or(size).unwrap_or(count) {
+        Turn::Wait
+    } else {
+        Turn::Order
+    }
+}
+
 /// What follows a row that was written.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Next {
     /// An offer in another currency is only recorded.
     Kept,
     /// The offer is ordered alone.
-    Offer {
-        id: String,
-        recorded_ms: i64,
-        supply: Supply,
-    },
+    Offer(Alone),
     /// The offer is ordered with its batch, once `size` rows of it are here.
-    Batch { id: String, size: Option<f64> },
+    /// A batch whose sale ended without it orders it `alone` instead, so a
+    /// fact that cannot be read that way stalls only then.
+    Batch {
+        id: String,
+        size: Option<f64>,
+        alone: Result<Alone, Stop>,
+    },
 }
 
 /// The incumbent's upsert of a stored fact and what it then does, `None` for
@@ -314,13 +364,18 @@ fn next(row: &Fact, data: &Map<String, Value>, version: Option<i64>) -> Result<N
         return Ok(Next::Batch {
             id: batch.to_owned(),
             size,
+            alone: alone(row, data, version),
         });
     }
+    alone(row, data, version).map(Next::Offer)
+}
+
+fn alone(row: &Fact, data: &Map<String, Value>, version: Option<i64>) -> Result<Alone, Stop> {
     let recorded_ms = match time::parse(&row.recorded_at) {
         Parsed::Ms(ms) => ms,
         Parsed::NaN | Parsed::Unknown => return Err(Stop::Shape),
     };
-    Ok(Next::Offer {
+    Ok(Alone {
         id: text(data, "offerId")?,
         recorded_ms,
         supply: Supply {

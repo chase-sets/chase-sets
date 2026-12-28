@@ -105,9 +105,17 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
     pattern: "interval '6 hours'",
     reason:
-      "How often the worker asks the carrier again about a channel label refund it has not decided. It only paces reads: carriers take days to decide, and no deadline, amount or state changes when it passes.",
+      "How often the worker comes back to a channel label it cannot settle by itself: a refund the carrier has not decided, and a label purchase still unfinished a day after it began. It only paces the worker's own follow-up: carriers take days to decide, and no deadline, amount or state changes when it passes.",
     owner: "fulfillment",
     ref: "#7799",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How long the worker comes back to an unfinished channel label purchase every five minutes before slowing to every six hours. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13808",
   },
   {
     file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",
@@ -116,5 +124,13 @@ export const businessLiteralAllowlist = [
       "How recent a listing's last repricing check must be for the Seller Desk to count it among those its policy could not price. It is one count's own window: it keeps sold listings from being reported for good, and no price, listing or deadline changes when it passes.",
     owner: "pricing",
     ref: "#13632",
+  },
+  {
+    file: "bounded-contexts/catalog/features/product-measures/read-model/sweeps.ts",
+    pattern: "interval '1 hour'",
+    reason:
+      "How long the worker waits before it checks a Blueprint's items again after some of them failed. It only paces the worker's own retry: no measure, price or deadline changes when it passes, and changed rules start a new check at once.",
+    owner: "catalog",
+    ref: "#14236",
   },
 ];

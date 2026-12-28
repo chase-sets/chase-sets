@@ -33,6 +33,11 @@ pub mod durable_jobs;
 #[path = "projections/dispatchers.rs"]
 pub mod dispatchers;
 
+/// Inventory's import lane, with Marketplace's side of it.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/import_batches.rs"]
+pub mod import_batches;
+
 /// What the wake scheduler leaves behind in the control plane.
 #[cfg(feature = "discovery-projections")]
 #[path = "projections/work_signals.rs"]

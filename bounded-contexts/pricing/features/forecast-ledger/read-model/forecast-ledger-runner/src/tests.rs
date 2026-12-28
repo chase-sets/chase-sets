@@ -695,6 +695,30 @@ mod grading {
         assert_eq!(grade(&[], 21), None);
     }
 
+    /// What `gradeForecast` answers for a sale within a week whose forecast was
+    /// 213.9 days.
+    #[test]
+    fn a_grade_is_the_incumbents_to_its_last_bit() {
+        let member = Member {
+            listing: "lst_1".into(),
+            sold: true,
+            days: 213.9,
+        };
+        let grade = grade(&[member], 7).unwrap();
+        assert_eq!(grade["expectedShare"], json!(0.022428299040517907));
+        assert_eq!(grade["brier"], json!(0.9556464305168151));
+    }
+
+    /// The C libraries this crate is linked against answer some of these with
+    /// another last bit than Node.
+    #[test]
+    fn the_c_library_computes_no_answer() {
+        let source = include_str!("postgres/grade.rs");
+        for call in [".powf(", ".exp(", ".ln(", ".log"] {
+            assert!(!source.contains(call), "{call}");
+        }
+    }
+
     #[test]
     fn a_fact_names_its_grade_and_carries_it() {
         let graded = Graded {

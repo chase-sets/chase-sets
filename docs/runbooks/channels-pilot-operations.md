@@ -111,7 +111,7 @@ the connector-client slice). `/account/channels` lists
 every Channel Connection and its status. After pairing completes elsewhere,
 confirm activation here: the connection's status reads `active` in the list
 rendered by
-`bounded-contexts/channels/features/connections/ui/connection-pages.tsx`. The
+`deployables/corten-pilot/marketplace/src/views/channels_page.rs`. The
 only connection actions exposed on this surface are `pause`, `resume`, and
 `disconnect` (the Channels API `allowedActions` response),
 posted as `intent` form values to `POST /api/channels/connections/:id/pause`,
@@ -126,7 +126,7 @@ Submit the `create-batch` intent with:
 - `sourceKey` = `tcgplayer-csv` (profile defined in
   `bounded-contexts/inventory/features/import-batches/domain/import-source-profiles.ts`);
 - `quantityMode` = `replace` (labeled "Replace stock" in
-  `bounded-contexts/inventory/features/import-batches/ui/import-batch-page.tsx`;
+  `deployables/corten-pilot/marketplace/locales/imports.en.json`;
   type `InventoryImportQuantityMode` in
   `bounded-contexts/inventory/features/import-batches/domain/import-source-adapters.ts`).
 
@@ -266,7 +266,7 @@ substitute a scheduled pull, generic connector claim, or direct ingest.
 ### Manual-Sync Round Trip
 
 The Manual Sync Panel
-(`bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx`)
+(`ManualSync` in `deployables/corten-pilot/marketplace/src/views/channels_page.rs`)
 exposes the actions gated by `resolveManualSyncActions` in
 `bounded-contexts/channels/features/manual-sync/domain/contracts.ts`, keyed
 on the run's current state:
@@ -415,6 +415,16 @@ expiry, including for a seller connecting later. A completed receipt fences new
 OAuth callbacks for that subject until expiry; it is not an Account deletion or
 an eBay erasure claim. Remote revocation remains `unconfirmed`.
 
+When a notice is refused with 412, read the API's
+`provider.webhook.ingestion` line for `channels-ebay-account-deletion`.
+`signature_refusal` says why: `header-missing`, `header-invalid`,
+`digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
+`authority_grant` and `authority_lookup` say how far the call for eBay's public
+key got; both are `not-attempted` when the header was refused, the key was
+cached, or another notice was already fetching it. eBay signs with ECDSA over SHA1, and only the digest that eBay's key names
+is accepted. Never accept a notice without a valid signature. eBay calls the
+endpoint down after 24 hours without an acknowledged notice.
+
 Inspect `channels.ebay-deletion.unavailable` and
 `channels.ebay-deletion.incomplete` counts/signals without copying subject data.
 Unavailable fingerprints are retried, not treated as unmatched. Restore worker,
@@ -446,3 +456,67 @@ references owned by #9299/#9304. Never remove referenced root or seal keys. A
 missing key makes custody unavailable; it does not authorize overwriting a
 receipt or treating a retry as a different subject. Root metadata lives in the
 fingerprint, not an additional table column or keyring.
+
+### Real eBay accounts
+
+Production connects real eBay seller accounts. Its API and worker read
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and the consent address `EBAY_OAUTH_RUNAME`, which
+comes from the GitHub `production` secret `EBAY_PRODUCTION_RUNAME`. The client ID and secret
+are the ones account-deletion notices already use. Staging and previews never set the switch.
+
+A release stops before it changes the runtime Secret when any of the three values is missing or
+the client secret belongs to the Sandbox. The API and worker also refuse to start in that case.
+
+To turn it off, set the switch to `"false"` under `productionEbayEnv` in
+`infrastructure/helm/platform/runtime-values.json`, run
+`node scripts/render-platform-helm-values.mjs`, update the script tests that pin the switch and
+the digest of `values.production.yaml`, and release.
+
+While it is off, nobody can connect an eBay account, and connected accounts stop at once: their
+eBay orders are not read and their listings are not updated. eBay keeps showing the last quantity,
+so an item sold elsewhere can still sell there. Tell sellers before turning it off. A rollback to a
+release from before the switch does the same. Connections stay stored. A seller who disconnects
+while it is off is disconnected here only: tell them to remove access on eBay too.
+Account-deletion notices are still received and handled.
+
+### Closed Chase Sets accounts
+
+Closing a Chase Sets account ends its eBay and TCGplayer connections and removes
+their private data automatically. The Channels README, under "When a Chase Sets
+account closes", lists what is removed and what stays. A closed account cannot
+connect a channel again.
+
+Nothing is sent to eBay: the disconnect record says `unconfirmed` and tells the
+seller to remove access on eBay. Do not report it as a revocation or as an eBay
+account deletion.
+
+Nothing is sent to TCGplayer either. The extension loses its access and gets no more
+work. If it held a change at that moment, TCGplayer may or may not show it: do not
+report it as made or as refused unless its record says so. Queued changes that were
+never handed out are closed as not made.
+
+A blocked `channel-account-closure` stream means the data may still be there.
+Its error names the cause. `unavailable store` means this worker has no route to a
+store that must confirm the change. An older worker says so during a rollout: retry
+the stream through the normal blocked-stream procedure once every worker runs the
+new release. If it blocks again, or the error is `unknown or old consumer store
+incarnation`, that store was replaced. A retry cannot fix that, so ask engineering
+for a repair. Do not delete the rows by hand.
+
+A closure that waits for another change to the connection, or for a database that
+is down, is retried by itself and blocks no stream. If it keeps failing, its
+projection-group runner stays in the `error` state with the cause in `last_error`,
+in Projection Operations under runners and in the worker log as
+`worker.runner.failed`. Later account closures wait behind it. They also wait while
+a very large TCGplayer inventory is deleted in batches; `last_error` then says
+`Account closure has more TCGplayer data to delete.` and each delivery deletes more.
+
+Any eBay disconnect also forgets the seller's unfinished eBay orders. The log line
+`[channels] a disconnect forgets unfinished eBay orders` gives the connection ID,
+the number of open orders and the number of sales Inventory had not recorded. The
+seller finishes those orders on eBay and corrects stock here.
+
+Closure also deletes the buyer addresses of TCGplayer orders that were accepted here
+and not shipped. The seller finishes them on TCGplayer. The log line
+`[channels] an account closure forgets unread TCGplayer orders` gives the connection
+ID and the number of orders the extension sent that Chase Sets never read.

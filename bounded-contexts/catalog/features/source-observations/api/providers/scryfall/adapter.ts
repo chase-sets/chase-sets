@@ -184,9 +184,15 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
     },
     async planImport(scope) {
       assertScryfallUnit(scope.unitKey);
-      const setCode = stringValue(scope.values.setCode ?? scope.values.setId ?? scope.values.code);
       const cardId = stringValue(scope.values.cardId ?? scope.values.id);
       const exactName = stringValue(scope.values.exactName ?? scope.values.cardName ?? scope.values.name);
+      // Discovery keeps Scryfall's set-name option value, a set code, as the mapping's set name.
+      const setCode = stringValue(
+        scope.values.setCode ??
+          scope.values.setId ??
+          scope.values.code ??
+          (cardId || exactName ? undefined : scope.values.setName),
+      );
 
       if (setCode) {
         return {

@@ -104,7 +104,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.clear": "Clear",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.close.reference.detail": "Close reference detail",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.confirm.that.the.blueprint.is.active":
-    "Confirm that the blueprint is active and provide required field IDs.",
+    "An item needs an active blueprint and a value for every required field before it can be published.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.description": "Description",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.add.content.line": "Add content line",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.all.product.options": "All product options",
@@ -188,9 +188,23 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.publish.2": "Publish",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.publish.catalog.item": "Publish Catalog Item",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.publish.failed": "Catalog item was not published",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.recheck.display.identity": "Recheck display identity",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.readiness": "Display identity readiness",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.missing.tokens": "Missing: {tokens}",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.recheck.display.identity": "Check again",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.readiness": "Name buyers see",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.ready": "Ready",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.not.ready": "Not ready",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated": "Built again when you publish",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown": "Not checked",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.missing.tokens":
+    "The display template needs these values: {tokens}. Fill them in on this item or the reference it uses, then check again.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.no.template":
+    "No published display template covers this item, so there is no name to show buyers. Publish one that does, such as one for its category or blueprint, then check again.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.open.templates": "Open display templates",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated.about":
+    "This item changed after the name buyers see was built. Publishing builds the name again first.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown.about":
+    "We couldn't check the name buyers see. Check again in a minute.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.refused":
+    "This item wasn't published, because the name buyers see isn't ready.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.reference.attributes": "Attributes",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.reference.key": "Reference key",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.reference.no.attributes": "No attributes",
@@ -302,7 +316,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemListPage.japanese": "Japanese",
   "catalog.features.catalogItems.ui.catalogItemListPage.language": "Language",
   "catalog.features.catalogItems.ui.catalogItemListPage.language.code": "Language code",
-  "catalog.features.catalogItems.ui.catalogItemListPage.matching.items": "{count} matching Catalog Items",
+  "catalog.features.catalogItems.ui.catalogItemListPage.matching.items": "Matching Catalog Items: {count}",
   "catalog.features.catalogItems.ui.catalogItemListPage.new.catalog.item": "New Catalog Item",
   "catalog.features.catalogItems.ui.catalogItemListPage.no.items.to.publish": "No Catalog Items to publish",
   "catalog.features.catalogItems.ui.catalogItemListPage.operation": "Operation",

@@ -4,7 +4,12 @@ import type { SetNamesRequest } from "./probe";
 import { reduceTcgplayerSetNames } from "./reducer";
 
 export const setNameRequestHeader = "X-Catalog-Observation-Request-V2";
-export const setNameAnswerFailures = ["provider-request-failed", "provider-response-unqualified"] as const;
+// extension-unavailable: the extension broke before it had a result, so nothing is said about the provider.
+export const setNameAnswerFailures = [
+  "provider-request-failed",
+  "provider-response-unqualified",
+  "extension-unavailable",
+] as const;
 export type SetNameAnswerFailure = (typeof setNameAnswerFailures)[number];
 
 export function createSetNamesObservationDispatcher(fetchSetNames: SetNamesRequest) {

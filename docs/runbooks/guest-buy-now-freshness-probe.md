@@ -104,19 +104,23 @@ The probe measures the browser-visible segments directly and links the server-si
 
 ## Production Decision (Proof Mode)
 
-A public production guest browser probe remains not feasible: it would create persistent guest checkout artifacts without a cleanup contract. The production evidence path required by #1227 is the **authenticated proof-mode probe**:
+A public production guest browser probe remains not feasible: it would create persistent guest checkout artifacts without a cleanup contract. Platform Deploy runs this probe against staging only. Its Deploy Production job does not run the probe and reads none of the proof-mode settings; the production canary is the `Stage 1 production canary` step, which checks that the public, admin and first marketplace hosts answer.
 
-- Runs only when `PRODUCTION_MARKETPLACE_PROOF_ENABLED=true` (the proof marketplace host is gated by sign-in plus `security.manage`; see [Marketplace Production Promotion](./marketplace-production-promotion.md)).
-- Requires operator credentials and the approved proof reference (`PRODUCTION_MARKETPLACE_PROOF_REFERENCE`); the workflow reads dedicated `PRODUCTION_PROOF_CANARY_EMAIL`/`PRODUCTION_PROOF_CANARY_PASSWORD` secrets first and falls back to the existing required `PLATFORM_ADMIN_EMAIL`/`PLATFORM_ADMIN_PASSWORD` secret pair while launch proof accounts are being separated. The script rejects `--environment production` outright and rejects proof mode without the account flow, credentials, and reference.
-- Uses the same logical topology as staging: same script, same readiness SLO and attempt budget, same negative probe, same evidence schema — only credentials and rollout flags differ.
-- A failing proof-mode probe fails the Deploy Production job before the release is marked, so the production branch and release tag do not advance.
+Production currently sets `CHASE_SETS_CHECKOUT_CLOSED` to `true`, so creating a checkout session there answers `503 checkout_closed` and no Buy Now probe can pass. Until checkout opens, prove a production recovery with [Verify, Reconcile, And Unlock](./doks-platform-operations.md#5-verify-reconcile-and-unlock) instead.
+
+Once checkout is open, an operator can run the script's **authenticated proof-mode probe** by hand when production Buy Now evidence is asked for:
+
+- Use `--environment production-proof` with `--flow account`, and pass `--base-url`, `--fixture-key` and either `--item-path` or `--search-query`, which every run needs. The script rejects `--environment production` outright and rejects proof mode without the account flow, operator credentials (`GUEST_BUY_NOW_PROBE_ACCOUNT_EMAIL` and `GUEST_BUY_NOW_PROBE_ACCOUNT_PASSWORD`), and the approved proof reference (`--production-proof-reference` or `GUEST_BUY_NOW_PROBE_PRODUCTION_PROOF_REFERENCE`).
+- It uses the same script, readiness SLO, attempt budget, negative probe and evidence schema as staging.
+- It signs in to production as an operator, so run it only as an approved production operation.
+- No release waits for it or fails on its result. Attach its evidence to the issue or release record that asked for it.
 
 ## Release Gates, Rollback Decisions, And Checklists
 
 - **Staging promotion gate**: both staging flows must promote before the Deploy Production job runs; evidence uploads as the `staging-buy-now-freshness-probes` artifact (30-day retention) and the job summary records state, decision, failure reason, ready latency, and correlation ids. The staging probe result and promotion decision flow into the staging release-health record.
-- **Production promotion gate**: with proof mode enabled, the proof-mode probe must promote before the release is marked; its result folds into the production release-health `CANARY_RESULT`/`CANARY_PROMOTION_DECISION` and uploads with `production-release-health`.
-- **Rollback decisions**: after any push-wake kill switch or rollback flip, rerun this probe as the read-after-write invariant check ([Push-Wake Rollout Controls](./push-wake-rollout-controls.md)); after an emergency rollback deploy, a passing probe on the rolled-back build is the recovery proof ([Push-Wake Operations](./push-wake-operations.md) checkout triage step 5).
-- **Release checklists**: the [deployment runbook](./digitalocean-platform-deployment.md) step list includes both staging probes and the proof-mode probe; do not mark a Milestone #19 rollout expansion complete without a passing probe run recorded in release health.
+- **Production promotion gate**: Platform Deploy has no production Buy Now gate. The production release-health `CANARY_RESULT`/`CANARY_PROMOTION_DECISION` come from the `Stage 1 production canary` step, not from this probe.
+- **Rollback decisions**: after any push-wake kill switch or rollback flip, rerun this probe as the read-after-write invariant check ([Push-Wake Rollout Controls](./push-wake-rollout-controls.md)); after an emergency rollback deploy, a passing probe on the rolled-back build is the recovery proof ([Push-Wake Operations](./push-wake-operations.md) checkout triage step 5). Neither applies to production while checkout is closed; see [Production Decision](#production-decision-proof-mode).
+- **Release checklists**: Platform Deploy runs both staging probes in its staging deploy; the proof-mode probe is a manual step outside the workflow. Do not mark a Milestone #19 rollout expansion complete without a passing probe run recorded in release health.
 
 ## Failure Triage
 

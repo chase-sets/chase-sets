@@ -5,28 +5,52 @@ import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
+import { nativeCatalogProviderEnvironment } from "./native-catalog-jobs";
 import {
   isNativeJobName,
   isNativeJobReason,
   NATIVE_JOBS,
+  nativeEbayEnvironment,
   nativeEmailEnvironment,
+  nativeGoogleMerchantEnvironment,
+  nativeEvidenceEnvironment,
+  nativeGoogleShoppingEnvironment,
   nativeJobAlarms,
+  nativeJobAsksCatalogProviders,
   nativeJobAsksEasyPost,
+  nativeJobAsksGoogle,
   nativeJobAsksStripe,
+  nativeJobDeletesEvidence,
+  nativeJobAsksVoyage,
   nativeJobFurtherContexts,
+  nativeJobQueuesForGoogle,
   nativeJobSends,
+  nativeJobReadsPrepaidSetting,
+  nativeJobUsesEbay,
+  nativeJobWarning,
   nativeJobVariable,
   nativeJobRunsApart,
+  nativeVoyageEnvironment,
   validNativeEasyPostAccount,
+  validNativeEbay,
   validNativeEmail,
+  validNativeGoogleMerchant,
+  validNativeEvidence,
+  validNativeGoogleShopping,
   validNativeJobInterval,
   validNativeJobRecipients,
   validNativeStripeAccount,
+  validNativeVoyageAccount,
   type NativeEasyPostAccount,
+  type NativeEbay,
   type NativeEmail,
+  type NativeEvidence,
+  type NativeGoogleMerchant,
+  type NativeGoogleShopping,
   type NativeJobName,
   type NativeJobSchedule,
   type NativeStripeAccount,
+  type NativeVoyageAccount,
 } from "./native-jobs";
 import {
   contextEnvironmentToken,
@@ -37,6 +61,7 @@ import {
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
+  projectionContexts,
   sharedGroupIndexingVariable,
   sharedGroupAppends,
   sharedGroupAppliesInline,
@@ -50,7 +75,7 @@ import {
   type NativeSharedGroupName,
 } from "./native-shared-groups";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isTransactionPooledDatabaseUrl, type PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   createLeaseHeldByOtherProbe,
   createProjectionLeaseProbe,
@@ -62,10 +87,13 @@ import {
   createCategoryProjectionSocket,
   createGroupProjectionDispatch,
   createGroupProjectionSocket,
+  createIdleSocket,
   createJobSocket,
   createProjectionDispatch,
+  createProjectionIdleCheck,
   createProjectionSocket,
   createProjectionGroupRunnerName,
+  idleHostFingerprint,
   jobHostFingerprint,
   ProjectionRequestNotRunError,
   type CategoryHostDatabase,
@@ -73,10 +101,12 @@ import {
   type GroupHostSetting,
   type GroupProjectionPort,
   type HostDatabases,
+  type HostPool,
   type HostProjection,
   type HostSetting,
   type ProjectionBinding,
   type ProjectionDispatch,
+  type ProjectionIdleCheck,
   type ProjectionPort,
   type ProjectionReply,
   type RecoveryRequest,
@@ -336,6 +366,7 @@ const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
 // What the host's fingerprint admits for a database or role name. A DigitalOcean
 // transaction pool URL names its pool ("catalog-runtime"), never the database.
 const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
+const POOL = /^[a-z0-9_-]{1,63}$/u;
 const SCHEMA = "public";
 // The host drains an admitted pass (75 s envelope) before it exits on SIGTERM.
 const STOP_GRACE_MS = 85_000;
@@ -396,8 +427,7 @@ function refused(): never {
 
 type HostTarget = Readonly<{ url: string; database: CategoryHostDatabase }>;
 
-/** The identity the host will verify for one context URL, derived without exposing it. */
-export function categoryHostTarget(url: string | undefined): HostTarget {
+function databaseUrl(url: string | undefined) {
   // The host receives the raw string, so refuse what URL parsing would silently trim.
   if (!url || !/^[\x21-\x7e]+$/u.test(url)) refused();
   let parsed: URL;
@@ -407,6 +437,12 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
     refused();
   }
   if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.password) refused();
+  return { url, parsed, server: `${parsed.hostname}:${parsed.port || "5432"}` };
+}
+
+/** The identity the host will verify for one context URL, derived without exposing it. */
+export function categoryHostTarget(configured: string | undefined): HostTarget {
+  const { url, parsed, server } = databaseUrl(configured);
   let role: string;
   let database: string;
   try {
@@ -418,7 +454,7 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
   if (!IDENTIFIER.test(role) || !IDENTIFIER.test(database)) refused();
   return {
     url,
-    database: { database, schema: SCHEMA, role, server: `${parsed.hostname}:${parsed.port || "5432"}` },
+    database: { database, schema: SCHEMA, role, server },
   };
 }
 
@@ -512,6 +548,51 @@ export function categoryHostTargets(
   return targets;
 }
 
+/** How the host's idle check reaches each context it reads: the URL, and what the host attests of it. */
+export type HostPools = Readonly<Record<string, Readonly<{ url: string; pool: HostPool }>>>;
+
+/**
+ * The idle check's bindings: every context the host's projections read or write, as
+ * the role of its passes, through its transaction pool. A staging or production worker
+ * is refused a direct URL, whose session would stand outside the connection budget;
+ * elsewhere there may be no pooler. Refused here is whatever the host would stop at.
+ */
+export function categoryHostPools(
+  urls: DiscoveryCategoryHostUrls,
+  targets: HostTargets,
+  picker = false,
+  shared: readonly NativeSharedGroupName[] = [],
+  inherited: Readonly<Record<string, string | undefined>> = {},
+): HostPools {
+  const pooled = ["staging", "production"].includes(inherited.DEPLOYMENT_ENVIRONMENT ?? "");
+  const pools = Object.fromEntries(
+    projectionContexts(picker, sharedGroups(shared)).map((context) => {
+      const { url, parsed, server } = databaseUrl(previewHostUrl(urls[context], inherited));
+      const pool = parsed.pathname.slice(1);
+      if (!POOL.test(pool) || parsed.username !== targets[context]?.database.role) refused();
+      if (pooled && !isTransactionPooledDatabaseUrl(url)) refused();
+      return [context, { url, pool: { server, pool } }];
+    }),
+  );
+  // The host never starts with a line too long to attest, whatever its build id.
+  idleFingerprint("0".repeat(64), pools, targets);
+  return pools;
+}
+
+function idleFingerprint(build: string, pools: HostPools, targets: HostTargets) {
+  return idleHostFingerprint({
+    build,
+    pools: Object.fromEntries(Object.entries(pools).map(([context, { pool }]) => [context, pool])),
+    databases: hostDatabases(targets),
+  });
+}
+
+function hostDatabases(targets: HostTargets) {
+  return Object.freeze(
+    Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
+  ) as HostDatabases;
+}
+
 /**
  * Whether an append to this context's event store notifies the wake relay, as the
  * worker's own event stores decide it. A reaction's or a job's host appends by the same rule.
@@ -524,9 +605,15 @@ export type CommitWakes = (contextName: string) => boolean;
  * shared group's socket with the bindings of the contexts it reads and writes,
  * the worker's marketplace indexing decision for a group that reads it, and
  * whether an appending group's appends notify the wake relay, and each selected
- * job's socket with its interval and the same wake decision), the Stripe or EasyPost
- * account a selected job asks, how one that sends notifications sends email, its
- * bindings and the CA selectors, nothing else.
+ * job's socket with its interval and the same wake decision for every context it works
+ * on), the Stripe, EasyPost or Voyage account a selected job asks, what one that queues
+ * work for Google queues, the merchant account of one that asks Google and how far it may
+ * go, how one that sends notifications sends email, what the operator set about asking
+ * Catalog's providers for the job that does, what allows one to delete evidence files and
+ * the bucket they are in, the application at eBay and the keyring of one that works with
+ * sellers' eBay accounts, whether this worker holds added funds as Prepaid Balance for the
+ * job that settles wallet fundings, the idle check's socket and pooled bindings, its bindings
+ * and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -542,6 +629,13 @@ export function categoryHostEnvironment(
   stripe?: NativeStripeAccount,
   email?: NativeEmail,
   easyPost?: NativeEasyPostAccount,
+  voyage?: NativeVoyageAccount,
+  googleShopping?: NativeGoogleShopping,
+  googleMerchant?: NativeGoogleMerchant,
+  evidence?: NativeEvidence,
+  ebay?: NativeEbay,
+  prepaidBalance?: boolean,
+  idle?: Readonly<{ socket: string; pools: HostPools }>,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -570,7 +664,9 @@ export function categoryHostEnvironment(
     env[nativeJobVariable(name, "SOCKET")] = path;
     env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
     if (recipients) env[nativeJobVariable(name, "RECIPIENTS")] = recipients.join(",");
-    env[nativeJobVariable(name, "WAKES")] = commitWakes(NATIVE_JOBS[name].targetContextName) ? "on" : "off";
+    // A job may append to its further contexts too, each by that context's own decision.
+    const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
+    env[nativeJobVariable(name, "WAKES")] = contexts.filter(commitWakes).join(",") || "off";
   }
   // The host is given the account only with a job that asks Stripe, and refuses it otherwise.
   if (jobs.some(({ name }) => nativeJobAsksStripe(name))) {
@@ -585,10 +681,44 @@ export function categoryHostEnvironment(
     env.NATIVE_EASYPOST_MODE = easyPost.mode;
     if (easyPost.apiBaseUrl !== undefined) env.NATIVE_EASYPOST_API_BASE_URL = easyPost.apiBaseUrl;
   }
+  // And that of the job that asks Voyage.
+  if (jobs.some(({ name }) => nativeJobAsksVoyage(name))) {
+    if (!voyage || !validNativeVoyageAccount(voyage)) refused();
+    Object.assign(env, nativeVoyageEnvironment(voyage));
+  }
+  // What to queue, with a job that queues work for Google.
+  if (jobs.some(({ name }) => nativeJobQueuesForGoogle(name))) {
+    if (!googleShopping || !validNativeGoogleShopping(googleShopping)) refused();
+    Object.assign(env, nativeGoogleShoppingEnvironment(googleShopping));
+  }
+  // The merchant account and how far it may be used, with a lane that asks Google.
+  if (jobs.some(({ name }) => nativeJobAsksGoogle(name))) {
+    if (!googleMerchant || !validNativeGoogleMerchant(googleMerchant)) refused();
+    Object.assign(env, nativeGoogleMerchantEnvironment(googleMerchant));
+  }
+  // What this worker's operator set about asking Catalog's providers, with the job that asks them.
+  if (jobs.some(({ name }) => nativeJobAsksCatalogProviders(name)))
+    Object.assign(env, nativeCatalogProviderEnvironment(inherited));
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
     if (!email || !validNativeEmail(email)) refused();
     Object.assign(env, nativeEmailEnvironment(email));
+  }
+  // And what allows the job that deletes evidence files to do so, with their bucket.
+  if (jobs.some(({ name }) => nativeJobDeletesEvidence(name))) {
+    if (!evidence || !validNativeEvidence(evidence)) refused();
+    Object.assign(env, nativeEvidenceEnvironment(evidence));
+  }
+  // The application at eBay and the keyring this worker has, or that it has none, with a job
+  // that works with sellers' eBay accounts.
+  if (jobs.some(({ name }) => nativeJobUsesEbay(name))) {
+    if (!ebay || !validNativeEbay(ebay)) refused();
+    Object.assign(env, nativeEbayEnvironment(ebay));
+  }
+  // Whether this worker holds added funds as Prepaid Balance, with the job that settles wallet fundings.
+  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name))) {
+    if (prepaidBalance === undefined) refused();
+    env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -618,6 +748,11 @@ export function categoryHostEnvironment(
     env[`DISCOVERY_CATEGORY_${name}_ROLE`] = target.database.role;
     env[`DISCOVERY_CATEGORY_${name}_DATABASE`] = target.database.database;
     env[`DISCOVERY_CATEGORY_${name}_SCHEMA`] = target.database.schema;
+  }
+  if (idle) {
+    env.DISCOVERY_IDLE_SOCKET = idle.socket;
+    for (const [context, { url }] of Object.entries(idle.pools))
+      env[`DISCOVERY_CATEGORY_${contextEnvironmentToken(context)}_POOLED_URL`] = url;
   }
   return env;
 }
@@ -664,8 +799,22 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   stripe?: NativeStripeAccount;
   /** The account the worker buys labels on; required when a selected job asks EasyPost. */
   easyPost?: NativeEasyPostAccount;
+  /** The account the worker embeds with; required when a selected job asks Voyage. */
+  voyage?: NativeVoyageAccount;
+  /** What the worker queues for Google; required when a selected job queues it. */
+  googleShopping?: NativeGoogleShopping;
+  /** The merchant account the worker syncs with, and how far; required when a selected lane asks Google. */
+  googleMerchant?: NativeGoogleMerchant;
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
+  /** What allows the worker to delete evidence files, and their bucket; required when a selected job deletes them. */
+  evidence?: NativeEvidence;
+  /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
+  ebay?: NativeEbay;
+  /** Whether the worker holds added funds as Prepaid Balance; required when a selected job works by it. */
+  prepaidBalance?: boolean;
+  /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
+  idle?: DiscoveryCategoryHostUrls;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -680,6 +829,7 @@ type SocketNames = Readonly<{
   shared: Readonly<Partial<Record<NativeSharedGroupName, string>>>;
   /** Each selected scheduled job's socket, by job. */
   jobs: Readonly<Partial<Record<NativeJobName, string>>>;
+  idleSocket: string;
 }>;
 
 /** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
@@ -691,6 +841,7 @@ function pipeNames(shared: readonly NativeSharedGroupName[], jobs: readonly Nati
     pickerSocket: `\\\\.\\pipe\\chase-sets-picker-${suffix}`,
     shared: Object.fromEntries(shared.map((name) => [name, `\\\\.\\pipe\\chase-sets-group-${name}-${suffix}`])),
     jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, `\\\\.\\pipe\\chase-sets-job-${i}-${suffix}`])),
+    idleSocket: `\\\\.\\pipe\\chase-sets-idle-${suffix}`,
   };
 }
 
@@ -719,6 +870,7 @@ async function hostEndpoints(
     // limited to about 104 bytes. Prefixed, so none takes a dedicated service's name.
     shared: Object.fromEntries(shared.map((name, i) => [name, join(directory, `group-${i}.sock`)])),
     jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, join(directory, `job-${i}.sock`)])),
+    idleSocket: join(directory, "idle.sock"),
   };
   return { directory, names, pipes: false };
 }
@@ -742,20 +894,38 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const picking = options.picker === true;
   const shared = sharedGroups(options.shared);
   const jobs = scheduledJobs(options.jobs);
-  const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env, jobs);
+  const inherited = options.environment ?? process.env;
+  const targets = categoryHostTargets(options.urls, picking, shared, inherited, jobs);
+  const pools = options.idle && categoryHostPools(options.idle, targets, picking, shared, inherited);
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, easyPost, email } = options;
+  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay, prepaidBalance } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
+  if (jobs.some(({ name }) => nativeJobAsksVoyage(name)) && !(voyage && validNativeVoyageAccount(voyage))) refused();
+  if (
+    jobs.some(({ name }) => nativeJobQueuesForGoogle(name)) &&
+    !(googleShopping && validNativeGoogleShopping(googleShopping))
+  )
+    refused();
+  if (
+    jobs.some(({ name }) => nativeJobAsksGoogle(name)) &&
+    !(googleMerchant && validNativeGoogleMerchant(googleMerchant))
+  )
+    refused();
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
+  if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
+    refused();
+  if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
+  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) && prepaidBalance === undefined) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
     sharedGroupReadsIndexing(name) ? (indexing ? "indexing=on" : "indexing=off") : undefined;
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
+  const idleAttests = pools && idleFingerprint(build, pools, targets);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
   const endpoints = await hostEndpoints(options, shared, jobs);
@@ -780,6 +950,13 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       stripe,
       email,
       easyPost,
+      voyage,
+      googleShopping,
+      googleMerchant,
+      evidence,
+      ebay,
+      prepaidBalance,
+      pools ? { socket: names.idleSocket, pools } : undefined,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -788,6 +965,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     ...(picking ? [names.pickerSocket] : []),
     ...shared.map((name) => names.shared[name]!),
     ...jobs.map(({ name }) => names.jobs[name]!),
+    ...(pools ? [names.idleSocket] : []),
   ];
   // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
@@ -964,10 +1142,18 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         ]),
       ),
     ) as Readonly<Partial<Record<NativeJobName, Readonly<{ socket: string; intervalMs: number }>>>>,
+    /** The idle check's socket and what it attests, when selected. */
+    idle:
+      idleAttests === undefined
+        ? undefined
+        : {
+            get socket() {
+              return names.idleSocket;
+            },
+            fingerprint: idleAttests,
+          },
     /** Every database the host binds, by context. */
-    databases: Object.freeze(
-      Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
-    ) as HostDatabases,
+    databases: hostDatabases(targets),
     /** Resolves once the host has bound its sockets, or false at the deadline. */
     async waitForSocket(timeoutMs: number) {
       const deadline = Date.now() + timeoutMs;
@@ -1260,8 +1446,8 @@ export function createSharedGroupDispatch(
 /** A job more frequent than this logs a pass only when it found something due. */
 const QUIET_JOB_INTERVAL_MS = 60_000;
 
-async function findsRow(db: PgQueryable, sql: string) {
-  return (await db.query(sql)).rows.length > 0;
+async function findsRow(db: PgQueryable, sql: string, parameters?: readonly string[]) {
+  return (await (parameters ? db.query(sql, [...parameters]) : db.query(sql))).rows.length > 0;
 }
 
 /** What a hosted job's socket must attest, and the runner that polls it. */
@@ -1287,6 +1473,8 @@ export function createNativeJobDispatch(
     control: PgQueryable;
     /** This worker's own pool for the job's context. */
     target?: PgQueryable;
+    /** What this worker compares rows with to see whether they wait, for a job whose question asks. */
+    pendingParameters?: readonly string[];
     admission: Pick<HostAdmission, "pass">;
     logger: HostLogger;
   }>,
@@ -1305,9 +1493,9 @@ export function createNativeJobDispatch(
   const due = createScheduledRunnerDueProbe(input.control);
   const job = NATIVE_JOBS[name];
   const pendingSql = "pendingSql" in job ? job.pendingSql : undefined;
-  const { target } = input;
+  const { target, pendingParameters } = input;
   const waiting = async () =>
-    pendingSql === undefined || !target || (await findsRow(target, pendingSql).catch(() => true));
+    pendingSql === undefined || !target || (await findsRow(target, pendingSql, pendingParameters).catch(() => true));
   const result = (processed: number) => ({ processed, lastGlobalPosition: "0" as never });
   return {
     name,
@@ -1348,6 +1536,10 @@ export function createNativeJobDispatch(
             // What the pass measured, such as a shortfall, which nothing else shows.
             ...reply.amounts,
           });
+        // What waits for a person never ends by itself, so it is logged apart for an alert to watch.
+        const warning = nativeJobWarning(name);
+        if (warning && Object.values(reply.amounts ?? {}).some((amount) => Number(amount) > 0))
+          input.logger.warn(warning.message, { type: warning.type, runtime: "native", ...reply.amounts });
         return result(reply.ran);
       },
     },
@@ -1377,6 +1569,8 @@ export type DiscoveryCategoryNative =
        * case its TypeScript runner keeps the job.
        */
       jobRunners: Readonly<Partial<Record<NativeJobName, WorkerRunner>>>;
+      /** The host's idle check: absent when not selected, or when it refused at boot. */
+      idleCheck?: ProjectionIdleCheck;
     }>;
 
 /**
@@ -1389,10 +1583,11 @@ export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
   "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 /**
  * Admits one pass at a time across the fleet of the jobs that can take a minute: those
- * that wait on another company's service (the notification dispatchers on a mail
- * provider, the return label jobs on EasyPost) and the long ones. They run beside the
- * host's other passes, so that they hold back no projection. The connection budget
- * counts it as a second holder.
+ * that wait on a server outside our databases (the notification dispatchers on a mail
+ * provider, the label jobs on EasyPost, the search embeddings on Voyage, the webhook
+ * dispatcher on agents, the evidence cleanup on a bucket) and the long ones. They run
+ * beside the host's other passes, so that they hold back no projection. The connection
+ * budget counts it as a second holder.
  */
 export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";
 /**
@@ -1894,6 +2089,17 @@ async function attestSharedGroup(
   }
 }
 
+/** Logs what the idle check stops or resumes reading. The groups there are polled as without it. */
+function reportIdleCheck(logger: HostLogger, contexts: readonly string[] | undefined) {
+  if (contexts?.length === 0)
+    logger.info("Native idle check reads every context again.", { type: "native-idle-check.read" });
+  else
+    logger.warn("Native idle check left contexts unread; their caught-up groups are polled without it.", {
+      type: "native-idle-check.unread",
+      contexts: contexts ?? "all",
+    });
+}
+
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
@@ -1943,8 +2149,25 @@ export async function startDiscoveryCategoryNative(
     stripe?: NativeStripeAccount;
     /** The EasyPost account this worker buys labels on, for the host of a job that asks EasyPost; absent without one. */
     easyPost?: NativeEasyPostAccount;
+    /** The Voyage account this worker embeds with, for the host of the job that asks Voyage; absent without one. */
+    voyage?: NativeVoyageAccount;
+    /** What this worker queues for Google, for the host of a job that queues it. */
+    googleShopping?: NativeGoogleShopping;
+    /** The merchant account this worker syncs with, for the host of a lane that asks Google; absent without one it takes. */
+    googleMerchant?: NativeGoogleMerchant;
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
+    /** What allows this worker to delete evidence files, and their bucket, for the host of the job that does; absent when nothing does or the host cannot. */
+    evidence?: NativeEvidence;
+    /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
+    ebay?: NativeEbay;
+    /** Whether this worker holds added funds as Prepaid Balance, for the host of the job that works by it. */
+    prepaidBalance?: boolean;
+    /**
+     * Also let caught-up groups rest on the host's idle check, which reads their contexts
+     * through these pooled URLs.
+     */
+    idle?: DiscoveryCategoryHostUrls;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2027,10 +2250,44 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobAsksEasyPost(job.name))) refuseJob(name, "host", "easypost");
     jobs = jobs.filter((job) => !nativeJobAsksEasyPost(job.name));
   }
+  // And the one that asks Voyage.
+  if (!input.voyage || !validNativeVoyageAccount(input.voyage)) {
+    for (const { name } of jobs.filter((job) => nativeJobAsksVoyage(job.name))) refuseJob(name, "host", "voyage");
+    jobs = jobs.filter((job) => !nativeJobAsksVoyage(job.name));
+  }
+  // One that queues work for Google is served only with what this worker would queue.
+  if (!input.googleShopping || !validNativeGoogleShopping(input.googleShopping)) {
+    for (const { name } of jobs.filter((job) => nativeJobQueuesForGoogle(job.name)))
+      refuseJob(name, "host", "google-shopping");
+    jobs = jobs.filter((job) => !nativeJobQueuesForGoogle(job.name));
+  }
+  // One that asks Google is served only beside an account the host takes, approval included.
+  if (!input.googleMerchant || !validNativeGoogleMerchant(input.googleMerchant)) {
+    for (const { name } of jobs.filter((job) => nativeJobAsksGoogle(job.name)))
+      refuseJob(name, "host", "google-merchant");
+    jobs = jobs.filter((job) => !nativeJobAsksGoogle(job.name));
+  }
   // And one that sends notifications only once the host can send email as this worker does.
   if (!input.email || !validNativeEmail(input.email)) {
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
+  }
+  // The one that deletes evidence files, only while this worker may and in a bucket the host takes.
+  if (!input.evidence || !validNativeEvidence(input.evidence)) {
+    for (const { name } of jobs.filter((job) => nativeJobDeletesEvidence(job.name)))
+      refuseJob(name, "host", "evidence");
+    jobs = jobs.filter((job) => !nativeJobDeletesEvidence(job.name));
+  }
+  // One that works with sellers' eBay accounts, only beside an application and a keyring the host takes.
+  if (!input.ebay || !validNativeEbay(input.ebay)) {
+    for (const { name } of jobs.filter((job) => nativeJobUsesEbay(job.name))) refuseJob(name, "host", "ebay");
+    jobs = jobs.filter((job) => !nativeJobUsesEbay(job.name));
+  }
+  // And the one that works by whether this worker holds added funds, only once that is known.
+  if (input.prepaidBalance === undefined) {
+    for (const { name } of jobs.filter((job) => nativeJobReadsPrepaidSetting(job.name)))
+      refuseJob(name, "host", "prepaid-balance");
+    jobs = jobs.filter((job) => !nativeJobReadsPrepaidSetting(job.name));
   }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
@@ -2073,9 +2330,33 @@ export async function startDiscoveryCategoryNative(
     }
     jobs = keptJobs;
   }
+  // Without the idle check every group is polled as it is with the check off. A
+  // development stack that asked for it fails instead (below).
+  let idle = input.idle;
+  const refuseIdle = (reason: "binding" | "contract" | "unanswered") =>
+    input.logger.error("Native idle check refused at boot; caught-up groups are polled without it.", {
+      type: "native-idle-check.boot_refused",
+      reason,
+    });
+  if (idle && !input.local) {
+    const inherited = input.launch?.environment ?? process.env;
+    try {
+      categoryHostPools(
+        idle,
+        categoryHostTargets(input.urls, picker, shared, inherited, jobs),
+        picker,
+        shared,
+        inherited,
+      );
+    } catch {
+      idle = undefined;
+      refuseIdle("binding");
+    }
+  }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | NativeSharedGroupName | NativeJobName = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | "idle" | NativeSharedGroupName | NativeJobName =
+    "host";
   try {
     const launch = {
       ...input.launch,
@@ -2087,7 +2368,14 @@ export async function startDiscoveryCategoryNative(
       ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}),
       ...(input.stripe ? { stripe: input.stripe } : {}),
       ...(input.easyPost ? { easyPost: input.easyPost } : {}),
+      ...(input.voyage ? { voyage: input.voyage } : {}),
+      ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}),
+      ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}),
       ...(input.email ? { email: input.email } : {}),
+      ...(input.evidence ? { evidence: input.evidence } : {}),
+      ...(input.ebay ? { ebay: input.ebay } : {}),
+      ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
+      ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({
@@ -2199,6 +2487,8 @@ export async function startDiscoveryCategoryNative(
       const job = createNativeJobDispatch(name, {
         host,
         ...(target ? { target } : {}),
+        // A search text waits while it has no vector of the model this worker embeds with.
+        ...(input.voyage && nativeJobAsksVoyage(name) ? { pendingParameters: [input.voyage.model] } : {}),
         control: input.control,
         admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,
         logger: input.logger,
@@ -2215,6 +2505,21 @@ export async function startDiscoveryCategoryNative(
       if (input.local) throw new Error("Native job attestation refused.");
       refuseJob(name, "dispatcher", attested === undefined ? "unanswered" : "contract");
     }
+    let idleCheck: ProjectionIdleCheck | undefined;
+    if (host.idle) {
+      stage = "idle";
+      const served = host.idle;
+      const port = createIdleSocket(() => served.socket);
+      const attested = await attestSharedGroup(port, attestDeadline, attestTiming);
+      if (attested === served.fingerprint)
+        idleCheck = createProjectionIdleCheck({
+          port,
+          fingerprint: served.fingerprint,
+          onUnread: (contexts) => reportIdleCheck(input.logger, contexts),
+        });
+      else if (input.local) throw new Error("Native idle check attestation refused.");
+      else refuseIdle(attested === undefined ? "unanswered" : "contract");
+    }
     return {
       state: "native",
       host,
@@ -2223,6 +2528,7 @@ export async function startDiscoveryCategoryNative(
       ...(pickerDispatch ? { pickerDispatch } : {}),
       sharedDispatches: Object.freeze(sharedDispatches),
       jobRunners: Object.freeze(jobRunners),
+      ...(idleCheck ? { idleCheck } : {}),
     };
   } catch {
     const clean = host ? await host.stop() : true;

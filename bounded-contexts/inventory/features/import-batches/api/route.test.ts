@@ -5,6 +5,7 @@ import type { InventoryApiEnv } from "../../../api";
 import { inventoryImportBatchRoutes } from "./route";
 import { prepareInventoryImportSnapshot } from "./safe-snapshot";
 import type { InventoryImportBatchServices, InventoryImportBatchJob } from "./runtime";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { hasInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 
 describe("inventory import batch routes", () => {
@@ -119,6 +120,53 @@ describe("inventory import batch routes", () => {
     expect(JSON.stringify(error)).not.toContain("00123456");
   });
 
+  it.each([
+    ["Title,Quantity\nPikachu,1\nMew,1,$1,200", "Row 3 doesn't have the same number of columns as the first row."],
+    ["\nTitle,Quantity\n\nPikachu", "Row 4 doesn't have the same number of columns as the first row."],
+    ["Title,Title\nPikachu,1", "The column names in row 1 need fixing."],
+    ["Title,\nPikachu,1", "The column names in row 1 need fixing."],
+    ['Title,Quantity\nPikachu 5" tin,1', "The quotes in row 2 don't match up."],
+    ['Title,Quantity\nPikachu,1\n"Mew,1', "The quotes in row 3 don't match up."],
+    ["Title,Quantity\n\uFFFD,1", "Save it again as CSV UTF-8"],
+    ["Title,Quantity\n", "There are no items in this file."],
+    ["", "There are no items in this file."],
+  ])("says what is wrong with a file it could not read, and where: %j", async (csvText, message) => {
+    const app = privateApp({
+      async enqueueCreateBatchJob(params) {
+        prepareInventoryImportSnapshot(params);
+        throw new Error("unexpected acceptance");
+      },
+    });
+    const response = await app.request("/", {
+      method: "POST",
+      headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
+      body: JSON.stringify({ sourceKey: "native-csv", csvText }),
+    });
+    expect(response.status).toBe(400);
+    const { error } = await response.json();
+    expect(error).toEqual({ code: "validation_failed", message: expect.stringContaining(message) });
+    expect(error.message).not.toMatch(/Pikachu|Mew/);
+  });
+
+  it.each(['Title,Quantity\n"Mew,1', ""])(
+    "answers for the rows it was sent, not the text beside them: %j",
+    async (csvText) => {
+      const app = privateApp({
+        async enqueueCreateBatchJob() {
+          throw new InventoryDomainError("Import source snapshot is invalid.");
+        },
+      });
+      const response = await app.request("/", {
+        method: "POST",
+        headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
+        body: JSON.stringify({ sourceKey: "native-csv", csvText, parsedRows: [] }),
+      });
+      expect(response.status).toBe(400);
+      const { error } = await response.json();
+      expect(error.message).toContain("We couldn't read this import.");
+    },
+  );
+
   it("rejects malformed UTF-8 before calling the create owner", async () => {
     const enqueueCreateBatchJob = vi.fn();
     const form = new FormData();
@@ -129,7 +177,9 @@ describe("inventory import batch routes", () => {
       headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
     });
     expect(response.status).toBe(400);
-    expect(await response.text()).not.toContain("private-synthetic");
+    const answer = await response.text();
+    expect(answer).toContain("Save it again as CSV UTF-8");
+    expect(answer).not.toContain("private-synthetic");
     expect(enqueueCreateBatchJob).not.toHaveBeenCalled();
   });
 

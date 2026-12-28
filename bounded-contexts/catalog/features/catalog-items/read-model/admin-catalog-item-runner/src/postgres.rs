@@ -21,7 +21,10 @@ use chase_sets_projection_runner::{
     },
     recovery::Reset,
 };
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 use tokio_postgres::{
     Row,
     types::{Format, FromSql, IsNull, ToSql, Type, to_sql_checked},
@@ -322,38 +325,58 @@ async fn run(handler: &Handler<'_>, row: &Fact, action: Action) -> Result<(), Er
     }
 }
 
-/// Runs a statement with text binds, refusing a placeholder of another type.
+/// A value and the type its placeholder has to have.
+pub type Bind<'a> = (&'a (dyn ToSql + Sync), Type);
+
+/// Where an item's display identity is resolved from: a group's or a job's
+/// transaction, or whatever else reads Catalog's tables.
+pub trait Rows {
+    fn rows(
+        &self,
+        sql: &'static str,
+        binds: &[Bind<'_>],
+    ) -> impl Future<Output = Result<Vec<Row>, Error>>;
+}
+
+impl Rows for Handler<'_> {
+    /// Refuses a placeholder of another type.
+    async fn rows(&self, sql: &'static str, binds: &[Bind<'_>]) -> Result<Vec<Row>, Error> {
+        let stmt = self.prepare(sql).await?;
+        if !stmt.params().iter().eq(binds.iter().map(|(_, ty)| ty)) {
+            return Err(Error::State);
+        }
+        let values: Vec<_> = binds.iter().map(|(value, _)| *value).collect();
+        self.query(&stmt, &values).await
+    }
+}
+
+/// Runs a statement this port has with text binds.
 async fn rows(
-    handler: &Handler<'_>,
+    source: &impl Rows,
     sql: &'static str,
     binds: &[Option<String>],
 ) -> Result<Vec<Row>, Error> {
-    let (stmt, binds) = prepared(handler, sql, binds).await?;
-    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|bind| bind as _).collect();
-    handler.query(&stmt, &refs).await
+    let types = params(sql).filter(|types| types.len() == binds.len());
+    let types = types.ok_or(Error::State)?;
+    let texts: Vec<_> = binds.iter().map(|v| TextBind(v.as_deref())).collect();
+    let typed = texts.iter().zip(types);
+    let binds: Vec<Bind<'_>> = typed.map(|(text, ty)| (text as _, ty.clone())).collect();
+    source.rows(sql, &binds).await
 }
 
-/// See [`rows`].
+/// Runs a write with text binds, refusing a placeholder of another type.
 async fn execute(
     handler: &Handler<'_>,
     sql: &'static str,
     binds: &[Option<String>],
 ) -> Result<(), Error> {
-    let (stmt, binds) = prepared(handler, sql, binds).await?;
-    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|bind| bind as _).collect();
-    handler.execute(&stmt, &refs).await.map(drop)
-}
-
-async fn prepared<'a>(
-    handler: &Handler<'_>,
-    sql: &'static str,
-    binds: &'a [Option<String>],
-) -> Result<(tokio_postgres::Statement, Vec<TextBind<'a>>), Error> {
     let stmt = handler.prepare(sql).await?;
     if Some(stmt.params()) != params(sql) || stmt.params().len() != binds.len() {
         return Err(Error::State);
     }
-    Ok((stmt, binds.iter().map(|v| TextBind(v.as_deref())).collect()))
+    let binds: Vec<_> = binds.iter().map(|v| TextBind(v.as_deref())).collect();
+    let refs: Vec<&(dyn ToSql + Sync)> = binds.iter().map(|bind| bind as _).collect();
+    handler.execute(&stmt, &refs).await.map(drop)
 }
 
 /// A column, refusing one of another type.
@@ -389,7 +412,7 @@ async fn ids(
 
 /// `loadNameMap`: a two-column map, or nothing for no ids.
 async fn map<'a>(
-    handler: &Handler<'_>,
+    source: &impl Rows,
     sql: &'static str,
     keys: impl IntoIterator<Item = &'a str>,
 ) -> Result<HashMap<String, String>, Error> {
@@ -397,7 +420,7 @@ async fn map<'a>(
     if keys.is_empty() {
         return Ok(HashMap::new());
     }
-    rows(handler, sql, &[Some(list(&keys))])
+    rows(source, sql, &[Some(list(&keys))])
         .await?
         .iter()
         .map(|row| Ok((get(row, 0)?, get(row, 1)?)))
@@ -622,9 +645,9 @@ struct Shared {
 }
 
 impl Shared {
-    async fn load(handler: &Handler<'_>, direct: &[String]) -> Result<Self, Error> {
+    async fn load(source: &impl Rows, direct: &[String]) -> Result<Self, Error> {
         let collation = Collation::new().map_err(stopped)?;
-        let templates = rows(handler, TEMPLATES_SQL, &[])
+        let templates = rows(source, TEMPLATES_SQL, &[])
             .await?
             .iter()
             .map(|row| {
@@ -642,8 +665,7 @@ impl Shared {
         let direct = unique(direct.iter().map(String::as_str));
         let mut aliases = HashMap::new();
         for chunk in direct.chunks(CHUNK) {
-            aliases
-                .extend(display_aliases(handler, REFERENCE_ALIASES_SQL, chunk, collation).await?);
+            aliases.extend(display_aliases(source, REFERENCE_ALIASES_SQL, chunk, collation).await?);
         }
         Ok(Self {
             templates,
@@ -655,14 +677,14 @@ impl Shared {
 
 /// The alias the display policy chooses for each of these targets.
 async fn display_aliases(
-    handler: &Handler<'_>,
+    source: &impl Rows,
     sql: &'static str,
     targets: &[String],
     collation: Collation,
 ) -> Result<HashMap<String, Alias>, Error> {
     let mut candidates: HashMap<String, Vec<Alias>> = HashMap::new();
     let binds = [Some(list(targets)), Some(list(&PUBLISHABLE))];
-    for row in rows(handler, sql, &binds).await? {
+    for row in rows(source, sql, &binds).await? {
         candidates.entry(get(&row, 0)?).or_default().push(Alias {
             text: get(&row, 1)?,
             normalized: get(&row, 2)?,
@@ -731,15 +753,25 @@ async fn write(
     execute(handler, DETAIL_UPSERT_SQL, &columns(&bound)).await
 }
 
+/// The display identities these items resolve to now, in their order, for a caller
+/// that compares the stored ones with them.
+pub async fn resolve(source: &impl Rows, items: &[Item]) -> Result<Vec<Identity>, Error> {
+    let fields = items
+        .iter()
+        .flat_map(|item| direct_references(&item.fields));
+    let shared = Shared::load(source, &fields.collect::<Vec<_>>()).await?;
+    identities(source, &shared, items).await
+}
+
 /// `resolveCatalogItemDisplayIdentities`.
 async fn identities(
-    handler: &Handler<'_>,
+    source: &impl Rows,
     shared: &Shared,
     items: &[Item],
 ) -> Result<Vec<Identity>, Error> {
     let fields = || items.iter().flat_map(|item| &item.fields);
     let definitions = map(
-        handler,
+        source,
         FIELD_KEYS_SQL,
         fields()
             .map(|entry| entry.field.as_str())
@@ -747,9 +779,9 @@ async fn identities(
     )
     .await?;
     let direct = fields().filter_map(|entry| identity::reference_id(entry.value.as_ref()));
-    let records = history_records(handler, unique(direct)).await?;
+    let records = history_records(source, unique(direct)).await?;
     let targets: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
-    let aliases = display_aliases(handler, ITEM_ALIASES_SQL, &targets, shared.collation).await?;
+    let aliases = display_aliases(source, ITEM_ALIASES_SQL, &targets, shared.collation).await?;
     let resolver = Resolver {
         definitions: &definitions,
         templates: &shared.templates,
@@ -770,7 +802,7 @@ async fn identities(
 /// The resolver's `loadReferenceRecordRowsByGraph`: the records' own events,
 /// a level of relationships at a time.
 async fn history_records(
-    handler: &Handler<'_>,
+    source: &impl Rows,
     mut frontier: Vec<String>,
 ) -> Result<HashMap<String, identity::Record>, Error> {
     let mut records = HashMap::new();
@@ -779,7 +811,7 @@ async fn history_records(
             break;
         }
         let events: Vec<ReferenceEvent> =
-            rows(handler, REFERENCE_HISTORY_SQL, &[Some(list(&frontier))])
+            rows(source, REFERENCE_HISTORY_SQL, &[Some(list(&frontier))])
                 .await?
                 .iter()
                 .map(|row| {

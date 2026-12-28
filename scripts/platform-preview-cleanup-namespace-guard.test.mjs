@@ -53,8 +53,7 @@ describe("platform preview cleanup namespace teardown guard", () => {
     const workflow = readFileSync(workerPath, "utf8");
     const contextStep = extractStep(workflow, "Configure preview Kubernetes context");
 
-    expect(contextStep).toContain("doks/staging.tfstate");
-    expect(contextStep).toContain("KUBECONFIG=");
+    expect(contextStep).toContain("run: ./scripts/use-staging-cluster.sh");
 
     const contextIndex = workflow.indexOf("- name: Configure preview Kubernetes context");
     const deleteIndex = workflow.indexOf("- name: Delete preview Kubernetes namespace");
@@ -67,7 +66,9 @@ describe("platform preview cleanup namespace teardown guard", () => {
     const sweepContextStep = extractStep(workflow, "Configure staging Kubernetes context for preview sweep");
 
     expect(sweepContextStep).toContain("if: github.event_name == 'schedule'");
-    expect(sweepContextStep).toContain("doks/staging.tfstate");
+    expect(sweepContextStep).toContain("run: ./scripts/use-staging-cluster.sh");
+    // The sweep still covers leftover state, databases and DNS when the cluster does not answer.
+    expect(sweepContextStep).toContain("continue-on-error: true");
 
     // The sweep must run on a schedule, not only on demand.
     expect(workflow).toMatch(/schedule:\s*\n\s*-\s*cron:/);
@@ -210,11 +211,6 @@ function assertIdleDraftRetirementWorkflow(source) {
     discoverSteps.find((step) => step.name === "Configure staging Kubernetes context for preview sweep")?.if ===
       "github.event_name == 'schedule' || inputs.idle_draft_recheck",
     "the preview sweep Kubernetes context must run only for schedules and re-checks",
-  );
-  check(
-    discoverSteps.find((step) => step.uses?.startsWith("hashicorp/setup-terraform@"))?.if ===
-      "github.event_name == 'schedule' || inputs.idle_draft_recheck",
-    "Terraform setup must run only for schedules and re-checks",
   );
   const resolve = discoverSteps.find((step) => step.id === "targets");
   check(

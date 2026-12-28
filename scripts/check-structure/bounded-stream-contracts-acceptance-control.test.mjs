@@ -105,6 +105,8 @@ const expectedInventory = [
   ["bounded-contexts/inventory/support/runtime-support/mutation-attempt.ts#readStream#1", null],
   // The non-DB shipping test seam forwards the complete read request to the in-memory store unchanged.
   ["bounded-contexts/fulfillment/features/seller-checkout-readiness/api/test-support.ts#readStream#1", null],
+  // The Ordering test harness forwards the complete read request to a store without transactions unchanged.
+  ["bounded-contexts/ordering/features/orders/api/runtime-test-harness.ts#readStream#1", null],
   // A saved pick session reads exactly the count parts its last event declares (at most 166).
   ["bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-session.ts#readStream#1", "parts"],
   ["bounded-contexts/checkout/features/command-attempts/api/sell-list-attempt.test-support.ts#readStream#1", null],
@@ -198,6 +200,22 @@ describe("bounded-stream-contracts-acceptance-control", () => {
         mutatedInventory(
           file,
           readSource(file).replace("store.readStream(input)", "store.readStream({ ...input, limit: 1 })"),
+        ),
+      ),
+    ).toContain("inventory-mismatch");
+  });
+
+  it("keeps the Ordering test harness's complete read request unchanged", () => {
+    const file = "bounded-contexts/ordering/features/orders/api/runtime-test-harness.ts";
+    const site = candidateInventory.find((candidate) => candidate.file === file);
+    expect(site).toBeDefined();
+    expect(site.call.arguments.map((argument) => argument.getText(site.source))).toEqual(["input"]);
+    expect(site.limit).toBeNull();
+    expect(
+      errorCodes(
+        mutatedInventory(
+          file,
+          readSource(file).replace("eventStore.readStream(input)", "eventStore.readStream({ ...input, limit: 1 })"),
         ),
       ),
     ).toContain("inventory-mismatch");

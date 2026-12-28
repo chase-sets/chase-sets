@@ -86,6 +86,34 @@ describe("canonical Ordering review outcomes", () => {
       });
     }
   });
+  it("keeps a review that was written in time and is not public yet from expiring", () => {
+    const written = { ...fact, buyerToSeller: { ...fact.buyerToSeller!, activeReviewId: "rev_1" } };
+    expect(orderReviewOutcome({ ...row, fact: written }, "acc_buyer", afterDeadline)).toMatchObject({
+      status: "ready",
+      opportunity: {
+        active_review_id: "rev_1",
+        submission_state: "allowed",
+        window_expired: false,
+        revealed: false,
+      },
+    });
+  });
+  it("answers the seller with the seller's own opportunity, about the buyer", () => {
+    const both = {
+      ...fact,
+      buyerToSeller: { ...fact.buyerToSeller!, activeReviewId: "rev_buyer" },
+      sellerToBuyer: { ...fact.buyerToSeller!, authorRole: "seller" },
+    };
+    expect(orderReviewOutcome({ ...row, fact: both }, "acc_seller", beforeDeadline)).toMatchObject({
+      status: "ready",
+      opportunity: {
+        author_role: "seller",
+        subject_account_id: "acc_buyer",
+        active_review_id: null,
+        submission_state: "allowed",
+      },
+    });
+  });
   it("distinguishes proven absence from missing, malformed, lagging, foreign-party and rebuilding state", () => {
     expect(orderReviewOutcome(row, "acc_seller", afterDeadline)).toEqual({ status: "ready", opportunity: null });
     const cases = [

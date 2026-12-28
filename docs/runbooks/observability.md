@@ -171,6 +171,8 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
 
+The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
+
 ### Shared Host Reconciliation
 
 The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing files under `grafana/provisioning`, also run `docker compose restart grafana`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.

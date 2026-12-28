@@ -1,0 +1,22 @@
+import type { Subject } from "./bench";
+import { seedCheckout } from "./checkout-fixtures";
+
+export const checkout: Subject = {
+  context: "checkout",
+  prefix: "marketplace",
+  // What it follows.
+  others: ["marketplace", "settlement", "catalog", "ordering", "inventory", "payments"],
+  grants: {
+    checkout: [
+      `SELECT ON checkout_sell_list_line_pages, checkout_sell_list_confirmation_pages,
+        checkout_sell_payout_readiness_pages, checkout_ship_from_addresses`,
+      `SELECT ON checkout_sell_offer_pages, checkout_marketplace_seller_options, checkout_seller_accounts,
+        checkout_buyer_offer_standing`,
+      "SELECT ON checkout_session_pages, checkout_payment_summary_pages, checkout_payment_affordance_pages",
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+        event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+    ],
+  },
+  seed: seedCheckout,
+};

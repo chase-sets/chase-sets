@@ -47,6 +47,7 @@ const eventTypes = [
   "inventory.hold.extended",
   "inventory.hold.released",
   "inventory.hold.expired",
+  "inventory.hold.consumed",
 ];
 const channel = "platform_event_store_commits";
 const roles = [
@@ -864,6 +865,23 @@ it.skipIf(!config)(
         expect((await events(native)).filter((event) => event.trace_id !== null)).toEqual([]);
         console.info("a: shortage pauses last first, recovery takes what fits first, stored shapes");
 
+        // An order's unit ships: the total falls in one fact and its hold ends in
+        // the next. Between them the unit counts twice, so BB would not fit; only
+        // the hold's end reconciles, and neither listing leaves the marketplace.
+        await listed("AA", "AA", 1);
+        await listed("BB", "AA", 1);
+        await stocked("AA", 3);
+        await held("h5", "AA", 1, { purpose: "order", sourceRef: { orderId: "ord_5", kind: "order" } });
+        await moved("AA", -1, { reason: "Stock consumed", reasonCode: "sale-consumed" });
+        await hold("h5", "consumed", { consumedAt: at, consumptionReason: "Order shipped" });
+        note("s", await probe());
+        await ts();
+        await parity();
+        expect(await standing("AA", "BB")).toEqual(["on", "on"]);
+        const shipped = [listing("AA"), listing("BB")];
+        expect((await events(native)).filter((event) => shipped.includes(event.stream_id))).toHaveLength(4);
+        console.info("s: shipped units leave the total and their hold without pausing a listing");
+
         // U's registry names a listing that was never created. D is paused by
         // its seller, E withdrawn, F sold on a channel only, H on sale, and J
         // was paused for a shortage and then said what it waited for.
@@ -1351,31 +1369,32 @@ it.skipIf(!config)(
         "a-freed=applied 12 5",
         "a-more=applied 17 5",
         "a-again=applied 18 1",
-        "u=applied 21 3",
-        "u-back=applied 22 1",
+        "s=applied 22 4",
+        "u=applied 25 3",
+        "u-back=applied 26 1",
         "b-incumbent=1",
-        "b-native=applied 24 1",
-        "b-again=applied 25 1",
-        "w=applied 27 2",
-        "c=applied 39 12",
-        "c-again=applied 51 12",
-        "c-ready=applied 63 12",
-        "p=applied 69 6",
-        "r=applied 71 2",
-        "r-again=applied 71 0",
+        "b-native=applied 28 1",
+        "b-again=applied 29 1",
+        "w=applied 31 2",
+        "c=applied 43 12",
+        "c-again=applied 55 12",
+        "c-ready=applied 67 12",
+        "p=applied 73 6",
+        "r=applied 75 2",
+        "r-again=applied 75 0",
         "r-pending=page refused",
-        "r-settled=applied 72 1",
-        "r-settled-again=applied 72 0",
+        "r-settled=applied 76 1",
+        "r-settled-again=applied 76 0",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 72 0",
+        "f-after=applied 76 0",
         "g-steps=reset,completed",
-        "g-after=applied 72 0",
+        "g-after=applied 76 0",
         "t-stalled=page refused",
-        "t-corrected=applied 73 1",
-        "d=applied 82 9",
+        "t-corrected=applied 77 1",
+        "d=applied 86 9",
         'd-blocked=[["2Q",0],["3Q",0],["1Q",1],["4Q",0],["5Q",0],["_3",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",

@@ -445,6 +445,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       const productAssetSet =
         scenario === "asset"
           ? await normalizeProductAssetSet({
+              shape: "pokemon-card",
               sourceBody: new Uint8Array(
                 Buffer.from(
                   "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVR4nGMQCVjwHxkz0EIAAHp5MEltiCNbAAAAAElFTkSuQmCC",

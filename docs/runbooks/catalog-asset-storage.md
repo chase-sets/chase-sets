@@ -26,9 +26,9 @@ Each role's width is also a rendering contract. Product UI should render the rol
 | `catalog-detail` | 480w, 960w | item detail and admin review previews |
 | `source` | natural | provenance and future regeneration |
 
-All generated files are stored as `image/webp`, preserve aspect ratio, preserve alpha, and should be served with long-lived immutable cache headers. Display variants are generated from a normalized display source that trims transparent or near-empty edge padding before resizing. The original provider asset remains stored as the `source` variant for provenance and future regeneration.
+All generated files are stored as `image/webp`, preserve aspect ratio, preserve alpha, and should be served with long-lived immutable cache headers. Display variants are generated from a normalized display source that trims transparent or near-empty edge padding before resizing. A single card keeps its whole border and has its corners cut as transparency; see [Catalog item imagery](../../bounded-contexts/catalog/docs/catalog-item-imagery.md). The original provider asset remains stored as the `source` variant for provenance and future regeneration.
 
-Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes.
+Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes. Variants made before a card's corners were cut are made again from the stored `source` object when the Item's applied merge candidate is next processed, so Catalog needs to read the bucket as well as write to it. The older variant objects stay in the bucket.
 
 ## Retention And Removal
 
@@ -39,7 +39,7 @@ Takedown, source revocation, or policy/legal removal requests use the Catalog as
 1. Freeze new imports or promotions for the affected provider/unit if the source approval is in doubt.
 2. Locate Product Asset Sets by source provider key, source URL hash or host, source hash, storage key, public URL, Catalog Item id, or Source Observation id.
 3. Remove the Catalog Item image URLs and Product Asset Sets through Catalog commands so projections drop the public references.
-4. Delete the source and generated variant objects from the environment bucket/CDN origin.
+4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more.
 5. Record redacted audit evidence with the source provider key, Catalog-owned storage keys or hashes, actor, reason, and removal timestamp.
 
 The target removal SLA is 30 days after an approved takedown/removal request, or sooner when legal/security requires it. Do not retain provider image bytes, screenshots, raw payload bodies, cookies, seller/account facts, prices, inventory, quantities, listings, or provider console captures in issue comments, fixtures, logs, metrics, traces, PR bodies, or UAT evidence.

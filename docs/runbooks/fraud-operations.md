@@ -43,6 +43,13 @@ Operator response:
 
 - For `created` or `updated` disputes, verify whether evidence was submitted or recorded unavailable.
 - If evidence is unavailable, inspect Fulfillment for missing label purchase, missing tracking identifier, untracked letter mail, or projection lag before escalating.
+- When the processor does not answer, is busy or is unavailable, Payments sends the evidence again on every pass for up to an hour after it recorded the dispute; other disputes wait during that time. After an hour, or at once after a refusal or a server error (status 500), only that Payment's stream is blocked in `payments-dispute-evidence-submission` and the [Durable Stream Alert](./projection-operations.md#durable-stream-alert) fires. When the processor answered, the poison event gives its status and code.
+- For such a blocked stream, look at the dispute in the processor's dashboard first, then at the status in the poison event:
+  - The dashboard already shows submitted evidence: retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up and records the evidence as submitted, including evidence an operator submitted.
+  - No status, or status 409, 429, 502, 503 or 504: the processor did not answer, was busy or was unavailable for the whole hour. Retry the blocked stream once it is available again. Submit the evidence in the dashboard if the deadline does not allow the wait.
+  - Status 401, 403 or 404: the key is wrong, lacks a permission, or belongs to another account or mode. Fix it, then retry the blocked stream.
+  - Any other status: Stripe can repeat the same answer for at least 24 hours. Submit the evidence in the dashboard, then retry the blocked stream.
+  - The dispute closed and no evidence was submitted: nothing can be sent any more. Retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up, sees that it closed and ends the work. The Payment's history then shows no submitted evidence, and the `dispute-evidence-submit` operation is `failed` with the reason. No money depends on this record.
 - If the processor dispute is won, confirm Settlement posted the matching dispute release. If it is open or lost, confirm pending holds or clawbacks remain in place.
 
 ### When Settlement Releases a Hold
@@ -150,7 +157,7 @@ Sale-credit recovery:
 
 - New sale proceeds and shipping allowances first offset the negative available balance.
 - Only sale-credit amounts remaining after the offset stay pending for normal delivery, support, and risk release.
-- When an order is refunded in full at the seller's cost, the seller funds release job clears that order's own pending proceeds on its next run, whatever its delivery, clearance window or holds. The refund debit and the proceeds then cancel out. Before that, the wallet shows both, so do not post a Wallet Adjustment for the difference. If an earlier adjustment already made up for it, the seller would be credited twice, because the job does not take adjustments into account. Before the first release with this rule, count the refunded sales that a manual Wallet Adjustment already compensated, and settle those with Finance first.
+- When an order is refunded in full at the seller's cost, the seller funds release job clears that order's own pending proceeds, whatever its delivery, clearance window or holds. It does so on its next run that finds the support hold projection current; until then it releases nothing for any seller. The refund debit and the proceeds then cancel out. Before that, the wallet shows both, so do not post a Wallet Adjustment for the difference. If an earlier adjustment already made up for it, the seller would be credited twice, because the job does not take adjustments into account.
 - A refund that fails after it was reported as succeeded gets no automatic correction, neither of its debit nor of the proceeds this rule cleared. An operator's correcting credit is spendable at once, so confirm with the payment processor that the refund really failed before posting it.
 - Recovery to zero or positive returns the wallet to `in-good-standing` and clears the collections state.
 

@@ -85,6 +85,7 @@ import {
   type RetrySupportRemedyEffectCommand,
   type SupportRemedyApprovalEvent,
 } from "./remedy-approval";
+import { remedyProposalPending } from "./return-ending";
 const supportCsatOutcomeFactEventType = "platform-operations.csat-outcome-fact.v1" as const;
 
 export type CustomerRemedyRole = "buyer" | "seller";
@@ -102,6 +103,7 @@ export type CustomerRemedyState =
   | "carrier-exception"
   | "refund-failure"
   | "manual-review"
+  | "return-ended"
   | "resolution-in-progress";
 export type CustomerRemedyStatusProjection = Readonly<{
   state: CustomerRemedyState;
@@ -123,6 +125,8 @@ export type CustomerRemedyStatusProjection = Readonly<{
 export function projectCustomerRemedyStatus(
   request: Readonly<{ remedy: RemedyExecution | null; remedy_approval: RemedyApprovalWorkflow | null }>,
   role: CustomerRemedyRole,
+  /** The return this refund waits for ended; `projectSupportReturnEnding` says what is left to do. */
+  returnEnded = false,
 ): CustomerRemedyStatusProjection | null {
   const remedy = request.remedy;
   const workflow = request.remedy_approval;
@@ -158,6 +162,7 @@ export function projectCustomerRemedyStatus(
   else if (workflow!.status === "reservation-rejected" || workflow!.status === "correction-requested")
     state = "manual-review";
   else state = "proposed-under-review";
+  if (returnEnded && !remedyProposalPending(request)) state = "return-ended";
   return {
     state,
     terminal: state === "completed",
@@ -185,7 +190,7 @@ export function projectCustomerRemedyStatus(
     returnDirective: terms.returnDirective,
     refundTrigger: terms.refundTrigger,
     nextAction:
-      state === "completed"
+      state === "completed" || state === "return-ended"
         ? null
         : state === "return-label-ready" && role === "buyer"
           ? "ship"

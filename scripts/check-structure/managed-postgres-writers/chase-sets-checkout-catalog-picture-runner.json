@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner",
+  "holds": "The Checkout catalog picture runner holds Checkout's three catalog picture upserts and the truncating reset, and reads the shared Fact.",
+  "manifest": "29b010d6185b485dd40ba1199151040bba35ba830af0c2bf47a0c7676e3f868a",
+  "consumers": {
+    "examples/catalog_picture_runner_parity.rs": "5520f3f5ff18dcf77925cad0b9a04ab6a8fee4f92ac417128eb526ac3ede63eb",
+    "src/lib.rs": "dd90a46c3a8731ee3192545b1caa86bcf986cb81ce432cda21ad3f055f8ded7f",
+    "src/postgres.rs": "d37708dd84e441ab436aa20b89f7ebaf8739445846f8df7082f26deb795fd173",
+    "src/tests.rs": "86ac6815c5df2390e6854d7d53265dfb6975bf021787329698cb3220ba80ce37"
+  }
+}

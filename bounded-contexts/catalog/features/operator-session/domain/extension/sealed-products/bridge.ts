@@ -1,3 +1,4 @@
+import { cardProductUnits } from "../card-products/contract";
 import { closed, safeInteger } from "../protocol";
 import { sealedProductLines, type SealedRequest } from "./collector";
 export type SealedRequestMessage = { action: "fetch-sealed-products"; request: SealedRequest };
@@ -15,7 +16,10 @@ export function isSealedRequestMessage(value: unknown): value is SealedRequestMe
     (closed(request, ["endpoint", "productLineId", "setName", "from", "includeProductLine"]) ||
       closed(request, ["endpoint", "productLineId", "setName", "from", "includeProductLine", "productTypeName"])) &&
     request.endpoint === "search" &&
-    sealedProductLines().some((line) => line.id === request.productLineId) &&
+    (sealedProductLines().some((line) => line.id === request.productLineId) ||
+      // A card request never filters by the game's name, so the name is not needed.
+      (request.includeProductLine === false &&
+        cardProductUnits.some(({ productLineId }) => productLineId === request.productLineId))) &&
     typeof request.setName === "string" &&
     request.setName.length > 0 &&
     request.setName.length <= 512 &&

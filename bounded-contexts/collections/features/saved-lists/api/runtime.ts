@@ -464,6 +464,7 @@ export function createSavedListRuntime(deps: SavedListRuntimeDeps): SavedListSer
         try {
           const command = lineOperationCommand(operation, input.commandId, changedAt);
           const newEvents = decideSavedList(workingState, command);
+          assertNewLineIds(workingState, newEvents);
           events.push(...newEvents);
           workingState = applyEvents(workingState, evolveSavedList, newEvents);
           const event = newEvents.at(-1);
@@ -551,6 +552,18 @@ function createRepository(eventStore: EventStore) {
     maxEvents: savedListLimits.maximumHistoryEvents,
     decide: decideSavedList,
   }).repository;
+}
+
+/** Checked here rather than in the decider, which also re-derives the receipts of stored commands. */
+function assertNewLineIds(state: SavedListState, events: readonly SavedListEvent[]): void {
+  for (const event of events) {
+    if (
+      event.type === "collections.saved-list.line-added" &&
+      state.lines.some((line) => line.lineId === event.data.lineId)
+    ) {
+      throw new SavedListDomainError("invalid-line", "Saved List line ID is already in use.");
+    }
+  }
 }
 
 function lineOperationCommand(

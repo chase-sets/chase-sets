@@ -26,9 +26,7 @@
     "strategy": "snapshot-return",
     "surfaces": [
       "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /",
-      "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /jobs/:jobId/cancel",
-      "post-form:bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/bulk-reprice-page.tsx:H2df726441e2a#1",
-      "post-form:bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/bulk-reprice-page.tsx:H5572ea7ef0df#1"
+      "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /jobs/:jobId/cancel"
     ],
     "visibleDestination": {
       "routeId": "account-bulk-reprice",

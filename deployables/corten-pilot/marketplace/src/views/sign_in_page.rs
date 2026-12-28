@@ -10,6 +10,7 @@ use corten::{form::Within, prelude::*, view::Id};
 use platform::{
     auth::passkey,
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -26,10 +27,12 @@ use super::form_fields::{FormField, Kind as InputKind};
 use crate::{
     api::segment,
     app::url,
+    email_verification::Purpose,
     invite::{self, AcceptForm, Invitation, InviteScreen, Phase},
     register::{self, Join, RegisterForm, RegisterScreen},
     sign_in::{
-        Ask, Back, DEFAULT_SUCCESS, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen, safe_return_to,
+        Ask, Back, DEFAULT_SUCCESS, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen, Verifying,
+        safe_return_to,
     },
     text::Pilot,
 };
@@ -151,7 +154,7 @@ pub fn SignInPage<'a>(p: Pilot, screen: &'a SignInScreen) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{p.sign_in_title()}</h1>
+                <h1 class={PageTitle {}}>{p.sign_in_title()}</h1>
                 match &screen.identifier {
                     Some((identifier, _)) => {
                         <div class={Who}>
@@ -184,6 +187,68 @@ pub fn SignInPage<'a>(p: Pilot, screen: &'a SignInScreen) -> impl Render {
                 <a class={More} href={url::Register { join }}>{p.sign_in_create()}</a>
             </p>
         </div>
+    }
+}
+
+/// Verifying the email of someone already signed in: the one thing to do is send the link to it.
+#[component(css = SignInPage)]
+pub fn VerifyEmailPage<'a>(p: Pilot, screen: &'a SignInScreen, verifying: &'a Verifying) -> impl Render {
+    let email = &verifying.email;
+    let sent = screen.notice == Some(Notice::MagicLinkSent);
+    let (title, back) = match verifying.purpose {
+        Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_verify_back_purchase()),
+        Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_verify_back_purchase()),
+        Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_verify_back_checkout()),
+    };
+    html! {
+        <div class={Page}>
+            <header class={Header}>
+                <h1 class={PageTitle {}}>{title}</h1>
+                if !sent {
+                    <p>{p.sign_in_verify_about(email)}</p>
+                }
+            </header>
+            if let Some(error) = screen.error.as_deref() {
+                <Refused title={p.sign_in_verify_failed()} text={error} />
+            }
+            if sent {
+                <Said
+                    variant={AlertVariant::Success}
+                    title={p.sign_in_link_sent()}
+                    text={&p.sign_in_verify_sent(email).to_string()}
+                />
+            }
+            <section class={(panel(), Body)}>
+                <LinkForm
+                    p={p}
+                    ask={&screen.ask}
+                    identifier={email}
+                    sent={sent}
+                    about={p.sign_in_verify_link()}
+                    send={p.sign_in_verify_send()}
+                />
+            </section>
+            <p class={Foot}><a class={More} href={verifying.return_to.as_str()}>{back}</a></p>
+        </div>
+    }
+}
+
+/// Sending the emailed link, or sending it again.
+#[component(css = SignInPage)]
+fn LinkForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str, sent: bool, about: &'a str, send: &'a str) -> impl Render {
+    let f = SignInForm::FIELDS;
+    html! {
+        <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
+            <input type="hidden" name={f.intent} value="magic-link-request">
+            <input type="hidden" name={f.email} value={identifier}>
+            if sent {
+                <p class={About}>{p.sign_in_link_wait()}</p>
+                <button type="submit" class={outline()}>{p.sign_in_link_again()}</button>
+            } else {
+                <p class={About}>{about}</p>
+                <button type="submit" class={primary()}>{send}</button>
+            }
+        </form>
     }
 }
 
@@ -260,17 +325,14 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
                 </form>
             }
             Method::MagicLink => {
-                <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
-                    <input type="hidden" name={f.intent} value="magic-link-request">
-                    <input type="hidden" name={f.email} value={identifier}>
-                    if sent {
-                        <p class={About}>{p.sign_in_link_wait()}</p>
-                        <button type="submit" class={outline()}>{p.sign_in_link_again()}</button>
-                    } else {
-                        <p class={About}>{p.sign_in_link_about()}</p>
-                        <button type="submit" class={primary()}>{p.sign_in_link_send()}</button>
-                    }
-                </form>
+                <LinkForm
+                    p={p}
+                    ask={ask}
+                    identifier={identifier}
+                    sent={sent}
+                    about={p.sign_in_link_about()}
+                    send={p.sign_in_link_send()}
+                />
             }
             Method::PhoneCode => {
                 // The code's form once a code is sent: it sends the request's id back.
@@ -342,7 +404,7 @@ pub fn AccountSelectPage<'a>(p: Pilot, memberships: &'a [Membership], error: Opt
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{p.sign_in_choose_title()}</h1>
+                <h1 class={PageTitle {}}>{p.sign_in_choose_title()}</h1>
                 <p>{p.sign_in_choose_about()}</p>
             </header>
             if let Some(error) = error {
@@ -352,7 +414,7 @@ pub fn AccountSelectPage<'a>(p: Pilot, memberships: &'a [Membership], error: Opt
                 for membership in memberships {
                     <li class={(panel(), Account)}>
                         <div>
-                            <h2 class={Name}>{&membership.account_name}</h2>
+                            <h2 class={PartTitle {}}>{&membership.account_name}</h2>
                             <p class={About}>{p.sign_in_choose_role(&membership.role_label)}</p>
                         </div>
                         <form method="post" action={url::AccountSelect { back: back.clone() }}>
@@ -378,7 +440,7 @@ pub fn LinkFailed<'a>(p: Pilot, title: &'a str, text: &'a str, again: &'a url::S
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p>{text}</p>
             </header>
             <a class={primary()} href={again}>{p.sign_in_link_new()}</a>
@@ -404,7 +466,7 @@ pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{p.sign_in_register_title()}</h1>
+                <h1 class={PageTitle {}}>{p.sign_in_register_title()}</h1>
                 <p>{p.sign_in_register_about()}</p>
             </header>
             if let Some((title, text)) = screen.context {
@@ -647,7 +709,7 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                 match &screen.invitation {
                     Invitation::Pending { invited_by_name, account_name, role_label, email, .. } => {
                         <header class={Header}>
-                            <h1 class={Title}>{p.sign_in_join_title(account_name)}</h1>
+                            <h1 class={PageTitle {}}>{p.sign_in_join_title(account_name)}</h1>
                             <p>
                                 {p.sign_in_join_about(crate::text::pilot::SignInJoinAbout { inviter: invited_by_name, role: role_label })}
                             </p>
@@ -693,7 +755,7 @@ fn Attempt<'a>(p: Pilot, phase: Phase, attempt: &'a str, action: &'a url::Invite
     let open = !matches!(phase, Phase::AcceptedReauthRequired | Phase::RouteDenied);
     html! {
         <header class={Header} role="status">
-            <h1 class={Title}>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <p>{about}</p>
         </header>
         if open {
@@ -713,7 +775,7 @@ fn Ended<'a>(p: Pilot, invitation: &'a Invitation) -> impl Render {
     let used = *invitation == Invitation::Accepted;
     html! {
         <header class={Header}>
-            <h1 class={Title}>
+            <h1 class={PageTitle {}}>
                 {match invitation {
                     Invitation::Expired => p.sign_in_join_expired(),
                     Invitation::Revoked => p.sign_in_join_revoked(),

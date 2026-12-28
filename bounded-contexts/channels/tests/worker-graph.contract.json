@@ -551,6 +551,27 @@
       "eventTypes": ["identity.account.closed"],
       "streamPrefixes": "<undefined>",
       "order": 66
+    },
+    {
+      "subscriptionName": "channels.channel-account-closure",
+      "handlerKind": "reaction",
+      "projectionName": "channel-account-closure",
+      "sourceContextName": "identity",
+      "targetContextName": "channels",
+      "subscriptionVersion": 1,
+      "checkpointKey": "channel-account-closure:identity:v1",
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "order": 67
     }
   ],
   "subscriptions": [
@@ -970,6 +991,21 @@
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "order": 66
+    },
+    {
+      "subscriptionName": "channels.channel-account-closure",
+      "handlerKind": "reaction",
+      "sourceContextName": "identity",
+      "projectionName": "channel-account-closure",
+      "reactionName": "channel-account-closure",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "identity.account.closed": "<function>"
+      },
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 67
     }
   ]
 }

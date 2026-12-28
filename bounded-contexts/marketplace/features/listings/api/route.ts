@@ -1842,6 +1842,7 @@ export function createAccountListingRoutes(
       return listingErrorResponse(error, [
         "listing-not-found",
         "inventory-item-not-found",
+        "quantity-exceeds-stock",
         "command-rejected",
         "fee-quote-stale",
         ...listingAttemptErrors,
@@ -1973,6 +1974,7 @@ export function createAccountListingRoutes(
       return listingErrorResponse(error, [
         "listing-not-found",
         "inventory-item-not-found",
+        "quantity-exceeds-stock",
         "command-rejected",
         "certification-number-required",
         "evidence-incomplete",

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
@@ -16,6 +17,8 @@ const publicationPayloadBudgetBytes = 64_512;
 const legacyResolvedEventType = "catalog.catalog-item.product-measures-resolved";
 const encoder = new TextEncoder();
 
+export type StoredMeasureEvent = Pick<StoredEvent, "streamId" | "streamVersion" | "eventType" | "payload">;
+
 export class ProductMeasurePublicationTooLargeError extends Error {
   readonly code = "product_measure_publication_too_large";
 
@@ -31,28 +34,51 @@ export class ProductMeasurePublicationTooLargeError extends Error {
   }
 }
 
+export async function readProductMeasureHistory(eventStore: EventStore, catalogItemId: string) {
+  return readCompleteStream(eventStore, { streamId: productMeasuresStreamId(catalogItemId) });
+}
+
+/** Appends unless `history`, the item's whole stream, already ends in these products. */
 export async function publishProductMeasures(
   eventStore: EventStore,
   catalogItemId: string,
+  history: readonly StoredMeasureEvent[],
   products: readonly ProductMeasureSnapshot[],
   context: EventStoreContext,
 ): Promise<void> {
-  const streamId = `catalog.product-measures-${catalogItemId}`;
-  const history = await readCompleteStream(eventStore, { streamId });
-  const payload = { catalogItemId, products: toJsonValue(products) } as JsonObject;
-  const current = await latestCompletePublication(history, catalogItemId);
-  if (current && jsonValuesEqual(current, payload)) return;
+  if (await productMeasuresAreCurrent(history, catalogItemId, products)) return;
 
-  const events = await publicationEvents(catalogItemId, products, payload);
+  const events = await publicationEvents(catalogItemId, products, publicationPayload(catalogItemId, products));
   await eventStore.appendToStream({
-    streamId,
+    streamId: productMeasuresStreamId(catalogItemId),
     expectedVersion: history.at(-1)?.streamVersion ?? 0,
     context,
     events,
   });
 }
 
-async function latestCompletePublication(history: readonly StoredEvent[], catalogItemId: string): Promise<unknown> {
+export function productMeasuresStreamId(catalogItemId: string): string {
+  return `catalog.product-measures-${catalogItemId}`;
+}
+
+/** Whether the latest publication in `history` is complete and equals `products`, so nothing needs publishing. */
+export async function productMeasuresAreCurrent(
+  history: readonly StoredMeasureEvent[],
+  catalogItemId: string,
+  products: readonly ProductMeasureSnapshot[],
+): Promise<boolean> {
+  const current = await latestCompletePublication(history, catalogItemId);
+  return current !== null && isDeepStrictEqual(current, publicationPayload(catalogItemId, products));
+}
+
+function publicationPayload(catalogItemId: string, products: readonly ProductMeasureSnapshot[]): JsonObject {
+  return { catalogItemId, products: toJsonValue(products) };
+}
+
+async function latestCompletePublication(
+  history: readonly StoredMeasureEvent[],
+  catalogItemId: string,
+): Promise<unknown> {
   const last = [...history]
     .reverse()
     .find((event) =>
@@ -129,20 +155,4 @@ async function publicationEvents(
 
 function payloadBytes(value: unknown): number {
   return encoder.encode(JSON.stringify(value)).byteLength;
-}
-
-function jsonValuesEqual(left: unknown, right: unknown): boolean {
-  return JSON.stringify(sortJson(left)) === JSON.stringify(sortJson(right));
-}
-
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, sortJson(entry)]),
-    );
-  }
-  return value;
 }

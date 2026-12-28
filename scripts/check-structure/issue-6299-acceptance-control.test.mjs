@@ -15,7 +15,7 @@ const expectedInventory = [
     "bounded-contexts/inventory/support/runtime-support/inventory-adjustment-idempotency.ts",
     "recoverInventoryAdjustmentIdempotency",
   ],
-  ["bounded-contexts/catalog/features/product-measures/api/publication.ts", "publishProductMeasures"],
+  ["bounded-contexts/catalog/features/product-measures/api/publication.ts", "readProductMeasureHistory"],
   ["bounded-contexts/catalog/features/product-contents/api/runtime.ts", "readProductContentsAuthoringState"],
   ["bounded-contexts/marketplace/features/listings/api/runtime.ts", "readAuthoritativeListing"],
   ["bounded-contexts/marketplace/features/listings/api/runtime.ts", "listSellerListingFeeHistory"],

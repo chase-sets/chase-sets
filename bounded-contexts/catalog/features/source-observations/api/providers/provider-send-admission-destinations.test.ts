@@ -225,6 +225,7 @@ function image(
   sourceUrl = "https://synthetic-image.invalid/lorcana/synthetic-card.png",
 ) {
   return normalizeLorcanaImageAsset({
+    shape: "pokemon-card",
     providerKey: "scrydex",
     imageUrls: [sourceUrl],
     observedAt: "2026-10-02T00:00:00.000Z",

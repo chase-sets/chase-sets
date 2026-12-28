@@ -72,10 +72,9 @@ async fn look_up(parts: &Parts, config: &Shared) -> Found {
     let headers = &parts.headers;
     let cookies = [session::SESSION_COOKIE, crate::sign_in::GUEST_CHECKOUT_COOKIE];
     let Some(forward) = session::forwarded_for(headers, &cookies) else { return Found::SignedOut };
-    // A session the write just started is read after that write, as marketplace's
-    // `resolveActorFromAuthContext` reads it with the address's receipt: an invitation's
-    // acceptance or a registration signs in and lands on a page carrying its receipt. When that
-    // read fails, it is read again as it stands (`shouldRetryWithoutFreshWrite`).
+    // A session the write just started is read after that write: an invitation's acceptance or a
+    // registration signs in and lands on a page whose address carries its receipt. When that read
+    // fails, it is read again as it stands.
     let as_it_stands = config.platform.caller(&forward, config.proto, None);
     let found = match after_write(&parts.uri) {
         Some(receipt) => match config.platform.caller(&forward, config.proto, Some(&receipt)).identify().await {
@@ -461,6 +460,24 @@ impl Identify<Shared> for PayoutViewer {
     }
 }
 
+/// A member adding money to the account's prepaid balance by card (`/account/desk/money/add`): reading
+/// the balance needs `payouts.view`, following the payment `orders.view` and starting one
+/// `orders.manage` (the API checks each again). The page is of no use without all three, so every
+/// request needs them. Anyone not signed in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct Funder(pub Viewer);
+
+impl Identify<Shared> for Funder {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if crate::add_funds::may(&viewer.actor) => Ok(Funder(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
 /// A buyer or seller on a Support Request's page (Platform Operations' `account-support-detail`):
 /// reading needs `support.view` and every write `support.manage`, as marketplace's loader and action
 /// require; the page then answers Not found to anyone but the case's buyer or seller, and the API
@@ -753,8 +770,19 @@ pub fn top_nav(viewer: Option<&Viewer>) -> Vec<nav::Shown<'static>> {
 }
 
 /// The phone's bottom bar (`limit: 5`): the five visible entries with the highest packing priority.
+/// A page there is no room for leads the Account menu instead (a seller's Purchases), since the bar
+/// is a phone's only navigation.
 pub fn bottom_nav(viewer: Option<&Viewer>) -> Vec<nav::Shown<'static>> {
-    nav::packed(BOTTOM.iter(), viewer, &UNREAD, 5)
+    let mut bar = nav::packed(BOTTOM.iter(), viewer, &UNREAD, 5);
+    let left_out: Vec<_> = nav::shown(BOTTOM.iter(), viewer, &UNREAD)
+        .into_iter()
+        .map(|(item, _)| item)
+        .filter(|item| item.href.is_some() && !bar.iter().any(|(kept, _)| kept.key == item.key))
+        .collect();
+    if let Some((_, menu)) = bar.iter_mut().find(|(item, _)| item.key == "account-menu") {
+        menu.splice(0..0, left_out);
+    }
+    bar
 }
 
 /// The account menu's entries with an address (`resolveMarketplaceAccountMenuItems`); none for a

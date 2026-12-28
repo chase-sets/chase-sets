@@ -9,7 +9,7 @@ import {
 
 /** The seller earnings page as a tool: the same read, for a caller allowed to see every part of it. */
 export function createSaleEarningsMcpHandlers(
-  earnings: SaleEarningsServices,
+  earnings: Pick<SaleEarningsServices, "read">,
 ): Readonly<Record<string, McpToolHandler>> {
   return {
     "channels.get-sale-earnings": async ({ actor, arguments: args }) => {

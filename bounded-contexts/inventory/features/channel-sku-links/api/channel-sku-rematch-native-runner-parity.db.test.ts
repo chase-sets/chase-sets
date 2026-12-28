@@ -273,12 +273,15 @@ const conditions = [
 const printings = [
   ...["Normal", "Normal", "Holofoil", "Holofoil", "Foil", "Reverse Holofoil", "Standard", "Non-Foil", "1st Edition"],
   ...["Unlimited", "Limited", "Parallel Foil", "Cold Foil", "Alt Art", "Foil Etched", "Cosmos Holo", "Sealed"],
+  ...["Unlimited Holofoil", "1st Edition Holofoil"],
 ];
 const languages = ["English", "English", "English", "English", "EN", "Japanese", "Chinese (S)", "german", "Phyrexian"];
 const variants = [
   ...[null, null, "Standard Set", "Standard Set", "Standard Set Foil", "Foil", "Etched Foil", "nonfoil", "1st Edition"],
-  ...["Parallel Set - Reverse Foil", "Premium Parallel Set - Poke Ball", "Character", ""],
+  ...["Parallel Set - Reverse Foil", "Premium Parallel Set - Poke Ball", "Shadowless", "Character", ""],
 ];
+/** How the Catalog key ends for a printing listed under another one's product. */
+const sharedEndings = [":foil", ":1st-edition", ":reverse-holofoil"] as const;
 const numbers = [
   ...["25", "025/165", "26", "TG05/TG30", "TG5", "GG05/GG70", "LOB-EN001", "LOB-001", "LOB-DE001", "MRD-EN001"],
   ...["SWSH050", "SM050", "0", "000", "Promo", "", "5a", "A-5-6", "É12", "12-E"],
@@ -290,6 +293,9 @@ const provenPrintings = {
   nonfoil: "Normal",
   "Standard Set Foil": "Holofoil",
   "Parallel Set - Reverse Foil": "Reverse Holofoil",
+  "1st Edition": "1st Edition Holofoil",
+  "Shadowless - Red Cheeks": "Unlimited",
+  "Premium Parallel Set - Master Ball": "Holofoil",
   Foil: "Foil",
   "Etched Foil": "Foil",
 } as const;
@@ -487,11 +493,12 @@ function randomSeed(count: number, fitting = false): Seed {
         external_key: `product:${product}`,
         catalog_item_id: chance(0.02) ? "cat_missing" : pick(items).catalog_item_id,
       });
-    if (chance(fitting ? 0.05 : 0.3))
-      references.push({
-        external_key: `product:${product}:foil`,
-        catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
-      });
+    for (const ending of sharedEndings)
+      if (chance(fitting ? 0.05 : 0.3))
+        references.push({
+          external_key: `product:${product}${ending}`,
+          catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
+        });
   }
   const links = Array.from({ length: count }, (_, at) => {
     const sku = String(at + firstSku);
@@ -716,7 +723,7 @@ it.skipIf(!config)(
             const { sku_id, facts } = seed.links.find(({ sku_id }) => failure === `${sku_id}:match-refused`)!;
             const keys = [`sku:${sku_id}`, `product:${(facts as { productId: string }).productId}`];
             const named = [...seed.products, ...seed.references].filter(({ external_key }) =>
-              [...keys, `${keys[1]}:foil`].includes(external_key),
+              [...keys, ...sharedEndings.map((ending) => `${keys[1]}${ending}`)].includes(external_key),
             );
             const items = named.map(({ catalog_item_id }) => catalog_item_id);
             expect(unanswerable.some(({ catalog_item_id }) => items.includes(catalog_item_id))).toBe(true);
@@ -949,14 +956,14 @@ const RECEIPTS = [
   "a-contended=contended",
   "a-empty=ran 0 0 0 | processed 0",
   "a-again=not due",
-  "b-random=32 batches 1600 claimed 1600 written",
-  "b-failed=0 refused 0 unavailable",
-  "b-outcomes=excluded catalog-reference-conflict 335, excluded condition-not-in-catalog 441, excluded language-not-in-catalog 119, excluded not-in-catalog 157, excluded printing-not-in-catalog 404, matched 29, matching 49, needs-you choose-details 8, needs-you choose-form 6, needs-you choose-language 10, needs-you choose-printing 23, needs-you confirm-raw-listings 19",
-  "b-kept=9 raw 10 raw if said",
-  "bf-random=32 batches 1600 claimed 1571 written",
-  "bf-failed=29 refused 0 unavailable",
-  "bf-outcomes=excluded catalog-reference-conflict 95, excluded condition-not-in-catalog 242, excluded language-not-in-catalog 5, excluded not-in-catalog 171, excluded printing-not-in-catalog 23, matched 703, matching 74, needs-you choose-details 72, needs-you choose-form 69, needs-you choose-printing 94, needs-you confirm-raw-listings 52",
-  "bf-kept=410 raw 43 raw if said",
+  "b-random=32 batches 1600 claimed 1599 written",
+  "b-failed=1 refused 0 unavailable",
+  "b-outcomes=excluded catalog-reference-conflict 436, excluded condition-not-in-catalog 460, excluded language-not-in-catalog 89, excluded not-in-catalog 131, excluded printing-not-in-catalog 336, matched 33, matching 51, needs-you choose-details 4, needs-you choose-form 5, needs-you choose-language 5, needs-you choose-printing 21, needs-you confirm-raw-listings 29",
+  "b-kept=10 raw 12 raw if said",
+  "bf-random=32 batches 1600 claimed 1565 written",
+  "bf-failed=35 refused 0 unavailable",
+  "bf-outcomes=excluded catalog-reference-conflict 103, excluded condition-not-in-catalog 231, excluded language-not-in-catalog 3, excluded not-in-catalog 157, excluded printing-not-in-catalog 35, matched 716, matching 73, needs-you choose-details 62, needs-you choose-form 78, needs-you choose-printing 79, needs-you confirm-raw-listings 63",
+  "bf-kept=394 raw 50 raw if said",
   "c-none=ran 0 0 0 | processed 0",
   "d-locked=ran 2 2 2 | processed 2",
   "d-released=ran 1 1 1 | processed 1",

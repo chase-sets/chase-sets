@@ -18,8 +18,16 @@ use crate::{
         url::{self, ListQuery},
     },
     text::{Acc, Pilot},
+    views::{Pager, small, toned},
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    heading::{PageTitle, PartTitle},
+    ui::{
+        badge::BadgeTone,
+        empty_state::EmptyState,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
+};
 
 /// A moment as admin-web's `formatDateTime` writes it, else the date's unavailable words.
 pub(super) fn when(t: Acc, at: Option<&str>) -> String {
@@ -97,17 +105,16 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
     html! {
         <crate::views::PageHeader eyebrow={t.home_eyebrow()} title={t.home_title()} description={t.home_description()} />
         <section class={Part}>
-            <h2 class={Title}>{t.home_attention()}</h2>
+            <h2 class={PartTitle {}}>{t.home_attention()}</h2>
             <p class={Muted}>{t.home_attention_description()}</p>
             if rows.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.home_attention_empty()}</p>
-                    <p class={Muted}>{t.home_attention_empty_description()}</p>
-                </div>
+                <EmptyState title={t.home_attention_empty()}>
+                    <p>{t.home_attention_empty_description()}</p>
+                </EmptyState>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={t.home_attention()}>
+                        <table aria-label={t.home_attention()}>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.home_attention_type()}</th>
@@ -122,7 +129,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                                         <Cell label={t.home_attention_type()}>{row.kind}</Cell>
                                         <Cell label={t.home_account()}>{&row.account}</Cell>
                                         <Cell label={t.home_details()}>{&row.detail}</Cell>
-                                        <td><a class={Open} href={&row.href}>{t.home_review()}</a></td>
+                                        <td><a class={small::outline()} href={&row.href}>{t.home_review()}</a></td>
                                     </tr>
                                 }
                             </tbody>
@@ -132,7 +139,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
             }
         </section>
         <section class={Part}>
-            <h2 class={Title}>{t.home_account_search()}</h2>
+            <h2 class={PartTitle {}}>{t.home_account_search()}</h2>
             <p class={Muted}>{t.home_account_search_description()}</p>
             <div class={Card}>
                 <form class={Filters} role="search" method="get" action={&home}>
@@ -141,22 +148,21 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <input type="search" name={f.search} value={&screen.search} placeholder={t.home_search_placeholder()}>
                     </label>
                     <div class={Actions}>
-                        <button type="submit">{t.home_search_action()}</button>
+                        <button type="submit" class={small::outline()}>{t.home_search_action()}</button>
                         if !screen.search.is_empty() {
-                            <a class={Open} href={&home}>{t.home_search_clear()}</a>
+                            <a class={small::outline()} href={&home}>{t.home_search_clear()}</a>
                         }
                     </div>
                 </form>
                 <p class={Muted}>{t.home_account_count(screen.home.account_total)}</p>
                 if screen.home.accounts.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.home_accounts_empty()}</p>
-                        <p class={Muted}>{t.home_accounts_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.home_accounts_empty()}>
+                        <p>{t.home_accounts_empty_description()}</p>
+                    </EmptyState>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
-                            <table class={Table} aria-label={t.home_account_search()}>
+                            <table aria-label={t.home_account_search()}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.accounts_display_name()}</th>
@@ -174,17 +180,17 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                                             </Cell>
                                             <Cell label={t.accounts_status()}>
                                                 if account.status == "active" {
-                                                    <span class={(Pill, Success)}>
+                                                    <span class={toned(BadgeTone::Success)}>
                                                         {access::account_status(t, &account.status)}
                                                     </span>
                                                 } else {
-                                                    <span class={(Pill, Warning)}>
+                                                    <span class={toned(BadgeTone::Warning)}>
                                                         {access::account_status(t, &account.status)}
                                                     </span>
                                                 }
                                             </Cell>
                                             <td>
-                                                <a class={Open} href={hub(&account.account_id, Tab::Overview)}>
+                                                <a class={small::outline()} href={hub(&account.account_id, Tab::Overview)}>
                                                     {t.home_open_account()}
                                                 </a>
                                             </td>
@@ -237,7 +243,7 @@ fn ListFrame<'a, C: Render>(
     let next = (u64::from(read.offset + read.limit) < total).then(|| at(&read.at(read.offset + read.limit)));
     let filtered = !read.search.is_empty() || read.status.is_some() || read.account.is_some();
     html! {
-        <h1 class={PageTitle}>{words.title}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{words.title}</h1>
         <form class={(Card, Filters)} method="get" action={&clear} aria-label={words.filters}>
             if let Some(account) = &read.account {
                 <input type="hidden" name={f.account} value={account}>
@@ -256,32 +262,32 @@ fn ListFrame<'a, C: Render>(
                 </select>
             </label>
             <div class={Actions}>
-                <button type="submit">{words.apply}</button>
-                <a class={Open} href={&clear}>{words.clear}</a>
+                <button type="submit" class={small::outline()}>{words.apply}</button>
+                <a class={small::outline()} href={&clear}>{words.clear}</a>
             </div>
         </form>
         if filtered {
             <ul class={Chips} aria-label={words.filters}>
                 if !read.search.is_empty() {
-                    <li class={Chip}>{&words.search_chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{&words.search_chip}</li>
                 }
                 if let Some(chip) = &words.status_chip {
-                    <li class={Chip}>{chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                 }
                 if let Some(account) = &read.account {
-                    <li class={Chip}>{p.access_account_chip(account)}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{p.access_account_chip(account)}</li>
                 }
-                <li><a class={Open} href={&clear}>{words.clear}</a></li>
+                <li><a class={small::outline()} href={&clear}>{words.clear}</a></li>
             </ul>
         }
         <section class={Part}>
-            <h2 class={Title}>{p.access_items(shown)}</h2>
+            <h2 class={PartTitle {}}>{p.access_items(shown)}</h2>
             if shown == 0 {
                 <p class={Muted}>{words.empty}</p>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={words.title}>
+                        <table aria-label={words.title}>
                             <thead>
                                 <tr>
                                     for heading in head {
@@ -295,13 +301,7 @@ fn ListFrame<'a, C: Render>(
                     </KitTable>
                 </div>
             }
-            if previous.is_some() || next.is_some() {
-                <nav class={Pages} aria-label={p.pages_label()}>
-                    if let Some(href) = &previous { <a class={Open} href={href} rel="prev">{p.pages_previous()}</a> }
-                    <span>{p.pages_current(crate::text::pilot::PagesCurrent { page, pages })}</span>
-                    if let Some(href) = &next { <a class={Open} href={href} rel="next">{p.pages_next()}</a> }
-                </nav>
-            }
+            <Pager p={p} page={page} pages={pages} previous={previous.as_deref()} next={next.as_deref()} />
         </section>
     }
 }
@@ -309,7 +309,7 @@ fn ListFrame<'a, C: Render>(
 /// A row's View: the record's page (its account's workspace).
 #[component(css = AccessPage)]
 fn View<'a>(p: Pilot, href: &'a str) -> impl Render {
-    html! { <td><a class={Open} href={href}>{p.access_view()}</a></td> }
+    html! { <td><a class={small::outline()} href={href}>{p.access_view()}</a></td> }
 }
 
 /// A cell named by its column's heading, which a phone shows beside its value (the kit `Table`'s
@@ -333,7 +333,7 @@ fn AccountName<'a>(t: Acc, account: &'a Account, label: &'a str) -> impl Render 
             <span class={Named}>
                 <span>{&account.display_name}</span>
                 for badge in access::badges(t, account) {
-                    <span class={Badge} title={&badge}>{&badge}</span>
+                    <span class={toned(BadgeTone::Primary)} title={&badge}>{&badge}</span>
                 }
             </span>
         </td>

@@ -1,0 +1,53 @@
+.page {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.order,
+.page p {
+  margin: 0;
+}
+.order {
+  font-weight: 600;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.page button,
+.page a {
+  min-height: 2.75rem;
+}
+.page a {
+  display: inline-flex;
+  align-items: center;
+}
+.addresses {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
+}
+.panel {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  align-content: start;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--color-surface);
+}
+.written {
+  display: grid;
+  gap: var(--space-1);
+  font-style: normal;
+}
+.muted {
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+}

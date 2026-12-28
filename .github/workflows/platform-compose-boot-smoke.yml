@@ -182,13 +182,19 @@ jobs:
             image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
             network=host
 
+      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/native-hosts
+          key: native-hosts-v1-${{ github.sha }}
+          restore-keys: native-hosts-v1-
+
       - name: Build runtime image
         run: |
           set -euo pipefail
           docker buildx build \
             --pull \
-            --cache-from type=gha,scope=platform-image \
-            --cache-to type=gha,scope=platform-image,mode=max \
+            --cache-from "type=local,src=${RUNNER_TEMP}/native-hosts" \
             --load \
             --tag chase-sets-platform:compose-smoke \
             .

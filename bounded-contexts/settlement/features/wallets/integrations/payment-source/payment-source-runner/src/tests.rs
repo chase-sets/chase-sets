@@ -142,7 +142,7 @@ fn said(step: &Move<'_>) -> String {
             at(posting.at.unwrap());
             assert!(!posting.pending);
             format!(
-                "{} {} {} {}{} {:?} {:?} {:?} overdraw={}",
+                "{} {} {} {}{} {:?} {:?} {:?} overdraw={}{}",
                 posting.account,
                 posting.entry,
                 posting.kind,
@@ -152,6 +152,10 @@ fn said(step: &Move<'_>) -> String {
                 posting.payment.as_deref(),
                 posting.description,
                 posting.overdraw,
+                match &posting.prepaid {
+                    Prepaid::Untouched => String::new(),
+                    prepaid => format!(" {prepaid:?}"),
+                },
             )
         }
         Move::Capture { account, capture } => {
@@ -173,6 +177,16 @@ fn said(step: &Move<'_>) -> String {
         } => {
             at(released);
             format!("{account} {hold} {reason}")
+        }
+        Move::Return {
+            account,
+            payment,
+            refund,
+            cents,
+            at: returned,
+        } => {
+            at(returned);
+            format!("{account} {payment} {refund} {cents}")
         }
     }
 }
@@ -276,7 +290,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x16d4_4844_03c0_3d19,
+            0x1e69_32dd_1b15_cf65,
         ),
         (
             RISK_TS,
@@ -312,7 +326,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0xaa39_9e59_4a12_8ec1,
+            0x297e_4972_01f3_f613,
         ),
         (
             RUNTIME,
@@ -612,7 +626,8 @@ fn a_capture_spends_the_credit_and_credits_the_sellers_and_the_fee() {
     let fee = "acc_platform_authenticity_fee_revenue led_authenticity_fee_pay_1 authenticity-fee \
                +125 None Some(\"pay_1\") \"Authenticity check fee for payment pay_1\" overdraw=false";
     let spent = "acc_buyer led_balance_credit_pay_1 platform-purchase -2000 None Some(\"pay_1\") \
-                 \"Applied wallet balance to payment pay_1\" overdraw=false";
+                 \"Applied wallet balance to payment pay_1\" overdraw=true \
+                 Hold(\"hold_balance_credit_pay_1\")";
     let released = "acc_buyer hold_balance_credit_pay_1 payment-captured";
     let credited = [
         "acc_a Sale 8800 ord_1 pay_1",
@@ -928,6 +943,39 @@ fn a_sellers_share_of_a_refund_is_debited() {
     assert_eq!(id(json!({})), Ok(s("rfd_1")));
     for absent in [json!(null), json!("")] {
         assert_eq!(id(json!({ "refundId": absent })), Ok(None));
+    }
+}
+
+#[test]
+fn a_refund_returns_its_part_of_the_applied_balance() {
+    let returned = |data: Value| {
+        let part = json!({ "buyerAccountId": "acc_buyer", "balanceCreditRefundAmount": "20.00" });
+        refunding(with(part, data), None, |refund, _| {
+            Ok(refund.returned()?.as_ref().map(said))
+        })
+    };
+    assert_eq!(returned(json!({})), Ok(s("acc_buyer pay_1 rfd_1 2000")));
+    // Nothing else of a refund without such a part is read for it.
+    for none in [json!(null), json!(""), json!("0.00"), json!("-1.00")] {
+        let data = json!({
+            "balanceCreditRefundAmount": none, "refundId": null, "currencyCode": "eur",
+            "buyerAccountId": null, "refundedAt": null,
+        });
+        assert_eq!(returned(data), Ok(None), "{none}");
+    }
+    let bare = refunding(json!({}), None, |refund, _| {
+        Ok(refund.returned()?.is_none())
+    });
+    assert_eq!(bare, Ok(true));
+    for (data, stop) in [
+        (json!({ "refundId": null }), Stop::Poison),
+        (json!({ "currencyCode": "eur" }), Stop::Poison),
+        (json!({ "balanceCreditRefundAmount": 20 }), Stop::Poison),
+        (json!({ "balanceCreditRefundAmount": "all" }), Stop::Poison),
+        (json!({ "buyerAccountId": null }), Stop::Data),
+        (json!({ "refundedAt": null }), Stop::Data),
+    ] {
+        assert_eq!(returned(data.clone()), Err(stop), "{data}");
     }
 }
 

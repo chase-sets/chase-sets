@@ -111,7 +111,9 @@ pub mod drain;
 mod group;
 mod group_recovery;
 pub mod handoffs;
+pub mod idle;
 pub mod job;
+pub mod lane;
 mod lease;
 #[cfg(feature = "measures")]
 pub mod measures;

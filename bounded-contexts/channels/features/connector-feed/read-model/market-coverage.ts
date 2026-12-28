@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { tcgplayerProductKeyPattern } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import { sellerMarketEvidenceRequestRetentionSeconds } from "../domain/seller-market-evidence";
 import { marketSkusSql } from "./market-skus";
 
@@ -18,7 +19,7 @@ export async function readMarketCoverage(db: PgQueryable, accountId: string, con
        FROM stock JOIN channels_external_catalog_item_reference_facts ref USING (catalog_item_id)
        WHERE ref.provider_key='tcgplayer' AND ref.link_state='linked'
          AND stock.catalog_item_id ~ '^[A-Za-z0-9_:-]{1,128}$'
-         AND CASE WHEN ref.external_key ~ '^product:[1-9][0-9]{0,9}(:foil)?$'
+         AND CASE WHEN ref.external_key ~ '${tcgplayerProductKeyPattern}'
                   THEN split_part(ref.external_key, ':', 2)::bigint <= 2147483647 ELSE false END
          AND EXISTS (${marketSkusSql({ catalogItemId: "stock.catalog_item_id", connectionId: "$2", accountId: "$1" })})
      ), observations AS (

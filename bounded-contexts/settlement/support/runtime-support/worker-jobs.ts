@@ -1,6 +1,11 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import {
+  applyKeptWalletFundingFacts,
+  createKeptWalletFundingFactStore,
+  walletFundingRefundHoldOption,
+} from "../../features/wallets/integrations/wallet-funding-source/wallet-funding-source-projection";
 import type { SettlementServices } from "./services";
 
 export function createSettlementDurableJobRetentionTasks(
@@ -72,6 +77,39 @@ export function createSettlementAccountLinkageCloserRunners({
   return runners;
 }
 
+const SUPPORT_HOLD_PROJECTION = "settlement-support-hold-projection";
+/** A projection that is only catching up is current again well before this many passes in a row. */
+const HELD_PASSES_BEFORE_WARNING = 3;
+
+/**
+ * Why seller funds must stay pending, or null when every recorded hold is known. The release reads the holds this
+ * projection writes, so an event it has not applied may be a hold the release cannot see.
+ */
+async function readSellerFundsHoldReason(
+  runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">,
+): Promise<string | null> {
+  const group = runtime.projectionGroups.find(
+    (candidate) => candidate.targetContextName === "settlement" && candidate.projectionName === SUPPORT_HOLD_PROJECTION,
+  );
+  const mounted = new Set(group?.subscriptionRunners.map((runner) => runner.sourceContextName));
+  if (!group || mounted.size === 0 || group.sourceContextNames.some((source) => !mounted.has(source))) {
+    return "not mounted in this worker";
+  }
+  if ((await group.refreshStatus()).revisionStale) return "waiting for a rebuild";
+  const reasons: string[] = [];
+  for (const runner of group.subscriptionRunners) {
+    const backlog = await runner.readBacklog?.();
+    if (!backlog || backlog.unappliedEventCount === null) {
+      reasons.push(`${runner.sourceContextName}: could not be read`);
+    } else if (backlog.blockedStreamCount > 0 || backlog.unappliedEventCount !== "0") {
+      reasons.push(
+        `${runner.sourceContextName}: ${backlog.blockedStreamCount} blocked stream(s), ${backlog.unappliedEventCount} event(s) not applied`,
+      );
+    }
+  }
+  return reasons.length > 0 ? reasons.join("; ") : null;
+}
+
 type CreateSettlementSellerFundsReleaseRunnersConfig = Readonly<{
   sellerFundsReleaseIntervalMs: number | null;
   workerId: string;
@@ -82,19 +120,32 @@ export function createSettlementSellerFundsReleaseRunners({
   config: input,
   controlPlane,
   logger,
+  runtime,
 }: Pick<
   WorkerJobInput<CreateSettlementSellerFundsReleaseRunnersConfig>,
-  "services" | "config" | "controlPlane" | "logger"
+  "services" | "config" | "controlPlane" | "logger" | "runtime"
 >): readonly WorkerRunner[] {
   const settlement = services.settlement as SettlementServices | undefined;
   const runners: WorkerRunner[] = [];
   if (settlement && input.sellerFundsReleaseIntervalMs) {
+    let heldPasses = 0;
     runners.push(
       createScheduledJobRunner(
         "settlement.seller-funds-release",
         input.sellerFundsReleaseIntervalMs,
         controlPlane,
         async () => {
+          const held = await readSellerFundsHoldReason(runtime);
+          if (held !== null) {
+            heldPasses += 1;
+            const level = heldPasses < HELD_PASSES_BEFORE_WARNING ? "info" : "warn";
+            logger[level]("Seller funds release held: the support hold projection is not current.", {
+              type: "settlement.funds-release",
+              result: { released: 0, skipped: 0, held },
+            });
+            return 0;
+          }
+          heldPasses = 0;
           const result = await settlement.wallets.releaseMaturePendingSaleCredits(
             {
               limit: 500,
@@ -155,6 +206,50 @@ export function createSettlementSpendHoldSweepRunners({
   return runners;
 }
 
+/** Accounts with kept Wallet Funding facts that one scheduled pass catches up. */
+const KEPT_FUNDING_ACCOUNTS_PER_PASS = 100;
+
+/**
+ * Applies Wallet Funding facts that were kept while Prepaid Balance was off, for a bounded number
+ * of accounts. It rides Settlement's payout reconciliation schedule so a kept funding is credited
+ * within one interval of the setting being on, without waiting for a later fact or a worker
+ * restart. While the setting is off it reads nothing. It never throws: what it could not apply
+ * stays kept for the next pass and is logged, and the payout pass that follows still runs.
+ */
+async function applyKeptFundingFactsOnSchedule(
+  settlement: SettlementServices,
+  logger: Pick<WorkerJobInput<unknown>["logger"], "info" | "warn">,
+): Promise<void> {
+  try {
+    const result = await applyKeptWalletFundingFacts(
+      settlement.wallets,
+      createKeptWalletFundingFactStore(settlement.db),
+      {
+        limit: KEPT_FUNDING_ACCOUNTS_PER_PASS,
+        ...walletFundingRefundHoldOption(settlement.walletFundingRefundAttention),
+        onFailure: (accountId, error) =>
+          logger.warn("Could not apply an account's kept wallet funding facts; they stay kept.", {
+            type: "settlement.prepaid_balance.kept_facts_account_failed",
+            accountId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      },
+    );
+    if (result.applied > 0 || result.held > 0 || result.failed > 0) {
+      const log = result.held > 0 || result.failed > 0 ? logger.warn : logger.info;
+      log("Applied wallet funding facts kept while Prepaid Balance was off.", {
+        type: "settlement.prepaid_balance.kept_facts_applied",
+        ...result,
+      });
+    }
+  } catch (error) {
+    logger.warn("Could not apply wallet funding facts kept while Prepaid Balance was off.", {
+      type: "settlement.prepaid_balance.kept_facts_failed",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 type CreateSettlementPayoutReconciliationRunnersConfig = Readonly<{
   payoutReconciliationIntervalMs: number | null;
   workerId: string;
@@ -178,6 +273,7 @@ export function createSettlementPayoutReconciliationRunners({
         input.payoutReconciliationIntervalMs,
         controlPlane,
         async () => {
+          await applyKeptFundingFactsOnSchedule(settlement, logger);
           const result = await settlement.payouts.reconcilePayoutsNeedingAttention(
             {
               limit: 100,
@@ -186,13 +282,19 @@ export function createSettlementPayoutReconciliationRunners({
             },
             SYSTEM_CONTEXT,
           );
+          // A failure's message can quote the provider about a seller or a bank account. The log names each failed
+          // payout and a fixed code; the message stays in the stored run, where an operator reads it.
           logger.info("Payout reconciliation completed.", {
             type: "settlement.reconciliation",
-            result,
+            result: {
+              checked: result.checked,
+              reconciled: result.reconciled,
+              ignored: result.ignored,
+              skipped: result.skipped,
+              errors: result.errors.map((error) => ({ payoutId: error.payoutId, code: error.code ?? "unknown" })),
+            },
           });
-          return typeof result === "object" && result && "checked" in result
-            ? Number((result as { checked: unknown }).checked)
-            : 0;
+          return result.checked;
         },
       ),
     );

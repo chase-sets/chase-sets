@@ -49,9 +49,9 @@ projection has not applied yet waits, and nothing is quarantined.
   coerces some of these and quarantines others.
 - A stream that moves between the read and the append is transient: the page
   rolls back and nothing is quarantined.
-- The incumbent stores an aggregate snapshot of a listing at every hundredth
-  event. This port always reads the whole stream and stores none. A snapshot is a
-  cache.
+- The incumbent stores an aggregate snapshot of a listing when the last one is
+  a hundred events old. This port always reads the whole stream and stores none.
+  A snapshot is a cache.
 
 ## Evidence and cutover
 

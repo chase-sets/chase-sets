@@ -48,6 +48,71 @@ describe("Provider Scope Observation hash", () => {
   });
 });
 
+describe("Provider Scope Observation hash of a set listed in a versioned provider file", () => {
+  const mtgjson: ProviderScopeObservationInput = {
+    ...observation,
+    providerKey: "mtgjson",
+    metadata: { setCode: "FDN", totalSetSize: 301, mtgjsonVersion: "5.3.0+20260605" },
+  };
+  const lorcanajson: ProviderScopeObservationInput = {
+    ...observation,
+    providerKey: "lorcanajson",
+    metadata: { setCode: "1", cardCount: 204, formatVersion: "2.3.2", generatedOn: "2026-05-26T19:11:58" },
+  };
+
+  it("stays the same when only the file is newer", () => {
+    expect(
+      hashProviderScopeObservation({
+        ...mtgjson,
+        metadata: { ...mtgjson.metadata, mtgjsonVersion: "5.3.0+20260606" },
+      }),
+    ).toBe(hashProviderScopeObservation(mtgjson));
+    expect(
+      hashProviderScopeObservation({
+        ...lorcanajson,
+        metadata: { ...lorcanajson.metadata, formatVersion: "2.4.0", generatedOn: "2026-10-16T16:43:42" },
+      }),
+    ).toBe(hashProviderScopeObservation(lorcanajson));
+  });
+
+  it("changes when the newer file says something else about the set", () => {
+    expect(
+      hashProviderScopeObservation({
+        ...mtgjson,
+        metadata: { ...mtgjson.metadata, totalSetSize: 302, mtgjsonVersion: "5.3.0+20260606" },
+      }),
+    ).not.toBe(hashProviderScopeObservation(mtgjson));
+    expect(
+      hashProviderScopeObservation({
+        ...lorcanajson,
+        metadata: { ...lorcanajson.metadata, cardCount: 205, generatedOn: "2026-10-16T16:43:42" },
+      }),
+    ).not.toBe(hashProviderScopeObservation(lorcanajson));
+  });
+
+  it("keeps the file version in the stored evidence", async () => {
+    const { params } = await writeObservation(mtgjson);
+    expect(JSON.parse(params[9] as string)).toEqual(mtgjson.metadata);
+  });
+});
+
+async function writeObservation(input: ProviderScopeObservationInput, preserveRawIdentity?: boolean) {
+  const inserts: (readonly unknown[])[] = [];
+  const db = {
+    async query(_sql: string, params: readonly unknown[] = []) {
+      inserts.push(params);
+      return { rows: [{ first_observed_at: new Date(0), inserted: true, changed: true }] };
+    },
+  } as unknown as PgQueryable;
+  const [record] = await upsertProviderScopeObservations(db, {
+    scanId: "job_writer_identity",
+    scannedAt: new Date(0),
+    observations: [input],
+    ...(preserveRawIdentity === undefined ? {} : { preserveRawIdentity }),
+  });
+  return { record: record!, params: inserts[0]! };
+}
+
 describe("Provider Scope Observation writer identity", () => {
   const padded: ProviderScopeObservationInput = {
     ...observation,
@@ -57,22 +122,7 @@ describe("Provider Scope Observation writer identity", () => {
     imageUrl: " https://images.example.test/paf.png ",
   };
 
-  async function write(preserveRawIdentity?: boolean) {
-    const inserts: (readonly unknown[])[] = [];
-    const db = {
-      async query(_sql: string, params: readonly unknown[] = []) {
-        inserts.push(params);
-        return { rows: [{ first_observed_at: new Date(0), inserted: true, changed: true }] };
-      },
-    } as unknown as PgQueryable;
-    const [record] = await upsertProviderScopeObservations(db, {
-      scanId: "job_writer_identity",
-      scannedAt: new Date(0),
-      observations: [padded],
-      ...(preserveRawIdentity === undefined ? {} : { preserveRawIdentity }),
-    });
-    return { record: record!, params: inserts[0]! };
-  }
+  const write = (preserveRawIdentity?: boolean) => writeObservation(padded, preserveRawIdentity);
 
   it("keeps default normalization for existing producers", async () => {
     for (const { record, params } of [await write(), await write(false)]) {

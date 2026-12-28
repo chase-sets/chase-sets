@@ -2,15 +2,16 @@
 //! machine), one per hosted projection: the category projection always, and the
 //! search and Saved List picker projections, each registered shared group (see
 //! projections/shared.rs) and each registered scheduled job (see
-//! projections/jobs.rs) only when the worker configures its socket. One
-//! exact ASCII line followed by EOF per connection; a named pipe cannot
-//! half-close, so there the line ends at its newline. Each socket takes its run
-//! verb (`category.run`, `search.run`, `picker.run`, `<group>.run`), its
-//! recovery verb (`*.recover`), one leased step of its group's reset and replay, its
-//! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
-//! even a current group, and its retry verb (`*.retry`), an operator's retry of
-//! one blocked stream. A job has only its run verb. Readiness is local admission
-//! after startup verification, not projection freshness.
+//! projections/jobs.rs) only when the worker configures its socket. So is the idle
+//! check, which only reads (see projections/idle.rs). One exact ASCII line followed
+//! by EOF per connection; a named pipe cannot half-close, so there the line ends at
+//! its newline. Each socket takes its run verb (`category.run`, `search.run`,
+//! `picker.run`, `<group>.run`), its recovery verb (`*.recover`), one leased step
+//! of its group's reset and replay, its rebuild verb (`*.rebuild`), an operator's
+//! rebuild: the same step, resetting even a current group, and its retry verb
+//! (`*.retry`), an operator's retry of one blocked stream. A job has only its run
+//! verb, and the idle check only `idle.check`. Readiness is local admission after
+//! startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -22,16 +23,19 @@ use chase_sets_projection_runner::{
     postgres::{
         GroupApplied, GroupRecovered, GroupRecovery, MemberPass,
         job::{JobPass, Schedule},
+        lane,
         sweeps::Done,
     },
+};
+use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
+use std::{
+    cell::Cell, future::Future, path::Path, pin::Pin, process::ExitCode, sync::Arc, task::Poll,
+    time::Duration,
 };
 #[cfg(unix)]
 use std::{
     fs::{self, Metadata, Permissions},
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
-};
-use std::{
-    future::Future, path::Path, pin::Pin, process::ExitCode, sync::Arc, task::Poll, time::Duration,
 };
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
@@ -44,6 +48,8 @@ use tokio::{
 
 #[path = "../projections/config.rs"]
 mod config;
+#[path = "../projections/idle.rs"]
+mod idle;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
@@ -62,6 +68,14 @@ const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
     Some(build) => build,
     None => "unversioned",
 };
+// The Auth groups lowercase emails with Rust's case tables and stall on any
+// character V8 would change differently, which holds only while Rust's tables
+// are at least as new as the incumbent's Node (24.x, Unicode 17). An older
+// toolchain does not compile the host.
+const _: () = assert!(
+    char::UNICODE_VERSION.0 >= 17,
+    "The host needs a Rust toolchain with Unicode 17 case tables."
+);
 #[cfg(test)]
 type Outcome = Result<Option<Applied>, Error>;
 type RecoveryOutcome = Result<Option<Recovered>, Error>;
@@ -196,6 +210,19 @@ impl Line for JobPass {
             JobPass::NotDue => "not-due\n".into(),
             JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}\n"),
         }
+    }
+}
+
+/// What the idle check read of each context, then `end`, so that a reply cut short is
+/// never taken for a whole one.
+impl Line for idle::Answer {
+    fn line(self) -> String {
+        let mut reply = String::new();
+        for line in self.0.iter().flatten() {
+            reply.push_str(line);
+            reply.push('\n');
+        }
+        reply + "end\n"
     }
 }
 
@@ -452,6 +479,13 @@ fn job_fingerprint(
         schedule.target,
         schedule.lease(),
     );
+    (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
+}
+
+/// The idle check's fingerprint: the build and each context it reads, with where and
+/// as whom.
+fn idle_fingerprint(build: &str, binding: &str) -> Option<String> {
+    let line = format!("fingerprint v1 build={build} check=idle {binding}\n");
     (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
@@ -902,6 +936,9 @@ fn owner_id(projection: &str) -> Result<String, ()> {
 /// The outer deadline for one fenced pass. The runners' own connect, lease and
 /// pass deadlines fire first; reaching this one counts as an uncertain drain.
 const PASS_LIMIT: Duration = Duration::from_secs(75);
+/// What the host may take after its last passes to give back the claims its lanes
+/// kept for a next one. The worker gives it 85 s in all.
+const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5);
 
 type Bound = (Listener, Mark);
 
@@ -1016,8 +1053,9 @@ where
     })
 }
 
-/// A job's service: its pass alone. A job has no checkpoint to recover from.
-fn job_service<'a, L, F>(
+/// A job's service, or the idle check's: its pass alone. Neither has a checkpoint to
+/// recover from.
+fn job_service<'a, L, A, F>(
     listener: L,
     verb: &'static str,
     attested: Arc<str>,
@@ -1025,7 +1063,8 @@ fn job_service<'a, L, F>(
 ) -> Service<'a>
 where
     L: Accept + 'a,
-    F: Future<Output = Result<Option<Done>, Error>> + 'a,
+    A: Line + 'a,
+    F: Future<Output = Result<Option<A>, Error>> + 'a,
 {
     Box::new(move |stopping, stop| {
         Box::pin(async move {
@@ -1143,6 +1182,11 @@ struct JobHost<'a> {
     owner: String,
 }
 
+async fn job_pass(config: &config::Config, host: &JobHost<'_>) -> Result<Done, Error> {
+    let (target, control) = config.job_endpoints(host.job).ok_or(Error::State)?;
+    (host.job.run)(host.interval_ms, target, control, &host.owner).await
+}
+
 /// SIGTERM asks the host to drain and exit.
 #[cfg(unix)]
 struct Termination(tokio::signal::unix::Signal);
@@ -1188,7 +1232,13 @@ async fn host() -> Result<(), ()> {
     let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let stripe = config.stripe.take();
     let easypost = config.easypost.take();
+    let voyage = config.voyage.take();
+    let google_shopping = config.google_shopping.take();
+    let merchant = config.merchant.take();
+    let ebay = config.ebay.take();
+    let catalog_providers = config.catalog_providers.take();
     let ses = config.ses.take();
+    let evidence = config.evidence.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1303,6 +1353,16 @@ async fn host() -> Result<(), ()> {
             })
         })
         .collect::<Result<Vec<_>, ()>>()?;
+    let idle_host = match &config.idle {
+        None => None,
+        Some(idle) => {
+            let path = Path::new(&idle.socket);
+            private_endpoint(path)?;
+            let binding = config.idle_binding().ok_or(())?;
+            let attested: Arc<str> = idle_fingerprint(BUILD, &binding).ok_or(())?.into();
+            Some((path, attested, config.idle_readers().ok_or(())?))
+        }
+    };
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
@@ -1322,10 +1382,38 @@ async fn host() -> Result<(), ()> {
     if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
         return Err(());
     }
+    if config
+        .prepaid_balance
+        .is_some_and(|on| !jobs::prepaid_balance(on))
+    {
+        return Err(());
+    }
     if easypost.is_some_and(|easypost| !chase_sets_easypost::keep(easypost)) {
         return Err(());
     }
+    if voyage.is_some_and(|voyage| !chase_sets_discovery_voyage::keep(voyage)) {
+        return Err(());
+    }
+    if google_shopping.is_some_and(|settings| {
+        !chase_sets_discovery_google_shopping_sync_runner::postgres::keep(settings)
+    }) {
+        return Err(());
+    }
+    if merchant.is_some_and(|merchant| !chase_sets_google_merchant::keep(merchant)) {
+        return Err(());
+    }
+    if ebay.is_some_and(|custody| !chase_sets_channels_ebay::keep(custody)) {
+        return Err(());
+    }
+    if catalog_providers.is_some_and(|settings| {
+        !chase_sets_catalog_provider_scope_refresh_runner::postgres::keep(settings)
+    }) {
+        return Err(());
+    }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
+        return Err(());
+    }
+    if evidence.is_some_and(|(binding, bucket)| !evidence_cleanup::keep(binding, bucket)) {
         return Err(());
     }
     let mut paths = vec![path];
@@ -1334,6 +1422,7 @@ async fn host() -> Result<(), ()> {
     paths.extend(shared_hosts.iter().map(|host| host.path));
     paths.extend(multi_hosts.iter().map(|host| host.path));
     paths.extend(job_hosts.iter().map(|host| host.path));
+    paths.extend(idle_host.as_ref().map(|(path, ..)| *path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -1343,13 +1432,14 @@ async fn host() -> Result<(), ()> {
             .map(|(path, mark)| remove_bound(path, mark))
             .fold(Ok(()), Result::and)
     };
-    let (owner, search_host, picker_host, shared_hosts, multi_hosts, job_hosts) = (
+    let (owner, search_host, picker_host, shared_hosts, multi_hosts, job_hosts, idle_host) = (
         &owner,
         &search_host,
         &picker_host,
         &shared_hosts,
         &multi_hosts,
         &job_hosts,
+        &idle_host,
     );
     // One listener per configured service, in bind order. Should that ever not
     // hold, the bound sockets are removed rather than left behind.
@@ -1565,15 +1655,19 @@ async fn host() -> Result<(), ()> {
                 host.job.verb,
                 host.attested.clone(),
                 move || async move {
-                    let (target, control) = config.job_endpoints(host.job).ok_or(Error::State)?;
-                    timeout(
-                        PASS_LIMIT,
-                        (host.job.run)(host.interval_ms, target, control, &host.owner),
-                    )
-                    .await
-                    .unwrap_or(Err(Error::Drain))
-                    .map(Some)
+                    timeout(PASS_LIMIT, job_pass(config, host))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
+                        .map(Some)
                 },
+            ));
+        }
+        if let Some((_, attested, readers)) = idle_host {
+            services.push(job_service(
+                listeners.next()?,
+                "idle.check",
+                attested.clone(),
+                || async { Ok(Some(idle::Answer(join_all(idle::asked(readers)).await))) },
             ));
         }
         Some(services)
@@ -1582,13 +1676,29 @@ async fn host() -> Result<(), ()> {
         let _ = remove_all();
         return Err(());
     };
+    let told = Cell::new(false);
     let served = serve_all(
         async {
             let _ = term.recv().await;
+            // Before the passes under way end, so that a lane among them gives
+            // its claim back with the attempt refunded.
+            lane::worker_stopping();
+            told.set(true);
         },
         services,
     )
     .await;
+    if told.get() {
+        // One at a time, so that no more sessions are open than for a pass. A claim
+        // that is not given back is free once it expires, at the cost of an attempt,
+        // or at once to the next host that runs the lane.
+        let _ = timeout(GIVE_BACK_LIMIT, async {
+            for host in job_hosts.iter().filter(|host| host.job.schedule.is_lane()) {
+                let _ = job_pass(config, host).await;
+            }
+        })
+        .await;
+    }
     served.into_iter().fold(remove_all(), Result::and)
 }
 

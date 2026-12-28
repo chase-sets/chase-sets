@@ -143,7 +143,6 @@ pub fn category_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -154,7 +153,7 @@ pub fn category_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -184,7 +183,7 @@ pub fn category_page<'a>(
         (t.category_parent_category(), parent),
         (t.category_display_order(), display_order(category.display_order)),
         (t.category_status(), category.status.clone()),
-        (t.category_updated(), category.updated_at.clone()),
+        (t.category_updated(), super::when(t, &category.updated_at)),
     ];
     let list = url::Categories::default().href();
     let (edit_action, lifecycle_action) = (url::CategoryEdit { id }.href(), url::CategoryLifecycle { id }.href());

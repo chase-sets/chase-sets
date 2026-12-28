@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   enumerateReviewReportAttemptCallers,
+  marketplaceReviewReportCallerPartition,
   readTrackedMarketplaceCallerSources,
   unpartitionedReviewReportAttemptCallers,
 } from "../../../../../scripts/check-structure/marketplace-attempt-callers.mjs";
@@ -14,7 +15,9 @@ const root = fileURLToPath(new URL("../../../../../", import.meta.url));
 describe("review report caller partition", () => {
   it("partitions every tracked producer, including the two reserved-stream seeds", () => {
     const callers = enumerateReviewReportAttemptCallers(readTrackedMarketplaceCallerSources(root));
-    expect(callers.length).toBeGreaterThan(12);
+    expect([...new Set(callers.map((caller) => caller.path))].sort()).toEqual(
+      [...marketplaceReviewReportCallerPartition.keys()].sort(),
+    );
     expect(unpartitionedReviewReportAttemptCallers(callers)).toEqual([]);
     const seed = callers.filter((caller) => caller.path.endsWith("/seed.ts"));
     expect(seed).toHaveLength(2);
@@ -48,13 +51,13 @@ describe("review report caller partition", () => {
     expect(unpartitionedReviewReportAttemptCallers(callers)).toHaveLength(1);
   });
   it("rejects missing identity and a plain-form bypass at registered paths", () => {
-    const file = "bounded-contexts/marketplace/support/route-support/review-report-action.ts";
+    const file = "bounded-contexts/marketplace/features/reports/api/route.ts";
     expect(
       unpartitionedReviewReportAttemptCallers(
         enumerateReviewReportAttemptCallers([{ path: file, source: "api.reportReview(id, { reason });" }]),
       ),
     ).toHaveLength(1);
-    const ui = "bounded-contexts/marketplace/features/reviews/ui/review-report-action.tsx";
+    const ui = "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx";
     const source = readFileSync(path.join(root, ui), "utf8");
     expect(
       unpartitionedReviewReportAttemptCallers(

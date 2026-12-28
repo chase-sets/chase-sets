@@ -47,6 +47,27 @@ describe("seller market curve", () => {
     expect(result?.curve.points).not.toHaveLength(0);
   });
 
+  it("builds no curve for a condition the ladder does not order, and never fails the round for it", () => {
+    expect(
+      buildSellerMarketCurve({
+        evidence: evidence(
+          [
+            sale("10.00", "2026-12-17T12:00:00.000Z"),
+            sale("11.00", "2026-12-17T13:00:00.000Z"),
+            sale("12.00", "2026-12-17T14:00:00.000Z"),
+          ].map((row) => ({ ...row, condition: "Unopened" })),
+        ),
+        catalogItemId: "cat_1",
+        productId: "prd_1",
+        condition: "Unopened",
+        variant: "Normal",
+        language: "English",
+        currencyCode: "USD",
+        asOf,
+      }),
+    ).toBeNull();
+  });
+
   it("falls back when private evidence is stale or insufficient", () => {
     const stale = evidence([sale("10.00", "2026-11-01T12:00:00.000Z")]);
     expect(

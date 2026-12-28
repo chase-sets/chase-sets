@@ -5,6 +5,7 @@ import type {
   BcSeedOptions,
 } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { settleAggregateSnapshotSaves } from "@chase-sets/event-core-postgres";
 import {
   countEventsWithPrefix,
   createCheckpointKey,
@@ -1448,8 +1449,9 @@ export function assignAuthoritativeSeedResumeState(state: PlatformApiBootstrapTe
  * Zero-relation case-entry receipt. The harness reset is total — `DROP OWNED BY
  * CURRENT_USER CASCADE` leaves each context database with no relations at all,
  * `event_store_events` included — so a case that resets enters at zero
- * everywhere. Every case in this file except the named retained-state phase two
- * asserts this, which is what proves the opt-in handoff did not leak.
+ * everywhere. Every case that resets asserts this, which is what proves the
+ * opt-in handoff did not leak. The cases that start from a completed boot assert
+ * `expectCompletedBootCaseEntry` instead.
  */
 export async function expectZeroRelationCaseEntry(caseLabel: string): Promise<void> {
   expect(platformApiContextNames).toHaveLength(20);
@@ -1459,6 +1461,69 @@ export async function expectZeroRelationCaseEntry(caseLabel: string): Promise<vo
   );
   console.log(
     `[#6490 case-entry] '${caseLabel}': 0 relations in all ${platformApiContextNames.length} active context databases`,
+  );
+}
+
+type ContextDatabaseContents = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+/** A digest of the rows of every table in every active context database. */
+async function contextDatabaseContents(): Promise<ContextDatabaseContents> {
+  const contents: Record<string, Readonly<Record<string, string>>> = {};
+  for (const contextName of platformApiContextNames) {
+    const pool = poolFor(contextName);
+    const tables = await pool.query<Readonly<{ name: string }>>(
+      "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+    );
+    const digests = await pool.query<Readonly<{ name: string; digest: string }>>(
+      tables.rows
+        .map(
+          ({ name }) =>
+            `SELECT '${name}' AS name, count(*) || ':' || coalesce(md5(string_agg(t::text, ',' ORDER BY t::text)), '')` +
+            ` AS digest FROM public."${name}" AS t`,
+        )
+        .join(" UNION ALL "),
+    );
+    contents[contextName] = Object.fromEntries(digests.rows.map((row) => [row.name, row.digest]));
+  }
+  return contents;
+}
+
+let completedBootContents: ContextDatabaseContents | undefined;
+
+/**
+ * The state shared by the cases that need a completed scenario-seed boot but
+ * are not about it. The boot itself is the subject of the retained-state phases
+ * in the core partition, which run it for real.
+ */
+export async function prepareCompletedBoot(): Promise<void> {
+  await expectZeroRelationCaseEntry("completed boot");
+  await ordinaryBoot(createHost());
+  // Snapshot saves run after the write that caused them, and one that lands later would change the rows read here.
+  await settleAggregateSnapshotSaves();
+  completedBootContents = await contextDatabaseContents();
+}
+
+/**
+ * The counterpart of `expectZeroRelationCaseEntry` for a case that starts from
+ * the completed boot: every table of every active context database holds exactly
+ * the rows that boot left, so nothing an earlier case did is visible.
+ */
+export async function expectCompletedBootCaseEntry(caseLabel: string): Promise<void> {
+  if (!completedBootContents) {
+    throw new Error(`'${caseLabel}' ran without a completed boot to start from.`);
+  }
+  expect(Object.keys(completedBootContents)).toHaveLength(20);
+  for (const { contextName } of unloggedGuardProjectionFixture) {
+    expect(
+      await contextEventCount(contextName),
+      `'${caseLabel}' must start with seeded ${contextName} events`,
+    ).not.toBe(0);
+  }
+  const contents = await contextDatabaseContents();
+  expect(contents, `case entry for '${caseLabel}'`).toEqual(completedBootContents);
+  console.log(
+    `[case-entry] '${caseLabel}': ${Object.values(contents).flatMap((tables) => Object.keys(tables)).length} tables in ` +
+      `${platformApiContextNames.length} context databases hold exactly what the completed boot left`,
   );
 }
 

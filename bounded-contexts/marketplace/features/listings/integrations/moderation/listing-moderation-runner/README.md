@@ -55,9 +55,9 @@ applies it on either side once the request has ended.
   version values. The checks inside the other members are not repeated, since
   the command that writes one makes them.
 - The incumbent folds from a stored aggregate snapshot where it has one, and
-  stores one at every hundredth event. This port always reads the whole stream
-  and stores none. A snapshot is a cache, and the next command to cross a
-  hundredth event stores the next one.
+  stores a new one when the last is a hundred events old. This port always reads
+  the whole stream and stores none. A snapshot is a cache, and the incumbent's
+  next command stores the one that this port's events made due.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_MODERATE_LISTING_WAKES`. It is not

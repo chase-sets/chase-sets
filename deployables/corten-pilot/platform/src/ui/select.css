@@ -1,22 +1,30 @@
-/* corten ui 0.1.0: select fd7efe1ba94467ae */
+/* corten ui 0.7.0: select 96bbe4b07b7e1a62 */
 .select {
   box-sizing: border-box; height: var(--control-height); padding: 0 var(--control-padding); font: inherit; font-size: var(--control-font-size);
-  color: var(--foreground); background: var(--background);
+  color: var(--foreground); background: transparent;
   border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); box-shadow: 0 1px 2px rgb(0 0 0 / .05);
 }
 .select:focus-visible { outline: 2px solid transparent; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 35%, transparent); }
 .select:disabled { opacity: .5; cursor: not-allowed; }
 .select:user-invalid, .select[aria-invalid="true"] { border-color: var(--destructive); }
+/* The browser's own list takes its options' color from here, since the select has none. */
+@supports not (appearance: base-select) { .select option { background: var(--background); } }
 @supports (appearance: base-select) {
   .select, .select::picker(select) { appearance: base-select; }
-  .select { display: inline-flex; align-items: center; gap: .5rem; }
+  /* Where the browser wraps a choice wider than the room (Chromium), the control grows with it. A
+     height, not a least height, so an app's own height still holds. */
+  .select { display: inline-flex; align-items: center; gap: .5rem; height: calc-size(max-content, max(size, var(--control-height))); }
+  /* The kit's drawn chevron, not the browser's glyph, in the text's color; it keeps its shape beside a long choice. */
+  .select::picker-icon {
+    content: ""; flex: none; width: .4rem; height: .4rem; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; transform: translateY(-25%) rotate(45deg);
+  }
   .select::picker(select) {
     margin-block: .25rem; padding: .25rem; color: var(--popover-foreground); background: var(--popover);
     border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); box-shadow: 0 4px 12px rgb(0 0 0 / .1);
   }
   .select option { padding: .375rem .5rem; border-radius: calc(var(--radius) - 4px); }
-  .select option:focus-visible { background: var(--accent); color: var(--accent-foreground); }
-  /* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
   @media (hover: hover) { .select option:hover { background: var(--accent); color: var(--accent-foreground); } }
+  .select option:focus-visible { background: var(--accent); color: var(--accent-foreground); }
   .select option::checkmark { order: 1; margin-left: auto; }
 }

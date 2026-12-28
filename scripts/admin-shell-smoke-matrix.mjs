@@ -58,9 +58,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Access",
     surface: "Access Session Administration",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/auth/support/request-support/api-client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/access/sessions.rs",
     apiPath: "/api/auth",
-    sourceEvidence: ['resolveRequestApiBaseUrl(request, "/api/auth",'],
+    sourceEvidence: ['"/api/auth/sessions/{}"', '"/api/auth/sessions?{}"'],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/auth",
     smokeCoverageId: "SMOKE-API-AUTH-ACCESS-SESSIONS",
@@ -75,9 +75,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Access",
     surface: "Access Identity Administration",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/identity/support/request-support/api-client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/access/api.rs",
     apiPath: "/api/identity",
-    sourceEvidence: ['resolveRequestApiBaseUrl(request, "/api/identity")'],
+    sourceEvidence: ['"/api/identity{rest}"'],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/identity",
     smokeCoverageId: "SMOKE-API-IDENTITY-ACCESS-ADMIN",
@@ -92,9 +92,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Catalog",
     surface: "Catalog Admin Server Loaders",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/catalog/support/request-support/api-client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/catalog/api.rs",
     apiPath: "/api/catalog",
-    sourceEvidence: ['resolveRequestApiBaseUrl(request, "/api/catalog")'],
+    sourceEvidence: ['"/api/catalog"'],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/catalog",
     smokeCoverageId: "SMOKE-API-CATALOG-ADMIN-SERVER",
@@ -126,9 +126,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Commerce",
     surface: "Commerce Postage Policies",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/ordering/features/postage-policies/api/client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/api.rs",
     apiPath: "/api/marketplace/admin/postage-policies",
-    sourceEvidence: ["admin/postage-policies"],
+    sourceEvidence: ['"/api/marketplace/admin/postage-policies"'],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/marketplace",
     smokeCoverageId: ADMIN_FULFILLMENT_POSTAGE_SMOKE_COVERAGE_ID,
@@ -160,9 +160,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Growth",
     surface: "Public Presence Admin Server Loaders",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/public-presence/support/request-support/api-client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/growth/waitlist.rs",
     apiPath: "/api/public-presence",
-    sourceEvidence: ['resolveRequestApiBaseUrl(request, "/api/public-presence")'],
+    sourceEvidence: ['"/api/public-presence/admin/waitlist"'],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/public-presence",
     smokeCoverageId: "SMOKE-API-PUBLIC-PRESENCE-ADMIN-SERVER",
@@ -177,9 +177,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Support",
     surface: "Support Request Operations",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/support/requests.rs",
     apiPath: "/api/marketplace/support-requests/ops",
-    sourceEvidence: ['resolveRequestApiBaseUrl(request, "/api/marketplace")', "support-requests/ops"],
+    sourceEvidence: ['"/api/marketplace/support-requests"', "{BASE}/ops"],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/marketplace",
     smokeCoverageId: "SMOKE-API-MARKETPLACE-SUPPORT-REQUESTS",
@@ -194,9 +194,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Support",
     surface: "Platform Feedback",
     callerType: "server-loader/action",
-    sourceFile: "bounded-contexts/platform-operations/support/request-support/api-client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/support/feedback.rs",
     apiPath: "/api/experience",
-    sourceEvidence: ['resolveRequestApiBaseUrl(request, "/api/experience")'],
+    sourceEvidence: ['"/api/experience/platform-feedback"'],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/experience",
     smokeCoverageId: "SMOKE-API-EXPERIENCE-PLATFORM-FEEDBACK",
@@ -262,9 +262,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Catalog",
     surface: "Catalog Source Observation Integration Job Events",
     callerType: "durable-job-event-source",
-    sourceFile: "bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts",
+    sourceFile: "bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts",
     apiPath: "/api/catalog/source-observations/integration-jobs/:jobId/events",
-    sourceEvidence: ["/source-observations/integration-jobs/", "/events"],
+    sourceEvidence: ["/integration-jobs/:jobId/events"],
     contract: "admin public ingress",
     localProxyPrefix: "/api/catalog",
     smokeCoverageId: "SMOKE-API-CATALOG-INTEGRATION-JOB-STREAM",
@@ -279,9 +279,9 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Catalog",
     surface: "Catalog Source Observation Bulk Job Events",
     callerType: "durable-job-event-source",
-    sourceFile: "bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts",
+    sourceFile: "bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts",
     apiPath: "/api/catalog/source-observations/bulk-jobs/:jobId/events",
-    sourceEvidence: ["/source-observations/bulk-jobs/", "/events"],
+    sourceEvidence: ["/bulk-jobs/:jobId/events"],
     contract: "admin public ingress",
     localProxyPrefix: "/api/catalog",
     smokeCoverageId: "SMOKE-API-CATALOG-BULK-JOB-STREAM",
@@ -296,7 +296,7 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     section: "Catalog",
     surface: "Catalog Authoring Bulk Job Events",
     callerType: "durable-job-event-source",
-    sourceFile: "bounded-contexts/catalog/support/shell-support/api/client.ts",
+    sourceFile: "deployables/corten-pilot/admin/src/catalog/api.rs",
     apiPath: "/api/catalog/bulk-authoring-jobs/:jobId/events",
     sourceEvidence: ["/bulk-authoring-jobs/", "/events"],
     contract: "admin public ingress",
@@ -588,6 +588,69 @@ export const ADMIN_DEPLOYED_API_SMOKE_PROBES = [
   },
 ];
 
+// The probes above accept a refusal, so they pass on an API server that does not recognize the caller's session. Each
+// of these reads must give the one status that a recognized admin gets, with its answer. There is one for every
+// context that either API server may answer. Every read Payments has is a buyer's, which an admin is refused with 403:
+// a caller nobody recognizes gets 401.
+export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
+  {
+    id: "SMOKE-READ-NOTIFICATIONS-UNREAD",
+    context: "notifications",
+    path: "/api/notifications/center/unread-count",
+    status: 200,
+    answerKey: "unread",
+  },
+  {
+    id: "SMOKE-READ-NOTIFICATIONS-PREFERENCES",
+    context: "notifications",
+    path: "/api/notifications/preferences",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS",
+    context: "collections",
+    path: "/api/collections/saved-lists",
+    status: 200,
+    answerKey: "savedLists",
+  },
+  {
+    id: "SMOKE-READ-SETTLEMENT-ADJUSTMENTS",
+    context: "settlement",
+    path: "/api/settlement/wallet-adjustments?limit=1",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-DISCOVERY-PRODUCT-ALERTS",
+    context: "discovery",
+    path: "/api/marketplace/account/product-alerts",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-ORDERING-POSTAGE-POLICY",
+    context: "ordering",
+    path: "/api/marketplace/admin/postage-policies/active",
+    status: 200,
+    answerKey: "payload",
+  },
+  {
+    id: "SMOKE-READ-PAYMENTS-FEE-POLICY-REFUSED",
+    context: "payments",
+    path: "/api/marketplace/account/marketplace-checkout-fee-policy",
+    status: 403,
+    answerKey: "error",
+  },
+  {
+    id: "SMOKE-READ-CHECKOUT-SELL-LIST",
+    context: "checkout",
+    path: "/api/marketplace/account/sell-list",
+    status: 200,
+    answerKey: "items",
+  },
+];
+
 function requiresFulfillmentPostage(row) {
   return row.coverageIds.includes(ADMIN_FULFILLMENT_POSTAGE_SMOKE_COVERAGE_ID);
 }
@@ -618,6 +681,10 @@ function supportsDeployedApiProbeForTopology(probe, topologyMode) {
 export function selectAdminDeployedPageSmokeRows(options = {}) {
   const { requireFulfillmentPostage = true } = options;
   return ADMIN_DEPLOYED_PAGE_SMOKE_ROWS.filter((row) => requireFulfillmentPostage || !requiresFulfillmentPostage(row));
+}
+
+export function selectAdminDeployedSignedInReads({ topologyMode = "staging" } = {}) {
+  return topologyMode === "production-platform-disabled" ? [] : ADMIN_DEPLOYED_SIGNED_IN_READS;
 }
 
 export function selectAdminDeployedApiSmokeProbes(options = {}) {

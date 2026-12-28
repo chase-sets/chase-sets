@@ -63,7 +63,7 @@ function round(listings: readonly RepricingRoundListing[], curveFreshUntil = fre
     listings,
     competingAsks: [],
     marketEstimate: { amount: "11.00", currencyCode: "USD", freshUntil },
-    lastSold: null,
+    recentSales: [],
     demandCurve: {
       ...product,
       version: 1,

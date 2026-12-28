@@ -8,7 +8,10 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
 import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../../ids";
-import { productAssetSetCompatibilityImageUrls } from "../../../../support/runtime-support/product-assets";
+import {
+  productAssetSetCompatibilityImageUrls,
+  type ProductAssetSet,
+} from "../../../../support/runtime-support/product-assets";
 import type { ReferenceDataServices } from "../../../reference-data/api/runtime";
 import {
   decideCatalogItem,
@@ -58,12 +61,16 @@ import {
   loadCatalogItemPromotionProfile,
   normalizePromotionProductAssetSet,
   promotionReferenceFieldKey,
+  remakePromotedPicture,
   requireCatalogItemPromotionObservation,
 } from "../source-observation-promotion-execution";
 import {
   approvedPromotionImageUrls,
   canSupplyCatalogOwnedPromotionImage,
   isCatalogOwnedPromotionImageKind,
+  predatesCardShape,
+  productAssetShape,
+  type ProductAssetShape,
 } from "../seeding/product-asset-normalization";
 import {
   resolvePromotionReferenceHierarchy,
@@ -210,8 +217,9 @@ type ResolvedMember = ItemAuthor &
  * target streams; projections only ever nominate reuse candidates.
  *
  * - applied: the initiating unit recovers its promoted result; later units may
- *   fill a missing picture, card back or card variant on the bound Item, carry over a fact its
- *   provider has since corrected, or point it at its scope's Set, without replaying promotion.
+ *   fill a missing picture, card back or card variant on the bound Item, cut the corners of a
+ *   card picture made before Catalog did, carry over a fact its provider has since corrected, or
+ *   point it at its scope's Set, without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -242,7 +250,7 @@ export async function applyCatalogMergeCandidatePromotion(
           unit.candidateId,
           "skipped-not-eligible",
           backfill?.diagnosticCode
-            ? "Catalog Merge Candidate application is already complete; its missing picture could not be backfilled."
+            ? "Catalog Merge Candidate application is already complete; its picture could not be prepared."
             : "Catalog Merge Candidate application is already complete.",
           backfill?.diagnosticCode,
         );
@@ -584,11 +592,17 @@ const authoredInkColor: AuthoredFactReader = (snapshot, authors, facts, fieldPro
 };
 
 /** The kinds whose printings or finishes are each their own Catalog Item. */
-const cardVariantKinds: ReadonlySet<string> = new Set(["pokemon-card", "magic-card-print", "lorcana-card-print"]);
+const cardVariantKinds: ReadonlySet<string> = new Set([
+  "pokemon-card",
+  "magic-card-print",
+  "lorcana-card-print",
+  "one-piece-card-print",
+]);
 
 /**
- * Each Pokemon printing (normal, holofoil, reverse foil) and each Magic or
- * Lorcana finish is its own candidate and Catalog Item, but the matcher projects
+ * Each Pokemon printing (normal, holofoil, reverse foil), each Magic or
+ * Lorcana finish and each One Piece printing (nonfoil, foil, alternate art) is
+ * its own candidate and Catalog Item, but the matcher projects
  * only the variant's key into the identity. Without its label the Items of one card look
  * the same to buyers, and a seller's SKU cannot be matched to one of them.
  */
@@ -606,7 +620,8 @@ const authoredCardVariant: AuthoredFactReader = (snapshot, authors, facts, field
 
 function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefined {
   if (normalized.kind === "pokemon-card") return normalized.cardVariantLabel.trim();
-  if (normalized.kind === "lorcana-card-print") return normalized.cardVariantLabel?.trim();
+  if (normalized.kind === "lorcana-card-print" || normalized.kind === "one-piece-card-print")
+    return normalized.cardVariantLabel?.trim();
   if (normalized.kind !== "magic-card-print") return undefined;
   // Revisions recorded before each finish had its own observation call every card "Standard", also a
   // foil-only one, so the finish is read from the card itself.
@@ -617,7 +632,7 @@ function cardVariantLabel({ normalized, revision }: ItemAuthor): string | undefi
   return (payload?.finish ?? magicCardFinishes(payload?.card?.finishes)[0])?.variant ?? magicNonfoilLabel;
 }
 
-/** A Lorcana profile's own `cardVariant` field is the card type. */
+/** A Lorcana or One Piece profile's own `cardVariant` field is the card type. */
 function cardVariantField(fieldIds: CatalogProviderPromotionResolvedCatalogMapping["fieldIds"]): FieldId {
   return fieldIds.finish ?? fieldIds.cardVariant;
 }
@@ -956,9 +971,10 @@ async function executeBoundPlan(
 
 /**
  * Whole-game replay preserves terminal candidates. On an already applied target,
- * fill only a missing picture, card back or card variant, carry over facts its
- * providers have since corrected, and point it at its scope's Set when promotion
- * chose another record; never change its approval or retained plan.
+ * fill only a missing picture, card back or card variant, cut the corners of its
+ * own card picture, carry over facts its providers have since corrected, and
+ * point it at its scope's Set when promotion chose another record; never change
+ * its approval or retained plan.
  */
 async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -975,6 +991,9 @@ async function backfillAppliedCandidateItem(
     !plan.assetPlan?.productAssetSets &&
     snapshot.membership.some(({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey)) &&
     profiles.some((profile) => isCatalogOwnedPromotionImageKind(profile.normalizedObservationMapping.kind));
+  const cardShape = profiles
+    .map((profile) => productAssetShape(profile.normalizedObservationMapping.kind))
+    .find((shape) => shape !== "as-pictured");
   // Plans made before card backs existed did not record the Blueprint key; their profiles had to agree on it.
   const { blueprintKey } = plan.catalogMapping;
   const blueprintKeys = new Set(
@@ -995,13 +1014,22 @@ async function backfillAppliedCandidateItem(
       : profiles.find((profile) => cardVariantKinds.has(profile.normalizedObservationMapping.kind));
   const correctable = correctableFields(snapshot, plan, loaded.resolvedConflicts);
   const scopeReference = scopeReferenceCorrection(snapshot, plan, loaded.resolvedConflicts);
-  if (!canSupplyPicture && !fallback && !cardVariantProfile && correctable.length === 0 && !scopeReference) return null;
+  if (
+    !canSupplyPicture &&
+    !cardShape &&
+    !fallback &&
+    !cardVariantProfile &&
+    correctable.length === 0 &&
+    !scopeReference
+  )
+    return null;
 
   const streamId = `catalog.item-${plan.catalogItemId}`;
   const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
   const history = await readCompleteStream(ports.deps.eventStore, { streamId });
   const item = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
   const needsPicture = canSupplyPicture && needsCandidatePicture(item, history);
+  const uncutPicture = cardShape ? uncutCardPicture(item) : null;
   const needsCardBack = fallback !== null && needsImageFallback(item, history);
   const cardVariantFieldId = cardVariantProfile
     ? cardVariantField((await loadCatalogItemPromotionProfile(ports.deps, cardVariantProfile)).fieldIds)
@@ -1011,6 +1039,7 @@ async function backfillAppliedCandidateItem(
     scopeReference !== null && acceptsCorrection(item, history, plan, unit.candidateId, scopeReference);
   if (
     !needsPicture &&
+    !uncutPicture &&
     !needsCardBack &&
     !needsCardVariant &&
     !needsScopeReference &&
@@ -1030,7 +1059,14 @@ async function backfillAppliedCandidateItem(
   const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
     acceptsCorrection(item, history, plan, unit.candidateId, correction),
   );
-  if (!needsPicture && !needsCardBack && !needsCardVariant && !needsScopeReference && factCorrections.length === 0)
+  if (
+    !needsPicture &&
+    !uncutPicture &&
+    !needsCardBack &&
+    !needsCardVariant &&
+    !needsScopeReference &&
+    factCorrections.length === 0
+  )
     return null;
   const authors = await resolveItemAuthors(
     ports,
@@ -1055,9 +1091,14 @@ async function backfillAppliedCandidateItem(
   const cardVariant = approvedCardVariant ?? cardVariantFrom(currentAuthors);
   if (
     authors.length === 0 ||
-    (!needsCardBack && !cardVariant && corrections.length === 0 && !pictureAuthors.some(imageEvidence))
+    (!uncutPicture && !needsCardBack && !cardVariant && corrections.length === 0 && !pictureAuthors.some(imageEvidence))
   )
     return null;
+  // Made before the target is held, so nothing else waits for it.
+  const recut =
+    uncutPicture && cardShape
+      ? await cutCardPicture(ports.deps, plan.catalogItemId as CatalogItemId, uncutPicture, cardShape)
+      : null;
   const session = await acquireCandidateTarget(ports, {
     candidateId: unit.candidateId,
     snapshot,
@@ -1090,8 +1131,12 @@ async function backfillAppliedCandidateItem(
         throw error;
       })
     : null;
-  const diagnostic = assets?.diagnosticCode ? { diagnosticCode: assets.diagnosticCode } : {};
+  const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
+  const diagnostic = diagnosticCode ? { diagnosticCode } : {};
   const events = [
+    ...(recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
+      ? replacePicture(target, uncutPicture, recut.picture)
+      : []),
     ...(assets?.productAssetSets && assets.imageUrls
       ? [
           ...decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls }),
@@ -1359,6 +1404,40 @@ function needsCandidatePicture(item: CatalogItemState, history: readonly { event
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")
   );
+}
+
+/** The Item's one picture, when Catalog made its sizes before it cut a card's corners. */
+function uncutCardPicture(item: CatalogItemState): ProductAssetSet | null {
+  const [picture, ...others] = item.productAssetSets;
+  return acceptsBackfill(item) && picture && others.length === 0 && predatesCardShape(picture) ? picture : null;
+}
+
+async function cutCardPicture(
+  deps: CatalogRuntimeDeps,
+  catalogItemId: CatalogItemId,
+  current: ProductAssetSet,
+  shape: ProductAssetShape,
+): Promise<Readonly<{ picture?: ProductAssetSet; diagnosticCode?: "asset-processing-failed" }>> {
+  try {
+    return { picture: await remakePromotedPicture({ deps, catalogItemId, current, shape }) };
+  } catch (error) {
+    // The Item keeps the picture it has, and its other repairs still apply.
+    if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
+    throw error;
+  }
+}
+
+/** Follows the picture's address too where the Item had it, and leaves any other address alone. */
+function replacePicture(item: CatalogItemState, from: ProductAssetSet, to: ProductAssetSet): CatalogItemEvent[] {
+  return [
+    ...(isDeepStrictEqual(item.imageUrls, productAssetSetCompatibilityImageUrls(from))
+      ? decideCatalogItem(item, {
+          type: "SetCatalogItemImageUrls",
+          imageUrls: productAssetSetCompatibilityImageUrls(to),
+        })
+      : []),
+    ...decideCatalogItem(item, { type: "SetCatalogItemProductAssetSets", productAssetSets: [to] }),
+  ];
 }
 
 /**

@@ -23,6 +23,8 @@ pub const LISTING_PRICE_UPDATED: &str = "marketplace.listing.price-updated";
 pub const LISTING_CAP_UPDATED: &str = "marketplace.listing.quantity-cap-updated";
 pub const LISTING_PUBLISHED: &str = "marketplace.listing.published";
 pub const LISTING_PAUSED: &str = "marketplace.listing.paused";
+pub const LISTING_AUTO_UNLISTED: &str = "marketplace.listing.auto-unlisted";
+pub const LISTING_OPERATOR_UNLISTED: &str = "marketplace.listing.operator-unlisted";
 pub const LISTING_WITHDRAWN: &str = "marketplace.listing.withdrawn";
 pub const OFFER_SUBMITTED: &str = "marketplace.offer.submitted";
 pub const OFFER_PRICE_UPDATED: &str = "marketplace.offer.price-updated";
@@ -31,12 +33,14 @@ pub const OFFER_RESUMED: &str = "marketplace.offer.resumed";
 pub const OFFER_WITHDRAWN: &str = "marketplace.offer.withdrawn";
 pub const OFFER_ACCEPTED: &str = "marketplace.offer.accepted";
 /// The manifest subscription's order, which the event page binds.
-pub const EVENT_TYPES: [&str; 12] = [
+pub const EVENT_TYPES: [&str; 14] = [
     LISTING_CREATED,
     LISTING_PRICE_UPDATED,
     LISTING_CAP_UPDATED,
     LISTING_PUBLISHED,
     LISTING_PAUSED,
+    LISTING_AUTO_UNLISTED,
+    LISTING_OPERATOR_UNLISTED,
     LISTING_WITHDRAWN,
     OFFER_SUBMITTED,
     OFFER_PRICE_UPDATED,
@@ -143,7 +147,8 @@ pub const LISTING_PUBLISHED_SQL: &str = r#"UPDATE pricing_market_listing_inputs
          WHERE listing_id = $1
            AND last_stream_version < $3"#;
 
-/// `marketplace.listing.paused`.
+/// `projectListingOffSale`: paused, and removed after reports or by an
+/// operator.
 pub const LISTING_PAUSED_SQL: &str = r#"UPDATE pricing_market_listing_inputs
          SET status = 'paused',
              pause_reason = $4,
@@ -332,10 +337,15 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
             LISTING_PUBLISHED_SQL,
             vec![stream(LISTING_STREAM_PREFIX)?, recorded(), version()],
         ),
-        LISTING_PAUSED => {
+        LISTING_PAUSED | LISTING_AUTO_UNLISTED | LISTING_OPERATOR_UNLISTED => {
             let listing = stream(LISTING_STREAM_PREFIX)?;
-            // `data.reason ?? "seller"`.
-            let reason = bind(data, "reason")?.or_else(|| Some("seller".into()));
+            // `data.reason ?? "seller"` for a pause. A removal has no pause
+            // reason, and its own reason is not read.
+            let reason = if kind == LISTING_PAUSED {
+                bind(data, "reason")?.or_else(|| Some("seller".into()))
+            } else {
+                None
+            };
             (
                 LISTING_PAUSED_SQL,
                 vec![listing, recorded(), version(), reason],

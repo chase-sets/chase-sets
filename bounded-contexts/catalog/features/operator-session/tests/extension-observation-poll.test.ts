@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOperatorBackground, type OperatorAdapters } from "../domain/extension/background";
-import { emptyOperatorRecord, operatorRecordKey, type OperatorRecord } from "../domain/extension/record";
+import {
+  emptyOperatorRecord,
+  operatorFailureKey,
+  operatorRecordKey,
+  type OperatorFailureRecord,
+  type OperatorRecord,
+} from "../domain/extension/record";
 import { operatorOrigins } from "../domain/extension/protocol";
 import { createSetNamesObservationDispatcher, setNameRequestHeader } from "../domain/extension/set-names/request";
 import type { SetNamesRequestResult } from "../domain/extension/set-names/probe";
@@ -37,7 +43,7 @@ function harness(initial: OperatorRecord = { ...emptyOperatorRecord("staging"), 
   const stored = new Map<string, unknown>([[key, initial]]);
   const fetch = vi.fn<typeof globalThis.fetch>(async () => envelope());
   const dispatch = vi.fn<NonNullable<OperatorAdapters["dispatchObservationRequest"]>>(async () => {});
-  const write = vi.fn(async (key: string, value: OperatorRecord) => {
+  const write = vi.fn(async (key: string, value: OperatorRecord | OperatorFailureRecord) => {
     stored.set(key, value);
   });
   const badge = vi.fn(async () => {});
@@ -261,19 +267,33 @@ it("uses the restored grant with one flight per environment and shares the manua
 });
 
 it.each([
-  ["no work", () => envelope(null)],
-  ["unknown kind", () => envelope({ ...request, kind: "anything" })],
-  ["supplied URL", () => envelope({ ...request, url: "https://wrong.invalid/" })],
-  ["invalid coordinates", () => envelope({ ...request, setNameId: 0 })],
-  ["expired", () => envelope({ ...request, expiresAt: "2000-01-01T00:00:00.000Z" })],
-  ["oversize", () => new Response(" ".repeat(64 * 1024) + JSON.stringify({ contractVersion: 2, request }))],
-  ["non-grant 403", () => Response.json({ code: "environment-refused" }, { status: 403 })],
-])("does not dispatch or clear the grant for %s", async (_label, response) => {
+  ["no work", null, () => envelope(null)],
+  ["unknown kind", "poll-invalid-response", () => envelope({ ...request, kind: "anything" })],
+  ["supplied URL", "poll-invalid-response", () => envelope({ ...request, url: "https://wrong.invalid/" })],
+  ["invalid coordinates", "poll-invalid-response", () => envelope({ ...request, setNameId: 0 })],
+  ["expired", "dispatch-expired", () => envelope({ ...request, expiresAt: "2000-01-01T00:00:00.000Z" })],
+  [
+    "oversize",
+    "poll-invalid-response",
+    () => new Response(" ".repeat(64 * 1024) + JSON.stringify({ contractVersion: 2, request })),
+  ],
+  ["non-grant 403", "poll-refused", () => Response.json({ code: "environment-refused" }, { status: 403 })],
+])("does not dispatch or clear the grant for %s", async (_label, failure, response) => {
   const h = harness();
   h.fetch.mockResolvedValueOnce(response());
   await h.start().pollObservations();
   expect(h.dispatch).not.toHaveBeenCalled();
-  expect(h.write).not.toHaveBeenCalled();
+  // The pairing record is never written; only a failure is, beside it.
+  expect(h.write.mock.calls).toEqual(
+    failure
+      ? [
+          [
+            operatorFailureKey("staging"),
+            { schemaVersion: 1, profileRevision: 0, failures: [{ code: failure, at: expect.any(String) }] },
+          ],
+        ]
+      : [],
+  );
 });
 
 it.each([

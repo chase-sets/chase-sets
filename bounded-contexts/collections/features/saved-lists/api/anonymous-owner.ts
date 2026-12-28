@@ -3,22 +3,32 @@ import { savedListLimits, type SavedListProductSelection } from "../domain/contr
 
 type ProductTuple = readonly [string, string, readonly (readonly [string, string])[]];
 
+/** Input that is not in the canonical form Saved List requests use. */
+export class SavedListCanonicalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SavedListCanonicalError";
+  }
+}
+
 export function savedListCanonicalIdentifier(value: unknown): string {
   if (
     typeof value !== "string" ||
     !value ||
     value.trim() !== value ||
+    value.includes("\u0000") ||
     /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u.test(value)
   ) {
-    throw new Error("Invalid Saved List canonical identifier.");
+    throw new SavedListCanonicalError("Invalid Saved List canonical identifier.");
   }
   return value;
 }
 
 export function savedListCanonicalTitle(value: unknown): string {
-  if (typeof value !== "string") throw new Error("Invalid Saved List canonical title.");
+  if (typeof value !== "string") throw new SavedListCanonicalError("Invalid Saved List canonical title.");
   const title = savedListCanonicalIdentifier(value.trim());
-  if (title.length > savedListLimits.maximumTitleLength) throw new Error("Invalid Saved List canonical title.");
+  if (title.length > savedListLimits.maximumTitleLength)
+    throw new SavedListCanonicalError("Invalid Saved List canonical title.");
   return title;
 }
 
@@ -31,7 +41,7 @@ function array(value: unknown, length?: number): unknown[] {
     Object.keys(value).some((key, index) => key !== String(index)) ||
     Object.getOwnPropertySymbols(value).length > 0
   ) {
-    throw new Error("Invalid Saved List canonical tuple.");
+    throw new SavedListCanonicalError("Invalid Saved List canonical tuple.");
   }
   return value;
 }
@@ -39,13 +49,13 @@ function array(value: unknown, length?: number): unknown[] {
 function canonicalProduct(value: unknown): ProductTuple {
   const [item, product, optionsValue] = array(value, 3);
   const options = array(optionsValue);
-  if (options.length > 64) throw new Error("Invalid Saved List canonical Options.");
+  if (options.length > 64) throw new SavedListCanonicalError("Invalid Saved List canonical Options.");
   const dimensions = new Set<string>();
   const pairs = options
     .map((option): readonly [string, string] => {
       const [dimensionValue, optionValue] = array(option, 2);
       const dimension = savedListCanonicalIdentifier(dimensionValue);
-      if (dimensions.has(dimension)) throw new Error("Duplicate Saved List canonical dimension.");
+      if (dimensions.has(dimension)) throw new SavedListCanonicalError("Duplicate Saved List canonical dimension.");
       dimensions.add(dimension);
       return [dimension, savedListCanonicalIdentifier(optionValue)];
     })
@@ -60,15 +70,16 @@ export function savedListCanonicalProduct(product: SavedListProductSelection): P
       (key) => typeof key !== "string" || !["catalogItemId", "productId", "selectedOptions"].includes(key),
     )
   ) {
-    throw new Error("Invalid Saved List canonical Product.");
+    throw new SavedListCanonicalError("Invalid Saved List canonical Product.");
   }
-  if (!Array.isArray(product.selectedOptions)) throw new Error("Invalid Saved List canonical Options.");
+  if (!Array.isArray(product.selectedOptions))
+    throw new SavedListCanonicalError("Invalid Saved List canonical Options.");
   const options = product.selectedOptions.map((option) => {
     if (
       !option ||
       Reflect.ownKeys(option).some((key) => typeof key !== "string" || !["dimensionId", "optionId"].includes(key))
     )
-      throw new Error("Invalid Saved List canonical Option.");
+      throw new SavedListCanonicalError("Invalid Saved List canonical Option.");
     return [option.dimensionId, option.optionId];
   });
   return canonicalProduct([product.catalogItemId, product.productId, options]);
@@ -89,11 +100,12 @@ function destination(value: unknown): readonly unknown[] {
       savedListCanonicalTitle(parts[3]),
     ];
   }
-  throw new Error("Invalid Saved List canonical destination.");
+  throw new SavedListCanonicalError("Invalid Saved List canonical destination.");
 }
 
 function surface(value: unknown) {
-  if (value !== "search" && value !== "item-detail") throw new Error("Invalid Saved List canonical surface.");
+  if (value !== "search" && value !== "item-detail")
+    throw new SavedListCanonicalError("Invalid Saved List canonical surface.");
   return value;
 }
 
@@ -104,7 +116,7 @@ function quantity(value: unknown) {
     value < 1 ||
     value > savedListLimits.maximumTrackedQuantity
   )
-    throw new Error("Invalid Saved List canonical quantity.");
+    throw new SavedListCanonicalError("Invalid Saved List canonical quantity.");
   return value;
 }
 
@@ -155,7 +167,7 @@ export function savedListCanonicalPreimage(value: unknown): string {
       ];
       break;
     default:
-      throw new Error("Invalid Saved List canonical protocol.");
+      throw new SavedListCanonicalError("Invalid Saved List canonical protocol.");
   }
   return JSON.stringify(tuple);
 }

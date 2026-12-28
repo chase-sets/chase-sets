@@ -1592,7 +1592,15 @@ describeDb("Channel Reconciliation guarded production path", () => {
       `DELETE FROM event_store_aggregate_snapshots WHERE stream_id='channels.channel-reconciliation-connection-1'`,
     );
     expect(deleted.rowCount).toBe(1);
-    if (scenario === "valid recovery") {
+    if (scenario === "settlement" || scenario === "recovery provenance") {
+      // Another difference can settle, or be sent again, in the very run that finds fresh Live evidence.
+      await pools.channels.query(
+        `UPDATE channel_reconciliation_state SET drift_generation=(SELECT payload->'driftGeneration' FROM event_store_events
+           WHERE stream_id='channels.channel-reconciliation-connection-1' AND stream_version=$1)`,
+        [finishes.rows[1]!.stream_version],
+      );
+      await expect(runtime.reconcileConnection(input, context)).resolves.toMatchObject({ generation: 3 });
+    } else if (scenario === "valid recovery") {
       await runtime.reconcileConnection(input, context);
       const replayed = await pools.channels.query<{ drift: RetainedDriftGeneration }>(
         `SELECT payload->'driftGeneration' AS drift FROM event_store_events
@@ -5714,8 +5722,8 @@ async function loadBypass(id: BypassId, tamper = true) {
       ? [
           {
             file: runtimeFile,
-            before: "} catch {\n      return finishRun(",
-            after: "} catch (error) {\n      throw error;\n      return finishRun(",
+            before: "\n      return finishRun(",
+            after: "\n      throw error;\n      return finishRun(",
           },
         ]
       : []),

@@ -24,6 +24,7 @@ export interface SegmentedControlProps extends Omit<
   onValueChange?: (value: string) => void;
 }
 
+/** Small set of exclusive choices side by side, worked as a radio group with the arrow keys. */
 export function SegmentedControl({
   items,
   value,

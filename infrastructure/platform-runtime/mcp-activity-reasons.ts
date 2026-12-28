@@ -68,6 +68,8 @@ const deniedReasonPrefixes: readonly (readonly [string, AgentActivityReason])[] 
   ["Confirmation input field ", "confirmation-missing"],
   // A handler that refuses a dry run at admission, before its write is reserved.
   ["dryRun is not supported ", "invalid-request"],
+  // A key over the length limit, or with characters that cannot be stored.
+  ["The idempotency key ", "invalid-request"],
   ["No runtime handler is registered ", "unavailable"],
 ];
 

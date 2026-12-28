@@ -17,6 +17,19 @@ export type OrderSourceClaim = Readonly<{
   status: "pending" | "created" | "compensating";
 }>;
 
+type OwnedOrderSourceClaim = Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId" | "orderIds">;
+
+export const orderCreationInProgressMessage = "Checkout order creation is already in progress.";
+
+/**
+ * After a claim commits, an ordinary creation only runs short database
+ * transactions: the API waits at most 5 seconds for a connection and Postgres
+ * ends a transaction left idle for 15 seconds. A claim this old that nobody has
+ * locked belongs to a process that stopped. If that judgement is ever wrong,
+ * `lockPendingOrderSourceClaim` still stops the slow process from writing.
+ */
+export const interruptedOrderCreationAfterSeconds = 60;
+
 type OrderSourceClaimRow = Readonly<{
   source_type: OrderSourceType;
   source_reference_id: string;
@@ -111,15 +124,30 @@ export async function claimOrderSource(
   });
 }
 
-export async function completeOrderSourceClaim(
-  db: PgTransactionalPool,
+/**
+ * Locks this attempt's claim for the rest of the caller's transaction, and
+ * refuses when a retry has released or replaced it. Every reservation and Order
+ * of an ordinary checkout is written behind this lock, so an attempt that lost
+ * its claim can no longer write anything.
+ */
+export async function lockPendingOrderSourceClaim(client: PgQueryable, claim: OwnedOrderSourceClaim) {
+  const owned = await client.query(
+    `SELECT source_type FROM ordering_order_source_claims
+     WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3
+       AND order_ids = $4::jsonb AND status = 'pending'
+     FOR UPDATE`,
+    [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
+  );
+  if (owned.rows.length === 0) throw new OrderingDomainError(orderCreationInProgressMessage);
+}
+
+export async function completeOrderSourceClaimInTransaction(
+  client: PgQueryable,
   claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId">,
   orderIds: readonly OrderId[],
-  governed = false,
 ) {
-  const completeInTransaction = async (client: PgQueryable) => {
-    const result = await client.query(
-      `UPDATE ordering_order_source_claims
+  const result = await client.query(
+    `UPDATE ordering_order_source_claims
      SET order_ids = $4::jsonb,
          status = 'created',
          updated_at = now()
@@ -127,43 +155,56 @@ export async function completeOrderSourceClaim(
        AND source_reference_id = $2
        AND buyer_account_id = $3
        AND status = 'pending'`,
-      [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(orderIds)],
-    );
-    if (result.rowCount === 0) {
-      const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
-      if (
-        existing?.status !== "created" ||
-        existing.buyerAccountId !== claim.buyerAccountId ||
-        JSON.stringify(existing.orderIds) !== JSON.stringify(orderIds)
-      ) {
-        throw new Error("Order source claim could not be completed.");
-      }
+    [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(orderIds)],
+  );
+  if (result.rowCount === 0) {
+    const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
+    if (
+      existing?.status !== "created" ||
+      existing.buyerAccountId !== claim.buyerAccountId ||
+      JSON.stringify(existing.orderIds) !== JSON.stringify(orderIds)
+    ) {
+      throw new Error("Order source claim could not be completed.");
     }
-  };
-  return governed ? withOpenEvidenceWindowSource(db, claim, completeInTransaction) : completeInTransaction(db);
+  }
 }
 
-async function deleteOwnedOrderSourceClaim(
-  client: PgQueryable,
-  claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId" | "orderIds">,
-  status: "pending" | "compensating",
+export async function completeOrderSourceClaim(
+  db: PgTransactionalPool,
+  claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId">,
+  orderIds: readonly OrderId[],
+  governed = false,
 ) {
+  return governed
+    ? withOpenEvidenceWindowSource(db, claim, (client) =>
+        completeOrderSourceClaimInTransaction(client, claim, orderIds),
+      )
+    : completeOrderSourceClaimInTransaction(db, claim, orderIds);
+}
+
+async function deleteCompensatedOrderSourceClaim(client: PgQueryable, claim: OwnedOrderSourceClaim) {
   await client.query(
     `DELETE FROM ordering_order_source_claims
      WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3
-       AND order_ids = $4::jsonb AND status = $5`,
-    [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds), status],
+       AND order_ids = $4::jsonb AND status = 'compensating'`,
+    [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
   );
 }
 
+/**
+ * Releases a pending claim that created no Order. A caller that does not own
+ * the attempt passes `interruptedAfterSeconds`: the claim is then left alone
+ * while it is younger than that, or while its owner is writing behind its lock.
+ */
 export async function compensatePendingOrderSourceClaim(
   db: PgTransactionalPool,
-  claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId" | "orderIds">,
+  claim: OwnedOrderSourceClaim,
   hasDurableOrder: (client: PgQueryable) => Promise<boolean>,
   admissionConfigured = false,
   reconcileSeller: (sellerAccountId: string, client: PgQueryable) => Promise<void> = async () => {
     throw new Error("Capacity compensation requires seller signal reconciliation.");
   },
+  interruptedAfterSeconds?: number,
 ) {
   await withPgTransaction(db, async (client) => {
     if (admissionConfigured) await lockEvidenceWindowSourceIdentity(client, claim);
@@ -171,8 +212,18 @@ export async function compensatePendingOrderSourceClaim(
       `SELECT source_type FROM ordering_order_source_claims
        WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3
          AND order_ids = $4::jsonb AND status = 'pending'
-       FOR UPDATE`,
-      [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
+       ${
+         interruptedAfterSeconds === undefined
+           ? "FOR UPDATE"
+           : "AND updated_at <= clock_timestamp() - make_interval(secs => $5) FOR UPDATE SKIP LOCKED"
+       }`,
+      [
+        claim.sourceType,
+        claim.sourceReferenceId,
+        claim.buyerAccountId,
+        JSON.stringify(claim.orderIds),
+        ...(interruptedAfterSeconds === undefined ? [] : [interruptedAfterSeconds]),
+      ],
     );
     if (owned.rows.length === 0 || (await hasDurableOrder(client))) {
       return;
@@ -184,10 +235,6 @@ export async function compensatePendingOrderSourceClaim(
     );
     if (evidenceSource.rows.length > 0) return;
     await releasePurchaseLimitClaimsForFailedSource(client, claim);
-    if (claim.sourceType !== "cart-checkout") {
-      await deleteOwnedOrderSourceClaim(client, claim, "pending");
-      return;
-    }
     await client.query(
       `UPDATE ordering_seller_open_order_claims
        SET status = 'released', released_at = now()
@@ -210,12 +257,11 @@ export async function compensatePendingOrderSourceClaim(
 
 export async function finishOrderSourceCompensation(
   db: PgTransactionalPool,
-  claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId" | "orderIds">,
+  claim: OwnedOrderSourceClaim,
   hasDurableOrder: (client: PgQueryable) => Promise<boolean>,
   reconcileSeller: (sellerAccountId: string, client: PgQueryable) => Promise<void>,
   admissionConfigured = false,
 ) {
-  if (claim.sourceType !== "cart-checkout") return;
   await withPgTransaction(db, async (client) => {
     if (admissionConfigured) await lockEvidenceWindowSourceIdentity(client, claim);
     const owned = await client.query(
@@ -243,6 +289,6 @@ export async function finishOrderSourceCompensation(
        WHERE order_id = ANY($1::text[]) AND status = 'released'`,
       [claim.orderIds],
     );
-    await deleteOwnedOrderSourceClaim(client, claim, "compensating");
+    await deleteCompensatedOrderSourceClaim(client, claim);
   });
 }

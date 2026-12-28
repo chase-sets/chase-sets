@@ -6,6 +6,7 @@
 //! refusal is the page's notice, patched in place with JavaScript.
 use corten::prelude::*;
 use platform::{
+    numeric_value::MoneyDisplay,
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -18,7 +19,7 @@ use platform::{
     },
 };
 
-use super::integrations_page::{Banner, Blockers, Cell, Empty, Evidence, Metric, Module, Pairs, Pill, blocker, transport};
+use super::integrations_page::{Banner, Blockers, Cell, Empty, Evidence, Metric, Module, Pairs, Pill, blocker, transport, when};
 use crate::{
     catalog::{
         daily::at,
@@ -165,24 +166,26 @@ fn Fixtures<'a>(t: Cat, p: Pilot, model: &'a Model) -> impl Render {
             if v.fixture_flows.is_empty() {
                 <Empty title={t.wb_validation_fixture_empty_title()} description={t.wb_validation_fixture_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-validation-fixtures="true">
-                        <caption class={VisuallyHidden {}}>{t.wb_validation_fixture_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_validation_fixture_table_flow()}</th>
-                                <th scope="col">{t.wb_validation_table_status()}</th>
-                                <th scope="col">{t.wb_validation_fixture_table_expected_evidence()}</th>
-                                <th scope="col">{t.wb_validation_table_diagnostics()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for flow in &v.fixture_flows {
-                                <FixtureRow t={t} p={p} flow={flow} />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-validation-fixtures="true">
+                            <caption class={VisuallyHidden {}}>{t.wb_validation_fixture_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_validation_fixture_table_flow()}</th>
+                                    <th scope="col">{t.wb_validation_table_status()}</th>
+                                    <th scope="col">{t.wb_validation_fixture_table_expected_evidence()}</th>
+                                    <th scope="col">{t.wb_validation_table_diagnostics()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for flow in &v.fixture_flows {
+                                    <FixtureRow t={t} p={p} flow={flow} />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -341,24 +344,26 @@ fn DryRuns<'a>(t: Cat, p: Pilot, model: &'a Model) -> impl Render {
             if v.dry_run_evidence.is_empty() {
                 <Empty title={t.wb_validation_dry_run_empty_title()} description={t.wb_validation_dry_run_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-validation-dry-runs="true">
-                        <caption class={VisuallyHidden {}}>{t.wb_validation_dry_run_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_validation_dry_run_table_source()}</th>
-                                <th scope="col">{t.wb_validation_table_status()}</th>
-                                <th scope="col">{t.wb_validation_dry_run_table_redacted_facts()}</th>
-                                <th scope="col">{t.wb_validation_table_diagnostics()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for evidence in &v.dry_run_evidence {
-                                <DryRunRow t={t} p={p} evidence={evidence} />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-validation-dry-runs="true">
+                            <caption class={VisuallyHidden {}}>{t.wb_validation_dry_run_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_validation_dry_run_table_source()}</th>
+                                    <th scope="col">{t.wb_validation_table_status()}</th>
+                                    <th scope="col">{t.wb_validation_dry_run_table_redacted_facts()}</th>
+                                    <th scope="col">{t.wb_validation_table_diagnostics()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for evidence in &v.dry_run_evidence {
+                                    <DryRunRow t={t} p={p} evidence={evidence} />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
         </Module>
     }
@@ -519,23 +524,25 @@ fn Compare<'a>(t: Cat, p: Pilot, model: &'a Model) -> impl Render {
             if c.sections.is_empty() {
                 <Empty title={t.wb_validation_compare_empty_title()} description={t.wb_validation_compare_empty_description()} />
             } else {
-                <Table layout={TableLayout::Stack}>
-                    <table data-catalog-validation-compare="true">
-                        <caption class={VisuallyHidden {}}>{t.wb_validation_compare_title()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.wb_validation_compare_table_section()}</th>
-                                <th scope="col">{t.wb_validation_table_status()}</th>
-                                <th scope="col">{t.wb_validation_compare_table_changes()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for section in &c.sections {
-                                <SectionRow t={t} p={p} section={section} />
-                            }
-                        </tbody>
-                    </table>
-                </Table>
+                <div class={crate::views::TableSheet::PLAIN}>
+                    <Table layout={TableLayout::Stack}>
+                        <table data-catalog-validation-compare="true">
+                            <caption class={VisuallyHidden {}}>{t.wb_validation_compare_title()}</caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.wb_validation_compare_table_section()}</th>
+                                    <th scope="col">{t.wb_validation_table_status()}</th>
+                                    <th scope="col">{t.wb_validation_compare_table_changes()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for section in &c.sections {
+                                    <SectionRow t={t} p={p} section={section} />
+                                }
+                            </tbody>
+                        </table>
+                    </Table>
+                </div>
             }
             if !c.unchanged_sections.is_empty() {
                 <span class={Badges}>
@@ -700,7 +707,7 @@ fn DecisionModule<'a>(
     } else {
         t.wb_validation_activation_decision_metric_migration_not_required()
     };
-    let evidence_when = e.recorded_at.clone().or_else(|| model.generated_at.clone()).unwrap_or_default();
+    let evidence_when = e.recorded_at.as_deref().or(model.generated_at.as_deref()).map_or_else(String::new, |at| when(t, at));
     let items = [
         (t.wb_validation_activation_decision_key_provider(), or(d.provider_key.as_ref(), not_selected)),
         (t.wb_validation_activation_decision_key_profile(), or(d.profile_version.as_ref(), not_selected)),
@@ -732,22 +739,22 @@ fn DecisionModule<'a>(
             <dl class={Metrics}>
                 <Metric
                     label={t.wb_validation_activation_decision_metric_references()}
-                    value={d.affected_references.reference_count.to_string()}
+                    value={d.affected_references.reference_count.to_string().into()}
                     trend={migration.to_owned()}
                 />
                 <Metric
                     label={t.wb_validation_activation_decision_metric_import_eligibility()}
-                    value={status_label(&d.import_eligibility)}
+                    value={MoneyDisplay::Fallback(status_label(&d.import_eligibility))}
                     trend={status_label(&v.activation_readiness.status)}
                 />
                 <Metric
                     label={t.wb_validation_activation_decision_metric_evidence()}
-                    value={status_label(&e.state)}
+                    value={MoneyDisplay::Fallback(status_label(&e.state))}
                     trend={evidence_when.clone()}
                 />
                 <Metric
                     label={t.wb_validation_activation_decision_metric_action()}
-                    value={status_label(&d.action_state)}
+                    value={MoneyDisplay::Fallback(status_label(&d.action_state))}
                     trend={or(d.lifecycle.as_ref(), not_selected)}
                 />
             </dl>
@@ -823,7 +830,7 @@ fn EvidenceForm<'a>(t: Cat, decision: &'a Decision, key: &'a str, context: &'a s
             <div>
                 <button
                     type="submit"
-                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }}
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                     disabled={disabled}
                 >
                     {t.wb_validation_activation_decision_evidence_save()}

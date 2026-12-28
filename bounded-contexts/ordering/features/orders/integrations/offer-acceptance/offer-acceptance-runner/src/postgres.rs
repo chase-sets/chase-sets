@@ -1,10 +1,11 @@
 use crate::{
-    AMOUNTS, CREATED, INPUT_WAIT_MS, Next, REPLAY, SOURCE_TYPE, Stop, Supply, accept,
+    AMOUNTS, BATCH_LOCK_KEY, BATCH_LOCK_SQL, CREATED, ENDED_SQL, INPUT_WAIT_MS, Next, REPLAY,
+    SOURCE_TYPE, Stop, Supply, Turn, accept,
     order::{Group, Ids, Terms, events, groups},
     plan::{Listing, Offer, Usage, price, trimmed},
     present,
     rates::{self, Rates},
-    text,
+    text, turn,
 };
 use chase_sets_ordering_order_page_runner::{
     COUNT_CLAIMS_SQL, LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, Statement,
@@ -225,29 +226,36 @@ impl Projection for OfferAcceptance {
         if run(handler, &upsert).await?.is_empty() {
             return Ok(());
         }
-        let (source, offers) = match next {
+        let alone = match next {
             Next::Kept => return Ok(()),
-            Next::Offer {
-                id,
-                recorded_ms,
-                supply,
-            } => {
-                if ordered(handler, &id).await? {
-                    return Ok(());
-                }
-                if !ready(handler, &supply).await? {
-                    return Err(missing(recorded_ms)?);
-                }
-                let data = row.payload.as_object().ok_or(Error::State)?;
-                (id, vec![Offer::read(data).map_err(stopped)?])
-            }
-            Next::Batch { id, size } => match batch(handler, &id, size).await? {
-                Some(offers) => (id, offers),
-                None => return Ok(()),
+            Next::Offer(alone) => alone,
+            Next::Batch { id, size, alone } => match batch(handler, &id, size).await? {
+                Batch::Whole(offers) => return create(handler, id, &offers).await,
+                Batch::Waiting => return Ok(()),
+                Batch::Ended => alone.map_err(stopped)?,
             },
         };
-        create(handler, source, &offers).await
+        if ordered(handler, &alone.id).await? {
+            return Ok(());
+        }
+        if !ready(handler, &alone.supply).await? {
+            return Err(missing(alone.recorded_ms)?);
+        }
+        let data = row.payload.as_object().ok_or(Error::State)?;
+        let offer = Offer::read(data).map_err(stopped)?;
+        create(handler, alone.id, &[offer]).await
     }
+}
+
+/// What a batch fact finds once it holds its batch.
+enum Batch {
+    /// Not every offer is here, or the order pages already show the batch.
+    Waiting,
+    /// Checkout ended the sale early with fewer offers than are here now, so
+    /// this one is ordered alone.
+    Ended,
+    /// Every offer, each with its inputs, to be ordered together.
+    Whole(Vec<Offer>),
 }
 
 fn statement(sql: &'static str, values: &[&str]) -> Statement {
@@ -296,18 +304,23 @@ fn missing(recorded_ms: i64) -> Result<Error, Error> {
     }
 }
 
-/// The batch's offers once all of them are here and none is ordered.
-async fn batch(
-    handler: &mut Handler<'_>,
-    id: &str,
-    size: Option<f64>,
-) -> Result<Option<Vec<Offer>>, Error> {
+/// The batch's offers once all of them are here and none is ordered: as many
+/// as an early end of its sale recorded, else as the fact's size says.
+async fn batch(handler: &mut Handler<'_>, id: &str, size: Option<f64>) -> Result<Batch, Error> {
+    // Under READ COMMITTED each later statement sees what the holder before
+    // this pass committed, an ended batch's row among it.
+    let lock = format!("{BATCH_LOCK_KEY}{id}");
+    run(handler, &statement(BATCH_LOCK_SQL, &[&lock])).await?;
     let rows = objects(&run(handler, &statement(BATCH_SQL, &[id])).await?)?;
     for row in &rows {
         trimmed(row.get("selectedOptions").unwrap_or(&Value::Null)).map_err(stopped)?;
     }
-    if size.is_some_and(|size| (rows.len() as f64) < size) || ordered(handler, id).await? {
-        return Ok(None);
+    let ended: Option<i32> = first(&run(handler, &statement(ENDED_SQL, &[id])).await?)?;
+    match turn(rows.len(), ended, size) {
+        Turn::Alone => return Ok(Batch::Ended),
+        Turn::Wait => return Ok(Batch::Waiting),
+        Turn::Order if ordered(handler, id).await? => return Ok(Batch::Waiting),
+        Turn::Order => {}
     }
     // One offer whose inputs will not come fails the batch at once. One whose
     // inputs may still come makes it wait, after every other was checked.
@@ -330,7 +343,7 @@ async fn batch(
         return Err(waiting);
     }
     let offers = rows.iter().map(Offer::read).collect::<Result<_, _>>();
-    offers.map(Some).map_err(stopped)
+    offers.map(Batch::Whole).map_err(stopped)
 }
 
 /// Every offer is planned before anything is claimed, then each buyer's orders

@@ -22,10 +22,12 @@ import {
   paymentsProviderOperationsExpansionSchemaSql,
 } from "../../features/payments/read-model/schema";
 import {
+  paymentsOrderCancellationRefundEffectExpansionSchemaSql,
   paymentsOrderCancellationRefundEffectSchemaMigrations,
   paymentsOrderCancellationRefundEffectSchemaSql,
 } from "../../features/refunds/integrations/ordering/order-cancellation-refund-effect-schema";
 import {
+  paymentsSupportRefundEffectExpansionSchemaSql,
   paymentsSupportRefundEffectSchemaMigrations,
   paymentsSupportRefundEffectSchemaSql,
 } from "../../features/refunds/integrations/support/support-refund-effect-schema";
@@ -59,7 +61,9 @@ export const paymentsSchemaSql = [
   paymentsOrderInputSchemaSql,
   paymentsDisputeEvidenceSourceSchemaSql,
   paymentsOrderCancellationRefundEffectSchemaSql,
+  paymentsOrderCancellationRefundEffectExpansionSchemaSql,
   paymentsSupportRefundEffectSchemaSql,
+  paymentsSupportRefundEffectExpansionSchemaSql,
   paymentsPaymentSchemaSql,
   paymentsPaymentCreationReservationExpansionSchemaSql,
   paymentsProviderOperationsExpansionSchemaSql,

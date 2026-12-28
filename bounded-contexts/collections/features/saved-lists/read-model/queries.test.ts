@@ -108,6 +108,36 @@ describe("Saved List read-model queries", () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 
+  it("reads back only a cursor a page can end with", async () => {
+    const query = vi.fn().mockResolvedValue({
+      rows: [summaryRow(), summaryRow({ list_id: "svl_2", created_at: "2026-07-13T02:00:00.000Z" })],
+    });
+    const { nextCursor } = await listSavedListSummaries(queryDb(query), { ownerAccountId, limit: 1 });
+    const written = JSON.parse(Buffer.from(nextCursor!, "base64url").toString("utf8"));
+    const read = (changes: Record<string, unknown>) =>
+      listSavedListSummaries(queryDb(query), {
+        ownerAccountId,
+        limit: 1,
+        cursor: Buffer.from(JSON.stringify({ ...written, ...changes }), "utf8").toString("base64url"),
+      });
+
+    await read({ snapshotPosition: "9223372036854775807" });
+    query.mockClear();
+
+    for (const changes of [
+      { createdAt: "+010000-01-01T00:00:00.000Z" },
+      { createdAt: "0000-01-01T00:00:00.000Z" },
+      { createdAt: "2026-07-13" },
+      { createdAt: "13 July 2026" },
+      { snapshotPosition: "9223372036854775808" },
+      { snapshotPosition: "9".repeat(400) },
+      { listId: "svl_\u00003" },
+    ]) {
+      await expect(read(changes), JSON.stringify(changes)).rejects.toBeInstanceOf(SavedListQueryError);
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it("returns deterministic private lines with active, retired, and missing Catalog states", async () => {
     const base = {
       ...summaryRow({ cover_line_id: "sll_1" }),

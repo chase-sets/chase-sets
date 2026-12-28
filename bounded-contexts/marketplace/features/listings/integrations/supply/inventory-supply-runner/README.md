@@ -23,6 +23,9 @@ sell then reconciles the item's listings, as `reconcileInventoryCapacity` does:
   beside those on sale. It must have a price and a shipping measure, its seller must not be
   away, and its photos and seller must satisfy the Listing Evidence Policy in
   force at that moment. Otherwise the listing records what it waits for, once.
+- Units that ship leave the item's total in one fact and their hold in the next,
+  which Inventory writes together. Only the second reconciles, because between
+  the two the units count twice.
 - Each change appends to the listing's stream and to
   `marketplace.inventory-listing-capacity-<item>`, on the group's own target
   transaction. The rows, both appends, the ledger row and the checkpoint commit
@@ -54,9 +57,9 @@ incumbent's.
   rolls back and nothing is quarantined.
 - A database failure while a listing recovers is transient. The incumbent
   records `publication-unavailable` on the listing and goes on.
-- The incumbent stores an aggregate snapshot of a listing at every hundredth
-  event. This port always reads the whole stream and stores none. A snapshot is
-  a cache.
+- The incumbent stores an aggregate snapshot of a listing when the last one is
+  a hundred events old. This port always reads the whole stream and stores none.
+  A snapshot is a cache.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_INVENTORY_SUPPLY_WAKES`. It is not

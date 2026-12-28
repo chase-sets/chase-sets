@@ -106,7 +106,9 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+// An Inventory transaction settles Marketplace requests while it is open, over
+// the pool a context with its own database URL gets.
+async function setup(raw: PgTransactionalPool, requests: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -129,7 +131,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     }
   });
   const [source, native, control, marketplace, inc, otherControl, otherMarketplace] = schemas.map((schema) =>
-    schemaPool(raw, schema),
+    schemaPool(schema.endsWith("_marketplace") ? requests : raw, schema),
   ) as [
     PgTransactionalPool,
     PgTransactionalPool,
@@ -411,12 +413,12 @@ it.skipIf(!config)(
   "reserves and releases an order's stock natively with the incumbent's events, stream heads, receipts, owner keys, wakes, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing inventory order reservation fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({ admin: config.url.href, marketplace: config.url.href });
     const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const fixture = await setup(pools.admin, config.marker, config.major);
+      const fixture = await setup(pools.admin, pools.marketplace, config.marker, config.major);
       const { source, native, control, marketplace, inc, otherControl, otherMarketplace } = fixture;
 
       // Notifications arrive in commit order, so once a drain's own sentinel
@@ -511,27 +513,32 @@ it.skipIf(!config)(
           extra,
         );
       // The same stored fact on an Inventory stream of both targets.
-      const stored = async (streamId: string, eventType: string, payload: object) => {
+      const stored = async (streamId: string, eventType: string, payload: object, extra?: object) => {
         for (const store of inventories)
           await store.appendToStream({
             streamId,
             expectedVersion: "any",
-            context: context(),
+            context: context(extra),
             events: [fact(eventType, payload)],
           });
       };
-      const stocked = (item: string, totalQuantity: number) =>
-        stored("inventory.item-itm_" + item, "inventory.item.created", {
-          itemId: "itm_" + item,
-          accountId: "acc_seller",
-          catalogItemId: "cat_1",
-          productId: "prod_1",
-          selectedOptions: [],
-          gradedCard: null,
-          storageLocationId: "loc_1",
-          totalQuantity,
-          acquisitionCost: null,
-        });
+      const stocked = (item: string, totalQuantity: number, extra?: object) =>
+        stored(
+          "inventory.item-itm_" + item,
+          "inventory.item.created",
+          {
+            itemId: "itm_" + item,
+            accountId: "acc_seller",
+            catalogItemId: "cat_1",
+            productId: "prod_1",
+            selectedOptions: [],
+            gradedCard: null,
+            storageLocationId: "loc_1",
+            totalQuantity,
+            acquisitionCost: null,
+          },
+          extra,
+        );
       const checkoutHold = (id: string, item: string, quantity: number, data: object = {}) =>
         stored("inventory.hold-hld_" + id, "inventory.hold.placed", {
           holdId: "hld_" + id,
@@ -1138,16 +1145,19 @@ it.skipIf(!config)(
         console.info("s: a list stalls both, and an unread time hands back");
 
         // What the handler and its commands throw, each on its own stream: no
-        // quantity (deferring its cancellation), a checkout hold that is not
-        // there or keeps another quantity, an id no stream could have, a second
-        // request that takes the first one's back, an account with a space, an
-        // item with less stock than its holds and a decision for another
-        // quantity. The k stream keeps moving, and so does a cancellation whose
-        // hold ended before its projection read that.
+        // quantity (deferring its cancellation), an id no stream could have, a
+        // second request that takes the first one's back, an account with a
+        // space, an item with less stock than its holds and a decision for
+        // another quantity. The k stream keeps moving, and so does a
+        // cancellation whose hold ended before its projection read that. An
+        // order whose checkout hold is not there, keeps another quantity or has
+        // expired takes free stock instead.
         await stocked("d", 20);
         await stocked("d7", 1);
         await checkoutHold("d3", "d", 2);
         await checkoutHold("d7", "d7", 2);
+        await checkoutHold("d10", "d", 1, { expiresAt: day(3) });
+        await stored("inventory.hold-hld_d10", "inventory.hold.expired", { holdId: "hld_d10", expiredAt: day(4) });
         await created("d8", [asked("d8", "d", 1)]);
         await created("d9", [asked("d9", "d", 1)]);
         await both("d-orders");
@@ -1173,14 +1183,21 @@ it.skipIf(!config)(
         await created("d7", [asked("d7", "d7", 1)]);
         await cancelled("d8", [asked("d8", "d", 1)]);
         await cancelled("d9", [asked("d9", "d", 1)]);
+        await created("d10", [asked("d10", "d", 1, { holdId: "hld_d10" })]);
         await created("k", [asked("k1", "d", 1)]);
         const thrown = await size();
         await both("d");
-        expect(await told(thrown)).toEqual([
-          "reservation.released rsv_d9",
+        const free = (id: string) => [
           "item.stock-authority-claimed itm_d",
-          "hold.placed " + derived("k1"),
-          "reservation.confirmed rsv_k1",
+          "hold.placed " + derived(id),
+          "reservation.confirmed rsv_" + id,
+        ];
+        expect(await told(thrown)).toEqual([
+          ...free("d2"),
+          ...free("d3"),
+          "reservation.released rsv_d9",
+          ...free("d10"),
+          ...free("k1"),
         ]);
         const blocked = (await quarantine(native)).blocked;
         note(
@@ -1199,14 +1216,13 @@ it.skipIf(!config)(
         };
         await retry("d-retry", "d6");
         note("d-retry-none", await probe({ retry: orderStream("none_blocked") }));
-        // The fact, the checkout's hold or the item's stock is right by now: a
-        // retry decides it and the fact it had deferred.
+        // The fact or the item's stock is right by now: a retry decides it and
+        // the fact it had deferred.
         const wrong = await factOf("d1");
         await rewrite("d1", {
           ...wrong,
           reservationRequests: wrong.reservationRequests.map((request) => ({ ...request, quantity: 1 })),
         });
-        await checkoutHold("absent", "d", 1);
         await stored("inventory.item-itm_d7", "inventory.item.adjusted", {
           itemId: "itm_d7",
           quantityDelta: 4,
@@ -1214,7 +1230,6 @@ it.skipIf(!config)(
         });
         const late = await size();
         await retry("d-late-fact", "d1");
-        await retry("d-late-hold", "d2");
         await retry("d-late-stock", "d7");
         expect(await told(late)).toEqual([
           "item.stock-authority-claimed itm_d",
@@ -1222,13 +1237,58 @@ it.skipIf(!config)(
           "reservation.confirmed rsv_d1",
           "hold.released " + derived("d1"),
           "reservation.released rsv_d1",
-          "hold.converted hld_absent",
-          "reservation.confirmed rsv_d2",
           "item.stock-authority-claimed itm_d7",
           "hold.placed " + derived("d7"),
           "reservation.confirmed rsv_d7",
         ]);
         console.info("d: the throws quarantine the same streams; a retry decides");
+
+        // The changes of an item's stock may carry a Channels label for the
+        // seller's account, and count. Its creation, an offline sale, another
+        // account's change, any other tenant's and a hold's end may not.
+        const label = (tenantId = "tnt_channels_worker", forAccountId = "acc_seller") => ({
+          tenantId,
+          audit: { performedByUserId: "usr_channels_worker", forAccountId },
+        });
+        const change = (item: string, name: string, data: object, extra: object) =>
+          stored("inventory.item-itm_" + item, "inventory.item." + name, { itemId: "itm_" + item, ...data }, extra);
+        const less = (item: string, extra: object) =>
+          change(item, "adjusted", { quantityDelta: -1, reason: "recount" }, extra);
+        for (const item of ["n1", "n2", "n4", "n5", "n6"]) await stocked(item, 5);
+        await stocked("n3", 5, label());
+        const claim = { authorityRef: "ref_n1", operation: "stock-reduction", quantity: 1 };
+        for (const tenant of ["tnt_channels_worker", "tnt_channels_api"]) {
+          await change("n1", "stock-authority-claimed", claim, label(tenant));
+          await less("n1", label(tenant));
+        }
+        await less("n2", label(undefined, "acc_other"));
+        await change("n4", "offline-sale-recorded", { quantity: 1 }, label());
+        await less("n5", label("tnt_other"));
+        await checkoutHold("n6", "n6", 1);
+        await stored(
+          "inventory.hold-hld_n6",
+          "inventory.hold.released",
+          { holdId: "hld_n6", releasedAt: day(4), releaseReason: "superseded" },
+          label(),
+        );
+        await created("n1", [asked("n1", "n1", 3), asked("n1b", "n1", 1)]);
+        for (const id of ["n2", "n3", "n4", "n5", "n6"]) await created(id, [asked(id, id, 1)]);
+        const labelled = await size();
+        await both("n");
+        expect(await told(labelled)).toEqual([
+          "item.stock-authority-claimed itm_n1",
+          "hold.placed " + derived("n1"),
+          "reservation.confirmed rsv_n1",
+          "reservation.rejected rsv_n1b",
+        ]);
+        note(
+          "n-blocked",
+          (await quarantine(native)).blocked
+            .map((b) => String(b.stream_id).slice(orderStream("").length))
+            .filter((id) => id.startsWith("n"))
+            .join(),
+        );
+        console.info("n: an item's history is read when it carries a Channels label");
 
         // Lost recovery markers with blocked streams: both replay and complete
         // no rebuild.
@@ -1295,18 +1355,19 @@ it.skipIf(!config)(
         "s-after-incumbent=0",
         "d-orders=applied 36 2",
         "d-orders-incumbent=2",
-        "d=applied 47 11",
-        "d-incumbent=11",
-        'd-blocked=[["d1",1],["d2",0],["d3",0],["d4",0],["d5",0],["d6",0],["d7",0],["d8",0]]',
+        "d=applied 48 12",
+        "d-incumbent=12",
+        'd-blocked=[["d1",1],["d4",0],["d5",0],["d6",0],["d7",0],["d8",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
         "d-retry-none=already resolved",
         "d-late-fact=resolved",
         "d-late-fact-incumbent=resolved",
-        "d-late-hold=resolved",
-        "d-late-hold-incumbent=resolved",
         "d-late-stock=resolved",
         "d-late-stock-incumbent=resolved",
+        "n=applied 54 6",
+        "n-incumbent=6",
+        "n-blocked=n2,n3,n4,n5,n6",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'inventory.inventory-order-reservation-workflow' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

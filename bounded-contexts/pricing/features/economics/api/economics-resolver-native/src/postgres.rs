@@ -1,0 +1,280 @@
+//! The rows that answer a page of requests, each read once for all of them.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+pub use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_runner::{
+    postgres::{Handler, contexts::Reader},
+    time,
+};
+use tokio_postgres::{
+    Row,
+    types::{FromSql, ToSql},
+};
+
+use crate::{
+    Evidence, Refused, Request, Resolution,
+    cost::Stock,
+    cycle::{Acquisition, Sale},
+    evidence::{INVENTORY_CHECKPOINT, SALES_CHECKPOINT},
+    instant::Instant,
+    overrides::stream_id,
+    policy::{Document, POLICY_KEY, Policy},
+    terms::{Account, Rates, SCHEDULE_KEY, agreement_key},
+};
+
+/// The context whose terms a sale is charged at, which the host names once
+/// (`contexts::keep`) before the first read.
+pub const TERMS: &str = "commercial-terms";
+
+/// The active documents of the policy, the latest first, their bounds cut to
+/// the whole milliseconds a JavaScript date holds. An infinite bound is no
+/// date, so no window with one covers anything.
+const DOCUMENTS: &str = r#"SELECT document_id, value,
+       to_char(effective_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+       to_char(effective_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+     FROM platform_policy_documents
+     WHERE policy_key = $1
+       AND status = 'active'
+       AND isfinite(effective_from)
+       AND isfinite(effective_until) IS NOT FALSE
+     ORDER BY effective_from DESC, updated_at DESC, document_id DESC"#;
+const CHECKPOINTS: &str = "SELECT checkpoint_key, last_global_position, updated_at::text
+     FROM event_subscription_checkpoints
+     WHERE checkpoint_key = ANY($1)
+       AND updated_at <= $2::text::timestamptz";
+const STOCK: &str = "SELECT item_id, seller_account_id, catalog_catalog_item_id,
+       total_quantity::bigint, acquisition_cost_amount::text, acquisition_cost_currency_code,
+       updated_at::text, last_stream_version::bigint
+     FROM pricing_inventory_item_inputs
+     WHERE item_id = ANY($1)
+       AND total_quantity > 0
+       AND updated_at <= $2::text::timestamptz";
+/// In the incumbent's order, which decides between rows of one time and id.
+const ACQUISITIONS: &str = "SELECT account_id, inventory_item_id, quantity::bigint,
+       acquired_at::text, last_source_event_id
+     FROM pricing_inventory_acquisition_lots
+     WHERE account_id = ANY($1)
+       AND occurrence_kind = 'occurred'
+       AND acquired_at BETWEEN $2::text::timestamptz AND $3::text::timestamptz
+       AND last_source_event_recorded_at <= $3::text::timestamptz
+     ORDER BY acquired_at, inventory_item_id, event_stream_version";
+const SALES: &str = "SELECT seller_account_id, order_id, line_id, inventory_item_id,
+       quantity::bigint, sold_at::text
+     FROM pricing_market_trades
+     WHERE seller_account_id = ANY($1)
+       AND sold_at BETWEEN $2::text::timestamptz AND $3::text::timestamptz
+       AND NOT excluded
+     ORDER BY sold_at, order_id, line_id";
+const ACCOUNTS: &str = "SELECT account_id, account_type, status,
+       founders_window_started_at::text, founders_window_ends_at::text
+     FROM commercial_terms_account_pages
+     WHERE account_id = ANY($1)";
+/// The shares as they are stored, so that one which is no number fails no other's.
+const RATES: &str = "SELECT policy_key, document_id,
+       value->>'marketplaceSalesFeePercentageBps',
+       value->>'marketplaceSalesFeeFixedAmount',
+       value->>'marketplaceSalesFeeCapAmount',
+       value->>'shippingAllowancePercentageBps'
+     FROM platform_policy_documents
+     WHERE policy_key = ANY($1)
+       AND status = 'active'
+       AND effective_from <= $2::text::timestamptz
+       AND (effective_until IS NULL OR effective_until > $2::text::timestamptz)";
+
+/// Commercial Terms has no row for the account yet.
+const NO_ACCOUNT: Refused = Refused("account-terms");
+/// The schedule or an agreement of the account's own states a share that is no
+/// whole number.
+const NO_SHARE: Refused = Refused("fee-document");
+
+/// `createEconomicsRuntime`'s `resolve` of each request at `at`, a time of whole
+/// milliseconds, from what the handler's transaction sees and what Commercial
+/// Terms holds. A refusal is its request's own, also where Commercial Terms
+/// cannot say yet what its account is charged. An error is the whole page's.
+pub async fn resolve(
+    handler: &Handler<'_>,
+    at: &str,
+    requests: &[Request],
+) -> Result<Vec<crate::Result<Resolution>>, Error> {
+    let (evidence, waiting) = read(handler, at, requests).await?;
+    let answers = evidence.resolve(at, requests).into_iter().zip(requests);
+    Ok(answers
+        .map(|(answer, own)| match waiting.get(&own.account_id) {
+            Some(refused) => answer.and(Err(*refused)),
+            None => answer,
+        })
+        .collect())
+}
+
+/// The rows of a page, and the accounts whose terms it has to wait for.
+async fn read(
+    handler: &Handler<'_>,
+    at: &str,
+    requests: &[Request],
+) -> Result<(Evidence, HashMap<String, Refused>), Error> {
+    let mut found = Evidence::default();
+    let mut waiting = HashMap::new();
+    let documents = rows(handler, DOCUMENTS, &[&POLICY_KEY]).await?;
+    found.documents = documents.iter().map(document).collect::<Result<_, _>>()?;
+    // Every request is refused at a time, or under a policy, that is unreadable.
+    let Some(at) = Instant::parse(at) else {
+        return Ok((found, waiting));
+    };
+    let Ok(policy) = Policy::in_force(&found.documents, &at) else {
+        return Ok((found, waiting));
+    };
+    let since = time::iso(policy.observed_since(&at)).ok_or(Error::State)?;
+    let at = time::iso(at.ms()).ok_or(Error::State)?;
+
+    let checkpoints = [INVENTORY_CHECKPOINT, SALES_CHECKPOINT].as_slice();
+    for row in rows(handler, CHECKPOINTS, &[&checkpoints, &at]).await? {
+        let checkpoint = (column(&row, 1)?, column(&row, 2)?);
+        found.checkpoints.insert(column(&row, 0)?, checkpoint);
+    }
+    let items = distinct(requests, |own| &own.inventory_item_id);
+    for row in rows(handler, STOCK, &[&items, &at]).await? {
+        found.stock.insert(column(&row, 0)?, stock(&row)?);
+    }
+    let accounts = distinct(requests, |own| &own.account_id);
+    let acquisitions = rows(handler, ACQUISITIONS, &[&accounts, &since, &at]).await?;
+    found.acquisitions = by_key(&acquisitions, acquisition)?;
+    let sales = rows(handler, SALES, &[&accounts, &since, &at]).await?;
+    found.sales = by_key(&sales, sale)?;
+    for stream in distinct(requests, |own| stream_id(&own.account_id, &own.currency)) {
+        let history = handler.target_stream(&stream).await?;
+        let events = history.into_iter().map(|event| (event.kind, event.payload));
+        found.overrides.insert(stream, events.collect());
+    }
+
+    // An id of another form never has terms, so nothing waits for them.
+    let agreed: Vec<_> = accounts
+        .iter()
+        .filter_map(|id| Some((*id, agreement_key(id)?)))
+        .collect();
+    let mut keys: Vec<_> = agreed.iter().map(|(_, key)| key.clone()).collect();
+    keys.push(SCHEDULE_KEY.to_owned());
+    let read = async |terms: &Reader| {
+        let charged = terms.rows(ACCOUNTS, &[&accounts]).await?;
+        Ok((charged, terms.rows(RATES, &[&keys, &at]).await?))
+    };
+    let (charged, charges) = handler.read_context(TERMS, read).await?;
+    for row in &charged {
+        found.accounts.insert(column(row, 0)?, account(row)?);
+    }
+    let mut unread = HashSet::new();
+    for (key, stated) in by_key(&charges, rates)? {
+        if let Some(stated) = stated.into_iter().collect() {
+            found.rates.insert(key, stated);
+        } else {
+            unread.insert(key);
+        }
+    }
+    for (id, key) in agreed {
+        if !found.accounts.contains_key(id) {
+            waiting.insert(id.clone(), NO_ACCOUNT);
+        } else if unread.contains(&key) || unread.contains(SCHEDULE_KEY) {
+            waiting.insert(id.clone(), NO_SHARE);
+        }
+    }
+    Ok((found, waiting))
+}
+
+/// What the requests name, each once.
+fn distinct<'a, T: Ord>(requests: &'a [Request], of: impl Fn(&'a Request) -> T) -> Vec<T> {
+    let all: BTreeSet<_> = requests.iter().map(of).collect();
+    all.into_iter().collect()
+}
+
+async fn rows(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error> {
+    let statement = handler.prepare(sql).await?;
+    handler.query(&statement, params).await
+}
+
+/// The rows of each key, which is their first column.
+fn by_key<T>(
+    rows: &[Row],
+    of: impl Fn(&Row) -> Result<T, Error>,
+) -> Result<HashMap<String, Vec<T>>, Error> {
+    let mut all = HashMap::<_, Vec<_>>::new();
+    for row in rows {
+        all.entry(column(row, 0)?).or_default().push(of(row)?);
+    }
+    Ok(all)
+}
+
+fn column<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
+    row.try_get(at).map_err(|_| Error::State)
+}
+
+fn document(row: &Row) -> Result<Document, Error> {
+    Ok(Document {
+        document_id: column(row, 0)?,
+        value: column(row, 1)?,
+        effective_from: column(row, 2)?,
+        effective_until: column(row, 3)?,
+    })
+}
+
+fn stock(row: &Row) -> Result<Stock, Error> {
+    Ok(Stock {
+        item_id: column(row, 0)?,
+        seller_account_id: column(row, 1)?,
+        catalog_catalog_item_id: column(row, 2)?,
+        total_quantity: column(row, 3)?,
+        acquisition_cost_amount: column(row, 4)?,
+        acquisition_cost_currency_code: column(row, 5)?,
+        updated_at: column(row, 6)?,
+        last_stream_version: column(row, 7)?,
+    })
+}
+
+fn acquisition(row: &Row) -> Result<Acquisition, Error> {
+    Ok(Acquisition {
+        inventory_item_id: column(row, 1)?,
+        quantity: column(row, 2)?,
+        acquired_at: column(row, 3)?,
+        last_source_event_id: column(row, 4)?,
+    })
+}
+
+fn sale(row: &Row) -> Result<Sale, Error> {
+    Ok(Sale {
+        order_id: column(row, 1)?,
+        line_id: column(row, 2)?,
+        inventory_item_id: column(row, 3)?,
+        quantity: column(row, 4)?,
+        sold_at: column(row, 5)?,
+    })
+}
+
+fn account(row: &Row) -> Result<Account, Error> {
+    Ok(Account {
+        account_type: column(row, 1)?,
+        status: column(row, 2)?,
+        founders_window_started_at: column(row, 3)?,
+        founders_window_ends_at: column(row, 4)?,
+    })
+}
+
+/// None when a share is no whole number.
+fn rates(row: &Row) -> Result<Option<Rates>, Error> {
+    let share = |at| -> Result<_, Error> {
+        let stated: Option<String> = column(row, at)?;
+        Ok(stated.map(|text| text.parse()).transpose())
+    };
+    let (Ok(fee), Ok(shipping)) = (share(2)?, share(5)?) else {
+        return Ok(None);
+    };
+    Ok(Some(Rates {
+        document_id: column(row, 1)?,
+        marketplace_sales_fee_percentage_bps: fee,
+        marketplace_sales_fee_fixed_amount: column(row, 3)?,
+        marketplace_sales_fee_cap_amount: column(row, 4)?,
+        shipping_allowance_percentage_bps: shipping,
+    }))
+}

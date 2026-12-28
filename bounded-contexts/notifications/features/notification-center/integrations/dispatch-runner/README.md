@@ -31,8 +31,7 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 
 ## Differences from the incumbent
 
-- A pass claims batches of 10 for 15 seconds, under the job's lease. The incumbent claims
-  50 once, and holds no lease.
+- A pass claims batches of 10 for 15 seconds. The incumbent claims 50 once.
 - An email is tried again within an attempt only when SES could not be reached or
   answered 429 or 5xx. The incumbent asks three times after any error, on top of the AWS
   client's own retries, so an email whose reply was lost can go out several times. Here the

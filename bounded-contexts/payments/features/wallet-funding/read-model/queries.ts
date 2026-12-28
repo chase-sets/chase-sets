@@ -1,8 +1,21 @@
 import { withPgTransaction, type PgTransactionalPool, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { fundingRule, type WalletFundingId, type WalletFundingQuote, type WalletFundingState } from "../domain/domain";
-import { compareMoney, addMoney } from "../../../support/runtime-support/common";
+import { compareMoney, subtractMoney } from "../../../support/runtime-support/common";
 import type { WalletFundingLimits } from "../api/limits-policy";
 
+/** How much more an account can add inside the rolling limit; never below zero. */
+export async function walletFundingRemainingAmount(db: PgQueryable, accountId: string, limits: WalletFundingLimits) {
+  const total = await db.query<{ amount: string }>(
+    `SELECT COALESCE(sum(requested_amount), 0)::text AS amount
+      FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND NOT released
+      AND created_at > now() - ($2::text || ' days')::interval`,
+    [accountId, limits.rollingWindowDays],
+  );
+  const used = total.rows[0]?.amount ?? "0.00";
+  return compareMoney(used, limits.rollingThirtyDayMaximumAmount) >= 0
+    ? "0.00"
+    : subtractMoney(limits.rollingThirtyDayMaximumAmount, used);
+}
 export async function reserveWalletFundingCreation(
   pool: PgTransactionalPool,
   quote: WalletFundingQuote,
@@ -25,17 +38,8 @@ export async function reserveWalletFundingCreation(
       );
       return;
     }
-    const total = await db.query<{ amount: string }>(
-      `SELECT COALESCE(sum(requested_amount), 0)::text AS amount
-      FROM payments_wallet_funding_creation_reservations WHERE account_id = $1 AND NOT released
-      AND created_at > now() - ($2::text || ' days')::interval`,
-      [quote.accountId, limits.rollingWindowDays],
-    );
     fundingRule(
-      compareMoney(
-        addMoney(total.rows[0]?.amount ?? "0.00", quote.requestedAmount),
-        limits.rollingThirtyDayMaximumAmount,
-      ) <= 0,
+      compareMoney(quote.requestedAmount, await walletFundingRemainingAmount(db, quote.accountId, limits)) <= 0,
       "funding_rolling_limit_exceeded",
     );
     await db.query(

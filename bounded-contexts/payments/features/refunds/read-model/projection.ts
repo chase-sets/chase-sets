@@ -115,12 +115,21 @@ export function buildRefundProjectionHandlers(db: PgQueryable): ProjectorHandler
              status = 'issued',
              failure_code = NULL,
              failure_message = NULL,
+             balance_credit_refund_amount = $6,
              issued_at = $4,
              updated_at = $4,
              last_stream_version = $5
          WHERE refund_id = $1
            AND last_stream_version < $5`,
-        [data.refundId, data.processorRefundReference, data.processorStatus, data.issuedAt, event.streamVersion],
+        [
+          data.refundId,
+          data.processorRefundReference,
+          data.processorStatus,
+          data.issuedAt,
+          event.streamVersion,
+          // Null when the processor returned the whole refund.
+          data.balanceCreditRefundAmount ?? null,
+        ],
       );
     },
     "payments.refund-failed": async (event) => {

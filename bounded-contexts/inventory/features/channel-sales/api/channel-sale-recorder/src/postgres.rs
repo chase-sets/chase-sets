@@ -1,0 +1,350 @@
+use crate::{Command, Decision, RECORDED};
+use chase_sets_inventory_order_reservation_runner::postgres::snapshot;
+use chase_sets_projection_runner::{
+    js,
+    postgres::{
+        Audit, Error, Handler,
+        append::{Append, Context, Decided, Named, now},
+        steps::Steps,
+    },
+};
+use serde_json::{Value, json};
+use tokio_postgres::{Row, types::ToSql};
+
+const INVENTORY: &str = "inventory";
+/// The host's `stockReservationConsumerPool`.
+const TERMINALS: &str = "marketplace";
+/// The tenant every seller's Inventory is stored for. A sale joins the history of
+/// the item it takes stock from, and its account keeps the sellers apart.
+const TENANT: &str = "tnt_identity";
+/// The worker of Channels, whose jobs read the orders.
+const ACTOR: &str = "usr_channels_worker";
+
+/// Whether the stream exists, and the account its first event is for.
+const KNOWN: &str = "SELECT EXISTS (SELECT 1 FROM event_store_streams WHERE stream_id = $1),
+       (SELECT for_account_id FROM event_store_events WHERE stream_id = $1 AND stream_version = 1)";
+/// `recordInboundSale`. An earlier attempt's context stays.
+pub(crate) const RESOURCE_LOCK: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('owner_resource:' || $1::text, 0))";
+const EVIDENCE: &str = "INSERT INTO event_owner_stream_inbound_evidence (evidence_id, resource_key, payload, status, recorded_at)
+         VALUES ($1, $2, $3::text::jsonb, 'PENDING', $4::text::timestamptz) ON CONFLICT (evidence_id) DO UPDATE SET evidence_id = EXCLUDED.evidence_id
+         RETURNING resource_key, payload -> 'command'";
+pub(crate) const APPLIED: &str =
+    "UPDATE event_owner_stream_inbound_evidence SET status = 'APPLIED' WHERE evidence_id = $1";
+/// The claim and its completion in one, since the sale commits with it. Another
+/// attempt's claim stays as it is, as the incumbent leaves it.
+const JOURNAL: &str = "INSERT INTO inventory_item_adjustment_idempotency
+         (idempotency_key, account_id, item_id, command_fingerprint, claim_generation, status, created_at, result_item_id, result_version, result_collision, completed_at)
+         VALUES ($1, $2, $3, $4, $5, 'completed', now(), $3, 1, $6::text::jsonb, now())
+         ON CONFLICT (idempotency_key) DO NOTHING";
+/// `completeRecoveredJournal`: the claim of an attempt that ended after its sale.
+const RECOVER: &str = "UPDATE inventory_item_adjustment_idempotency
+     SET status = 'completed', result_item_id = $3, result_version = 1, result_collision = $4::text::jsonb, completed_at = now()
+     WHERE idempotency_key = $1 AND status = 'in_progress' AND command_fingerprint = $2";
+/// `readInventoryStockCount`, to the millisecond JavaScript keeps.
+pub(crate) const COUNT: &str = "WITH imported AS (
+       SELECT batch.created_at,line.quantity_mode FROM inventory_import_batch_rows line
+       JOIN inventory_import_batches batch ON batch.batch_id=line.batch_id
+       WHERE line.committed_inventory_item_id=$2 AND batch.account_id=$1
+     ), counted AS (
+     SELECT GREATEST(
+         LEAST(item.created_at,(SELECT min(created_at) FROM imported)),
+         (SELECT max(created_at) FROM imported WHERE quantity_mode='replace')
+       ) AS counted_at,
+       (SELECT max(entry.occurred_at) FROM inventory_item_ledger entry
+        WHERE entry.item_id=item.item_id AND entry.kind='adjusted'
+          AND COALESCE(entry.reason_code,'correction')='correction'
+          AND entry.reason<>ALL(ARRAY['Import quantity adjustment','Import exact quantity'])) AS corrected_at
+     FROM inventory_items item WHERE item.account_id=$1 AND item.item_id=$2)
+     SELECT floor(extract(epoch FROM counted_at)*1000)::bigint, floor(extract(epoch FROM corrected_at)*1000)::bigint FROM counted";
+
+/// What became of a sale.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// As it is committed, by this command or by the same one before.
+    Committed(Value),
+    /// Its key is another sale's, or its history is not one sale. No later attempt
+    /// changes that.
+    Conflict,
+}
+
+/// Why a sale was not recorded.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// Inventory does not take it as things are, and a later attempt may go
+    /// otherwise. The code is fixed and safe to log.
+    Refused(&'static str),
+    Failed(Error),
+}
+
+impl From<Error> for Stop {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// For a caller that keeps no code.
+impl From<Stop> for Error {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Refused(_) => Self::Handler,
+            Stop::Failed(error) => error,
+        }
+    }
+}
+
+/// When an item's stock was last counted, in milliseconds: `InventoryStockCount`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count {
+    pub counted: i64,
+    /// When the seller last corrected the quantity by hand.
+    pub corrected: Option<i64>,
+}
+
+/// Records one sale for the command's account. Its evidence commits before
+/// anything it changes, so no repricing request reserves the stock in between. Its
+/// events, the end of the evidence and its journal row then commit together. After
+/// a failure the sale is looked for once more, never written again.
+pub async fn record(steps: &mut Steps<'_>, command: &Command) -> Result<Outcome, Stop> {
+    let context = acting(command);
+    let before = steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            refusal(begin(handler, &context, command).await)
+        })
+        .await;
+    if let Some(outcome) = ended(before)? {
+        return Ok(outcome);
+    }
+    let sold = steps
+        .on_settling(INVENTORY, TERMINALS, async |handler: &mut Handler<'_>| {
+            refusal(sell(handler, &context, command).await)
+        })
+        .await;
+    let stop = match ended(sold) {
+        Ok(sale) => return Ok(Outcome::Committed(sale)),
+        Err(Stop::Failed(Error::Drain)) => return Err(Error::Drain.into()),
+        Err(stop) => stop,
+    };
+    // Another worker may have recorded it, or this one without a confirmed end.
+    let after = steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            find(handler, command).await
+        })
+        .await?;
+    after.ok_or(stop)
+}
+
+/// The context every event of a sale is stored with.
+pub(crate) fn acting(command: &Command) -> Context {
+    Context {
+        audit: Audit {
+            tenant_id: TENANT.into(),
+            performed_by_user_id: ACTOR.into(),
+            for_account_id: command.account().into(),
+        },
+        trace_id: None,
+        span_id: None,
+        parent_span_id: None,
+        trace_state: None,
+    }
+}
+
+/// What a transaction that refuses ends with. It changed nothing, so it may commit.
+fn refusal<T>(result: Result<T, Stop>) -> Result<Result<T, &'static str>, Error> {
+    match result {
+        Ok(done) => Ok(Ok(done)),
+        Err(Stop::Refused(code)) => Ok(Err(code)),
+        Err(Stop::Failed(error)) => Err(error),
+    }
+}
+
+fn ended<T>(result: Result<Result<T, &'static str>, Error>) -> Result<T, Stop> {
+    result?.map_err(Stop::Refused)
+}
+
+/// The outcome of a sale that is there already, or its evidence.
+async fn begin(
+    handler: &Handler<'_>,
+    context: &Context,
+    command: &Command,
+) -> Result<Option<Outcome>, Stop> {
+    let found = find(handler, command).await?;
+    if found.is_none() {
+        evidence(handler, context, command).await?;
+    }
+    Ok(found)
+}
+
+/// The outcome of a sale whose stream already holds something.
+async fn find(handler: &Handler<'_>, command: &Command) -> Result<Option<Outcome>, Error> {
+    let stream = command.stream();
+    let mut history = handler.stored_stream(&stream).await;
+    let known = rows(handler, KNOWN, &[&stream]).await?;
+    let [known] = known.as_slice() else {
+        return Err(Error::State);
+    };
+    if history.as_ref().is_ok_and(Vec::is_empty) {
+        if !column(known, 0)? {
+            return Ok(None);
+        }
+        // It may have been committed between the two reads.
+        history = handler.stored_stream(&stream).await;
+    }
+    let account: Option<&str> = column(known, 1)?;
+    let sale = match history {
+        // A gap in its versions.
+        Err(Error::Handler) => None,
+        history => command.committed(&history?, account.unwrap_or_default()),
+    };
+    let Some(sale) = sale else {
+        return Ok(Some(Outcome::Conflict));
+    };
+    let (fingerprint, result) = (command.fingerprint(), js::stringify(&sale));
+    let values: [&(dyn ToSql + Sync); 4] = [&stream, &fingerprint, &command.item(), &result];
+    execute(handler, RECOVER, &values).await?;
+    Ok(Some(Outcome::Committed(sale)))
+}
+
+async fn evidence(handler: &Handler<'_>, context: &Context, command: &Command) -> Result<(), Stop> {
+    let resource = format!("stock/{}/{}", command.account(), command.item());
+    rows(handler, RESOURCE_LOCK, &[&resource]).await?;
+    let given = Value::Object(command.0.clone());
+    let audit = &context.audit;
+    let payload = json!({
+        "command": given,
+        "context": {
+            "tenantId": audit.tenant_id,
+            "audit": {
+                "performedByUserId": audit.performed_by_user_id,
+                "forAccountId": audit.for_account_id,
+            },
+        },
+    });
+    let (payload, at) = (js::stringify(&payload), now()?);
+    let values: [&(dyn ToSql + Sync); 4] = [&command.stream(), &resource, &payload, &at];
+    let kept = rows(handler, EVIDENCE, &values).await?;
+    let [kept] = kept.as_slice() else {
+        return Err(Error::State.into());
+    };
+    let (kept_resource, kept): (&str, Option<Value>) = (column(kept, 0)?, column(kept, 1)?);
+    let same = kept.is_some_and(|kept| js::identity(&kept) == js::identity(&given));
+    // Or the key was given to another sale.
+    (same && kept_resource == resource)
+        .then_some(())
+        .ok_or(Stop::Refused("sale-evidence-reused"))
+}
+
+/// `reduceItem` for an external sale, with everything that commits beside it. It
+/// refuses before it writes anything.
+async fn sell(
+    handler: &mut Handler<'_>,
+    context: &Context,
+    command: &Command,
+) -> Result<Value, Stop> {
+    let at = now()?;
+    let stock = match snapshot(handler, TENANT, command.account(), command.item()).await {
+        Err(Error::Handler) => return Err(Stop::Refused("stock-history-unavailable")),
+        stock => stock?.ok_or(Stop::Refused("item-not-found"))?,
+    };
+    if stock.item.location.as_deref() != Some(command.location()) {
+        return Err(Stop::Refused("storage-location-mismatch"));
+    }
+    let taken = command.take(stock.item.total, stock.held, &stock.holds);
+    let orders = taken
+        .protected()
+        .ok_or(Stop::Refused("protected-orders-invalid"))?;
+
+    let moved = [handler.mint("evt").await?];
+    let item = format!("inventory.item-{}", command.item());
+    let write = Append {
+        stream: &item,
+        loaded: stock.item.version,
+        events: &[decided(command.item_event(&taken))],
+    };
+    let named = Named {
+        ids: &moved,
+        occurred: None,
+    };
+    handler
+        .append_named(context, &[(write, Some(named))])
+        .await?;
+    let collision = handler.mint("ihc").await?;
+    if let Some(collided) = command.collision(&collision, &now()?, &taken) {
+        let stream = format!("inventory.hold-collision-{collision}");
+        handler
+            .append(context, &stream, 0, &[decided(collided)])
+            .await?;
+    }
+    let stream = command.stream();
+    let ids = [handler.mint("evt").await?];
+    let adjustment = (taken.applied > 0).then_some(moved[0].as_str());
+    let sale = command.sale(&ids[0], &at, taken.applied, adjustment, &orders);
+    let write = Append {
+        stream: &stream,
+        loaded: 0,
+        events: &[decided((RECORDED, command.event(&sale)))],
+    };
+    let named = Named {
+        ids: &ids,
+        occurred: Some(&at),
+    };
+    handler
+        .append_named(context, &[(write, Some(named))])
+        .await?;
+    execute(handler, APPLIED, &[&stream]).await?;
+    let claim = handler.mint("iaj").await?;
+    let values: [&(dyn ToSql + Sync); 6] = [
+        &stream,
+        &command.account(),
+        &command.item(),
+        &command.fingerprint(),
+        &claim,
+        &js::stringify(&sale),
+    ];
+    execute(handler, JOURNAL, &values).await?;
+    Ok(sale)
+}
+
+/// None while Inventory does not show the item for the account yet.
+pub async fn stock_count(
+    handler: &Handler<'_>,
+    account: &str,
+    item: &str,
+) -> Result<Option<Count>, Error> {
+    let found = rows(handler, COUNT, &[&account, &item]).await?;
+    found
+        .first()
+        .map(|row| {
+            Ok(Count {
+                counted: column(row, 0)?,
+                corrected: column(row, 1)?,
+            })
+        })
+        .transpose()
+}
+
+fn decided((kind, payload): Decision) -> Decided {
+    Decided { kind, payload }
+}
+
+async fn execute(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    values: &[&(dyn ToSql + Sync)],
+) -> Result<u64, Error> {
+    let statement = handler.prepare(sql).await?;
+    handler.execute(&statement, values).await
+}
+
+async fn rows(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    values: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error> {
+    let statement = handler.prepare(sql).await?;
+    handler.query(&statement, values).await
+}
+
+fn column<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
+    row.try_get(at).map_err(|_| Error::Database)
+}
