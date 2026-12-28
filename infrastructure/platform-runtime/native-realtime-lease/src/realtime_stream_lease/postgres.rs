@@ -286,6 +286,31 @@ mod tests {
     }
 
     #[test]
+    fn a_release_or_expiry_deletes_leases_and_locks_come_as_a_pair() {
+        let keys = ["global", "connection:fixture"];
+        for (command, tag, expected) in [
+            (Command::Release("lease"), "DELETE 1", Reply::Done),
+            (Command::Release("lease"), "DELETE 0", Reply::Done),
+            (Command::Release("lease"), "DELETE 2", Reply::Unexpected),
+            (Command::Release("lease"), "UPDATE 2", Reply::Unexpected),
+            (Command::CleanupExpired, "DELETE 7", Reply::Done),
+            (Command::CleanupExpired, "UPDATE 7", Reply::Unexpected),
+            (Command::EnsureCounters(keys), "INSERT 0 2", Reply::Done),
+            (
+                Command::EnsureCounters(keys),
+                "INSERT 0 1",
+                Reply::Unexpected,
+            ),
+        ] {
+            let completion = Completion {
+                tag: tag.into(),
+                counters: vec![],
+            };
+            assert_eq!(reply(command, completion), expected, "{tag}");
+        }
+    }
+
+    #[test]
     fn rejects_unexpected_renewal_counts_and_missing_counter_rows() {
         let op = || Command::Renew {
             lease_id: "lease",
