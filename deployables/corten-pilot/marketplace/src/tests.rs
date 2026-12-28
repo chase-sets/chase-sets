@@ -9591,7 +9591,11 @@ async fn an_item_a_set_and_the_items_like_it_say_their_printing_and_never_a_seal
     let (_, _, html) = pilot.send(get(ITEM_PAGE, None)).await;
     let like = &html[html.find(r#"aria-labelledby="similar-items""#).expect("the similar items")..];
     let like = &like[..like.find("</section>").unwrap()];
-    assert!(text(like).contains("Blastoise Base Set 2/102 Standard Set Foil Bulbasaur Base Set 44/102 Mew"), "{}", text(like));
+    let like_text = text(like);
+    assert!(
+        like_text.contains("Blastoise Base Set 2/102 Standard Set Foil Bulbasaur Base Set 44/102 No image yet Mew"),
+        "{like_text}"
+    );
     assert!(like.contains("Blastoise \u{2014} Base Set 2/102, Standard Set Foil\""), "{like}");
     // The set page's tiles are the home shelf's.
     let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
