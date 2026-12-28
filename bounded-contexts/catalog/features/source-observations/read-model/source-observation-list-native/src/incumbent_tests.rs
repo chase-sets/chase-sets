@@ -1,6 +1,6 @@
 //! Pins the TypeScript picture-host policy mirrored by `detail`.
 
-const PICTURE_HOSTS: &str = include_str!("../../../../api/providers/picture-hosts.ts");
+const PICTURE_HOSTS: &str = include_str!("../../../api/providers/picture-hosts.ts");
 
 fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
