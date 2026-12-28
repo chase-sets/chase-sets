@@ -170,6 +170,22 @@ describe("identity internal auth routes", () => {
     );
   });
 
+  it("turns passkey sign-in off for a person without one left", async () => {
+    const services = createServices();
+    const app = buildIdentityApi(services);
+
+    const response = await app.request("/internal/auth/users/usr_1/passkey-credential/disable", { method: "POST" });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ ok: true, userId: "usr_1" });
+    expect(services.users.commandHandler).toHaveBeenCalledTimes(1);
+    expect(services.users.commandHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        streamId: "identity.user-usr_1",
+        command: { type: "DisableAuthMethod", authMethod: "passkey" },
+      }),
+    );
+  });
   const subjectMarker = "synthetic-subject-marker-10295";
   const emailMarker = "synthetic-email-marker-10295@example.test";
 
