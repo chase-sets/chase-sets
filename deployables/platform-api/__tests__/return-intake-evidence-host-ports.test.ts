@@ -72,6 +72,8 @@ describe("return intake evidence", () => {
       const uploaded = await sharp(body).metadata();
       expect([uploaded.width, uploaded.height, uploaded.orientation]).toEqual([120, 80, 6]);
       expect(Buffer.from(body).includes("caller-camera-marker")).toBe(true);
+      // The Exif pointer to a GPS block (tag 0x8825), in the block's little-endian order.
+      expect(uploaded.exif?.includes(Buffer.from([0x25, 0x88, 0x04, 0x00]))).toBe(true);
 
       await withReturnShipments(async (services) => {
         const attachment = await services.uploadEvidence({
