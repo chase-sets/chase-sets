@@ -128,6 +128,22 @@ export function createChannelsEbayListingCheckRunners({
   });
 }
 
+export function createChannelsEbayListingLabelRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayListingLabels } = channels;
+  return createDurableJobLaneRunners({
+    workflowName: "channels.ebay-listing-labels",
+    laneCount: 1,
+    runLane: async () => ({
+      processed: await ebayListingLabels.processListingLabels(),
+      lastGlobalPosition: "0" as never,
+    }),
+  });
+}
+
 type CreateChannelsOutboundRunnersConfig = Readonly<{ channelsOutboundOperationLaneCount: number; workerId: string }>;
 export function createChannelsOutboundRunners({
   services,

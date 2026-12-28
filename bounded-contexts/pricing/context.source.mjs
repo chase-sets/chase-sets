@@ -661,7 +661,7 @@ export const contextManifest = {
         routeIds: ["account-desk-repricing", "account-desk-repricing-policy"],
         actions: ["Pause policy", "Resume policy", "Delete policy"],
         command: "Pricing repricing policy pause, resume and delete commands",
-        helperUses: ["navigateAfterWriteWithPlatformPostWriteToken"],
+        helperUses: ["navigateAfterWrite"],
       },
       destination: {
         routeId: "account-desk-repricing",
@@ -692,7 +692,7 @@ export const contextManifest = {
         routeId: "account-desk-repricing-policy",
         actions: ["Pause policy", "Resume policy"],
         command: "Pricing repricing policy pause, resume and delete commands",
-        helperUses: ["navigateAfterWriteWithPlatformPostWriteToken"],
+        helperUses: ["navigateAfterWrite"],
       },
       destination: {
         routeId: "account-desk-repricing-policy",
