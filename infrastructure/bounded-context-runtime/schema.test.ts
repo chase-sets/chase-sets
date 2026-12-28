@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BcApiEntry } from "@chase-sets/bounded-context-module";
+import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import {
   bootstrapApiModule,
   bootstrapContextDatabase,
@@ -280,6 +281,19 @@ describe("bounded context runtime schema", () => {
     expect(schemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_");
     expect(schemaSql).not.toContain("SET (fillfactor = 90)");
     expect(schemaSql).not.toContain("CREATE TABLE IF NOT EXISTS event_owner_stream_reservations");
+  });
+
+  it("takes the event-core schema out of a context's boot SQL wherever the context lists it", () => {
+    const first = "CREATE TABLE IF NOT EXISTS example_first (id text PRIMARY KEY);";
+    const last = "CREATE TABLE IF NOT EXISTS example_last (id text PRIMARY KEY);";
+
+    const schemaSql = composeModuleSchemaSql({ schemaSql: [first, eventCorePostgresSchemaSql, last].join("\n\n") });
+
+    expect(schemaSql).toContain(`${first}\n\n`);
+    expect(schemaSql).toContain(last);
+    expect(schemaSql.split("CREATE TABLE IF NOT EXISTS event_store_events").length).toBe(2);
+    expect(schemaSql).not.toMatch(/\bALTER (?:TABLE|SEQUENCE)\b/);
+    expect(schemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_");
   });
 
   it("applies ledgered schema migrations under an advisory lock", async () => {

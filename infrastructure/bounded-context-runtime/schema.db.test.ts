@@ -430,7 +430,10 @@ describeDb("applies a migration data step atomically", () => {
     const observed = observeForwardedSql(pool);
     const failure = await bootstrap([migration], observed.pool).catch((error: unknown) => error);
 
-    expect(observed.forwarded).toEqual(baseline.forwarded);
+    // A successful bootstrap also ends with the invalid index report.
+    expect(observed.forwarded).toEqual(
+      baseline.forwarded.filter((entry) => !entry.sql.includes(invalidIndexReadMarker)),
+    );
     expect(stepCalls).toBe(0);
     expect(failure).toMatchObject({
       message: `Schema migration ${migrationId} has a data step, so its statements run in a transaction and cannot use CONCURRENTLY.`,

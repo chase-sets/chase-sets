@@ -31,7 +31,7 @@ Large `event_store_events` indexes also moved out of boot schema SQL. They run a
 
 The `ALTER SEQUENCE` and `ALTER TABLE` statements that add columns to databases from earlier releases run once, in `20261228_event_store_table_upgrades`. The boot SQL is one query and so one transaction, and even an `ALTER TABLE` that changes nothing locks its table until that transaction ends. Do not add `ALTER TABLE` on an event or subscription table to the boot SQL.
 
-`20261228_event_store_redundant_indexes` drops three indexes on `event_store_events` that repeat another one: `event_store_events_stream_idx` (the stream version constraint), `event_store_events_global_idx` (the primary key) and `event_store_events_type_idx` (`event_store_events_type_global_idx`). A rollback to an earlier release does not recreate them, because its index migration is already recorded, and its queries use the remaining indexes.
+`20261228_event_store_redundant_indexes` drops three indexes on `event_store_events` that repeat another one: `event_store_events_stream_idx` (the stream version constraint), `event_store_events_global_idx` (the primary key) and `event_store_events_type_idx` (`event_store_events_type_global_idx`). A rollback to an earlier release does not recreate them, because its index migration is already recorded, and its queries use the remaining indexes. Payments is the exception: earlier releases run its event indexes from the boot SQL, so a rollback builds the three again there and blocks Payments appends while it does. A later release does not drop them a second time.
 
 Context-owned read-model indexes can stay in additive boot schema SQL unless production evidence shows they need the same concurrent-index treatment.
 

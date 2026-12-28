@@ -322,9 +322,8 @@ export function composeModuleSchemaSql(module: Pick<BcApiModule, "schemaSql">): 
   const eventCoreSchemaSql = eventCoreBootstrapSchemaSql.trim();
   const rawEventCoreSchemaSql = eventCorePostgresSchemaSql.trim();
   const moduleSchemaSql = module.schemaSql.trim();
-  const normalizedModuleSchemaSql = moduleSchemaSql.startsWith(rawEventCoreSchemaSql)
-    ? moduleSchemaSql.slice(rawEventCoreSchemaSql.length).trim()
-    : moduleSchemaSql;
+  // Wherever a context lists it, or its migration statements would run at every bootstrap again.
+  const normalizedModuleSchemaSql = moduleSchemaSql.replace(rawEventCoreSchemaSql, "").trim();
 
   return [eventCoreSchemaSql, eventSubscriptionSchemaSql.trim(), normalizedModuleSchemaSql]
     .filter((schemaSql) => schemaSql.length > 0)
