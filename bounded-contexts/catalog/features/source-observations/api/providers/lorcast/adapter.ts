@@ -566,7 +566,7 @@ function createLorcastCardPayload(input: {
   const set = normalizeLorcastSet(input.card.set ?? {});
   const imageUrls = imageUrlsFromCard(input.card);
   const tcgplayerProductId = stringValue(input.card.tcgplayer_id);
-  const releaseDate = stringValue(input.card.released_at) ?? set.releaseDate;
+  const releaseDate = stringValue(input.card.released_at);
   const releaseYear = yearFromDate(releaseDate);
   const externalCatalogItemReferences = tcgplayerProductId
     ? [{ providerKey: "tcgplayer" as const, externalKey: `product:${tcgplayerProductId}` }]

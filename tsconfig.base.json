@@ -906,6 +906,9 @@
       "@chase-sets/stripe-config/webhook-events.json": [
         "./infrastructure/stripe-config/webhook-events.json"
       ],
+      "@chase-sets/stripe-config/wire": [
+        "./infrastructure/stripe-config/wire.ts"
+      ],
       "@chase-sets/stripe-connect": [
         "./infrastructure/stripe-connect/index.ts"
       ],

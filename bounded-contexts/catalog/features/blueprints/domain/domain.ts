@@ -333,7 +333,10 @@ export const decideBlueprint: AggregateDecider<BlueprintState, BlueprintCommand,
       ];
     case "ArchiveBlueprint":
       requireCreatedBlueprint(state);
-      assert(state.status === "deprecated", "Only deprecated blueprints can be archived.");
+      assert(
+        state.status === "draft" || state.status === "deprecated",
+        "Only draft or deprecated blueprints can be archived.",
+      );
 
       return [
         {

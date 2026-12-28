@@ -64,6 +64,8 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     const MEMBERS: &'static [&'static str];
     /// Events in its streams that leave a record as it is.
     const BESIDE: &'static [&'static str] = &[];
+    /// Whether one that was never published can be archived.
+    const DRAFTS_END: bool = false;
 
     /// Reads a body, before anyone looks at the record.
     fn sent(body: &Value) -> Result<Self, Refused>;
@@ -84,7 +86,7 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
 /// A record as its events wrote it. What an event does not say, an answer does not either.
 #[derive(Debug)]
 pub struct Written<K> {
-    id: String,
+    pub id: String,
     pub status: Status,
     said: Map<String, Value>,
     kind: PhantomData<fn() -> K>,
@@ -175,6 +177,12 @@ impl<K: Kind> Command<K> {
             }
             Self::Publish => (Status::Draft, "draft", "published", events.published),
             Self::Deprecate => (Status::Active, "active", "deprecated", events.deprecated),
+            Self::Archive if K::DRAFTS_END => {
+                let ends = matches!(now.status, Status::Draft | Status::Deprecated);
+                let told = format!("Only draft or deprecated {many} can be archived.");
+                must(ends, &told)?;
+                return Ok((events.archived, json!({})));
+            }
             Self::Archive => (
                 Status::Deprecated,
                 "deprecated",
@@ -277,6 +285,10 @@ pub mod tests {
         ] {
             assert_eq!(life.does(step.clone()).unwrap(), json!({}));
             let refused = life.does(step).unwrap_err();
+            let was = match status {
+                "archived" if K::DRAFTS_END => "draft or deprecated",
+                _ => was,
+            };
             assert_eq!(refused, format!("Only {was} {many} can be {done}."));
             let revised = life.does(Command::Revise(about.clone()));
             if status == "archived" {
@@ -288,6 +300,16 @@ pub mod tests {
             let now = serde_json::to_value(&life.0).unwrap();
             assert_eq!(now["id"], "x_1");
             assert_eq!(now["status"], status);
+        }
+        let mut draft = Life::<K>(None);
+        draft.does(Command::Create("x_2".into(), about)).unwrap();
+        let ended = draft.does(Command::Archive);
+        if K::DRAFTS_END {
+            assert_eq!(ended.unwrap(), json!({}));
+            assert_eq!(draft.0.unwrap().status, Status::Archived);
+        } else {
+            let refused = format!("Only deprecated {many} can be archived.");
+            assert_eq!(ended.unwrap_err(), refused);
         }
         for kind in K::BESIDE {
             let before = life.told();

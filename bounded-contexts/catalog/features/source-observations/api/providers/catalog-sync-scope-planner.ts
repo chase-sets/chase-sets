@@ -418,6 +418,20 @@ export function catalogSyncProviderConsumesCredits(providerKey: string): boolean
   return providerKey.toLowerCase() === "scrydex";
 }
 
+/** Whether a settled unit can be asked again at no cost: Catalog calls the provider itself and spends no credits. */
+export function catalogSyncUnitIsFreeToRepeat(
+  unit: Readonly<{
+    providerKey: string;
+    childExecutionScope: Pick<SourceObservationIntegrationJobScope, "execution"> | null;
+  }>,
+): boolean {
+  return (
+    unit.childExecutionScope !== null &&
+    !unit.childExecutionScope.execution &&
+    !catalogSyncProviderConsumesCredits(unit.providerKey)
+  );
+}
+
 // A profile can be corrected in place without a profileVersion bump, so the
 // version alone does not say what a settled import produced. This digest
 // covers the profile content that shapes observations and promotion, and
