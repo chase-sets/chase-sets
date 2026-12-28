@@ -139,6 +139,63 @@ describe("Listing Evidence Policy runtime", () => {
     expect(rollbackValue.rules).toEqual(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules);
   });
 
+  it.each([
+    ["effectiveFrom", { effectiveFrom: "next week", effectiveUntil: null }],
+    ["effectiveFrom", { effectiveFrom: "2026-02-30T00:00:00Z", effectiveUntil: null }],
+    ["effectiveFrom", { effectiveFrom: "2026", effectiveUntil: null }],
+    ["effectiveUntil", { effectiveFrom: "2026-08-01T00:00:00Z", effectiveUntil: "not-a-date" }],
+    ["effectiveUntil", { effectiveFrom: "2026-08-01T00:00:00Z", effectiveUntil: "2027-02-29T00:00:00Z" }],
+    ["effectiveUntil", { effectiveFrom: "2026-08-01T00:00:00Z", effectiveUntil: "2027-01-01T00:00:00+16:00" }],
+    ["effectiveUntil", { effectiveFrom: "2026-08-01T00:00:00Z", effectiveUntil: "2026-08-01T00:00:00Z" }],
+  ])("refuses an unusable %s in %j before it reads or changes a policy", async (key, times) => {
+    const { policies, documents } = createPolicies();
+    const db = createDb();
+    const runtime = createListingEvidencePolicyRuntime({ db, policies });
+    const draft = await runtime.createDraft(
+      { policyName: "August evidence", rules: LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules, actorUserId: "usr_admin" },
+      context,
+    );
+    const validation = await runtime.validateDraft(draft.documentId, "usr_reviewer", context);
+    const before = structuredClone([...documents]);
+    const query = vi.spyOn(db, "query");
+
+    await expect(
+      runtime.activateDraft(
+        draft.documentId,
+        { ...times, impactAcknowledgmentHash: validation.impactPreview.previewHash, actorUserId: "usr_activator" },
+        context,
+      ),
+    ).rejects.toThrow(key === "effectiveFrom" ? "An explicit effective time is required" : `${key} must be`);
+    expect(query).not.toHaveBeenCalled();
+    expect([...documents]).toEqual(before);
+  });
+
+  it.each(["2026-08-01", "2026-08-01T00:00Z", "2026-08-01T00:00:00.123456-05:00"])(
+    "activates from the ISO-8601 time %s",
+    async (effectiveFrom) => {
+      const { policies } = createPolicies();
+      const runtime = createListingEvidencePolicyRuntime({ db: createDb(), policies });
+      const draft = await runtime.createDraft(
+        { policyName: "August evidence", rules: LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules, actorUserId: "usr_admin" },
+        context,
+      );
+      const validation = await runtime.validateDraft(draft.documentId, "usr_reviewer", context);
+
+      await expect(
+        runtime.activateDraft(
+          draft.documentId,
+          {
+            effectiveFrom,
+            effectiveUntil: "2026-10-01T00:00:00Z",
+            impactAcknowledgmentHash: validation.impactPreview.previewHash,
+            actorUserId: "usr_activator",
+          },
+          context,
+        ),
+      ).resolves.toMatchObject({ version: 1 });
+    },
+  );
+
   it("reports stale stable-identity references without validating the draft", async () => {
     const { policies } = createPolicies();
     const db = createDb();
