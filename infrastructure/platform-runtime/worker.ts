@@ -1019,8 +1019,12 @@ export function startProjectionDispatchPump(
         } else if (outcome === "failed") failures++;
         // Contended: not a failure, as for a pass above. After a failover every group is here
         // and backing off kept most away from the host for longer than they had waited for it.
-        // Each try reads the group again, so it pauses for 2 to 6 polls.
-        else delay *= 2 + 4 * random();
+        // Each try reads the group again, so it pauses for 2 to 6 polls. That it was read ends
+        // the outage in which its passes failed, so what those had backed off to goes too.
+        else {
+          failures = 0;
+          delay *= 2 + 4 * random();
+        }
       }
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {

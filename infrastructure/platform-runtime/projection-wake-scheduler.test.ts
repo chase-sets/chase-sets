@@ -1384,6 +1384,36 @@ describe("delegated projection wakes", () => {
       vi.useRealTimers();
     }
   });
+  it("forgets the failures of an outage once a recovery finds the host only busy", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      const attest = f.port.attest.getMockImplementation()!;
+      f.port.attest.mockRejectedValue(new Error("connection refused"));
+      const failed: number[] = [];
+      const asked: number[] = [];
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        random: () => 0,
+        onFailure: () => failed.push(Date.now() / 1_000),
+        recover: async () => {
+          asked.push(Date.now() / 1_000);
+          return false;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(64_000);
+      expect(failed).toEqual([0, 1, 3, 7, 15, 31, 63]);
+      f.port.attest.mockImplementation(attest);
+      f.state.recovery = true;
+      await vi.advanceTimersByTimeAsync(64_500);
+      await pump.stop();
+      expect(asked).toEqual([123, 125, 127]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("reports contention without calling the host while another owner holds the lease", async () => {
     const leaseHeld = vi.fn(async () => true);
     const f = selectedProjection({ dispatch: { leaseHeld } });
