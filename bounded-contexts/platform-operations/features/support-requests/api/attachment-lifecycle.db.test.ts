@@ -45,7 +45,7 @@ import {
   type SupportRequestEvent,
 } from "../domain/domain";
 import { hashParticipantRequest } from "../domain/participant-attempt";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -1042,7 +1042,7 @@ describeDb("Support evidence cleanup claims on real PostgreSQL (AC-E1, AC-E2, AC
         runtime.getAttachment({
           supportRequestId: owner.supportRequestId,
           attachmentId: manifest.items[0]!.attachmentId,
-          actor: evidenceActor("platform-admin", ["support.view"], false, "acc_unrelated"),
+          actor: staffEvidenceActor(false, "acc_unrelated"),
         }),
       ).rejects.toMatchObject({ status: 404 });
     });

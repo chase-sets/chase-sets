@@ -12,7 +12,7 @@ Before `PRODUCTION_MARKETPLACE_PUBLIC_ENABLED=true`, support operations must ver
 
 - buyer and seller issue opening works against staging order sources;
 - urgent and overdue requests appear in the operations queue;
-- `/support/requests` in the Corten admin loads the Support-owned operations queue for an actor with `support.manage`;
+- `/support/requests` in the Corten admin loads the Support-owned operations queue for an actor with `support.platform.manage`;
 - evidence, response, escalation, resolution, close, and cancel endpoints are rehearsed;
 - refund-producing resolutions are visible to Payments;
 - open support requests hold seller proceeds in Settlement;
@@ -28,7 +28,7 @@ The admin Support operations route is contributed by the Support bounded context
 
 ## Platform-Funded Remedy Runbook
 
-Only operators holding the purpose-specific `support.remedies.*` capabilities may use this workflow. `support.manage` alone is insufficient. Before requesting a reservation, compare the case evidence, enter the buyer remedy, seller/platform allocation, return directive, and refund trigger independently, then review the server-produced exposure preview. The preview is advisory; the server re-evaluates the active policy when the proposal and each approval are submitted.
+Only operators holding the purpose-specific `support.remedies.*` capabilities may use this workflow. `support.platform.manage` alone is insufficient. Before requesting a reservation, compare the case evidence, enter the buyer remedy, seller/platform allocation, return directive, and refund trigger independently, then review the server-produced exposure preview. The preview is advisory; the server re-evaluates the active policy when the proposal and each approval are submitted.
 
 Use these recovery paths:
 
