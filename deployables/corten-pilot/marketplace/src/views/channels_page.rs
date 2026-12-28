@@ -939,11 +939,11 @@ fn EbaySetupProblems<'a>(
                                 .find(|location| location.storage_location_id == pair.storage_location_id)
                                 .map_or(pair.storage_location_id.as_str(), |location| location.name.as_str());
                             <li>
-                                {if problem.reason == "missing" {
-                                    p.ebay_setup_check_location_missing(name)
+                                if problem.reason == "missing" {
+                                    {p.ebay_setup_check_location_missing(name)}
                                 } else {
-                                    p.ebay_setup_check_location_off(name)
-                                }}
+                                    {p.ebay_setup_check_location_off(name)}
+                                }
                             </li>
                         }
                     } else {
