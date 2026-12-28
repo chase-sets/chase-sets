@@ -1341,12 +1341,13 @@ describe("delegated projection wakes", () => {
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
+        random: () => 0,
         onFailure,
         recover,
         onRecovery: (outcome) => outcomes.push(outcome),
         onPass: (step) => steps.push(step),
       });
-      // Contended and failed attempts back off (1 s, then 2 s); a recovery polls at once.
+      // A contended attempt pauses for 2 polls or more, a failed one backs off (1 s); a recovery polls at once.
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
       expect(outcomes).toEqual(["contended", "failed", "recovered"]);

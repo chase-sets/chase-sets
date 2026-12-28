@@ -824,7 +824,8 @@ const STATUS_REPEAT_LIMIT_MS = 300_000;
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
 // host's own leased reset and replay (createNativeProjectionDispatchRecovery); a
-// failed recovery counts as a failure and backs off like a failed pass. A rebuild that
+// failed recovery counts as a failure and backs off like a failed pass. One that found
+// the group or the host's admission held only pauses for a few polls. A rebuild that
 // only a blocked stream holds open is not one: each later recovery applies the other
 // streams' new events, so it is polled like a caught-up group.
 export function startProjectionDispatchPump(
@@ -1015,7 +1016,11 @@ export function startProjectionDispatchPump(
         } else if (outcome === "recovered") {
           failures = 0;
           delay = 1;
-        } else failures++;
+        } else if (outcome === "failed") failures++;
+        // Contended: not a failure, as for a pass above. After a failover every group is here
+        // and backing off kept most away from the host for longer than they had waited for it.
+        // Each try reads the group again, so it pauses for 2 to 6 polls.
+        else delay *= 2 + 4 * random();
       }
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {
