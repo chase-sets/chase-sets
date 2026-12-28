@@ -34,6 +34,10 @@ export const checkedServerExports = new Map([
     ]),
   ],
   ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
+  [
+    "bounded-contexts/commercial-terms",
+    new Set(["createIdentityCommercialTermsAccountSource", "createNoopCommercialTermsResolver"]),
+  ],
   ["bounded-contexts/customer-feedback", new Set()],
   ["bounded-contexts/fulfillment", new Set()],
   [
