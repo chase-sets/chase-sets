@@ -183,16 +183,19 @@ describe("operator RBAC", () => {
       "wake-stalled-job",
     ]);
     expect(canViewOperationsAttentionSource("support-request-deadline", ["projection-operations.view"])).toBe(false);
-    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.manage"])).toBe(true);
+    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.view", "support.manage"])).toBe(
+      false,
+    );
+    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.platform.manage"])).toBe(true);
   });
 
   it("grants every source to an operator holding all the required permissions", () => {
     const all = operationsAttentionSourcesForPermissions([
       "projection-operations.view",
-      "support.manage",
+      "support.platform.manage",
       "platform-feedback.view",
     ]);
-    expect(all).toHaveLength(5);
+    expect(all).toHaveLength(6);
   });
 });
 

@@ -1271,14 +1271,13 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       sharedReferences: exclusion.sharedReferences,
       async acquire(request) {
         const session = await exclusion.acquire(request);
-        let committed = 0;
         return {
           ...session,
-          async commandHandler(command) {
-            const result = await session.commandHandler(command);
-            committed += 1;
-            if (input.crash === "c" && committed === 1) throw lostLease();
-            return result;
+          async applyCommands(commands, commandContext) {
+            if (input.crash !== "c") return session.applyCommands(commands, commandContext);
+            // Earlier releases committed each command on its own, so their worker could die between two.
+            await session.applyCommands(commands.slice(0, 1), commandContext);
+            throw lostLease();
           },
         };
       },
