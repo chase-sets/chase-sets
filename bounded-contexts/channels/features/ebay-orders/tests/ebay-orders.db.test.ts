@@ -739,7 +739,10 @@ describe("eBay sales", () => {
 
     const undone: [string, (order: Order) => Record<string, unknown>][] = [
       ["failed", (order) => lineRefund(order, { ...issued, refundStatus: "FAILED" })],
-      ["is no longer listed", (order) => ({ orderPaymentStatus: "PAID", lineItems: order.lineItems })],
+      [
+        "is no longer listed",
+        (order) => ({ ...lineRefund(order, {}), orderPaymentStatus: "PAID", lineItems: order.lineItems }),
+      ],
     ];
     it.each(undone)(
       "offers an order to pack again when its refund %s before the seller answers",
