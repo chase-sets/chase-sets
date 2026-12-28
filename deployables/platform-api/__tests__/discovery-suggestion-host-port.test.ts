@@ -7,7 +7,7 @@ import { buildDiscoverySuggestionHostPorts } from "../src/discovery-suggestion-r
 const path = "/api/marketplace/items/suggest?q=ember";
 const origin =
   "http://discovery-suggestion-proof-chase-sets-platform-discovery-sugges.chase-sets-platform.svc.cluster.local:8080";
-const incumbent = { catalogItemId: "incumbent", slug: "incumbent", title: "Ember", subtitle: null, category: null };
+const incumbent = { catalogItemId: "incumbent", slug: "incumbent", title: "Ember", subtitle: null, category: null, cardVariant: null };
 const candidate = { ...incumbent, catalogItemId: "reader", slug: "reader" };
 
 afterEach(() => {
