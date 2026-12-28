@@ -135,8 +135,8 @@ pub struct Usage {
 }
 
 impl Listing {
-    /// The candidate row, or the throw for a listing with nothing available.
-    pub fn read(row: &Map<String, Value>) -> Result<Self, Stop> {
+    /// The candidate row, `None` for a listing with nothing available.
+    pub fn read(row: &Map<String, Value>) -> Result<Option<Self>, Stop> {
         let count = |name: &str| match present(row.get(name)) {
             None => Ok(None),
             Some(count) => count.as_i64().map(Some).ok_or(Stop::Shape),
@@ -149,7 +149,11 @@ impl Listing {
                 .map(Some)
                 .ok_or(Stop::Shape),
         };
-        Ok(Self {
+        let available = count("availableQuantity")?.unwrap_or_default();
+        if available <= 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self {
             seller: text(row, "sellerAccountId")?,
             item: text(row, "inventoryItemId")?,
             catalog: text(row, "catalogItemId")?,
@@ -165,15 +169,13 @@ impl Listing {
                 .get("shippingAllowancePercentageBps")
                 .cloned()
                 .ok_or(Stop::Shape)?,
-            available: count("availableQuantity")?
-                .filter(|available| *available > 0)
-                .ok_or(Stop::Poison)?,
+            available,
             limits: [
                 count("maxUnitsPerOrder")?,
                 count("maxUnitsPerDay")?,
                 count("maxUnitsPerCustomerAccount")?,
             ],
-        })
+        }))
     }
 
     /// Whether the buyer's earlier units have to be counted.
@@ -188,6 +190,12 @@ impl Listing {
             .zip([0, usage.day, usage.customer])
             .filter_map(|(limit, used)| limit.map(|limit| limit.saturating_sub(used)))
             .fold(self.available, i64::min)
+    }
+
+    /// Whether the listing, still the one the offer was accepted on, has too
+    /// little left for it.
+    pub fn short(&self, offer: &Offer, usage: Usage) -> bool {
+        self.matches(offer).is_ok() && self.allowed(usage) < offer.quantity
     }
 
     /// The committed listing must still be the one the offer was accepted on.
@@ -232,7 +240,7 @@ pub struct Priced {
 /// line `normalizeOrderLines` keeps.
 pub fn price(offer: &Offer, listing: &Listing, usage: Usage) -> Result<Priced, Stop> {
     listing.matches(offer)?;
-    if listing.allowed(usage) < offer.quantity {
+    if listing.short(offer, usage) {
         return Err(Stop::Poison);
     }
     let fee = offer.price.share_up(offer.fee_bps)?.plus(offer.fee_fixed)?;
