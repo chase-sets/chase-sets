@@ -26,6 +26,7 @@ import type {
 } from "../../domain/domain";
 import { sourceObservationLinkExternalKey } from "../../domain/domain";
 import type { CatalogProviderIntegrationProfile } from "../provider-integration-profiles";
+import { isKnownPictureUrl } from "../providers/picture-hosts";
 import {
   promoteAsDraftBypassesDegradedIdentity,
   validatePromotionDisplayIdentity,
@@ -132,6 +133,13 @@ export type CatalogProviderPromotionCommandPlanResult =
 
 type CatalogProviderPromotionPreflightBlocked = Extract<CatalogProviderPromotionPreflight, { status: "blocked" }>;
 
+/**
+ * How a plan without a stored picture treats the Item's own, when not in the usual way. `kept` leaves it alone.
+ * `unchecked` names every address of the provider, as earlier releases did. It only recognizes or finishes one of
+ * their plans, for an Item that already shows each of these addresses, so it never writes one.
+ */
+export type CatalogProviderPromotionPicturePlan = "kept" | "unchecked";
+
 export type CatalogProviderPromotionPlanInput = Readonly<{
   profile: CatalogProviderIntegrationProfile;
   profileKey: string;
@@ -146,6 +154,7 @@ export type CatalogProviderPromotionPlanInput = Readonly<{
   setReferenceId?: ReferenceRecordId;
   metadata: Readonly<{ title: string; subtitle: string }>;
   productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
   productContentsPromotion?: SourceObservationProductContentsPromotion | null;
   preflight?: CatalogProviderPromotionPreflight;
 }>;
@@ -266,7 +275,11 @@ function constructCatalogProviderPromotionCommands(
     };
   }
 
-  const commands = commandsForNormalizedKind(input);
+  const planned = commandsForNormalizedKind(input);
+  const commands =
+    input.picturePlan === "kept"
+      ? planned.filter(({ type }) => type !== "SetCatalogItemImageUrls" && type !== "SetCatalogItemProductAssetSets")
+      : planned;
   const productContents = productContentsPromotionPlan({
     catalogItemId: input.catalogItemId,
     promotion: input.productContentsPromotion ?? input.normalized.productContentsPromotion ?? null,
@@ -765,6 +778,31 @@ function requirePromotionField(
   });
 }
 
+/**
+ * The provider's own addresses that an Item shows while Catalog holds no copy of the picture. An address Catalog
+ * would not ask for a picture is not shown either, so no browser is sent there.
+ */
+export function shownPictureAddresses(
+  input: Readonly<{ normalized: SourceObservationNormalized; providerKey: string }>,
+): readonly string[] {
+  const { normalized, providerKey } = input;
+  return normalized.kind === "pokemon-card" || normalized.kind === "pokemon-sealed-product"
+    ? normalized.imageUrls.filter((url) => isKnownPictureUrl(providerKey, url))
+    : [];
+}
+
+function plannedImageUrls(
+  input: Readonly<{
+    normalized: Extract<SourceObservationNormalized, { imageUrls: readonly string[] }>;
+    providerKey: string;
+    productAssetSet: ProductAssetSet | null;
+    picturePlan?: CatalogProviderPromotionPicturePlan;
+  }>,
+): readonly string[] {
+  if (input.productAssetSet) return productAssetSetCompatibilityImageUrls(input.productAssetSet);
+  return input.picturePlan === "unchecked" ? [...input.normalized.imageUrls] : shownPictureAddresses(input);
+}
+
 function commandsForNormalizedKind(input: {
   profile: CatalogProviderIntegrationProfile;
   providerKey: string;
@@ -777,6 +815,7 @@ function commandsForNormalizedKind(input: {
   setReferenceId?: ReferenceRecordId;
   metadata: Readonly<{ title: string; subtitle: string }>;
   productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
 }): readonly CatalogItemCommand[] {
   switch (input.normalized.kind) {
     case "pokemon-card":
@@ -947,11 +986,10 @@ function pokemonCardCommands(input: {
   expansionReferenceId: ReferenceRecordId;
   metadata: Readonly<{ title: string; subtitle: string }>;
   productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
 }): readonly CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
-  const imageUrls = input.productAssetSet
-    ? productAssetSetCompatibilityImageUrls(input.productAssetSet)
-    : [...input.normalized.imageUrls];
+  const imageUrls = plannedImageUrls(input);
 
   if (input.mode === "create") {
     commands.push({
@@ -1036,6 +1074,7 @@ function pokemonSealedProductCommands(input: {
   expansionReferenceId: ReferenceRecordId;
   metadata: Readonly<{ title: string; subtitle: string }>;
   productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
 }): readonly CatalogItemCommand[] {
   const commands = commonPokemonSealedProductCatalogItemCommands(
     input,
@@ -1059,13 +1098,12 @@ function commonPokemonSealedProductCatalogItemCommands(
     catalog: CatalogProviderPromotionResolvedCatalogMapping;
     metadata: Readonly<{ title: string; subtitle: string }>;
     productAssetSet: ProductAssetSet | null;
+    picturePlan?: CatalogProviderPromotionPicturePlan;
   },
   tags: readonly string[],
 ): CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
-  const imageUrls = input.productAssetSet
-    ? productAssetSetCompatibilityImageUrls(input.productAssetSet)
-    : [...input.normalized.imageUrls];
+  const imageUrls = plannedImageUrls(input);
 
   if (input.mode === "create") {
     commands.push({
@@ -1224,6 +1262,7 @@ function lorcanaCardPrintCommands(input: {
   setReferenceId: ReferenceRecordId;
   metadata: Readonly<{ title: string; subtitle: string }>;
   productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
 }): readonly CatalogItemCommand[] {
   const commands = commonLorcanaCatalogItemCommands(input, lorcanaCatalogItemTags(input.profile, input.normalized));
   commands.splice(
@@ -1245,6 +1284,7 @@ function lorcanaSealedProductCommands(input: {
   setReferenceId: ReferenceRecordId;
   metadata: Readonly<{ title: string; subtitle: string }>;
   productAssetSet: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
 }): readonly CatalogItemCommand[] {
   const commands = commonLorcanaCatalogItemCommands(input, lorcanaCatalogItemTags(input.profile, input.normalized));
   commands.splice(
@@ -1265,13 +1305,12 @@ function commonLorcanaCatalogItemCommands(
     catalog: CatalogProviderPromotionResolvedCatalogMapping;
     metadata: Readonly<{ title: string; subtitle: string }>;
     productAssetSet: ProductAssetSet | null;
+    picturePlan?: CatalogProviderPromotionPicturePlan;
   },
   tags: readonly string[],
 ): CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
-  const imageUrls = input.productAssetSet
-    ? productAssetSetCompatibilityImageUrls(input.productAssetSet)
-    : [...input.normalized.imageUrls];
+  const imageUrls = plannedImageUrls(input);
 
   if (input.mode === "create") {
     commands.push({

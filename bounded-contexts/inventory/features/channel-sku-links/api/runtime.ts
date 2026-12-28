@@ -11,9 +11,10 @@ import {
 } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import type { InventoryCatalogItemServices } from "../../inventory-items/integrations/catalog/runtime";
-import type {
-  InventoryProductOption,
-  InventorySelectedOptionEntry,
+import {
+  readStoredSchema,
+  type InventoryProductOption,
+  type InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
 import {
   channelSkuPrintingConfirmationDimensionId,
@@ -333,21 +334,22 @@ export function createInventoryChannelSkuLinkRuntime(deps: InventoryChannelSkuLi
     }
     if (row.state === "needs-you" && row.catalogItemId && row.dimensionId) {
       const item = await deps.catalogItems.getCatalogItem(row.catalogItemId);
-      const dimension = item?.product_schema?.dimensions.find((candidate) => candidate.dimensionId === row.dimensionId);
-      // Only the options the facts still allow are offered, in Catalog order.
-      const options = dimension
-        ? sellerOptions(dimension.allowedOptions.filter((option) => row.questionOptions.includes(option.optionId)))
-        : [];
-      if (dimension && dimension.dimensionName.trim() && options.length > 0) {
+      const question = readStoredSchema(() => {
+        const dimension = item?.product_schema?.dimensions.find((one) => one.dimensionId === row.dimensionId);
+        if (!dimension) return null;
+        // Only the options the facts still allow are offered, in Catalog order.
+        const allowed = dimension.allowedOptions.filter((option) => row.questionOptions.includes(option.optionId));
+        return {
+          dimensionId: dimension.dimensionId,
+          dimensionName: dimension.dimensionName.trim(),
+          options: sellerOptions(allowed),
+        };
+      });
+      if (question && question.dimensionName && question.options.length > 0) {
         return {
           ...base,
           reason: channelSkuHeldReason(row.reason, "choose-details"),
-          action: {
-            kind: "choose-option",
-            dimensionId: dimension.dimensionId,
-            dimensionName: dimension.dimensionName.trim(),
-            options,
-          },
+          action: { kind: "choose-option", ...question },
         };
       }
       return { ...base, reason: "not-in-catalog", action: { kind: "ignore" } };

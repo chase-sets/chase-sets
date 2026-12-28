@@ -518,8 +518,8 @@ async function setPage(page) {
 
 // Cards that differ only in their printing are told apart wherever they are offered, and the longest
 // printing's name is whole in the narrowest tile.
+const longest = "Premium Parallel Set - Master Ball";
 async function printings(page, js, theme) {
-  const longest = "Premium Parallel Set - Master Ball";
   const show = (at) => at.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
@@ -567,30 +567,36 @@ async function printings(page, js, theme) {
     await show(like);
     if (js) await capture(page, "printing-similar-" + width, theme);
 
-    // Where money is spent: the bulk add, a listing, its seller's page and checkout start.
+    // Where money is spent: the bulk add, a listing, its seller's page, checkout start, the cart
+    // and checkout. The last three read the printing by the item's id.
     const start = new URLSearchParams({
       source: "buy-now",
       listingId: "printed-4",
+      catalogItemId: "cat_printed_4",
       itemTitle: "Pikachu",
       itemSubtitle: "Scarlet & Violet 151 #25",
       quantity: "1",
       priceAmount: "749.00",
       priceCurrencyCode: "USD",
       sellerName: "Chase Sets",
-      cardVariant: longest,
     });
-    for (const [place, path] of [
+    for (const [place, path, session, count = 1] of [
       ["bulk", "/search/cart?q=printings"],
       ["listing", "/listings/printed-4"],
       ["seller", "/accounts/printings"],
       ["checkout-start", "/checkout/buy/readiness?" + start],
+      ["cart", "/account/cart", "buyer", 2],
+      ["checkout", "/checkout/buy/session/chk_1", "payer"],
     ]) {
+      if (session) await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
       await visit(page, path);
+      // A phone folds checkout's summary above the form.
+      if (place === "checkout" && width < 1024) await page.locator("[data-phone-summary] > summary").click();
       // The bulk add is a sheet over results that say it too.
       const region = page.locator(place === "bulk" ? "#bulk-cart" : "main");
-      const said = region.getByText(longest, { exact: true });
-      await expect(said).toHaveCount(1);
-      await expect(said).toBeVisible();
+      const shown = region.getByText(longest, { exact: true }).filter({ visible: true });
+      await expect(shown).toHaveCount(count);
+      const said = shown.first();
       const fits = await said.evaluate((el) => {
         const words = document.createRange();
         words.selectNodeContents(el);
@@ -601,6 +607,7 @@ async function printings(page, js, theme) {
       if (place !== "listing") await show(said);
       if (js) await capture(page, "printing-" + place + "-" + width, theme);
     }
+    await page.context().clearCookies({ name: "chase_sets_session" });
   }
   await page.setViewportSize({ width: 390, height: 844 });
   if (!js) return;
@@ -986,7 +993,7 @@ async function inspectCart(page, js, theme) {
   await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  const remove = first.getByRole("button", { name: "Remove", exact: true });
+  const remove = first.getByRole("button", { name: /^Remove: / });
   await remove.focus();
   await expect(remove).toBeFocused();
   // The checkout bar leaves the screen edge while a line's control has focus, so nothing covers the control.
@@ -1100,7 +1107,7 @@ async function deliveredCart(page, js, theme) {
   await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
   await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
   await expect(summary).toContainText("Save an estimated $6.12 delivered");
-  await expect(summary).toContainText("Charizard · Card Vault");
+  await expect(summary).toContainText("Charizard, " + longest + " · Card Vault");
   await expect(summary).not.toContainText("$10.99");
   await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
   await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");
@@ -1960,7 +1967,9 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await expect(notice).toBeFocused();
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(notice).toContainText("Not enough left in stock");
-    await expect(notice.getByRole("listitem").first()).toHaveText("Lugia \u00b7 Neo Genesis 9/111 Holo Rare");
+    await expect(notice.getByRole("listitem").first()).toHaveText(
+      "Lugia \u00b7 Neo Genesis 9/111 Holo Rare, " + longest,
+    );
     await expect(page.locator("[data-commit]")).toHaveCount(0);
     const bar = page.locator(".checkout-page__bar");
     const onward = bar.getByText(wayOn, { exact: true });
@@ -2531,7 +2540,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
     ["purchase-confirming", "/account/purchases/ord_paying", link("Go to payment")],
     ["purchase-paid", "/account/purchases/ord_paid", main.getByText("You paid", { exact: true })],
     ["purchase-paid-together", "/account/purchases/ord_packed", main.getByText(/^You paid for 3 purchases together/)],
-    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo")],
+    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo, " + longest)],
     ["offer-ordered", "/account/offers/submitted/off_taken", link("Open order")],
   ]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2560,7 +2569,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
   // The links lead through: the offer, its order, and what a paid order was paid with.
   await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, "/account/offers/submitted");
-  await link("Open order for Mewtwo").tap();
+  await link("Open order for Mewtwo, " + longest).tap();
   await expect(page).toHaveURL(/\/account\/purchases\/ord_open$/);
   await visit(page, "/account/purchases/ord_paid");
   await expect(link("View payment")).toHaveAttribute("href", "/account/payments/pay_alone");
@@ -2648,7 +2657,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
   await asks(
     "offers-withdraw",
     main.getByRole("button", { name: "Withdraw your offer for Pikachu" }),
-    "Withdraw your offer for Pikachu?",
+    "Withdraw your offer for Pikachu, " + longest + "?",
   );
 
   const automatic = main.getByRole("region", { name: "Automatic offer prices" });
@@ -2658,7 +2667,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
     "Stop this automatic price for good?",
   );
   await automatic.getByText("Set up an automatic price", { exact: true }).tap();
-  const include = automatic.getByLabel(/^Pikachu: /);
+  const include = automatic.getByLabel("Pikachu, " + longest + ": ");
   const limit = automatic.getByLabel("Highest price each for Pikachu");
   await expect(include).toBeChecked();
   await expect(limit).toBeVisible();
@@ -2676,7 +2685,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
 
   await visit(page, list);
   await main.getByRole("button", { name: "Pause your offer for Pikachu" }).tap();
-  const said = main.getByText("Your offer for Pikachu is paused.");
+  const said = main.getByText("Your offer for Pikachu, " + longest + " is paused.");
   await expect(said).toBeInViewport({ ratio: 1 });
   await capture(page, "offers-paused-one", theme, js);
   await page.context().close();
@@ -3119,7 +3128,7 @@ try {
     await page.context().addCookies([{ name: "chase_sets_session", value: "buyer", url: origin }]);
     await visit(page, "/account/cart");
     await expect(page.locator("main h1")).toHaveCount(1);
-    const cartFocus = page.getByRole("button", { name: "Remove", exact: true }).first();
+    const cartFocus = page.getByRole("button", { name: /^Remove: / }).first();
     await cartFocus.focus();
     await expect(cartFocus).toBeFocused();
     await expect(cartFocus).toHaveCSS("outline-width", /^(?!0px$)/);

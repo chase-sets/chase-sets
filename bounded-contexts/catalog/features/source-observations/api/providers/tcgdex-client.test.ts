@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   fetchTcgdexEnglishMirrorEntity,
   fetchTcgdexExpansionOptions,
@@ -1003,6 +1003,26 @@ describe("TCGdex client", () => {
       }),
     ).resolves.toBeNull();
   });
+
+  it.each(["https://tcgplayer-cdn.tcgplayer.com/product/1", "https://synthetic.invalid/en/swsh/swsh3/136"])(
+    "never asks %s for a card's picture",
+    async (imageBaseUrl) => {
+      const fetcher = vi.fn<typeof globalThis.fetch>();
+      const putObject = vi.fn();
+      await expect(
+        normalizeTcgdexImageAsset({
+          profile: tcgdexPokemonTcgProviderProfile,
+          imageBaseUrl,
+          storageBaseKey: "catalog/items/cat_test/product-image",
+          observedAt: "2026-05-19T00:00:00.000Z",
+          fetcher,
+          assetStorage: { putObject },
+        }),
+      ).rejects.toMatchObject({ name: "PictureHostRefusedError" });
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(putObject).not.toHaveBeenCalled();
+    },
+  );
 
   it("fails promotion asset normalization when a declared high quality asset cannot be mirrored", async () => {
     const fetcher: typeof globalThis.fetch = async (input) =>
