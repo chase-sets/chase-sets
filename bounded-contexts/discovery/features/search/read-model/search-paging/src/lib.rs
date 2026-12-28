@@ -466,8 +466,10 @@ mod tests {
     #[test]
     fn a_cursor_field_of_any_kind_becomes_the_text_javascript_makes_of_it() {
         let first = |json: &str| {
-            let mut request = PagingRequest::default();
-            request.cursor = Some(URL_SAFE_NO_PAD.encode(json));
+            let request = PagingRequest {
+                cursor: Some(URL_SAFE_NO_PAD.encode(json)),
+                ..PagingRequest::default()
+            };
             let plan = PagePlan::new(&request, 1, true).unwrap();
             match (plan.cursor_state, plan.list_bindings.into_iter().next()) {
                 (CursorState::Cursor, Some(Binding::Text(title))) => Some(title),
@@ -480,10 +482,7 @@ mod tests {
                 r#"{"title":{"$serde_json::private::Number":"1"}}"#,
                 "[object Object]",
             ),
-            (
-                r#"{"title":123456789012345678901234}"#,
-                "1.2345678901234568e+23",
-            ),
+            (r#"{"title":1234567890123456789}"#, "1234567890123456800"),
             (r#"{"title":-1e400}"#, "-Infinity"),
             (r#"{"title":"a","\u0074itle":"b"}"#, "b"),
         ] {

@@ -1,10 +1,6 @@
-use regex::{Captures, Regex};
-use std::{borrow::Cow, sync::LazyLock};
+use std::borrow::Cow;
 
-static ESCAPED_RUN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:%[0-9a-fA-F]{2})+").expect("literal escape pattern"));
-
-/// Match the suggestion route's pinned Hono lookup: prefer the first literal
+/// As the suggestion route looks a name up: prefer the first literal
 /// spelling of a name. Only look at decoded names if no literal one exists.
 pub(super) fn parameter<'a>(query: &'a str, name: &str) -> Option<Cow<'a, str>> {
     let mut first_encoded = None;
@@ -20,30 +16,27 @@ pub(super) fn parameter<'a>(query: &'a str, name: &str) -> Option<Cow<'a, str>> 
     first_encoded.map(decode_component)
 }
 
+/// The route decodes a component as a whole. One that has an escape without a meaning stays as it
+/// was sent, with its pluses.
 fn decode_component(raw: &str) -> Cow<'_, str> {
     if !raw.contains(['%', '+']) {
         return Cow::Borrowed(raw);
     }
-    let spaced = raw.replace('+', " ");
-    Cow::Owned(
-        ESCAPED_RUN
-            .replace_all(&spaced, |groups: &Captures<'_>| {
-                let run = &groups[0];
-                let bytes = run
-                    .as_bytes()
-                    .chunks_exact(3)
-                    .map(|triplet| {
-                        let high = char::from(triplet[1]).to_digit(16).unwrap();
-                        let low = char::from(triplet[2]).to_digit(16).unwrap();
-                        (high * 16 + low) as u8
-                    })
-                    .collect();
-                // Preserve an invalid contiguous run as written. Valid runs
-                // elsewhere in the same component are still decoded.
-                String::from_utf8(bytes).unwrap_or_else(|_| run.to_owned())
-            })
-            .into_owned(),
-    )
+    decode_uri_component(&raw.replace('+', " ")).map_or(Cow::Borrowed(raw), Cow::Owned)
+}
+
+fn decode_uri_component(text: &str) -> Option<String> {
+    let mut parts = text.split('%');
+    let mut bytes = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        let (escape, rest) = part.split_at_checked(2)?;
+        if !escape.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        bytes.push(u8::from_str_radix(escape, 16).ok()?);
+        bytes.extend_from_slice(rest.as_bytes());
+    }
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]
@@ -66,9 +59,13 @@ mod tests {
     }
 
     #[test]
-    fn decodes_plus_and_valid_escapes_without_repairing_invalid_utf8() {
+    fn decodes_a_whole_component_or_leaves_it_as_it_was_sent() {
         for (raw, expected) in [
-            ("%E2%98%83+%FF%31+%32%30%GZ%33", "☃ %FF%31 20%GZ3"),
+            ("%E2%98%83+%31", "☃ 1"),
+            ("%E2%98%83+%FF%31+x", "%E2%98%83+%FF%31+x"),
+            ("a+%GZ", "a+%GZ"),
+            ("a+%4", "a+%4"),
+            ("a+%+1", "a+%+1"),
             (
                 "url+literal%2Bplus%26amp%3Dequals",
                 "url literal+plus&amp=equals",
