@@ -188,8 +188,11 @@ export type BoughtPostageLabel = Readonly<{
  * A shipment's label as its provider holds it now. `refund` is how a refund of it stands when one
  * was asked for, by anyone: a `refunded` label was taken back and its postage returned, so it is
  * no longer a label to ship with or charge for, and a `submitted` one is still being decided.
+ * `lacksInsurance` says that it was sold without the insurance the request names: such a label is
+ * never used or charged for, however its refund stands.
  */
-export type RetrievedPostageLabel = BoughtPostageLabel & Readonly<{ refund?: UspsShipmentRefund["status"] }>;
+export type RetrievedPostageLabel = BoughtPostageLabel &
+  Readonly<{ refund?: UspsShipmentRefund["status"]; lacksInsurance?: true }>;
 
 /** A label's document as the provider serves it. */
 export type LabelDocument = Readonly<{
@@ -309,14 +312,18 @@ export interface PostageLabelProvider {
   /**
    * Buys that shipment's label. The provider never buys one shipment twice: a shipment that is
    * already bought answers with its label. Refuses before buying unless the shipment is in the
-   * provider's mode, and a live one unless `liveShipments`.
+   * provider's mode, and a live one unless `liveShipments`. A label sold without the insurance asked
+   * for is not answered with: the error names it as its `boughtLabel`, for the caller to give back.
    */
   buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
   /**
    * The shipment's label if it has one, with or without tracking, and how any refund of it stands;
-   * null while it has none.
+   * null while it has none. With the `insuranceAmount` it was bought with, it also says when the
+   * label came without it.
    */
-  retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<RetrievedPostageLabel | null>;
+  retrieveUspsShipment?(
+    request: Readonly<{ providerShipmentId: string; insuranceAmount?: string | null }>,
+  ): Promise<RetrievedPostageLabel | null>;
   /**
    * Asks the carrier to take a bought label back, or reads how an earlier request stands. A shipment
    * is asked for once however often this is called. Throws while the answer is not known.
