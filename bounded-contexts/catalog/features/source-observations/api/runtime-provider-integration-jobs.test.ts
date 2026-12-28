@@ -2010,7 +2010,7 @@ describe("source observation runtime: provider integration jobs", () => {
   });
 
   // Set discovery stores the set id a provider lists as the set name.
-  it.each(["setId", "setName"])("imports queued YGOJSON sets by %s with complete normalized evidence", async (coordinate) => {
+  it.each(["setId", "setName"])("imports queued YGOJSON sets by %s with complete evidence", async (coordinate) => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ygojsonBeginnerEditionTwoFetch();
     const harness = createIntegrationJobClaimHandoffHarness({
