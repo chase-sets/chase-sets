@@ -31,6 +31,7 @@ const context = {
 };
 const dimensionProjection = "catalog-dimension-projection";
 const reaction = "catalog-product-measure-resolution";
+const sources = ["catalog-item-projection", "catalog-blueprint-projection", dimensionProjection];
 const onlyBgs = [{ dimensionId: "company", optionIds: ["bgs"] }];
 const products = (item: string, ...grades: string[]) => grades.map((grade) => `${item}::company:${grade}`);
 /** Grade 9.5 applies to BGS only. */
@@ -102,8 +103,11 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
       await sync(reaction);
     }
 
-    /** One run of the worker's job, with its own hold on the projections it reads. */
-    async function sweep() {
+    /**
+     * The worker's job with its own hold on the projections it reads, until a run checks nothing. Each publication
+     * puts those projections behind, so they catch up before every run, except the ones that the test keeps back.
+     */
+    async function sweep(...keptBack: string[]) {
       const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
       const [runner] = catalogModule.workerJobFactories.createCatalogProductMeasureSweepRunners({
         services: { catalog: services },
@@ -114,15 +118,19 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
         logger,
         runtime: { projectionGroups: groups() },
       } as never);
-      await runner!.runOnce();
-      const logged = logger.info.mock.calls.at(-1)?.[1] as
-        | { result: { checked: number; resolved: number }; held: string | null }
-        | undefined;
-      return {
-        checked: logged?.result.checked ?? 0,
-        resolved: logged?.result.resolved ?? 0,
-        held: logged?.held ?? null,
-      };
+      const total = { checked: 0, resolved: 0, held: null as string | null };
+      for (;;) {
+        for (const projection of sources) if (!keptBack.includes(projection)) await sync(projection);
+        logger.info.mockClear();
+        await runner!.runOnce();
+        const logged = logger.info.mock.calls[0]?.[1] as
+          | { result: { checked: number; resolved: number }; held: string | null }
+          | undefined;
+        total.held = logged?.held ?? null;
+        if (!logged?.result.checked) return total;
+        total.checked += logged.result.checked;
+        total.resolved += logged.result.resolved;
+      }
     }
 
     await append(
@@ -167,8 +175,7 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
       stackBehavior: "stackable-thickness",
       confidence: "measured",
     });
-    for (const projection of ["catalog-item-projection", "catalog-blueprint-projection", dimensionProjection])
-      await sync(projection);
+    for (const projection of sources) await sync(projection);
     return { append, eventStore, group, groups, itemEvent, option, services, sweep, sync };
   }
 
@@ -222,11 +229,12 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
     await itemEvent("slab_1", "ctg_new");
     expect((await published("slab_1")).at(-1)).toEqual(everyCombination("slab_1"));
     // Nothing is checked or saved from the emptied rows.
-    await expect(sweep()).resolves.toMatchObject({ checked: 0, held: expect.stringContaining(dimensionProjection) });
+    await expect(sweep(dimensionProjection)).resolves.toMatchObject({
+      checked: 0,
+      held: expect.stringContaining(dimensionProjection),
+    });
     expect(await savedSweeps()).toEqual(before);
 
-    await sync("catalog-blueprint-projection");
-    await expect(sweep()).resolves.toMatchObject({ checked: 0, held: expect.stringContaining(dimensionProjection) });
     await sync(dimensionProjection);
     await repairedOnce(sweep, before);
   });
@@ -243,7 +251,10 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
 
     let duringReplay = async () => {
       await itemEvent("slab_1", "ctg_new");
-      await expect(sweep()).resolves.toMatchObject({ checked: 0, held: expect.stringContaining(dimensionProjection) });
+      await expect(sweep(dimensionProjection)).resolves.toMatchObject({
+        checked: 0,
+        held: expect.stringContaining(dimensionProjection),
+      });
     };
     const revised = "catalog.dimension.option-revised";
     const paused = services.projectors.map((set) =>
@@ -274,12 +285,11 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
   });
 
   it("repairs an item whose event was resolved before the seed rebuilt the rows itself", async () => {
-    const { itemEvent, services, sweep, sync } = await setup();
+    const { itemEvent, services, sweep } = await setup();
     const before = await settled(sweep);
 
     await crash();
     await itemEvent("slab_1", "ctg_new");
-    await sync("catalog-blueprint-projection");
     await rebuildLocalProjectionHandlerSets(
       "catalog",
       pool,
@@ -289,7 +299,7 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
   });
 
   it("repairs an item whose publication from the emptied rows lands after the sweep had passed it", async () => {
-    const { eventStore, sweep, sync } = await setup();
+    const { eventStore, sweep } = await setup();
     await settled(sweep);
 
     await crash();
@@ -310,8 +320,6 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
       checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => undefined },
     }).resolveCatalogItemMeasures("slab_1", context);
     await waiting;
-    for (const projection of ["catalog-item-projection", "catalog-blueprint-projection", dimensionProjection])
-      await sync(projection);
     await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 0, held: null });
 
     release();
