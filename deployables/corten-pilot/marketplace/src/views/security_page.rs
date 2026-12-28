@@ -291,7 +291,7 @@ fn PasskeyCard<'a>(p: Pilot, clock: Clock, passkey: &'a Passkey, can_remove: boo
                     <input type="hidden" name={f.passkey_id} value={&passkey.id}>
                 </ConfirmDialog>
             } else {
-                <p>{p.account_pages_security_passkey_only()}</p>
+                <div class={Stack { gap: Gap::Md }}><p>{p.account_pages_security_passkey_only()}</p></div>
             }
         </RecordCard>
     }
