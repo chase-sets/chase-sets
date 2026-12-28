@@ -219,12 +219,17 @@ const PENDING =
   " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
   " AND NOT EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit WHERE unit.job_id = job.job_id" +
   " AND unit.state NOT IN ('completed', 'failed', 'skipped')))";
+// An item published under a name that was resolved again just before says when that was.
+const RESOLVED_AGAIN =
+  "event_type='catalog.catalog-item.display-identity-resolved' AND performed_by_user_id='usr_asker' AND (payload->>'resolvedAt')::timestamptz>now()-interval '10 minutes'";
 // Every column of the events but the ids and times of the lane's own, and the
 // order it appended those in.
 const events = (db: PgQueryable) =>
   all(
     db,
-    `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload::text AS payload,
+    `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+        CASE WHEN ${RESOLVED_AGAIN} THEN jsonb_set(payload,'{resolvedAt}','"again"') ELSE payload END::text AS payload,
+        CASE WHEN ${RESOLVED_AGAIN} THEN payload->>'resolvedAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}000Z$' END AS resolved_form,
         metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
         CASE WHEN performed_by_user_id<>'usr_asker' THEN event_id END AS event_id,
         event_id ~ '^evt_(moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
