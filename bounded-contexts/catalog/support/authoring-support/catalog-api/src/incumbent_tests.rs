@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, blueprints, categories, components, dimensions, fields, items, publishing, references,
-    templates,
+    templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -12,6 +12,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../api.ts");
 const RESPONSE: &str = include_str!("../../api-command-response.ts");
+const DRAFTS: &str = include_str!("../../draft-archive.ts");
 const DIMENSIONS: &str = include_str!("../../../../features/dimensions/domain/domain.ts");
 const DIMENSION_ROUTES: &str = include_str!("../../../../features/dimensions/api/route.ts");
 const DIMENSION_RUNTIME: &str = include_str!("../../../../features/dimensions/api/runtime.ts");
@@ -383,6 +384,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xa32d_dff0_c056_acd2,
         ),
+        (DRAFTS, "const publishedUses", "", 0),
         (
             RESPONSE,
             "export function commandSnapshotResponse<",
@@ -453,6 +455,19 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// Where the uses of a draft are looked for is the same on both sides, besides how it is laid out.
+#[test]
+fn the_uses_of_a_draft_are_looked_for_where_the_typescript_does() {
+    let source = DRAFTS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (kind, sql) in [
+        ("category", uses::CATEGORY),
+        ("blueprint", uses::BLUEPRINT),
+        ("item", uses::ITEM),
+    ] {
+        assert!(source.contains(&format!("{kind}: `{sql}`")), "{kind}");
+    }
 }
 
 const BASE: &str = "/api/catalog";

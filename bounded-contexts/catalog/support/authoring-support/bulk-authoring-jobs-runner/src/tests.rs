@@ -527,10 +527,10 @@ fn decides_on_the_status_a_stream_leaves() {
     let archive = &subject.actions[0];
     let active = items(&[created(), ("published", json!({ "blueprintId": "bp" }))]);
     assert_eq!(subject.decide(archive, &active), Ok(None));
-    let draft = items(&[created()]);
+    let archived = items(&[created(), ("archived", json!({}))]);
     assert_eq!(
-        subject.decide(archive, &draft),
-        words("Only active items can be archived.")
+        subject.decide(archive, &archived),
+        words("Only draft or active items can be archived.")
     );
     assert_eq!(subject.decide(archive, &[]), words(item::UNCREATED));
 }

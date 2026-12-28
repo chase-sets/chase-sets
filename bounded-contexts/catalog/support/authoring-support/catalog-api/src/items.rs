@@ -46,8 +46,9 @@ pub const PUBLISH_PREVIEW: &str = "/api/catalog/items/bulk-publish/preview";
 
 pub const GTIN_NOT_FOUND: &str = "GTIN was not found.";
 
-/// Items are published by a job of their own, and none is ever deprecated.
-pub const ACTIONS: [Action; 1] = [("archive", "active", "archived")];
+/// Items are published by a job of their own, and none is ever deprecated. Drafts are archived one at
+/// a time.
+pub const ACTIONS: [Action; 1] = [("archive", "active", "archived in bulk")];
 
 pub static TABLE: Table = Table {
     name: "catalog_admin_catalog_item_list_pages AS item",
@@ -55,6 +56,7 @@ pub static TABLE: Table = Table {
     id: "catalog_item_id",
     plural: "Catalog Items",
     begin: ("publish", "published"),
+    drafts_end: true,
     order: "item.title ASC",
     searched: &[],
     equal: &[
@@ -321,6 +323,9 @@ pub async fn command(
         && is_required(commands.db, item, field).await?
     {
         required.push(field.clone());
+    }
+    if matches!(command, Command::Archive) && seen.now.as_ref().is_some_and(Item::is_draft) {
+        uses::none(commands.db, uses::ITEM, &id).await?;
     }
     let told = match command.decide(seen.now.as_ref())? {
         Some(event) => commands.change(&stream, &id, seen, event).await?,
