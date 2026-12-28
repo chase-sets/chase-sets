@@ -122,6 +122,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/*.rs
 !bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/Cargo.toml
 !bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/Cargo.lock
+!bounded-contexts/channels/features/account-closure/integrations/account-closure-runner/**/*.rs
+!bounded-contexts/channels/features/account-closure/integrations/account-closure-runner/**/Cargo.toml
+!bounded-contexts/channels/features/account-closure/integrations/account-closure-runner/**/Cargo.lock
 !bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/*.rs
 !bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/Cargo.lock
@@ -880,6 +883,7 @@ bounded-contexts/catalog/features/reference-data/read-model/reference-data-runne
 bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/target
 bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner/**/target
 bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/target
+bounded-contexts/channels/features/account-closure/integrations/account-closure-runner/**/target
 bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target

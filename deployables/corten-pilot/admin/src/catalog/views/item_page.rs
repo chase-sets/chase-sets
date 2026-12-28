@@ -29,7 +29,10 @@ use super::{
 };
 use crate::{
     catalog::{
-        api::{ContentChoice, ContentLine, Field, ItemDetail, ItemRow, Readiness, Reference, ReferenceRow, SelectedOption},
+        api::{
+            ContentChoice, ContentLine, Field, ItemDetail, ItemRow, Naming, Readiness, Reference, ReferenceRow, SelectedOption,
+        },
+        display_templates::url as templates,
         form::{
             ContentLineInput, FallbackInput, FieldValueInput, IdInput, ListInput, MetadataInput, PublishInput, ReferenceInput,
             VersionInput,
@@ -1148,20 +1151,37 @@ fn Select<'a, I: Id>(
     }
 }
 
-/// The publish form: the display identity's readiness and Recheck (a
-/// \`GET\` of the same address, which draws the form again with the readiness now).
+/// The publish form: whether the item has the name buyers see, what to do when it does not, and
+/// Check again (a `GET` of the same address, which draws the form again with the readiness now).
 #[component(css = ItemPage)]
 pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readiness: &'a Readiness) -> impl Patch {
     let action = at::Publish::of(id).href();
-    let status = [(t.item_display_identity_readiness(), readiness.status.clone())];
-    let missing = readiness.missing_tokens.join(", ");
+    let naming = readiness.naming();
+    let status = match naming {
+        Naming::Ready => t.item_display_identity_ready(),
+        Naming::NoTemplate | Naming::Missing => t.item_display_identity_not_ready(),
+        Naming::Outdated => t.item_display_identity_outdated(),
+        Naming::Unknown => t.item_display_identity_unknown(),
+    };
+    let status = [(t.item_display_identity_readiness(), status.to_owned())];
     html! {
         <form class={Form} id={ids::PUBLISH} method="post" action={&action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.item_publish_2()}</button>
             {form.errors.form_message()}
             <KeyValues items={&status} />
-            if !readiness.missing_tokens.is_empty() {
-                <p class={Callout::WARNING}>{t.item_display_identity_missing_tokens(&missing)}</p>
+            match naming {
+                Naming::Ready => {}
+                Naming::NoTemplate => {
+                    <div class={Callout::WARNING}>
+                        <p>{t.item_display_identity_no_template()}</p>
+                        <p><a href={templates::Templates::default()}>{t.item_display_identity_open_templates()}</a></p>
+                    </div>
+                }
+                Naming::Missing => {
+                    <p class={Callout::WARNING}>{t.item_display_identity_missing_tokens(&readiness.missing_values())}</p>
+                }
+                Naming::Outdated => { <p class={Callout::WARNING}>{t.item_display_identity_outdated_about()}</p> }
+                Naming::Unknown => { <p class={Callout::WARNING}>{t.item_display_identity_unknown_about()}</p> }
             }
             <div class={Footer}>
                 if readiness.retryable || !form.errors.is_empty() {

@@ -446,6 +446,8 @@ export const doksStagingWorkerNativeGroupsEnv = [
     secretKey: name,
   })),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
+  // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
+  { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump

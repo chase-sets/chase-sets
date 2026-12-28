@@ -195,6 +195,8 @@ pub static SUBJECTS: [Subject; 8] = [
 /// What `decideBlueprint` asks of a blueprint before it is published.
 pub(crate) const UNORDERED: &str =
     "Published blueprints require a canonical order for every dimension.";
+pub(crate) const CLOSED: &str =
+    "Published blueprints require at least one allowed option for every dimension.";
 pub(crate) const CHOOSE_ONE: &str = "Choose at least one record.";
 
 /// `resolveAction`.
@@ -249,8 +251,8 @@ impl Subject {
         Ok(match status {
             None => Some(self.uncreated.into()),
             Some(status) if status != action.from => Some(action.refused.into()),
-            Some(_) if action.event == "catalog.blueprint.published" && !ordered(history)? => {
-                Some(UNORDERED.into())
+            Some(_) if action.event == "catalog.blueprint.published" => {
+                unfinished(history)?.map(Refusal::from)
             }
             Some(_) => None,
         })
@@ -273,15 +275,20 @@ impl Subject {
     }
 }
 
-/// Whether a blueprint's canonical order names each of its dimensions once and no
-/// other (`hasSameMembers`).
-fn ordered(history: &[Fact]) -> Result<bool, Unread> {
+/// What keeps a blueprint from being published: an order that does not name each of its
+/// dimensions once and no other (`hasSameMembers`), or a dimension that allows no option.
+fn unfinished(history: &[Fact]) -> Result<Option<&'static str>, Unread> {
     let (mut dimensions, mut order): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut closed = false;
     for fact in history {
         match fact.kind.as_str() {
             "catalog.blueprint.dimensions-set" => {
                 let rules = fact.payload.get("dimensionRules").and_then(Value::as_array);
                 let rules = rules.ok_or(Unread)?.iter();
+                closed = rules.clone().any(|rule| {
+                    let options = rule.get("allowedOptionIds").and_then(Value::as_array);
+                    options.is_none_or(Vec::is_empty)
+                });
                 let rules = rules.map(|rule| rule.get("dimensionId").and_then(Value::as_str));
                 dimensions = rules.collect::<Option<_>>().ok_or(Unread)?;
                 order.retain(|dimension| dimensions.contains(dimension));
@@ -302,5 +309,9 @@ fn ordered(history: &[Fact]) -> Result<bool, Unread> {
     left.sort_unstable();
     right.sort_unstable();
     left.dedup();
-    Ok(left.len() == count && left == right)
+    Ok(if left.len() != count || left != right {
+        Some(UNORDERED)
+    } else {
+        closed.then_some(CLOSED)
+    })
 }

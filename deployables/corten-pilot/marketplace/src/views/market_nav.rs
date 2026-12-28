@@ -97,7 +97,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                             if children.is_empty() {
                                 <Entry class={Item} link={top.get(item.key.as_str())} item={item}>{&item.label}</Entry>
                             } else {
-                                <details>
+                                <details data-shell-menu>
                                     <summary class={Item}>{&item.label}</summary>
                                     <ul class={Menu}>
                                         for child in children {
@@ -122,7 +122,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                             </form>
                         }
                         if member.is_some() || !menu.is_empty() {
-                            <details class={Account}>
+                            <details class={Account} data-shell-menu>
                                 <summary class={Item} aria-label={p.shell_account_menu()}>
                                     <Glyph name={Some("user")} />
                                     <span>{p.shell_account()}</span>
@@ -345,7 +345,7 @@ pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) ->
                                 <span class={Label}>{&item.label}</span>
                             </Entry>
                         } else {
-                            <details class={Group}>
+                            <details class={Group} data-shell-menu>
                                 <summary class={Tab}>
                                     <span class={Mark}><Glyph name={item.icon.as_deref()} /></span>
                                     <span class={Label}>{&item.label}</span>

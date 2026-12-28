@@ -607,6 +607,8 @@ pub struct ItemScreen {
     /// The viewer may list at a price (`canUseListingFeatures`: `listings.view` and
     /// `listings.manage`).
     pub listing_features: bool,
+    /// The viewer may list as soon as their email is verified (`listing::listing_unverified`).
+    pub listing_unverified: bool,
     /// The viewer has no account sell list (a guest), so a listing is a draft they register to
     /// claim (`canUseGuestListingDraft`).
     pub guest_listing_draft: bool,
@@ -763,6 +765,7 @@ impl ItemScreen {
             seller_features: false,
             seller_matches: seller_matches.into_iter().cloned().collect(),
             listing_features: false,
+            listing_unverified: false,
             guest_listing_draft: false,
             listing_pending: None,
             listing_setup: ListingSetup::NotApplicable,
@@ -1288,6 +1291,7 @@ struct Viewing {
     viewer: Option<String>,
     seller_features: bool,
     listing_features: bool,
+    listing_unverified: bool,
     guest_listing_draft: bool,
 }
 
@@ -1298,6 +1302,7 @@ impl Viewing {
             viewer,
             seller_features: selling::seller_features(session),
             listing_features: listing::listing_features(session),
+            listing_unverified: listing::listing_unverified(session),
             guest_listing_draft: !selling::account_sell_list(session),
         }
     }
@@ -1306,6 +1311,7 @@ impl Viewing {
         let mut screen = ItemScreen::with_matches(item, address, self.viewer.clone(), matches);
         screen.seller_features = self.seller_features;
         screen.listing_features = self.listing_features;
+        screen.listing_unverified = self.listing_unverified;
         screen.guest_listing_draft = self.guest_listing_draft;
         screen
     }

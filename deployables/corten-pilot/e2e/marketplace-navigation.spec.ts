@@ -185,6 +185,38 @@ test.describe("marketplace early Back", () => {
   });
 });
 
+test.describe("marketplace shell menus", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a menu closes when its link is followed, on a press outside and on Escape @marketplace-account @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace, "the Corten marketplace's menus are <details> its shell keeps between pages");
+    await openAccountAt(page, { width: 390, height: 844 });
+    const menu = page.locator("details[data-shell-menu]").filter({ has: page.getByLabel("Account menu") });
+    const button = menu.locator(":scope > summary");
+    // The script is in place once a press outside closes the menu; before that the page is still loading.
+    await expect(async () => {
+      if (!(await menu.evaluate((details: HTMLDetailsElement) => details.open))) await button.click();
+      // The open menu covers the middle of the heading, so the press is at its start.
+      await page.getByRole("heading", { level: 1 }).click({ position: { x: 4, y: 4 } });
+      await expect(menu).not.toHaveAttribute("open", "", { timeout: 500 });
+    }).toPass();
+
+    // Account pages share their shell, so nothing but the script closes the menu between them.
+    await button.click();
+    await menu.getByRole("link", { name: "Security", exact: true }).click();
+    await expect(page).toHaveURL(/\/account\/security$/);
+    await expect(menu).not.toHaveAttribute("open", "");
+
+    await button.click();
+    await menu.getByRole("link", { name: "Payment methods", exact: true }).focus();
+    await page.keyboard.press("Escape");
+    await expect(menu).not.toHaveAttribute("open", "");
+    await expect(button).toBeFocused();
+  });
+});
+
 test.describe("marketplace owner navigation", () => {
   test("records Marketplace owner navigation at 1280x900 @marketplace-account @browser-e2e-seed", async ({
     page,

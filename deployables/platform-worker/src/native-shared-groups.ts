@@ -21,8 +21,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * group whose runner opens sessions on other databases names their contexts in
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle (a single-source group's only),
- * then those its handlers read, which may include a source of a multi-source
- * group. Its host binds and attests each once, and opens one more session at a
+ * then those its handlers read or its deferred work writes, which may include a
+ * source of a multi-source group. Its host binds and attests each once, and opens one more session at a
  * time for them.
  * A single-source group whose TypeScript subscription reads events it has no
  * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
@@ -500,6 +500,15 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace.offer-payment-authorization-reconcile",
     sourceContextName: "marketplace",
+    reaction: true,
+  }),
+  // A reaction: a closed account loses its channel connections and what was kept for them. Marketplace then ends
+  // what it may write for each connection, and Auth the access of the connectors paired with it.
+  "account-closure": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-account-closure",
+    sourceContextName: "identity",
+    furtherContextNames: Object.freeze(["marketplace", "auth"] as const),
     reaction: true,
   }),
   economics: Object.freeze({

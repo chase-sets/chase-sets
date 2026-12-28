@@ -112,8 +112,8 @@ describe("commercial terms agreement runtime", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     expect(rejected?.reason).toBeInstanceOf(Error);
-    expect((rejected?.reason as Error).message).toMatch(
-      /Active agreement cag_concurrent_[12] already covers that account and effective window\./,
+    expect((rejected?.reason as Error).message).toBe(
+      "Another active agreement already covers this account on some of these dates. Change the dates, or end that agreement first.",
     );
     expect(allEvents.filter((event) => event.eventType === "platform-policy.document.created")).toHaveLength(1);
   });
@@ -234,7 +234,9 @@ describe("commercial terms agreement runtime", () => {
         },
         context,
       ),
-    ).rejects.toThrow("Active agreement cag_existing already covers that account and effective window.");
+    ).rejects.toThrow(
+      "Another active agreement already covers this account on some of these dates. Change the dates, or end that agreement first.",
+    );
     expect(queryParams).toContainEqual([
       "commercial-terms.agreement.acc-seller",
       "2026-05-01T00:00:00.000Z",

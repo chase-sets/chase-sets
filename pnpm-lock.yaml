@@ -400,6 +400,9 @@ importers:
       '@chase-sets/product-measures':
         specifier: workspace:*
         version: link:../../contracts/product-measures
+      '@chase-sets/product-selection':
+        specifier: workspace:*
+        version: link:../../contracts/product-selection
       '@chase-sets/settlement':
         specifier: workspace:*
         version: link:../settlement
@@ -872,6 +875,9 @@ importers:
       '@chase-sets/product-measures':
         specifier: workspace:*
         version: link:../../contracts/product-measures
+      '@chase-sets/product-selection':
+        specifier: workspace:*
+        version: link:../../contracts/product-selection
       '@chase-sets/seller-attention-queue':
         specifier: workspace:*
         version: link:../../contracts/seller-attention-queue
@@ -1468,6 +1474,9 @@ importers:
       '@chase-sets/product-measures':
         specifier: workspace:*
         version: link:../product-measures
+      '@chase-sets/product-selection':
+        specifier: workspace:*
+        version: link:../product-selection
     devDependencies:
       vitest:
         specifier: ^4.1.4

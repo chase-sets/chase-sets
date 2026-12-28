@@ -127,8 +127,9 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 4. A revision that leaves out `description` keeps a Component's, and empties that of any other kind.
    One that names no `displayOrder` keeps the Category's.
 5. A Blueprint in use only takes `fields` that make a Field optional and change nothing else, and
-   `dimensions` that allow more Options of its Dimensions and change nothing else. A list without
-   Options allows all of them, so it stays without.
+   `dimensions` that allow more Options of its Dimensions and change nothing else. It is published
+   once its order names each of its Dimensions and each allows an Option. One published before that
+   was asked may have a list without Options. That list stays without.
 6. When someone else changed the record first, the change is 409 `conflict` and nothing is written.
 7. A name needs an English text. A language is written as a BCP 47 tag, in ASCII letters. One that
    is none is refused, unless its text is blank: then it is left out like any blank text.

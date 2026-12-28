@@ -183,17 +183,17 @@ let id = "";
   check(new URL(page.url()).pathname === `/catalog/catalog-items/${id}`, "the list's View opens the pilot's page");
   check((await page.locator("h1").textContent()) === id, "the draft's title is its id");
 
-  // Publish without a blueprint: the API refuses; Recheck draws the form again.
+  // Publish without a blueprint: the API refuses; Check again draws the form again.
   const publish = await dialog(page, "item-publish-dialog", "Publish", [], "Publish");
   await publish.locator(".form-error").waitFor();
   check(await publish.isVisible(), "a refused publish stays in its open dialog");
   // The API decides which precondition it names first (a new draft's display identity is outdated).
   const reason = (await publish.locator(".form-error").textContent()) ?? "";
   check(reason.trim().length > 0, `with the API's reason (${reason})`);
-  check(await publish.getByText("Display identity readiness").isVisible(), "and the display identity's readiness");
-  await publish.getByRole("button", { name: "Recheck display identity" }).click();
+  check(await publish.getByText("Name buyers see", { exact: true }).isVisible(), "and whether its name is ready");
+  await publish.getByRole("button", { name: "Check again" }).click();
   await page.waitForFunction(() => !document.querySelector("#item-publish .form-error"));
-  check(new URL(page.url()).pathname.endsWith(id), "Recheck is a patch: the address stays");
+  check(new URL(page.url()).pathname.endsWith(id), "Check again is a patch: the address stays");
   await publish.getByRole("button", { name: "Close" }).click();
 
   // A blueprint: an unknown id is refused, then the model's.
