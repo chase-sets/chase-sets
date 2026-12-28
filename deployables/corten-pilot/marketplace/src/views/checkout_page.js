@@ -247,6 +247,8 @@ export async function pay(event, token) {
     form.requestSubmit(button);
     if (button) button.disabled = true;
   } catch (error) {
-    refused(error instanceof Error ? error.message : undefined);
+    // A refusal is returned, not thrown: what is thrown is a script's own words, for us and not the buyer.
+    console.error(error);
+    refused();
   }
 }

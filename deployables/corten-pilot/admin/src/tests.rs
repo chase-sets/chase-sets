@@ -9663,7 +9663,9 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(says_saved(&html) && !page_body(&html).contains("<dialog"), "{html}");
 
-    // Review on the save form re-opens the sheet on the account chosen, writing nothing.
+    // The button that starts over re-opens the sheet on the account chosen, writing nothing.
+    let (_, _, html) = pilot.send(get("/commerce/terms?create=agreement", Some("terms-viewer"))).await;
+    assert!(html.contains("Start over from this account&#39;s fees") && html.contains("100 is 1%."), "{html}");
     let posts = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).count();
     let body = terms_body("create-agreement", &[("accountId", "acc_personal"), ("review", "account")], "");
     let (status, headers, _) =
@@ -9680,6 +9682,23 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!(sent["accountType"], "enterprise");
     assert_eq!(sent["shippingAllowancePercentageBps"], 0, "a schedule always states one: blank is 0, as admin-web's Number('')");
+    assert_eq!(sent["effectiveFrom"], "2026-11-01T00:00:00.000Z", "an instant goes as it was sent");
+
+    // The times are picked in UTC, and sent as instants.
+    let times = [("accountId", "acc_1"), ("effectiveUntil", "2026-12-01T09:30")];
+    let body = terms_body("create-agreement", &times, "Times").replacen("effectiveUntil=&", "", 1).replacen(
+        "2026%2D11%2D01T00%3A00%3A00%2E000Z",
+        "2026%2D11%2D01T08%3A15%3A00%2E5",
+        1,
+    );
+    let (status, _, html) = pilot.send(post_as("terms-viewer", "/commerce/terms?create=agreement", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let call = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).last().expect("the override");
+    let sent: Value = serde_json::from_str(&call.body).unwrap();
+    assert_eq!(
+        (&sent["effectiveFrom"], &sent["effectiveUntil"]),
+        (&json!("2026-11-01T08:15:00.500Z"), &json!("2026-12-01T09:30:00.000Z"))
+    );
 }
 
 #[tokio::test]
@@ -9733,6 +9752,11 @@ async fn a_refused_terms_write_keeps_its_sheet_and_what_was_sent() {
         page_body(&html).contains("<dialog") && html.contains(r#"value="Refused""#) && html.contains(r#"value="725""#),
         "the sheet keeps what was sent: {html}"
     );
+    // The sheet covers the page, so the refusal is in it, and once.
+    let sheet = page_body(&html).split_once("<dialog").unwrap().1.split_once("</dialog>").unwrap().0;
+    assert!(sheet.contains("Effective until must be after effective from."), "{html}");
+    assert_eq!(html.matches(r#"role="alert" tabindex="-1" autofocus>"#).count(), 1, "{html}");
+    assert!(sheet.contains(r#"name="effectiveFrom" value="2026-11-01T00:00:00.000""#), "{html}");
     let call = pilot.calls_to(TERMS_API).into_iter().find(|c| c.method == Method::PUT).expect("the revision");
     assert_eq!(call.path, "/api/commercial-terms/schedules/cts_next");
 
@@ -10093,6 +10117,9 @@ fn promo_api(method: &Method, rest: &str, body: &str) -> Response {
     if body.contains(r#""title":"refuse""#) {
         return refusal(StatusCode::UNPROCESSABLE_ENTITY, "invalid_promo_bar_message", "Title must be shorter.");
     }
+    if method == Method::DELETE && !rest.ends_with("/pbm_off") {
+        return refusal(StatusCode::CONFLICT, "promo_bar_message_changed", "This message just changed.");
+    }
     Json(json!({})).into_response()
 }
 
@@ -10178,6 +10205,25 @@ async fn promo_bar_writes_send_admin_webs_bodies_and_a_refusal_keeps_what_was_ty
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("Title must be shorter.") && html.contains(r#"value="refuse""#), "{html}");
+    // A refused edit keeps its sheet, which says why itself: it covers the page.
+    let edit = "intent=update&id=pbm_live&title=refuse&tone=info&displayOrder=10";
+    let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", edit, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let (page, sheet) = page_body(&html).split_once("<dialog").expect("the edit sheet");
+    assert!(!page.contains(r#"role="alert""#), "{page}");
+    let sheet = sheet.split_once("</dialog>").unwrap().0;
+    assert!(sheet.contains(r#"role="alert" tabindex="-1" autofocus"#) && sheet.contains("Title must be shorter."), "{sheet}");
+    assert!(sheet.contains(r#"value="refuse""#), "{sheet}");
+    // So does a refused deletion, unless its message is gone: then the page says it.
+    for (id, asks_again) in [("pbm_live", true), ("pbm_gone", false)] {
+        let delete = format!("intent=delete&id={id}");
+        let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", &delete, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let body = page_body(&html);
+        let (page, sheet) = body.split_once("<dialog").unwrap_or((body, ""));
+        assert_eq!(sheet.contains("This message just changed."), asks_again, "{id}: {body}");
+        assert_eq!(page.contains("This message just changed."), !asks_again, "{id}: {body}");
+    }
     let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", "intent=update", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("No promo bar change was applied."), "{html}");

@@ -42,6 +42,7 @@ use crate::{
     buying::{BuyNotice, quantity},
     cart_attempt::{self, State as Attempted},
     items::{self, Address, ItemScreen, Raw},
+    listing,
     text::{ItemMsg, Pilot},
 };
 
@@ -365,7 +366,7 @@ pub(crate) async fn add(
             }
             let seller = match session {
                 Some(Session::Account(viewer)) if viewer.actor.can(OFFERS_MANAGE) => viewer.actor.account_id.as_str(),
-                _ => return Err(corten::Error::status(StatusCode::FORBIDDEN)),
+                _ => return listing::unable(&req, session, &slug, OFFERS_MANAGE),
             };
             let matched = match caller.sell_list_offer(&offer.offer_id).await {
                 Ok(matched) => matched,

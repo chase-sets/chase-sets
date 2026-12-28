@@ -229,6 +229,38 @@ describeDb("Checkout account status visibility on Postgres", () => {
     },
   );
 
+  it("matches an Offer to a dearer Listing when the cheapest has too little stock for it", async () => {
+    const matched = async () => {
+      const match = await getCheckoutSellOfferMatch(pool, "acc_seller", "off_one");
+      const listed = await listCheckoutSellOfferMatches(pool, {
+        sellerAccountId: "acc_seller",
+        productIds: ["cat_one::"],
+      });
+      return { listing: match?.listing_id, fits: match?.can_fulfill, listed: listed.map((offer) => offer.listing_id) };
+    };
+    await pool.query(`
+      UPDATE checkout_sell_offer_pages SET quantity_requested = 2;
+      INSERT INTO checkout_marketplace_seller_options
+        (listing_id, seller_account_id, product_id, catalog_catalog_item_id, price_amount, price_currency_code,
+         listing_stream_version, listing_quantity_cap, product_measure_snapshot, status, updated_at,
+         supply_total_quantity, active_held_quantity, inventory_item_id)
+      VALUES
+        ('lst_two', 'acc_seller', 'cat_one::', 'cat_one', 120, 'USD', 2, 10, '{}'::jsonb, 'active', now(), 2, 0, 'inv_two');
+    `);
+    expect(await matched()).toEqual({ listing: "lst_one", fits: true, listed: ["lst_one"] });
+
+    // Nine of its ten are held, so one is left for an Offer of two.
+    await pool.query(
+      "UPDATE checkout_marketplace_seller_options SET active_held_quantity = 9 WHERE listing_id = 'lst_one'",
+    );
+    expect(await matched()).toEqual({ listing: "lst_two", fits: true, listed: ["lst_two"] });
+
+    await pool.query(
+      "UPDATE checkout_marketplace_seller_options SET active_held_quantity = 1 WHERE listing_id = 'lst_two'",
+    );
+    expect(await matched()).toEqual({ listing: "lst_one", fits: false, listed: [] });
+  });
+
   it("replays profile history without regressing status and hides/restores Offer matches", async () => {
     expect(await getCheckoutSellOfferMatch(pool, "acc_seller", "off_one")).toMatchObject({ offer_id: "off_one" });
     expect(

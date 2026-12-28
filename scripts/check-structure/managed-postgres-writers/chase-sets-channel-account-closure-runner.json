@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/channels/features/account-closure/integrations/account-closure-runner",
+  "holds": "The Channels account closure runner refuses a closed account's new connections, has Marketplace end what it may write for the old ones and Auth end their connectors' access, disconnects them, and deletes what Channels kept for them.",
+  "manifest": "113e1e9a04f94dec01ed9c938cc60c52b3fa567e0077b8b923d68c4e3dc26ffa",
+  "consumers": {
+    "examples/channel_account_closure_runner_parity.rs": "6dcf0e5a57a7a84804184226a26788b65e0e1d90e530c4b46b6bb1ca157afb04",
+    "src/lib.rs": "71ed8a2facee4d057f9b9c825c495469ded66607c0cffded7753e51fa1f7858e",
+    "src/postgres.rs": "66d7b136dee9f2b6df3f617d4335f43fcdcec7d385e420378a3904eee600c8b7",
+    "src/postgres/ebay.rs": "53a12ffb5e459afde9fc6e5966da69ef4063889f85412a8c6b01f720f187fd46",
+    "src/postgres/tcgplayer.rs": "acb4cda254b9a4d277a5d83a17b11e30f83b366f5ba9c36bd17a3dc0d00a919b",
+    "src/tcgplayer.rs": "173a58e68ff94ce999570a776b69b5f5400491ef4b3c70d00440a7368a75e526",
+    "src/tests.rs": "370bc268b5cba92003e50c1dd4abfb376e10f5438182a5f55391e07ae6f66b20"
+  }
+}

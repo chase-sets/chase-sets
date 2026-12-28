@@ -672,6 +672,8 @@
     "no_offers": "No offers",
     "choose_options_unlisted": "Choose every option first. Then you can make an offer, or add it to your Buy Cart and check out once someone lists it.",
     "save": "Save",
+    "list_verify": "Verify your email to list this item",
+    "list_verify_about": "We'll send a link to the email on your account. Opening it verifies your email and brings you back here.",
     "offer_needs_listing": "To accept an offer you need this item on sale in a listing of your own. List it below, or check your listings if you already have one. Then accept the offer.",
     "offer_own": "This is your own offer, so you can't accept it.",
     "offer_changed": "This offer just changed. Reload the page to see it as it is now.",
@@ -1292,7 +1294,9 @@
     "worse": "You get less than the standard estimate showed. Check the difference before you continue.",
     "changed": "Your terms differ from the standard estimate. Check what you get before you continue.",
     "standard_preview": "Estimated with our standard fees. Create an account to see exactly what you get before you accept.",
-    "match_offer": "Quantity {quantity}. You get {amount} each (estimated)."
+    "match_offer": "Quantity {quantity}. You get {amount} each (estimated).",
+    "use_listing": "Use your listing on sale",
+    "use_changed_offer": "Use the offer as it is now"
   },
   "sale_review": {
     "you_get": "You get (estimated)",
@@ -1410,6 +1414,7 @@
     "preparing_refresh": "Check again"
   },
   "imports": {
+    "too_large": "This file is too large. Each file can be up to 8 MB, so split it and upload the parts one at a time.",
     "accepted_row_ready": "1 row is ready to import.",
     "row_needs_you": "1 row needs you",
     "row_fix_in_file": "This can’t be fixed here. Put the corrected row in a new file and import that.",
@@ -1938,6 +1943,8 @@
     "context_purchase_about": "Use the email on your account. Opening the link we send verifies it and brings you back to your purchase.",
     "context_checkout": "Verify your email to pay for this checkout",
     "context_checkout_about": "Use the email on your account. Opening the link we send verifies it and brings you back to your checkout.",
+    "context_sell": "Verify your email to start selling",
+    "context_sell_about": "Use the email on your account. Opening the link we send verifies it and brings you back to finish.",
     "verify_about": "We'll send a link to {email}, the email on your account.",
     "verify_link": "Opening the link verifies your email and brings you back to finish.",
     "verify_send": "Send the link",
@@ -1945,6 +1952,8 @@
     "verify_failed": "We couldn't send the link",
     "verify_back_purchase": "Back to your purchase",
     "verify_back_checkout": "Back to checkout",
+    "verify_back_item": "Back to this item",
+    "verify_back_desk": "Back to Seller Desk",
     "link_used": "This link has expired or was already used",
     "link_used_about": "Each link works once. Get a new one to sign in.",
     "link_broken": "This link doesn't work",

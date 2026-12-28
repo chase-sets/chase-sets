@@ -179,6 +179,8 @@ pub struct Handler<'a> {
     on_rejection: Option<OnRejection>,
     /// The owner keys a write could not close.
     unsettled: Vec<String>,
+    /// Whether it left work for after its rollback.
+    pub(super) deferred: bool,
 }
 
 fn rejection(error: tokio_postgres::Error) -> Error {
@@ -248,6 +250,7 @@ impl<'a> Handler<'a> {
             signals: false,
             on_rejection: None,
             unsettled: Vec::new(),
+            deferred: false,
         }
     }
 
@@ -271,6 +274,7 @@ impl<'a> Handler<'a> {
             signals: true,
             on_rejection: None,
             unsettled: Vec::new(),
+            deferred: false,
         }
     }
 
