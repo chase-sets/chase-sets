@@ -12,13 +12,12 @@ use http::{HeaderValue, header::CACHE_CONTROL};
 use serde_json::Value;
 use std::sync::OnceLock;
 
-/// `embedding-rollout.ts` has the values that turn it off.
 pub const EMBEDDINGS: &str = "DISCOVERY_SEARCH_EMBEDDINGS";
 
-/// Whether items may be compared by their meaning, or only by their category.
+/// Whether items may be compared by their meaning, or only by their category. The TypeScript API
+/// needs a provider's key for the first. This host has none, so it has to be told.
 pub fn by_meaning(setting: Option<&str>) -> bool {
-    let value = setting.unwrap_or_default().trim().to_ascii_lowercase();
-    !matches!(value.as_str(), "disabled" | "off" | "false" | "0" | "kill")
+    setting.is_some_and(|value| value.trim().eq_ignore_ascii_case("enabled"))
 }
 
 /// The view the statements name. No environment has it, so each brings along what it stands for.
@@ -122,11 +121,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn items_are_compared_by_meaning_until_that_is_turned_off() {
-        for on in [None, Some("enabled"), Some("1"), Some("no")] {
-            assert!(by_meaning(on), "{on:?}");
+    fn items_are_compared_by_meaning_only_where_that_is_turned_on() {
+        for on in ["enabled", " Enabled "] {
+            assert!(by_meaning(Some(on)), "{on}");
         }
-        for off in ["disabled", " OFF ", "False", "0", "kill"] {
+        assert!(!by_meaning(None));
+        for off in ["", "disabled", " OFF ", "False", "0", "kill", "1", "enable"] {
             assert!(!by_meaning(Some(off)), "{off}");
         }
     }

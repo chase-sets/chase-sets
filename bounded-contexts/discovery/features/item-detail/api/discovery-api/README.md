@@ -83,11 +83,12 @@ gives each statement what those views stand for, and a test holds it to the view
 6. The words that stand for others are the policy `discovery.query-vocabulary`, read for each request
    that needs them. One in force that cannot be read is 500. The TypeScript API may keep the policy
    for a second, and keeps its last one while the database cannot be asked.
-7. Items like another are compared by the meaning stored of them, unless
-   `DISCOVERY_SEARCH_EMBEDDINGS` turns that off, and by their category where that finds none. No
-   provider is asked. The TypeScript API compares by meaning only where it has a provider's key, so
-   set this to `off` for an environment without one. A failure to read the item or its category is
-   500, and only a found answer may be kept.
+7. Items like another are compared by the meaning stored of them where `DISCOVERY_SEARCH_EMBEDDINGS`
+   is `enabled`, which the chart passes on, and by their category where that finds none or the setting
+   is anything else or unset. No provider is asked. The TypeScript API needs a provider's key besides,
+   which this host does not have: with the key taken away and the setting still `enabled`, it compares
+   by category and this by the meaning that is still stored. A failure to read the item or its category
+   is 500, and only a found answer may be kept.
 8. What a search would put in a cart is told without reading prices, so a price nobody can read does
    not fail it. A condition nobody can read is 500.
 9. A 200 of items like another or of printings is `public, max-age=60, stale-while-revalidate=300`.
