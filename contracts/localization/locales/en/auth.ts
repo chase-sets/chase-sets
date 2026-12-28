@@ -343,6 +343,17 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey":
     "Sign in before adding a passkey to an existing account.",
   "auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential": "Unknown passkey credential.",
+  "auth.support.apiSupport.passwordRoutes.change.conflict":
+    "Your password was changed somewhere else just now. Check it, then try again.",
+  "auth.support.apiSupport.passwordRoutes.change.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passwordRoutes.change.currentIncorrect": "That isn't your current password.",
+  "auth.support.apiSupport.passwordRoutes.change.currentRequired":
+    "Enter your current password, or sign in again and change it right after.",
+  "auth.support.apiSupport.passwordRoutes.change.newRequired": "Enter a new password.",
+  "auth.support.apiSupport.passwordRoutes.change.recentRequired": "Sign in again, then set your password right after.",
+  "auth.support.apiSupport.passwordRoutes.change.sessionRequired":
+    "Only the person signed in can change their password.",
+  "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",

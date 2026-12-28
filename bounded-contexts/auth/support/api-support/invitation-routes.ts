@@ -25,6 +25,7 @@ import {
   consumeChallenge,
   getPasswordCredentialByUserId,
   upsertPasskeyCredential,
+  upgradePasswordCredentialHash,
   upsertPasswordCredential,
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
@@ -443,10 +444,10 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       });
     } else if (existingPasswordCredential && existingPasswordVerification?.upgradedHash) {
       // Transparent migration: strengthen a legacy/weak hash on this successful verify.
-      await upsertPasswordCredential(services.db, {
+      await upgradePasswordCredentialHash(services.db, {
         credentialId: existingPasswordCredential.credential_id,
-        userId: existingPasswordCredential.user_id,
-        secretHash: existingPasswordVerification.upgradedHash,
+        verifiedHash: existingPasswordCredential.secret_hash,
+        upgradedHash: existingPasswordVerification.upgradedHash,
       });
     }
 
