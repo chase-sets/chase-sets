@@ -1123,7 +1123,11 @@ export function createSourceObservationIntegrationJobRuntime({
 
   const services: Omit<
     IntegrationJobServices,
-    "previewCatalogSyncScope" | "enqueueCatalogSyncRun" | "getCatalogSyncRun" | "getCatalogScopeSyncState"
+    | "previewCatalogSyncScope"
+    | "listCatalogSyncUnitsNeedingCreditLimit"
+    | "enqueueCatalogSyncRun"
+    | "getCatalogSyncRun"
+    | "getCatalogScopeSyncState"
   > = {
     previewIntegrationImport,
     enqueueIntegrationJob,

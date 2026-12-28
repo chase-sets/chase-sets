@@ -50,7 +50,7 @@ const scope = {
   providerParticipation: null,
 };
 
-function runtime(storedChildExecutionScope: Record<string, string>) {
+function runtime(storedChildExecutionScope: Record<string, string> | null) {
   const upserts: unknown[][] = [];
   const db = {
     async query(sql: string, params: unknown[] = []) {
@@ -60,8 +60,10 @@ function runtime(storedChildExecutionScope: Record<string, string>) {
       }
       if (sql.includes("FROM catalog_scope_sync_state")) {
         return {
-          rows: [{ state: "settled", last_job_id: "job_prior", child_execution_scope: storedChildExecutionScope }],
-          rowCount: 1,
+          rows: storedChildExecutionScope
+            ? [{ state: "settled", last_job_id: "job_prior", child_execution_scope: storedChildExecutionScope }]
+            : [],
+          rowCount: storedChildExecutionScope ? 1 : 0,
         };
       }
       throw new Error(`Unexpected query: ${sql}`);
@@ -250,6 +252,27 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
       const activeRun = { syncRunId: "job_active" };
       await expect(start({ units: { scrydex: false }, activeRun })).resolves.toBe(activeRun);
     });
+  });
+
+  it.each<[string, string, Record<string, string> | null, boolean, boolean]>([
+    ["a unit that was never imported", "scrydex", null, true, true],
+    ["a unit whose request changed since", "scrydex", { setId: "SV8" }, true, true],
+    ["a settled unit", "scrydex", {}, true, false],
+    ["a unit the page left out", "scrydex", null, false, false],
+    ["a free provider that was never imported", "tcgdex", null, true, false],
+  ])("says before a sync starts whether %s needs a credit limit", async (_case, provider, stored, selected, needs) => {
+    const execution = { ...childExecutionScope, provider };
+    const { scopeSyncState } = runtime(stored && { ...execution, profileContentDigest: "corrected", ...stored });
+    const preview = {
+      scope,
+      units: [
+        { ...unit({ providerKey: provider, childExecutionScope: execution }), eligibility: "eligible", selected },
+      ],
+    } as unknown as CatalogSyncProviderParticipationPreview;
+
+    await expect(scopeSyncState.services.listCatalogSyncUnitsNeedingCreditLimit(preview)).resolves.toEqual(
+      needs ? ["tcgdex-pokemon-card"] : [],
+    );
   });
 
   it("finds what a batch settled from a set's own page, and the other way round", () => {

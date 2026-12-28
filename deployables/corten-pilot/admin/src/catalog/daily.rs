@@ -521,6 +521,8 @@ pub struct SyncUnit {
     pub role: String,
     pub requirement: String,
     pub selected: bool,
+    /// The API refuses a sync of the set for this unit: only a batch limits the credits it would spend.
+    pub needs_credit_limit: bool,
     pub eligibility: String,
     pub blockers: Vec<SyncBlocker>,
 }

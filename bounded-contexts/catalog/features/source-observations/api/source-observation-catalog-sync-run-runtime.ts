@@ -111,6 +111,14 @@ export class CatalogSyncCreditLimitRequiredError extends Error {
   }
 }
 
+/** Only a sync that skips the unit may take one that spends credits without a batch's limit. */
+function catalogSyncUnitNeedsCreditLimit(
+  unit: Pick<CatalogSyncRunSelectedUnitSnapshot, "providerKey">,
+  fastForwardJobId: string | null,
+): boolean {
+  return !fastForwardJobId && catalogSyncProviderConsumesCredits(unit.providerKey);
+}
+
 async function isActiveExtensionScope(db: PgQueryable, scope: CatalogSyncScope, lock = false) {
   const record = await getCatalogScopeRecord(db, scope.reference.scopeRecordId, lock);
   return (
@@ -256,6 +264,26 @@ export function createCatalogScopeSyncStateRuntime({
     const priorJob = await integrationJobStore.get(state.last_job_id);
     if (priorJob?.status !== "completed") return null;
     return importAgainSince && Date.parse(priorJob.createdAt) < Date.parse(importAgainSince) ? null : state.last_job_id;
+  }
+
+  async function listCatalogSyncUnitsNeedingCreditLimit(
+    preview: CatalogSyncProviderParticipationPreview,
+  ): Promise<readonly string[]> {
+    const units = selectedCatalogSyncRunUnits(preview).filter((unit) =>
+      catalogSyncProviderConsumesCredits(unit.providerKey),
+    );
+    const needing = await Promise.all(
+      units.map(async (unit) => {
+        // Blocked candidates only make a sync ask free providers again.
+        const jobId = await resolveCatalogScopeSyncFastForwardJobId(
+          catalogSyncUnitScopeKeys(preview.scope, unit),
+          unit,
+          false,
+        );
+        return catalogSyncUnitNeedsCreditLimit(unit, jobId) ? [unit.unitKey] : [];
+      }),
+    );
+    return needing.flat();
   }
 
   async function scopeHoldsConflicts(
@@ -548,9 +576,13 @@ export function createCatalogScopeSyncStateRuntime({
 
   const services: Pick<
     IntegrationJobServices,
-    "previewCatalogSyncScope" | "getCatalogSyncRun" | "getCatalogScopeSyncState"
+    | "previewCatalogSyncScope"
+    | "listCatalogSyncUnitsNeedingCreditLimit"
+    | "getCatalogSyncRun"
+    | "getCatalogScopeSyncState"
   > = {
     previewCatalogSyncScope,
+    listCatalogSyncUnitsNeedingCreditLimit,
     getCatalogSyncRun,
     getCatalogScopeSyncState,
   };
@@ -702,7 +734,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
         input.importAgainSince,
       );
       // Decided before a run or job exists, so a refused sync leaves nothing behind.
-      if (!fastForwardJobId && !input.creditLimitApplied && catalogSyncProviderConsumesCredits(unit.providerKey)) {
+      if (!input.creditLimitApplied && catalogSyncUnitNeedsCreditLimit(unit, fastForwardJobId)) {
         throw new CatalogSyncCreditLimitRequiredError();
       }
       plannedUnits.push({ unit, fastForwardJobId });

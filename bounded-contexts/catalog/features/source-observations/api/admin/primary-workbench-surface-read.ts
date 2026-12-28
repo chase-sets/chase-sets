@@ -17,9 +17,10 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { ProviderRefreshScheduleRecord } from "../../../provider-scope-discovery/api/refresh-schedule-store";
 import type { ProviderScopeDiscoveryServices } from "../../../provider-scope-discovery/api/runtime";
 import { operatorSessionProviderKey } from "../../../operator-session/ui/admin-panel/operator-session-admin-types";
-import type {
-  CatalogSyncProviderParticipationPreview,
-  CatalogSyncScope,
+import {
+  catalogSyncProviderConsumesCredits,
+  type CatalogSyncProviderParticipationPreview,
+  type CatalogSyncScope,
 } from "../providers/catalog-sync-scope-planner";
 import type { SourceObservationPromotionOutcomeRecord } from "../runtime";
 import type { CatalogAdminRollbackRetirementImpactSummaryReadModel } from "../admin-control-plane-read-model-contracts";
@@ -153,6 +154,10 @@ export type CatalogPrimaryWorkbenchSurfaceSources = Readonly<{
   /** Throws {@link CatalogSourceOptionQueryRefusedError} for a documented refusal. */
   queryIntegrationOptions: (query: string) => Promise<SourceObservationIntegrationOptionResponse>;
   previewCatalogSyncScope: (scope: CatalogSyncScope) => Promise<CatalogSyncProviderParticipationPreview>;
+  /** The selected units a sync of this scope is refused for, because only a batch limits the credits they spend. */
+  listCatalogSyncUnitsNeedingCreditLimit: (
+    preview: CatalogSyncProviderParticipationPreview,
+  ) => Promise<readonly string[]>;
 }>;
 
 export type CatalogPrimaryWorkbenchSurfaceRead = Readonly<{
@@ -435,7 +440,8 @@ async function finalizeSurfaceRead(
   const catalogSyncPreview =
     input.surface === "daily" ? await selectedCatalogSyncPreview(sources, built.readModel.catalogSync) : null;
   if (catalogSyncPreview) {
-    built = buildSurfaceReadModelFailSoft({ ...input, catalogSyncPreview });
+    const creditLimitUnitKeys = await catalogSyncCreditLimitUnitKeys(sources, catalogSyncPreview);
+    built = buildSurfaceReadModelFailSoft({ ...input, catalogSyncPreview, creditLimitUnitKeys });
   }
 
   return {
@@ -491,6 +497,21 @@ async function selectedCatalogSyncPreview(
     return await sources.previewCatalogSyncScope(scope);
   } catch {
     return null;
+  }
+}
+
+// When this cannot be read, every unit that spends credits is left out, so the
+// sync the page offers is one the API accepts.
+async function catalogSyncCreditLimitUnitKeys(
+  sources: CatalogPrimaryWorkbenchSurfaceSources,
+  preview: CatalogSyncProviderParticipationPreview,
+): Promise<readonly string[]> {
+  try {
+    return await sources.listCatalogSyncUnitsNeedingCreditLimit(preview);
+  } catch {
+    return preview.units
+      .filter((unit) => unit.eligibility === "eligible" && catalogSyncProviderConsumesCredits(unit.providerKey))
+      .map((unit) => unit.unitKey);
   }
 }
 
@@ -631,6 +652,7 @@ type BuildSurfaceReadModelInput = Readonly<{
   reviewPagination: Readonly<{ limit: number; offset: number }> | undefined;
   sourceOptionPages: readonly CatalogPrimaryWorkbenchSourceOptionPageSnapshot[] | null;
   catalogSyncPreview: CatalogSyncProviderParticipationPreview | null;
+  creditLimitUnitKeys?: readonly string[];
   canManageCatalog: boolean;
 }>;
 
@@ -694,6 +716,7 @@ function surfaceReadModelInput(
     reviewPagination: input.reviewPagination,
     sourceOptionPages: input.sourceOptionPages,
     catalogSyncPreview: input.catalogSyncPreview,
+    creditLimitUnitKeys: input.creditLimitUnitKeys,
     canManageCatalog: input.canManageCatalog,
   };
 }

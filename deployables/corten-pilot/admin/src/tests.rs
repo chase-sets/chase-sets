@@ -11658,6 +11658,21 @@ fn daily_surface(location: &str, scope: Option<&str>) -> Response {
                 { "key": "observation.replay", "state": "available", "blockers": [] }]
         }
     });
+    // `creditUnits=first` is a set whose Scrydex unit was never imported beside a free one, and `creditUnits=only`
+    // one with nothing else to sync: a sync of the set is refused for it, so the read leaves it unselected.
+    if location.contains("creditUnits=") {
+        let sync = &mut surface["readModel"]["catalogSync"];
+        sync["preview"]["estimate"]["creditConsumingProviders"] = json!([]);
+        let scrydex = json!({ "providerKey": "scrydex", "unitKey": "scrydex:pokemon:card", "displayName": "Scrydex cards",
+            "profileVersion": "2", "role": "supplementary", "requirement": "optional", "selected": false,
+            "needsCreditLimit": true, "eligibility": "eligible", "blockers": [] });
+        if location.contains("creditUnits=only") {
+            sync["preview"]["units"] = json!([scrydex]);
+            sync["action"] = json!({ "key": "scope.sync", "state": "blocked", "blockers": ["unit-selection-required"] });
+        } else {
+            sync["preview"]["units"].as_array_mut().unwrap().push(scrydex);
+        }
+    }
     // The candidate's detail sheet's lines (set apart, as one `json!` holding them passes its recursion limit).
     let candidate = &mut surface["readModel"]["mergeCandidateReview"]["rows"][0];
     candidate["conflicts"]["messages"] = json!(["Rarity differs between sources."]);
@@ -14014,6 +14029,48 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("data-catalog-sync-run-id"), "{html}");
 }
+
+#[tokio::test]
+async fn a_unit_the_sync_would_be_refused_for_starts_unchecked_with_its_reason() {
+    let pilot = Pilot::new().await;
+    let reason = "Spends credits and isn't imported with its current setup. Import it in a batch.";
+    let tag = |html: &str, mark: &str| {
+        let at = html.find(mark).unwrap_or_else(|| panic!("{mark}"));
+        html[html[..at].rfind('<').unwrap()..].split('>').next().unwrap().to_owned()
+    };
+    let load = async |credits: &str| {
+        let (status, _, html) =
+            pilot.send(get(&format!("/catalog/integrations?providerKey=tcgplayer{credits}"), Some("staff"))).await;
+        assert_eq!(status, StatusCode::OK);
+        let start = html.find(r#"data-catalog-primary-workbench-command="scope.sync""#).expect("the sync's form");
+        let form = html[start..].split("</form>").next().unwrap().to_owned();
+        (html, form)
+    };
+    let scrydex = r#"name="selected" value="scrydex:pokemon:card""#;
+    let tcgplayer = r#"name="selected" value="tcgplayer:pokemon:card""#;
+
+    // Start as the page draws it syncs the rest of the set. The unit can still be checked: it may be imported by then.
+    let (html, form) = load("&creditUnits=first").await;
+    assert!(form.contains(&reason.replace('\'', "&#39;")) || form.contains(reason), "{form}");
+    let (left_out, kept) = (tag(&form, scrydex), tag(&form, tcgplayer));
+    assert!(!left_out.contains("checked") && !left_out.contains("disabled"), "{left_out}");
+    assert!(left_out.contains("aria-describedby"), "{left_out}");
+    assert!(kept.contains("checked") && !kept.contains("aria-describedby"), "{kept}");
+    assert!(!tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+
+    // With no other unit there is nothing this form can start, and the batch is the way on.
+    let (html, form) = load("&creditUnits=only").await;
+    assert!(tag(&form, scrydex).contains("disabled"), "{form}");
+    assert!(tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+    assert!(!html.contains("Unit selection required"), "a step the form does not offer");
+
+    // An imported unit, or a read that does not say, stays as the read selected it, with no reason.
+    let (_, form) = load("").await;
+    assert!(tag(&form, tcgplayer).contains("checked") && !form.contains("Import it in a batch"), "{form}");
+}
+
 #[tokio::test]
 async fn a_merge_candidate_is_ignored_or_deferred_with_admin_webs_reason() {
     let pilot = Pilot::new().await;

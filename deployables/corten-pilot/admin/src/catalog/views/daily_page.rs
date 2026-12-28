@@ -610,7 +610,12 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
         (None, Some(_)) => p.integrations_sync_form_any().to_owned(),
         (None, None) => none(),
     };
-    let start = manage && sync_startable(model);
+    let startable = manage && sync_startable(model);
+    // A unit that would spend credits is left to a batch. A set with no other unit has nothing to start here.
+    let left_to_batch = sync.preview.units.iter().any(|u| u.needs_credit_limit);
+    let only_batch =
+        left_to_batch && sync.preview.units.iter().filter(|u| u.eligibility == "eligible").all(|u| u.needs_credit_limit);
+    let start = startable && !only_batch;
     let selected = sync.preview.units.iter().filter(|u| u.selected && u.eligibility == "eligible").count();
     let left = [
         (p.integrations_sync_scope(), scope.label.clone()),
@@ -637,8 +642,9 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let read_at = jiff::Timestamp::now().to_string();
     // A batch holds the credits an import spends against a limit; the sync form has none, so the API
     // refuses a sync that would spend them.
-    let spends = !estimate.credit_consuming_providers.is_empty();
-    let batch = scope.reference.scope_record_id.as_deref().filter(|_| spends && start).map(|id| BatchInput::for_scopes(&[id]));
+    let spends = left_to_batch || !estimate.credit_consuming_providers.is_empty();
+    let batch =
+        scope.reference.scope_record_id.as_deref().filter(|_| spends && startable).map(|id| BatchInput::for_scopes(&[id]));
     let status = state_label(&sync.status);
     html! {
         <Module
@@ -653,7 +659,8 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                 <Pairs items={&left} />
                 <Pairs items={&right} />
             </div>
-            if !sync.action.blockers.is_empty() {
+            // With only units for a batch, "choose a unit" would name a step this form does not offer.
+            if !(sync.action.blockers.is_empty() || (only_batch && startable)) {
                 <Blockers t={t} blockers={&sync.action.blockers} />
             }
             <div class={FoilPanel { density: Density::Work }} data-catalog-sync-cost-preview="true">
@@ -715,6 +722,7 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                                         let eligibility = state_label(&unit.eligibility);
                                         let role = state_label(&unit.role);
                                         let requirement = state_label(&unit.requirement);
+                                        let reason = (unit.needs_credit_limit && eligible).then(|| format!("sync-credits-{key}"));
                                         <tr data-catalog-sync-participation-row="true" data-catalog-sync-participation-unit={key}>
                                             <td>
                                                 <CellLabel>{t.wb_sync_table_sync()}</CellLabel>
@@ -728,8 +736,12 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                                                         value={key}
                                                         checked={unit.selected && eligible}
                                                         disabled={!eligible || !start}
+                                                        aria-describedby={reason.as_deref()}
                                                     >
                                                 </Checkbox>
+                                                if let Some(id) = &reason {
+                                                    <small id={id} class={Muted}>{p.integrations_sync_needs_batch()}</small>
+                                                }
                                             </td>
                                             <td>
                                                 <CellLabel>{t.wb_sync_table_provider_unit()}</CellLabel>
