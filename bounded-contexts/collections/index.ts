@@ -20,6 +20,7 @@ import { collectionsSchemaSql } from "./support/runtime-support/schema";
 import { anonymousOwnerSchemaMigrations } from "./features/saved-lists/read-model/migrations/anonymous-owner";
 import { anonymousOwnerActivationMigrations } from "./features/saved-lists/read-model/anonymous-owner-activation";
 import { savedListRecoveryMigrations } from "./features/saved-lists/read-model/migrations/recovery";
+import { savedListReadModelSchemaMigrations } from "./features/saved-lists/read-model/schema";
 import { collectionsRetentionSweeps } from "./features/saved-lists/read-model/retention-policy";
 import { buildSavedListPickerProjectionHandlers } from "./features/saved-lists/read-model/picker-projection";
 
@@ -32,6 +33,7 @@ export const module = defineBoundedContextModule<CollectionsServices, PgTransact
     ...anonymousOwnerSchemaMigrations,
     ...anonymousOwnerActivationMigrations,
     ...savedListRecoveryMigrations,
+    ...savedListReadModelSchemaMigrations,
   ],
   retentionSweeps: collectionsRetentionSweeps,
   createServices: (pool, ports) => createCollectionsServices(pool, ports),

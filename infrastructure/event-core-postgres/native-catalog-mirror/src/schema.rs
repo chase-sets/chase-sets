@@ -35,6 +35,54 @@ pub struct Choice {
     pub code: Option<String>,
     pub label_i18n: Value,
     pub label: Option<String>,
+    /// `applies_when`: the other dimensions' options this one depends on.
+    pub applies_when: Vec<Clause>,
+}
+
+fn dimension_id(object: &Map<String, Value>) -> Result<String, Refusal> {
+    object
+        .get("dimensionId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or(Refusal::Schema)
+}
+
+fn strings(value: Option<&Value>) -> Result<Vec<String>, Refusal> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned).ok_or(Refusal::Schema))
+            .collect(),
+        Some(_) => Err(Refusal::Schema),
+    }
+}
+
+/// A stored rule's or option's clauses: nullish, or an array of objects with a
+/// string `dimensionId` and nullish or string-array `optionIds`.
+pub fn clauses(value: Option<&Value>) -> Result<Vec<Clause>, Refusal> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|clause| match clause {
+                Value::Object(clause) => Ok(Clause {
+                    dimension_id: dimension_id(clause)?,
+                    option_ids: strings(clause.get("optionIds"))?,
+                }),
+                _ => Err(Refusal::Schema),
+            })
+            .collect(),
+        Some(_) => Err(Refusal::Schema),
+    }
+}
+
+/// `toApplicability`.
+fn applicability(clauses: &[Clause]) -> Value {
+    clauses
+        .iter()
+        .map(|c| json!({ "dimensionId": c.dimension_id, "optionIds": c.option_ids }))
+        .collect()
 }
 
 /// The stored rules. `asArray` reads anything but an array as no rules, and
@@ -45,23 +93,6 @@ pub struct Choice {
 /// incumbent throws on some other shapes and builds odd schemas from the
 /// rest; this port refuses them all (`Refusal::Schema`), which stalls.
 pub fn rules(dimension_rules: &Value, canonical_order: &Value) -> Result<Rules, Refusal> {
-    let strings = |value: Option<&Value>| -> Result<Vec<String>, Refusal> {
-        match value {
-            None | Some(Value::Null) => Ok(Vec::new()),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|v| v.as_str().map(str::to_owned).ok_or(Refusal::Schema))
-                .collect(),
-            Some(_) => Err(Refusal::Schema),
-        }
-    };
-    let id = |object: &Map<String, Value>| {
-        object
-            .get("dimensionId")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or(Refusal::Schema)
-    };
     let mut parsed = Vec::new();
     for rule in dimension_rules
         .as_array()
@@ -71,24 +102,10 @@ pub fn rules(dimension_rules: &Value, canonical_order: &Value) -> Result<Rules, 
         let Value::Object(rule) = rule else {
             return Err(Refusal::Schema);
         };
-        let clauses = match rule.get("appliesWhen") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|clause| match clause {
-                    Value::Object(clause) => Ok(Clause {
-                        dimension_id: id(clause)?,
-                        option_ids: strings(clause.get("optionIds"))?,
-                    }),
-                    _ => Err(Refusal::Schema),
-                })
-                .collect::<Result<_, _>>()?,
-            Some(_) => return Err(Refusal::Schema),
-        };
         parsed.push(Rule {
-            dimension_id: id(rule)?,
+            dimension_id: dimension_id(rule)?,
             required: rule.get("required").cloned(),
-            applies_when: clauses,
+            applies_when: clauses(rule.get("appliesWhen"))?,
             allowed: strings(rule.get("allowedOptionIds"))?,
         });
     }
@@ -167,13 +184,7 @@ pub fn build(
             if let Some(required) = &rule.required {
                 dimension.insert("required".into(), required.clone());
             }
-            dimension.insert(
-                "appliesWhen".into(),
-                rule.applies_when
-                    .iter()
-                    .map(|c| json!({ "dimensionId": c.dimension_id, "optionIds": c.option_ids }))
-                    .collect(),
-            );
+            dimension.insert("appliesWhen".into(), applicability(&rule.applies_when));
             dimension.insert(
                 "allowedOptions".into(),
                 rule.allowed
@@ -188,7 +199,7 @@ pub fn build(
 }
 
 /// One allowed option: its row's details, each falling back as the
-/// incumbent's `??` chain does.
+/// incumbent's `??` chain does, and its clauses when it has any.
 fn option(id: &str, detail: Option<&Choice>) -> Value {
     let code = detail.and_then(|d| d.code.clone());
     let label = detail.and_then(|d| d.label.clone());
@@ -197,10 +208,14 @@ fn option(id: &str, detail: Option<&Choice>) -> Value {
         Some(value) if !value.is_null() => value.clone(),
         _ => text::to_json(&text::from_string(label.as_deref().unwrap_or(id))),
     };
-    json!({
+    let mut option = json!({
         "optionId": id,
         "code": code.clone().unwrap_or_else(|| id.to_owned()),
         "label_i18n": label_i18n,
         "label": label.or(code).unwrap_or_else(|| id.to_owned()),
-    })
+    });
+    if let Some(detail) = detail.filter(|d| !d.applies_when.is_empty()) {
+        option["appliesWhen"] = applicability(&detail.applies_when);
+    }
+    option
 }
