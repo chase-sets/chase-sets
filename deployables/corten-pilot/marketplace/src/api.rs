@@ -5724,6 +5724,23 @@ pub struct SecurityUser {
     pub updated_at: String,
 }
 
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `can_remove` is false
+/// while the one listed is their only way to sign in.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkeys {
+    pub items: Vec<Passkey>,
+    pub can_remove: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkey {
+    pub id: String,
+    pub added_at: String,
+    pub last_used_at: Option<String>,
+}
+
 /// A member of an account (Identity's `Membership`), the fields the team page shows.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -6247,6 +6264,11 @@ pub trait SecurityCalls {
     /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
     /// write's receipt when there is one.
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
+    /// The signed-in user's own passkeys.
+    async fn passkeys(&self) -> Result<Passkeys, ApiError>;
+    /// Remove the signed-in user's passkey `id`, for the browser that sent `headers`. The write's receipt
+    /// when there is one.
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl SecurityCalls for Caller<'_> {
@@ -6262,6 +6284,16 @@ impl SecurityCalls for Caller<'_> {
         // Without it Auth registers a new person.
         body.insert("addToSignedInUser".into(), true.into());
         let req = as_posted(self.request(Method::POST, "/api/auth/passkeys/register", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn passkeys(&self) -> Result<Passkeys, ApiError> {
+        self.read("/api/auth/passkeys", AUTH).await
+    }
+
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError> {
+        let path = format!("/api/auth/passkeys/{}/remove", segment(id));
+        let req = as_posted(self.request(Method::POST, &path, AUTH), headers).json(&serde_json::json!({}));
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
     }
 
