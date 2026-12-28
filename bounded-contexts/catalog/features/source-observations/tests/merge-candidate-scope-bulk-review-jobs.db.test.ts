@@ -505,6 +505,101 @@ describeDb("Catalog Merge Candidate scope bulk review jobs (db)", () => {
     );
   });
 
+  it("fails a malformed job with what is wrong with it, and goes on with the job behind it", async () => {
+    const candidates = candidateWriter(pools.catalog, eventStore);
+    await candidates.create("cand_one", snapshot("cand_one", { blocking: true }));
+    const submit = () =>
+      runtime.enqueueCatalogMergeCandidateBulkJob({ kind: "merge-candidate-defer", scopeRecordId, context });
+    const malformed = await submit();
+    const behind = await submit();
+    const settled = await submit();
+    await pools.catalog.query(
+      `UPDATE catalog_source_observation_bulk_review_jobs
+       SET payload = payload || '{"promotionApplicationVersion": 1}'::jsonb WHERE job_id = ANY($1::text[])`,
+      [[malformed.jobId, settled.jobId]],
+    );
+    // A malformed job whose units have all ended is only waiting to be completed.
+    await pools.catalog.query(
+      `UPDATE catalog_source_observation_bulk_review_work_units
+       SET state = 'skipped', completed_at = now(),
+           result = '{"candidateId": "cand_one", "status": "skipped-not-eligible", "catalogItemId": null}'::jsonb
+       WHERE job_id = $1`,
+      [settled.jobId],
+    );
+
+    await drainWorker(runtime);
+
+    const jobs = await pools.catalog.query<{ job_id: string; status: string; says: string | null }>(
+      `SELECT job.job_id, job.status, unit.result->>'reason' AS says
+       FROM catalog_source_observation_bulk_review_jobs AS job
+       JOIN catalog_source_observation_bulk_review_work_units AS unit USING (job_id)
+       ORDER BY job.created_at`,
+    );
+    expect(jobs.rows).toEqual([
+      {
+        job_id: malformed.jobId,
+        status: "completed",
+        says: `Catalog Merge Candidate bulk job ${malformed.jobId} is malformed: unexpected promotionApplicationVersion`,
+      },
+      { job_id: behind.jobId, status: "completed", says: null },
+      { job_id: settled.jobId, status: "completed", says: null },
+    ]);
+    expect((await requireJob(runtime, behind.jobId)).result).toMatchObject({ deferred: 1 });
+    await expect(runtime.getCatalogMergeCandidateBulkJob(malformed.jobId, context)).rejects.toThrow(
+      CatalogMergeCandidateBulkJobMalformedError,
+    );
+  });
+
+  it("waits longer after each attempt that met a conflict, so one of a few seconds passes", async () => {
+    const candidates = candidateWriter(pools.catalog, eventStore);
+    await candidates.create("cand_one", snapshot("cand_one", { blocking: true }));
+    const job = await runtime.enqueueCatalogMergeCandidateBulkJob({
+      kind: "merge-candidate-defer",
+      scopeRecordId,
+      context,
+    });
+    await pools.catalog.query(
+      `CREATE FUNCTION refuse_append() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'synthetic refusal' USING ERRCODE = '55P03'; END $$`,
+    );
+    await pools.catalog.query(
+      "CREATE TRIGGER refuse_append BEFORE INSERT ON event_store_events FOR EACH ROW EXECUTE FUNCTION refuse_append()",
+    );
+    const attempts = async () =>
+      (
+        await pools.catalog.query<{ attempt_count: number }>(
+          "SELECT attempt_count FROM catalog_source_observation_bulk_review_work_units WHERE job_id = $1",
+          [job.jobId],
+        )
+      ).rows[0]!.attempt_count;
+    const wait = (seconds: number) =>
+      pools.catalog.query(
+        `UPDATE catalog_source_observation_bulk_review_work_units
+         SET updated_at = updated_at - make_interval(secs => $1::double precision)`,
+        [seconds],
+      );
+
+    await expect(processOne(runtime)).resolves.toBe(0);
+    for (const [attempt, seconds] of [
+      [1, 1],
+      [2, 2],
+      [3, 4],
+      [4, 8],
+    ] as const) {
+      await wait(seconds - 0.9);
+      await expect(processOne(runtime)).resolves.toBe(0);
+      expect(await attempts()).toBe(attempt);
+      await wait(0.9);
+      if (attempt === 4) {
+        await pools.catalog.query("DROP TRIGGER refuse_append ON event_store_events");
+      }
+      await processOne(runtime);
+      expect(await attempts()).toBe(attempt + 1);
+    }
+
+    expect(await requireJob(runtime, job.jobId)).toMatchObject({ status: "completed", result: { deferred: 1 } });
+  });
+
   it("counts right after a worker of an earlier release wrote the progress", async () => {
     const candidates = candidateWriter(pools.catalog, eventStore);
     const candidateIds = range(5).map((index) => `cand_mixed_${pad(index)}`);
@@ -909,6 +1004,14 @@ async function drainWorker(runtime: Runtime): Promise<void> {
     }
   }
   throw new Error("Bulk review worker did not drain within 1000 iterations.");
+}
+
+/** Drains after a worker stopped halfway. The unit it gave back waits a moment first, which has passed here. */
+async function resumeWorker(pool: PgTransactionalPool, runtime: Runtime): Promise<void> {
+  await pool.query(
+    "UPDATE catalog_source_observation_bulk_review_work_units SET updated_at = now() - interval '1 minute' WHERE state = 'queued'",
+  );
+  await drainWorker(runtime);
 }
 
 async function requireJob(runtime: Runtime, jobId: string): Promise<CatalogMergeCandidateBulkJob> {
@@ -1396,7 +1499,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
           expect(incompleteReport.unknownFacts).toContain(`merge-candidate-application:${candidateId}`);
         }
 
-        await drainWorker(services.sourceObservations);
+        await resumeWorker(pool, services.sourceObservations);
         const completed = await requireJob(services.sourceObservations, job.jobId);
         expect(completed).toMatchObject({ status: "completed", promotionApplicationVersion: 1 });
         expect(completed.result).toMatchObject({ requested: 1, promoted: 1, failed: 0 });
@@ -1503,7 +1606,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
 
     await abandonUnitClaims(pool, first.jobId, [candidateId]);
     const lengthBefore = (await candidateEvents(candidateId)).length;
-    await drainWorker(services.sourceObservations);
+    await resumeWorker(pool, services.sourceObservations);
     const initiator = await requireJob(services.sourceObservations, first.jobId);
     expect(initiator.result?.outcomes[0]).toEqual(competing.result?.outcomes[0]);
     expect((await candidateEvents(candidateId)).length).toBe(lengthBefore);
@@ -1567,7 +1670,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     // Projections never authorize replay writes: drop the target's read model row.
     await pool.query("DELETE FROM catalog_items WHERE catalog_item_id = $1", [expectedTarget]);
 
-    await drainWorker(services.sourceObservations);
+    await resumeWorker(pool, services.sourceObservations);
     expect((await requireJob(services.sourceObservations, job.jobId)).result?.outcomes[0]).toMatchObject({
       status: "promoted",
       appliedCatalogItemId: expectedTarget,
@@ -1597,7 +1700,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       context,
     });
     const before = (await readItem(expectedTarget)).history.length;
-    await drainWorker(services.sourceObservations);
+    await resumeWorker(pool, services.sourceObservations);
     const refused = (await requireJob(services.sourceObservations, job.jobId)).result?.outcomes[0];
     expect(refused).toMatchObject({ status: "failed", appliedCatalogItemId: null });
     expect(refused?.reason).toMatch(/^promotion-application-target-history-conflict/);
@@ -1624,7 +1727,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     ).rejects.toThrow("promotion-target-resume-conflict");
     expect((await readItem(target)).history).toEqual([]);
 
-    await drainWorker(services.sourceObservations);
+    await resumeWorker(pool, services.sourceObservations);
     expect((await requireJob(services.sourceObservations, job.jobId)).result?.outcomes[0]).toMatchObject({
       status: "promoted",
       appliedCatalogItemId: target,
@@ -1643,7 +1746,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       pinned.profileVersion,
       { profileKey: pinned.profileKey },
     );
-    await drainWorker(services.sourceObservations);
+    await resumeWorker(pool, services.sourceObservations);
     const outcome = (await requireJob(services.sourceObservations, revokedJob.jobId)).result?.outcomes.find(
       (entry) => entry.candidateId === revoked.candidateId,
     );
@@ -2106,7 +2209,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
           applied: point === "e" ? 1 : 0,
         });
 
-        await drainWorker(services.sourceObservations);
+        await resumeWorker(pool, services.sourceObservations);
         const completed = await requireJob(services.sourceObservations, job.jobId);
         const outcome = completed.result?.outcomes[0];
         expect(completed.result).toMatchObject({ requested: 1, promoted: 1, skippedNotEligible: 0, failed: 0 });

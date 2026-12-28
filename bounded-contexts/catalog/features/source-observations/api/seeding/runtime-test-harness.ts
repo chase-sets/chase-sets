@@ -1847,7 +1847,7 @@ export function createBulkReviewJobHarness(
     }
   }
 
-  const deps = {
+  const stores = {
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
         if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_work_units")) {
@@ -2100,6 +2100,18 @@ export function createBulkReviewJobHarness(
     checkpointStore: {
       loadCheckpoint: async () => "0",
       saveCheckpoint: async () => undefined,
+    },
+  };
+  const deps = {
+    ...stores,
+    // A transaction of these stores is their own statements, one after the other.
+    db: { ...stores.db, connect: async () => ({ ...stores.db, release: () => undefined }) },
+    eventStore: {
+      ...stores.eventStore,
+      readStreamInTransaction: (_: unknown, input: Parameters<typeof stores.eventStore.readStream>[0]) =>
+        stores.eventStore.readStream(input),
+      appendToStreamInTransaction: (_: unknown, input: Parameters<typeof stores.eventStore.appendToStream>[0]) =>
+        stores.eventStore.appendToStream(input),
     },
   } as object as CatalogRuntimeDeps;
 
