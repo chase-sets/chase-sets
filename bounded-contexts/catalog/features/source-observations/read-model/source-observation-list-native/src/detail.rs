@@ -63,7 +63,10 @@ pub fn body(rows: Vec<Value>) -> Result<Option<Value>, DetailError> {
         .as_deref()
         .ok_or(DetailError::InvalidRedactionPolicy)?;
     redact(payload, patterns);
-    object.insert("picture_url".into(), picture.map(Value::String).unwrap_or(Value::Null));
+    object.insert(
+        "picture_url".into(),
+        picture.map(Value::String).unwrap_or(Value::Null),
+    );
     Ok(Some(first))
 }
 
@@ -111,7 +114,9 @@ fn is_known_picture_url(hosts: &[&str], provider: &str, text: &str) -> bool {
     let query = url.query();
     query.is_none()
         || (TIMESTAMPED_PROVIDERS.contains(&provider)
-            && query.is_some_and(|query| !query.is_empty() && query.bytes().all(|byte| byte.is_ascii_digit())))
+            && query.is_some_and(|query| {
+                !query.is_empty() && query.bytes().all(|byte| byte.is_ascii_digit())
+            }))
 }
 
 fn redact(value: &mut Value, patterns: &[String]) {

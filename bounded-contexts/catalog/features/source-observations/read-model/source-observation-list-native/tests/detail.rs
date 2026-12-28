@@ -104,6 +104,9 @@ fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
         };
         let mut expected_row = row;
         expected_row["picture_url"] = expected;
-        assert_eq!(detail::body(vec![expected_row.clone()]), Ok(Some(expected_row)));
+        assert_eq!(
+            detail::body(vec![expected_row.clone()]),
+            Ok(Some(expected_row))
+        );
     }
 }
