@@ -874,8 +874,7 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
         .to_string()
     });
     let open = matches!(job.status.as_str(), "queued" | "running");
-    let cancel = (manage && open)
-        .then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
+    let cancel = (manage && open).then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
         <tr data-candidate-review-job-id={&job.job_id}>
             <td>
