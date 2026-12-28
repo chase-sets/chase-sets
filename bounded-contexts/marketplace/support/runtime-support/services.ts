@@ -43,6 +43,7 @@ import { buyerInstrumentHandoff } from "../../features/offer-payment-authorizati
 import { createMarketplaceMutationLookup } from "../../features/mutation-recovery/api/lookup";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
 import type { MarketplaceOfferLifecycleAdmission } from "../../features/offers/api/lifecycle-admission";
+import type { OfferOrderAdmissionCapability } from "../../features/offers/domain/order-admission";
 import { createManagedOfferWork } from "../../features/offers/integrations/managed-work";
 import { buildManagedOfferProjectionHandlers } from "../../features/offers/read-model/managed-projection";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -58,6 +59,8 @@ export type MarketplaceServiceOptions = Readonly<{
   /** Absent leaves reviews of unlisted stock waiting; only the worker prices and lists. */
   openingPrices?: OpeningPrices;
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
+  /** The API host always binds it. Absent, as in seeds that run without Ordering, accepts Offers without asking. */
+  offerOrderAdmission?: OfferOrderAdmissionCapability;
   commercialTermsResolver?: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
   rateLimitPolicyResolver?: RateLimitRuleResolver;
@@ -166,6 +169,7 @@ export function createMarketplaceServices(
     listingEvidencePolicyEvaluator: listingEvidencePolicies,
     ...(options.managedOfferPricing ? { managedOfferPricing: options.managedOfferPricing } : {}),
     ...(options.offerLifecycleAdmission ? { offerLifecycleAdmission: options.offerLifecycleAdmission } : {}),
+    ...(options.offerOrderAdmission ? { offerOrderAdmission: options.offerOrderAdmission } : {}),
     ...(options.listingPhotoStorage ? { listingPhotoStorage: options.listingPhotoStorage } : {}),
   } as const;
   const listings = createMarketplaceListingRuntime(deps);

@@ -750,6 +750,10 @@ export const marketplaceEnglishTranslations = {
     "Offer product id does not match the selected options.",
   "marketplace.features.offers.api.runtime.offers.may.only.reference.active.catalog":
     "Offers may only reference active catalog items.",
+  "marketplace.features.offers.api.runtime.offer.order.admission.unavailable":
+    "We can't accept offers right now. Try again in a few minutes.",
+  "marketplace.features.offers.api.runtime.seller.order.capacity.reached":
+    "You're at your limit on open orders ({limit}). Ship an order or raise your limit, then accept this offer.",
   "marketplace.features.offers.api.runtime.seller.does.not.have.enough.active":
     "Seller does not have enough active supply to accept this offer.",
   "marketplace.features.offers.readModel.queries.offer.buyer.display.name.as.buyer":

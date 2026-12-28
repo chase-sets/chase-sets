@@ -163,6 +163,14 @@ export class SellListHandoffInterruptedError extends Error {
   }
 }
 
+function interruptedLineStatus(code: string, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
+  if (code === "offer_already_accepted") return "conflict";
+  // Marketplace refuses these before it accepts anything, so what happened to the line is known.
+  if (code === "seller_order_capacity_reached" || code === "offer_order_admission_unavailable")
+    return acceptedOfferCount > 0 ? "partial" : "not-attempted";
+  return "ambiguous";
+}
+
 export async function performMarketplaceHandoff(
   marketplaceApi: MarketplaceRequestApiClient,
   confirmationId: string,
@@ -261,7 +269,7 @@ export async function performMarketplaceHandoff(
         ...lineOutcomes.map((outcome) => ({ lineId: outcome.lineId, status: outcome.status, detail: outcome.detail })),
         {
           lineId: line.line_id,
-          status: marketplaceErrorCode(error) === "offer_already_accepted" ? "conflict" : "ambiguous",
+          status: interruptedLineStatus(marketplaceErrorCode(error), acceptedOfferIds.length),
           detail: error instanceof Error ? error.message : "Handoff interrupted.",
         },
         ...reviewedLines.slice(lineOutcomes.length + 1).map(({ line: pending }) => ({

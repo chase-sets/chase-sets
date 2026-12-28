@@ -6,6 +6,7 @@ import { createAccountOfferMatchRoutes, createAccountSubmittedOfferRoutes } from
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import {
   createMarketplaceOfferRuntime,
+  MarketplaceOfferAcceptanceReadinessError,
   MarketplaceOfferFeeQuoteStaleError,
   MarketplaceOfferMatchRequiresListingError,
   type MarketplaceOfferServices,
@@ -575,6 +576,40 @@ describe("marketplace offer routes", () => {
       expect(services.acceptOffer).toHaveBeenCalledTimes(1);
     },
   );
+
+  it.each([
+    [
+      409,
+      "seller_order_capacity_reached",
+      { limit: 5, openOrders: 5, needed: 1, fits: 0 },
+      "You're at your limit on open orders (5). Ship an order or raise your limit, then accept this offer.",
+    ],
+    [503, "offer_order_admission_unavailable", {}, "We can't accept offers right now. Try again in a few minutes."],
+  ] as const)("answers %i when the acceptance is refused as %s", async (status, code, details, message) => {
+    const services = createServices();
+    vi.mocked(services.acceptOffer).mockRejectedValue(new MarketplaceOfferAcceptanceReadinessError(code, details));
+    const app = buildApp({
+      services,
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.manage", "listings.view"],
+      },
+    });
+    const response = await app.fetch(
+      new Request("http://marketplace.test/account/offers/matches/off_1/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ listingId: "lst_1", feeQuoteFingerprint: "quote" }),
+      }),
+    );
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: { code, message, details } });
+  });
 
   it("accepts a offer match", async () => {
     const services = createServices();

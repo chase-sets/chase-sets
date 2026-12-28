@@ -868,6 +868,11 @@
       "portName": "offerLifecycleAdmission",
       "providedBy": "platform-api",
       "purpose": "Open Offer Pause, Resume and Withdraw only while the operator switch is on and every live worker reads the lifecycle events; absent, they stay closed."
+    },
+    {
+      "portName": "offerOrderAdmission",
+      "providedBy": "ordering",
+      "purpose": "Ask Ordering for a place among the seller's open orders before an Offer is accepted, so an acceptance over their Order Capacity is refused before anything commits."
     }
   ],
   "apiDeployables": ["platform-api"],

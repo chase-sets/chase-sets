@@ -106,6 +106,7 @@ import {
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
+  createOfferOrderAdmission,
   listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
 import {
@@ -264,6 +265,7 @@ import {
   readSellerListingNames,
   readSellerListingPhotos,
   type ListingPhotoDelivery,
+  type OfferOrderAdmissionCapability,
 } from "@chase-sets/marketplace/server";
 
 export type BuildPlatformApiOptions = Readonly<{
@@ -717,6 +719,11 @@ export function createPlatformApiHost(
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
+      ...({
+        offerOrderAdmission: orderingPool
+          ? { kind: "available", port: createOfferOrderAdmission(orderingPool) }
+          : { kind: "not-mounted" },
+      } satisfies Readonly<{ offerOrderAdmission: OfferOrderAdmissionCapability }>),
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
         connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],

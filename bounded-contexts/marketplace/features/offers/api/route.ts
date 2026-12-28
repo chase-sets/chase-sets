@@ -216,7 +216,7 @@ function validationError(
           details: error.details,
         },
       },
-      409,
+      error.code === "offer_order_admission_unavailable" ? 503 : 409,
     );
   }
   if (
