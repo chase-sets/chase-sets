@@ -2,7 +2,10 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   createId,
   createInternalId,
+  parseAccountId,
   parseListingId,
+  parseOrderId,
+  parseShipmentId,
   parseStrictTypedUlid,
   parseUserId,
   type EnforcementActionId,
@@ -137,6 +140,86 @@ describe("parseUserId", () => {
       expect(() => parseUserId(value)).toThrow();
     },
   );
+});
+
+describe("parseAccountId", () => {
+  it.each([
+    createId("acc"),
+    "acc_platform_admin",
+    "acc_seed_demo_account",
+    "acc_identity_system",
+    "acc_Partner-1",
+    `acc_${"a".repeat(128)}`,
+  ])("reads %s", (id) => {
+    expect(parseAccountId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "acc",
+    "acc_",
+    createId("usr"),
+    "ACC_1",
+    " acc_1",
+    "acc_1 ",
+    "acc_1\n",
+    "acc_1 2",
+    "acc_1:2",
+    "acc_1/2",
+    "acc_\u00e9",
+    `acc_${"a".repeat(129)}`,
+  ])("refuses %j", (value) => {
+    expect(() => parseAccountId(value)).toThrow();
+  });
+});
+
+describe("parseShipmentId", () => {
+  it.each([
+    createId("shp"),
+    // Fulfillment derives this form from the Order. Its first character can be beyond a ULID's time.
+    "shp_8Z5W4T3R2Q1P0N9M8K7J6H5G4F",
+    "shp_ZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    "shp_seed_awaiting_label",
+  ])("reads %s", (id) => {
+    expect(parseShipmentId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "shp_",
+    createId("ord"),
+    createId("shg"),
+    "shp_bad",
+    "shp_seed_",
+    "shp_seed_Label",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FA",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAI",
+    "shp_01aryz6s41tsv4rrffq69g5fav",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAV0",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAV\n",
+  ])("refuses %j", (value) => {
+    expect(() => parseShipmentId(value)).toThrow();
+  });
+});
+
+describe("parseOrderId", () => {
+  it.each([createId("ord"), "ord_seed_review_eligible", "ord_seed_2"])("reads %s", (id) => {
+    expect(parseOrderId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "ord_",
+    createId("shp"),
+    "ord_bad",
+    "ord_seed_",
+    "ord_seed_Review",
+    "ord_81ARYZ6S41TSV4RRFFQ69G5FAV",
+    "ord_01aryz6s41tsv4rrffq69g5fav",
+    "ord_seed_1\n",
+  ])("refuses %j", (value) => {
+    expect(() => parseOrderId(value)).toThrow();
+  });
 });
 
 describe("listing enforcement ids", () => {
