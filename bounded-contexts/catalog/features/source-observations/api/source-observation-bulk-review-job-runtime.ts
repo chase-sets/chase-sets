@@ -73,6 +73,7 @@ import {
   snapshotCatalogReapplyProfileVersion,
 } from "./source-observation-promotion-execution";
 import type { SourceObservationPromotionReapplyRuntime } from "./source-observation-promotion-reapply-runtime";
+import { bulkReviewProgressWhileUnitsAreOpen } from "./source-observation-bulk-review-progress";
 
 const sourceObservationBulkJobKinds: readonly SourceObservationBulkJobAction[] = [
   "promote",
@@ -427,7 +428,7 @@ export function createSourceObservationBulkReviewJobRuntime({
           errorMessage: outcome.reason,
           parentProgress: claimed.progress,
           parentResult: claimed.result,
-          resolveParentUpdate: (queryable) => bulkReviewParentUpdateFromWorkUnits(queryable, claimed),
+          resolveParentUpdate: (queryable) => bulkReviewParentUpdateAfterWorkUnit(queryable, claimed, outcome),
         }),
       );
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, claimed.action, terminalState);
@@ -465,7 +466,7 @@ export function createSourceObservationBulkReviewJobRuntime({
           errorMessage: outcome.reason,
           parentProgress: { ...job.progress, phase: "processing" },
           parentResult: job.result,
-          resolveParentUpdate: (queryable) => bulkReviewParentUpdateFromWorkUnits(queryable, job),
+          resolveParentUpdate: (queryable) => bulkReviewParentUpdateAfterWorkUnit(queryable, job, outcome),
         }),
       );
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.action, "failed");
@@ -531,6 +532,21 @@ export function createSourceObservationBulkReviewJobRuntime({
     return action === "reapply"
       ? listSourceObservationIdsForReapply(db, scope)
       : listSourceObservationIdsForPromotion(db, scope);
+  }
+
+  // What the job says once one of its units ended.
+  async function bulkReviewParentUpdateAfterWorkUnit(
+    queryable: PgQueryable,
+    job: SourceObservationBulkJob,
+    ended: SourceObservationBulkWorkUnitResult,
+  ) {
+    const stored = await bulkReviewProgressWhileUnitsAreOpen(queryable, job.jobId);
+    return stored
+      ? {
+          parentProgress: bulkProgress(stored.completed + 1, stored.total, null, ended.status),
+          completeJob: false,
+        }
+      : bulkReviewParentUpdateFromWorkUnits(queryable, job);
   }
 
   async function bulkReviewParentUpdateFromWorkUnits(

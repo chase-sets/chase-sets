@@ -116,16 +116,21 @@ export function toSourceObservationBulkJob(
   };
 }
 
+/**
+ * What a job's event stores. Only the last has the result. A running job writes
+ * two events per unit, so those leave out the selected ids as well; the first
+ * event, the last and the job itself have them.
+ */
 export function toSourceObservationBulkJobEventSnapshot(
   job: DurableJobRecord<SourceObservationBulkJobPayload, BulkSourceObservationProgress, SourceObservationBulkJobResult>,
 ): SourceObservationBulkJob {
   const snapshot = toSourceObservationBulkJob(job);
-  return snapshot.status === "completed" || snapshot.status === "failed"
-    ? snapshot
-    : {
-        ...snapshot,
-        result: null,
-      };
+  if (snapshot.status === "completed" || snapshot.status === "failed") {
+    return snapshot;
+  }
+  return snapshot.status === "running"
+    ? { ...snapshot, observationIds: [], result: null }
+    : { ...snapshot, result: null };
 }
 
 export function toClaimedSourceObservationBulkJob(
