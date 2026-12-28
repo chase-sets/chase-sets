@@ -2242,7 +2242,7 @@ async function accountPages(js, theme, forcedColors = "none") {
 
   await visit(page, "/account");
   const hub = main.getByRole("navigation", { name: "Manage your account" });
-  await expect(hub.getByRole("link")).toHaveCount(9);
+  await expect(hub.getByRole("link")).toHaveCount(10);
   for (const link of await hub.getByRole("link").all()) {
     assert((await link.boundingBox()).height >= 44, "each account page is an easy target");
   }
