@@ -260,4 +260,45 @@ const secondSliver = {
     const batch = await confirm();
     expect((await confirm()).batchId).toBe(batch.batchId);
   }, 60_000);
+
+  it("starts a run of its own on one set, also while an ordinary run that skips is under way", async () => {
+    await sync();
+    const start = (importAgainSince?: string) =>
+      services.sourceObservations.enqueueCatalogSyncRun({
+        scope: {
+          scopeVersion: "catalog-sync-scope-v2",
+          productDomain: "magic",
+          productForm: null,
+          languageCode: null,
+          reference: { kind: "set", scopeRecordId },
+          providerParticipation: null,
+        },
+        context,
+        importAgainSince,
+      });
+    const links = (run: Awaited<ReturnType<typeof start>>) => run.childJobs.map((child) => child.syncRunLinkState);
+    // The first run without the choice settles every unit a run selects by itself.
+    const settling = await start();
+    await work(
+      () => services.sourceObservations.getCatalogSyncRun({ syncRunId: settling.syncRunId, context }),
+      () =>
+        services.sourceObservations.processNextIntegrationJob({
+          claimOwnerId: "import-again-worker",
+          claimTtlMs: 1_000,
+        }),
+    );
+
+    expect(new Set(links(await start()))).toEqual(new Set(["reused-settled-child-job"]));
+
+    // An ordinary run that skips two units and still has one to import.
+    await pool.query(
+      "UPDATE catalog_scope_sync_state SET state = 'stale' WHERE scope_record_id = $1 AND unit_key = $2",
+      [scopeRecordId, "mtgjson:mtg:set:reference-data"],
+    );
+    const ordinary = await start();
+    expect(links(ordinary).filter((link) => link === "reused-settled-child-job")).toHaveLength(2);
+    const again = await start(new Date().toISOString());
+    expect(again.syncRunId).not.toBe(ordinary.syncRunId);
+    expect(links(again)).not.toContain("reused-settled-child-job");
+  }, 60_000);
 });
