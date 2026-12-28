@@ -26,7 +26,8 @@ export function createEbayReceiptStaffRoutes(services: EbayAccountDeletionServic
     }
     const actor = c.get("actor");
     if (!actor) return c.json({ error: "authentication_required" }, 401);
-    if (!actor.permissions.includes("support.platform.manage")) return c.json({ error: "authorization_forbidden" }, 403);
+    if (!actor.permissions.includes("support.platform.manage"))
+      return c.json({ error: "authorization_forbidden" }, 403);
     await next();
   });
   app.post("/staff/ebay-account-deletion/lookup", async (c) => {

@@ -26,7 +26,11 @@ export type EvidenceAccessDecision = Readonly<{
 }>;
 
 /** Actions only support staff take on a case; everything else a buyer or seller may do too. */
-const STAFF_ACTIONS: ReadonlySet<EvidenceAccessAction> = new Set(["audit-read", "submit-operations", "cleanup-request"]);
+const STAFF_ACTIONS: ReadonlySet<EvidenceAccessAction> = new Set([
+  "audit-read",
+  "submit-operations",
+  "cleanup-request",
+]);
 
 export function decideEvidenceAccess(
   action: EvidenceAccessAction,
@@ -70,7 +74,8 @@ export function decideEvidenceAccess(
       : deny("case-not-found", 404);
   }
   // An any-case assignment widens what support staff may open; it makes nobody staff.
-  if (assignment && staff) return { decision: "allowed", reason: "any-case-grant", status: 200, participation, assignment };
+  if (assignment && staff)
+    return { decision: "allowed", reason: "any-case-grant", status: 200, participation, assignment };
   if (participant && action !== "audit-read" && action !== "submit-operations" && action !== "cleanup-request") {
     return { decision: "allowed", reason: "participant", status: 200, participation, assignment };
   }

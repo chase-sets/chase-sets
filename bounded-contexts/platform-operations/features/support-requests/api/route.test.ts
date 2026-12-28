@@ -498,7 +498,9 @@ describe("Support evidence submissions use one reference boundary", () => {
         const before = fixture.allEvents.filter(
           (event) => !event.streamId.startsWith("support.evidence-access-"),
         ).length;
-        const actor = operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
+        const actor = operations
+          ? staffEvidenceActor()
+          : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
         const response = await attachmentApp(fixture.runtime, actor).request(
           `/support-requests/${operations ? "ops/" : ""}sup_case/evidence`,
           {
@@ -2140,7 +2142,9 @@ describe("support request routes", () => {
 
   it("keeps operations detail reads behind the platform support permission", async () => {
     const services = createServices();
-    const response = await buildApp(services, ["support.view", "support.manage"]).request("/support-requests/ops/sup_1");
+    const response = await buildApp(services, ["support.view", "support.manage"]).request(
+      "/support-requests/ops/sup_1",
+    );
 
     expect(response.status).toBe(403);
     expect(services.getSupportOperationsRequest).not.toHaveBeenCalled();
