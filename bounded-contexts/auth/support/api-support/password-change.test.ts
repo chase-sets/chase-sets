@@ -127,6 +127,7 @@ describe("POST /password", () => {
       verifiedHash: `password:${OLD}`,
       credentialId: "crd_password",
       secretHash: `password:${NEW}`,
+      signedInAt: expect.any(String),
     });
     expect(store.listOtherLiveSessionIds).toHaveBeenCalledWith(services.db, {
       userId: signedIn().userId,

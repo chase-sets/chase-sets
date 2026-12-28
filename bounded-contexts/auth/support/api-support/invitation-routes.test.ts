@@ -87,7 +87,8 @@ vi.mock("../auth-support/store", () => ({
 
 vi.mock("../auth-support/webauthn", () => ({ verifyPasskeyRegistration: mockVerifyPasskeyRegistration }));
 
-vi.mock("../runtime-support/services", () => ({
+vi.mock("../runtime-support/services", async (original) => ({
+  ...(await original<typeof import("../runtime-support/services")>()),
   startInteractiveAuth: mockStartInteractiveAuth,
 }));
 
@@ -186,6 +187,7 @@ function createIdentityMutations() {
       membershipId: "mbr_invited",
       snapshots: [],
     })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => ({
       ok: true,
       userId: "usr_new",

@@ -883,6 +883,8 @@ describe("guest checkout auth routes", () => {
     mockClaimGuestAccount.mockResolvedValue(identityWrite({ membershipId: "mem_guest" }, "62"));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       claimGuestAccount: mockClaimGuestAccount,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
+      verifyEmailContactMethod: vi.fn(async () => identityWrite({}, "61")),
     });
     mockStartInteractiveAuth.mockResolvedValue({
       type: "session-started",
@@ -904,7 +906,7 @@ describe("guest checkout auth routes", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(identityReceipt(response)).toMatchObject({ maxGlobalPosition: "62", eventIds: ["evt_62"] });
+    expect(identityReceipt(response)).toMatchObject({ maxGlobalPosition: "62", eventIds: ["evt_61", "evt_62"] });
     await expect(response.json()).resolves.toMatchObject({
       type: "session-started",
       sessionToken: "session_token",

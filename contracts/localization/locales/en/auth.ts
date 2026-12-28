@@ -363,6 +363,8 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.passwordRoutes.change.sessionRequired":
     "Only the person signed in can change their password.",
   "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
+  "auth.support.apiSupport.passwordRoutes.needsConfirmation":
+    "You confirmed your email or phone after you set this password. Sign in with a link or a code, then confirm the password or choose a new one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",

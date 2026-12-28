@@ -6,6 +6,7 @@
     "bounded-contexts/auth/features/sessions/api/owner-epochs.ts",
     "bounded-contexts/auth/features/sessions/api/session-authority.ts",
     "bounded-contexts/auth/features/sessions/read-model/queries.ts",
+    "bounded-contexts/auth/features/sign-in/api/first-proof.ts",
     "bounded-contexts/auth/support/auth-support/identity-projection.ts",
     "bounded-contexts/auth/support/auth-support/store.ts",
     "bounded-contexts/auth/support/ucp-support/agent-webhooks/agent-webhook-outbox.ts",

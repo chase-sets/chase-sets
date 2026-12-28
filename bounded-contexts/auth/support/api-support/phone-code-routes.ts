@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { randomInt } from "node:crypto";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
@@ -196,6 +197,21 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
 
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
 
+    const phoneContact = (
+      user.contact_methods as readonly { type?: unknown; value?: unknown; verifiedAt?: unknown }[]
+    ).find((method) => method.type === "phone" && method.value === record.phone);
+    const firstProof = await applyFirstProof(services, identityMutations, {
+      userId: user.user_id,
+      contact: { type: "phone", value: record.phone },
+      verified: Boolean(phoneContact?.verifiedAt),
+      actor: c.var.actor,
+      context: getBootstrapContext(c),
+    });
+    if (firstProof === "refused") return c.json(userUnavailable(), 403);
+    if (!phoneContact?.verifiedAt) {
+      await identityMutations.verifyPhoneContactMethod({ userId: user.user_id, phone: record.phone });
+    }
+
     if (!user.auth_methods.includes("sms-code")) {
       await identityMutations.enableSmsCode({ userId: user.user_id });
     }
@@ -207,7 +223,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
       context: getBootstrapContext(c),
     });
 
-    return c.json(authResult);
+    return c.json(withFirstProof(authResult, firstProof));
   });
 }
 

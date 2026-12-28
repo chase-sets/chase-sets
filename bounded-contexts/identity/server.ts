@@ -144,6 +144,9 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
         acceptanceTokenHash,
       }),
     verifyEmailContactMethod: ({ userId, email }) => postJson(`users/${userId}/email-verification`, { email }),
+    verifyPhoneContactMethod: ({ userId, phone }) => postJson(`users/${userId}/phone-verification`, { phone }),
+    readContactProof: ({ userId }) => getJson(`users/${userId}/contact-proof`),
+    endAgentGrants: ({ userId, grantedBefore }) => postJson(`users/${userId}/agent-grants/end`, { grantedBefore }),
   };
 }
 

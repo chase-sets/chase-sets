@@ -495,7 +495,12 @@ describe("phone code auth routes", () => {
       },
       identity: {
         getUserByPhone: vi.fn(async () => null),
-        getUser: vi.fn(async () => ({ user_id: "usr_existing", status: "active", auth_methods: ["sms-code"] })),
+        getUser: vi.fn(async () => ({
+          user_id: "usr_existing",
+          status: "active",
+          auth_methods: ["sms-code"],
+          contact_methods: [{ type: "phone", value: "+13125550101", verifiedAt: "2026-05-14T00:00:00.000Z" }],
+        })),
       },
       registrationAdmission: {
         mode: "open",

@@ -377,12 +377,17 @@ export function findEmailContactMethod(user: Readonly<{ contact_methods?: unknow
   );
 }
 
+/** Whether an email is one of the User's own and verified. */
+export function isEmailVerified(user: Readonly<{ contact_methods?: unknown }>, email: string) {
+  return Boolean(findEmailContactMethod(user, email)?.verifiedAt);
+}
+
 /**
  * Whether the User's primary email is verified. Only the Contact Method's own verification counts: signing in through
  * a social provider, or having linked one, proves the address only when the provider says so, and Auth then verifies it.
  */
 function hasVerifiedEmailForCommerce(user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null) {
-  return !user?.primary_email || Boolean(findEmailContactMethod(user, user.primary_email)?.verifiedAt);
+  return !user?.primary_email || isEmailVerified(user, user.primary_email);
 }
 
 /** The permissions an unverified primary email keeps, and those it withholds with the reason. */

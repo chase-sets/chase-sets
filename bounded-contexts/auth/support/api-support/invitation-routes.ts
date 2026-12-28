@@ -18,6 +18,7 @@ import {
   lookupInvitationAttempt,
   parseJourneyInput,
 } from "../../features/invitation-acceptance/api/journey";
+import { answerSetAsidePassword, applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
 import { invitationAttemptRollout } from "../../features/invitation-acceptance/api/rollout";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
@@ -30,7 +31,7 @@ import {
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
-import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isEmailVerified, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable, UserUnavailableError } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
@@ -293,6 +294,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
           parseJourneyInput(body, idempotencyKey),
           c.req.raw,
           getBootstrapContext(c),
+          c.var.actor,
         );
         if (result.type === "attempts-not-active")
           return c.json(
@@ -428,6 +430,20 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       userId = createdIdentity.userId;
     }
 
+    const firstProof = existingUser
+      ? await applyFirstProof(services, identityMutations, {
+          userId,
+          contact: { type: "email", value: services.identity.normalizeEmail(invitation.email) },
+          verified: isEmailVerified(existingUser, invitation.email),
+          actor: c.var.actor,
+          context: getBootstrapContext(c),
+        })
+      : "continue";
+    if (firstProof === "refused") return c.json(userUnavailable(), 403);
+    if (existingUser && body.password) {
+      await answerSetAsidePassword(services, { userId, password: String(body.password) });
+    }
+
     const existingPasswordCredential = body.password ? await getPasswordCredentialByUserId(services.db, userId) : null;
     const existingPasswordVerification = existingPasswordCredential
       ? await services.auth.verifyPassword(String(body.password), existingPasswordCredential.secret_hash)
@@ -504,7 +520,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     return jsonWithMutationReceipts(
       c,
       {
-        ...authResult,
+        ...withFirstProof(authResult, firstProof),
         invitationId,
         membershipId: membership.membershipId,
       },

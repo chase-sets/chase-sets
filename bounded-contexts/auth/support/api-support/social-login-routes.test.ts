@@ -51,6 +51,7 @@ const { mockCreateIdentityAuthRequestClient, mockIdentityMutations } = vi.hoiste
     linkSocialLogin: vi.fn(),
     resolveSocialLoginSubject: vi.fn(),
     verifyEmailContactMethod: vi.fn(),
+    readContactProof: vi.fn(),
   },
 }));
 
@@ -228,6 +229,7 @@ useMockReset(
   mockIdentityMutations.linkSocialLogin,
   mockIdentityMutations.resolveSocialLoginSubject,
   mockIdentityMutations.verifyEmailContactMethod,
+  mockIdentityMutations.readContactProof,
 );
 
 afterEach(() => {
@@ -542,6 +544,7 @@ describe("social login routes", () => {
       contactMethods: [{ type: "email", value: "buyer@example.com", verifiedAt: state.verifiedAt }],
     });
     mockIdentityMutations.verifyEmailContactMethod.mockResolvedValue({ userId: "usr_linked", snapshots: [] });
+    mockIdentityMutations.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 

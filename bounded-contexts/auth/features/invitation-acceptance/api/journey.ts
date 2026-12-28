@@ -9,7 +9,13 @@ import {
   upsertPasskeyCredential,
 } from "../../../support/auth-support/store";
 import { verifyPasskeyRegistration } from "../../../support/auth-support/webauthn";
-import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import { ROLE_PERMISSIONS, type ResolvedActor } from "@chase-sets/auth-context";
+import {
+  answerSetAsidePassword,
+  applyFirstProof,
+  withFirstProof,
+  type FirstProofOutcome,
+} from "../../sign-in/api/first-proof";
 import { startInteractiveAuth, type AuthServices } from "../../../support/runtime-support/services";
 import { isUserUnavailable, UserUnavailableError } from "../../../support/runtime-support/user-availability";
 import { qualifiesForFoundersWindow } from "../../../support/api-support/registration-gates";
@@ -133,10 +139,12 @@ export async function acceptInvitationAttempt(
   input: JourneyInput,
   request: Request,
   context: EventStoreContext,
+  actor: ResolvedActor | null = null,
 ) {
   const locks = services.pendingRegistrationLocks;
   return withInvitationAttemptLock(locks, context.tenantId, input.invitationId, async () => {
     let state = await readAttempt(services.eventStore, input.attemptId, context);
+    let firstProof: FirstProofOutcome = "continue";
     if (!state && !invitationAttemptRollout.active) return { type: "attempts-not-active" as const };
     const acceptanceTokenHash = services.auth.hashSecret(input.token);
     let authority = await identity.readInvitationAcceptanceAuthority({
@@ -160,6 +168,19 @@ export async function acceptInvitationAttempt(
       if (!authority.user) {
         const consent = await resolveUnaffirmedRegistrationConsent(identity);
         if (consent.resolution.requirements.length) throw new InvitationAttemptError("invitation_attempt_invalid");
+      }
+      // Before the attempt starts, so a retry never takes a User or passkey the attempt itself made for an earlier one.
+      if (authority.user) {
+        const { userId, emailVerified } = authority.user;
+        firstProof = await applyFirstProof(services, identity, {
+          userId,
+          contact: { type: "email", value: services.identity.normalizeEmail(authority.email) },
+          verified: emailVerified,
+          actor,
+          context,
+        });
+        if (firstProof === "refused") throw new UserUnavailableError();
+        if (input.password) await answerSetAsidePassword(services, { userId, password: input.password });
       }
       const userId = authority.user?.userId ?? createId("usr");
       const credential = kind === "password" ? await getPasswordCredentialByUserId(services.db, userId) : null;
@@ -410,7 +431,7 @@ export async function acceptInvitationAttempt(
           });
           await advance(next);
           return {
-            ...result,
+            ...withFirstProof(result, firstProof),
             attemptId: input.attemptId,
             invitationId: input.invitationId,
             membershipId: binding.membershipId,

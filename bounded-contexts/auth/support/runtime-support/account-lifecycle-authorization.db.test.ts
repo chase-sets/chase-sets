@@ -52,6 +52,8 @@ const { upstream, verifyRegistration, verifyAuthentication } = vi.hoisted(() => 
   upstream: {
     createPersonalIdentity: vi.fn(),
     resolveRegistrationConsent: vi.fn(async () => ({ synthetic: true })),
+    verifyPhoneContactMethod: vi.fn(async () => ({ ok: true })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => ({ ok: true })),
     enablePasswordCredential: vi.fn(async () => ({ ok: true })),
     enableSmsCode: vi.fn(async () => ({ ok: true })),

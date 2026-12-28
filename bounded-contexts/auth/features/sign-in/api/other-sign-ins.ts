@@ -12,20 +12,23 @@ import {
 import { SessionRefusalError } from "../../sessions/domain/domain";
 
 /**
- * Ends every sign-in of a User but the Session `sessionId`: their unfinished
- * Account selections and their other live Sessions. Returns how many Sessions.
+ * Ends every sign-in of a User but the Session `sessionId`, or every one from
+ * before `startedBefore`: their unfinished Account selections and their live
+ * Sessions. Returns how many Sessions.
  *
  * Call it only after the change to how they sign in is committed: a sign-in the
  * old way that finished before then is found here, and a later one ends itself.
  */
 export async function endOtherSignIns(
   services: Pick<AuthServices, "db" | "sessions">,
-  params: Readonly<{ userId: string; sessionId: string; context: EventStoreContext }>,
+  params: Readonly<{ userId: string; context: EventStoreContext }> &
+    (Readonly<{ sessionId: string; startedBefore?: never }> | Readonly<{ startedBefore: Date; sessionId?: never }>),
 ): Promise<number> {
   await consumeAccountSelectionTokensForUser(services.db, params.userId);
   const sessionIds = await listOtherLiveSessionIds(services.db, {
     userId: params.userId,
     keepSessionId: params.sessionId,
+    startedBefore: params.startedBefore,
   });
   // Tries every Session before failing, so one that cannot end does not keep the rest signed in.
   const failures: unknown[] = [];

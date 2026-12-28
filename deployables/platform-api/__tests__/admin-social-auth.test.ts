@@ -4,7 +4,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV } from "@chase-sets/platform-runtime/http";
 import { createId, type AccountId, type UserId } from "@chase-sets/primitives/typed-ids";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 
 const USER = "usr_synthetic_workspace";
@@ -27,6 +27,7 @@ vi.mock("@chase-sets/event-core-postgres", async (original) => {
 });
 
 const identity = vi.hoisted(() => ({
+  readContactProof: vi.fn(),
   resolveSocialLoginSubject: vi.fn(),
   createPersonalIdentity: vi.fn(),
   linkSocialLogin: vi.fn(),
@@ -36,6 +37,10 @@ vi.mock("@chase-sets/identity/server", async (original) => ({
   ...(await original<typeof import("@chase-sets/identity/server")>()),
   createIdentityAuthRequestClient: () => identity,
 }));
+
+beforeEach(() => {
+  identity.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
+});
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -131,7 +136,8 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
         return { rows: [{ user_id: USER, status: userStatus }] };
       } else if (
         sql.includes("FROM auth_identity_memberships") ||
-        sql.includes("FROM auth_identity_account_capabilities")
+        sql.includes("FROM auth_identity_account_capabilities") ||
+        sql.includes("FROM auth_first_contact_proofs")
       ) {
         return { rows: [] };
       } else if (!sql.includes("FROM identity_sessions")) {

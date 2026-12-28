@@ -4,6 +4,7 @@ import {
   rateLimitExceededJsonResponse,
 } from "@chase-sets/http/rate-limit";
 import { t } from "@chase-sets/localization";
+import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   AUTH_GUEST_CHECKOUT_COOKIE_NAME,
@@ -26,7 +27,7 @@ import {
   upsertPasskeyCredential,
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
-import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isEmailVerified, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import {
@@ -179,14 +180,14 @@ async function resolveClaimUser(
   const existingUser = await services.identity.getUserByEmail(params.email);
   if (existingUser) {
     if (isUserUnavailable(existingUser)) return null;
-    return { userId: existingUser.user_id, created: null };
+    return { userId: existingUser.user_id, created: null, existingUser };
   }
 
   const created = await identityMutations.createUser({
     email: params.email,
     displayName: params.displayName,
   });
-  return { userId: created.userId, created };
+  return { userId: created.userId, created, existingUser: null };
 }
 
 /** The session, and the Identity write that made the person the account's owner. */
@@ -514,7 +515,19 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       displayName: normalizeDisplayName(record.display_name, record.email),
     });
     if (!claimant) return c.json(userUnavailable(), 403);
-    const { userId, created } = claimant;
+    const { userId, created, existingUser } = claimant;
+    // The emailed link proves the address, for a person who has a User as for one just made.
+    const firstProof = existingUser
+      ? await applyFirstProof(services, identityMutations, {
+          userId,
+          contact: { type: "email", value: services.identity.normalizeEmail(record.email) },
+          verified: isEmailVerified(existingUser, record.email),
+          actor: c.var.actor,
+          context: getBootstrapContext(c),
+        })
+      : "continue";
+    if (firstProof === "refused") return c.json(userUnavailable(), 403);
+    const verifiedEmail = await identityMutations.verifyEmailContactMethod({ userId, email: record.email });
 
     const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: record.account_id,
@@ -524,7 +537,11 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     });
     await revokeGuestCheckoutTokensForAccount(services.db, record.account_id);
 
-    return jsonWithMutationReceipts(c, authResult, 200, [created, membership]);
+    return jsonWithMutationReceipts(c, withFirstProof(authResult, firstProof), 200, [
+      created,
+      verifiedEmail,
+      membership,
+    ]);
   });
 
   app.post("/guest-checkout/claim-with-passkey", async (c) => {

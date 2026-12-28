@@ -148,14 +148,54 @@ export async function getPasswordCredentialByUserId(db: PgQueryable, userId: str
     credential_id: string;
     user_id: string;
     secret_hash: string;
+    set_aside_at: Date | string | null;
   }>(
-    `SELECT credential_id, user_id, secret_hash
+    `SELECT credential_id, user_id, secret_hash, set_aside_at
      FROM identity_password_credentials
      WHERE user_id = $1`,
     [userId],
   );
 
   return result.rows[0] ?? null;
+}
+
+/**
+ * Lets one change at a time decide what signs a User in. A first proof and a
+ * new password or passkey both take it, so none lands beside the proof unseen.
+ */
+export async function lockSignInCredentials(db: PgQueryable, userId: string) {
+  for (const lock of ["auth_password_change:", "auth_passkey_removal:"]) {
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))", [lock, userId]);
+  }
+}
+
+/** Whether a sign-in from `signedInAt` is older than the User's first proof, which ended it. */
+export async function isEndedByFirstProof(db: PgQueryable, userId: string, signedInAt: string | null) {
+  const result = await db.query(
+    "SELECT 1 FROM auth_first_contact_proofs WHERE user_id = $1 AND ($2::timestamptz IS NULL OR proven_at >= $2)",
+    [userId, signedInAt],
+  );
+  return result.rows.length > 0;
+}
+
+/**
+ * Puts a password that was set aside back in use, once the person showed that
+ * they know it. `verifiedHash` is the stored hash they showed it for.
+ */
+export async function confirmPasswordCredential(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; verifiedHash: string }>,
+): Promise<boolean> {
+  const confirmed = await db.query(
+    `UPDATE identity_password_credentials
+     SET set_aside_at = NULL,
+         updated_at = now()
+     WHERE user_id = $1
+       AND secret_hash = $2
+     RETURNING credential_id`,
+    [params.userId, params.verifiedHash],
+  );
+  return confirmed.rows.length > 0;
 }
 
 /** The person's stored password, with whether it was written so recently that a repeated change may be a retry. */
@@ -199,11 +239,18 @@ export async function upgradePasswordCredentialHash(
  */
 export async function replacePasswordCredential(
   db: PgQueryable,
-  params: Readonly<{ userId: string; verifiedHash: string | null; credentialId: string; secretHash: string }>,
+  params: Readonly<{
+    userId: string;
+    verifiedHash: string | null;
+    credentialId: string;
+    secretHash: string;
+    /** When the sign-in that asks for it was made. Left out when a new proof asks. */
+    signedInAt?: string | null;
+  }>,
 ): Promise<boolean> {
-  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_password_change:' || $1::text, 0))", [
-    params.userId,
-  ]);
+  await lockSignInCredentials(db, params.userId);
+  if (params.signedInAt !== undefined && (await isEndedByFirstProof(db, params.userId, params.signedInAt)))
+    return false;
   if (params.verifiedHash === null) {
     const inserted = await db.query(
       `INSERT INTO identity_password_credentials (credential_id, user_id, secret_hash, created_at, updated_at)
@@ -217,6 +264,7 @@ export async function replacePasswordCredential(
   const updated = await db.query(
     `UPDATE identity_password_credentials
      SET secret_hash = $3,
+         set_aside_at = NULL,
          updated_at = now()
      WHERE user_id = $1
        AND EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND secret_hash = $2)
@@ -227,12 +275,12 @@ export async function replacePasswordCredential(
 }
 
 /**
- * A User's live Sessions except one. The Session projection can lag, so a
+ * A User's live Sessions except one, or those from before a moment. The Session projection can lag, so a
  * Session it has not reached yet is matched by the User its start event names.
  */
 export async function listOtherLiveSessionIds(
   db: PgQueryable,
-  params: Readonly<{ userId: string; keepSessionId: string }>,
+  params: Readonly<{ userId: string; keepSessionId?: string; startedBefore?: Date }>,
 ): Promise<readonly string[]> {
   const result = await db.query<{ session_id: string }>(
     `SELECT tokens.session_id
@@ -243,11 +291,12 @@ export async function listOtherLiveSessionIds(
       AND started.stream_id = 'auth.session-' || tokens.session_id
       AND started.stream_version = 1
      WHERE tokens.expires_at > now()
-       AND tokens.session_id <> $2
+       AND ($2::text IS NULL OR tokens.session_id <> $2)
+       AND ($3::timestamptz IS NULL OR tokens.created_at <= $3)
        AND COALESCE(sessions.user_id, started.payload->>'userId') = $1
        AND COALESCE(sessions.status, 'active') = 'active'
      ORDER BY tokens.session_id`,
-    [params.userId, params.keepSessionId],
+    [params.userId, params.keepSessionId ?? null, params.startedBefore?.toISOString() ?? null],
   );
   return result.rows.map((row) => row.session_id);
 }
@@ -448,7 +497,7 @@ export async function hasAnotherWayToSignIn(
      WHERE emails.user_id = $1
        AND (
          emails.is_verified
-         OR EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1)
+         OR EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND set_aside_at IS NULL)
          OR EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2)
        )
      LIMIT 1`,

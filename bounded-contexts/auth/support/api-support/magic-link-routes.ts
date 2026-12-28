@@ -4,6 +4,7 @@ import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { SessionClosureRequired, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
+import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
 import {
   consumeMagicLinkToken,
@@ -24,6 +25,7 @@ import {
   insertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
 import {
+  isEmailVerified,
   startInteractiveAuth,
   startOrResumeReservedAuth,
   type AuthServices,
@@ -215,6 +217,15 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
 
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
 
+    const firstProof = await applyFirstProof(services, identityMutations, {
+      userId: user.user_id,
+      contact: { type: "email", value: services.identity.normalizeEmail(record.email) },
+      verified: isEmailVerified(user, record.email),
+      actor: c.var.actor,
+      context: getBootstrapContext(c),
+    });
+    if (firstProof === "refused") return c.json(userUnavailable(), 403);
+
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({
       userId: user.user_id,
       email: record.email,
@@ -227,7 +238,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
       context: getBootstrapContext(c),
     });
 
-    return jsonWithMutationReceipts(c, authResult, 200, [verifiedEmail]);
+    return jsonWithMutationReceipts(c, withFirstProof(authResult, firstProof), 200, [verifiedEmail]);
   });
 }
 
@@ -349,7 +360,18 @@ async function finalizePendingRegistration(
   const tokens = { client: lockClient, epochs };
 
   // Ordinary verified-link sign-in: no staged details, credentials or registration mirrors.
-  const signInExistingUser = async (userId: string): Promise<PendingRegistrationOutcome> => {
+  const signInExistingUser = async (
+    user: Readonly<{ user_id: string; contact_methods?: unknown }>,
+  ): Promise<PendingRegistrationOutcome> => {
+    const userId = user.user_id;
+    const firstProof = await applyFirstProof(services, identityMutations, {
+      userId,
+      contact: { type: "email", value: services.identity.normalizeEmail(link.email) },
+      verified: isEmailVerified(user, link.email),
+      actor: c.var.actor,
+      context,
+    });
+    if (firstProof === "refused") return unavailableUser();
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({ userId, email: link.email });
     const result = await startOrResumeReservedAuth(
       services,
@@ -362,13 +384,13 @@ async function finalizePendingRegistration(
       },
       tokens,
     );
-    return result ? finish(link, lockClient, result, [verifiedEmail]) : invalidLink();
+    return result ? finish(link, lockClient, withFirstProof(result, firstProof), [verifiedEmail]) : invalidLink();
   };
 
   const visibleUser = await findVisibleUser(services, link);
   if (isUserUnavailable(visibleUser)) return unavailableUser();
   if (visibleUser && visibleUser.user_id !== pending.reservedUserId) {
-    return signInExistingUser(visibleUser.user_id);
+    return signInExistingUser(visibleUser);
   }
   // Registration runs only on the admission this link committed before its first Identity write.
   if (!link.admission) {
@@ -402,7 +424,7 @@ async function finalizePendingRegistration(
     const winner = await services.identity.getUserByEmail(link.email);
     if (isUserUnavailable(winner)) return unavailableUser();
     return winner && winner.user_id !== pending.reservedUserId
-      ? signInExistingUser(winner.user_id)
+      ? signInExistingUser(winner)
       : { kind: "refused", status: 409, body: conflict };
   }
 

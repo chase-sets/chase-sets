@@ -30,6 +30,23 @@ Public `POST /api/auth/guest-checkout/start` always starts without Guest Contact
 
 Marketplace registration keeps passkey as the first path, but phone code, email magic link, password, and social login are first-class alternatives.
 
+## The First Proof Of An Email Or Phone
+
+A person can register with a password and confirm their email later. Until a User has proven one email or phone, what was set up for it belongs to whoever proves one first. `applyFirstProof` holds that rule, and an email link, a phone code, a social login whose provider verifies the email, an invitation and a guest checkout claim all call it before they verify the contact method and start a Session.
+
+When the browser is already signed in as that User, nothing ends. Otherwise the first proof ends what was set up before it:
+
+- Passkeys and linked logins no longer sign anybody in, and earlier Sessions, unfinished Account selections, connected extensions and linked agents end.
+- The password is set aside. It signs nobody in until the person confirms or replaces it.
+- An email or phone entered before the proof and not confirmed since does not sign anybody in to that User.
+- What the person sees in the Account stays for them to review: the display name, other contact methods, addresses, members and API keys.
+
+The sign-in answer then carries `firstProof: true`, and the marketplace opens `/account/check-details`, which says what ended and asks for the password. `GET /api/auth/password` answers `needs-confirmation` while one is set aside. `POST /api/auth/password/confirm` with the old password puts it back in use, at the same rate limits as password sign-in, and `POST /api/auth/password` sets another. Skipping the page is safe: the password stays unusable, and password sign-in answers `403 password_needs_confirmation` to somebody who types it correctly.
+
+`auth_first_contact_proofs` keeps one row per User whose first proof ended something. It is Auth's own record, not a projection, so no reset or rebuild may clear it. The row is written together with the changes to Auth's credentials, before anything else ends, and a proof that stopped part way is finished by the next one. Writes that a sign-in from before the proof still has under way are refused.
+
+A Session whose primary email is not verified does not hold `memberships.manage` either, so nobody is let into the Account before its email is proven.
+
 ## Setting Or Changing A Password
 
 A signed-in person sets or changes their own password with `POST /api/auth/password` (`currentPassword`, `newPassword`).

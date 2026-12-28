@@ -170,4 +170,24 @@ export type IdentityAuthMutationClient = Readonly<{
       email: string;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
+  verifyPhoneContactMethod: (
+    params: Readonly<{
+      userId: string;
+      phone: string;
+    }>,
+  ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
+  /** Whether a User has proven any contact method yet, from the User's own stream rather than a projection. */
+  readContactProof: (params: Readonly<{ userId: string }>) => Promise<
+    Readonly<{
+      proven: boolean;
+      contactMethods: readonly Readonly<{
+        contactMethodId: string;
+        type: string;
+        value: string;
+        verified: boolean;
+      }>[];
+    }>
+  >;
+  /** Ends the agent access a User granted up to a moment, in every account. */
+  endAgentGrants: (params: Readonly<{ userId: string; grantedBefore: string }>) => Promise<Readonly<{ ended: number }>>;
 }>;

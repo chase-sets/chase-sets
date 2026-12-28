@@ -161,6 +161,7 @@ function fixture(
         return { membershipId: params.operation!.membershipId, snapshots: [] };
       },
     ),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => {
       counts.email++;
       emailVerified = true;

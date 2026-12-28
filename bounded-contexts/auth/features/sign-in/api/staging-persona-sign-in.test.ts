@@ -55,6 +55,7 @@ vi.mock("../../../support/runtime-support/services", async (original) => ({
 vi.mock("@chase-sets/identity/server", async (original) => ({
   ...(await original<typeof import("@chase-sets/identity/server")>()),
   createIdentityAuthRequestClient: () => ({
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: async () => ({ ok: true, userId: "usr_repr_card_vault_user", snapshots: [] }),
   }),
 }));
@@ -67,6 +68,7 @@ function services(overrides: Partial<AuthServices> = {}) {
       hashSecret: vi.fn((value: string) => `hash:${value}`),
     },
     identity: {
+      normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
       getUser: vi.fn(async () => ({
         user_id: "usr_repr_card_vault_user",
         status: "active",

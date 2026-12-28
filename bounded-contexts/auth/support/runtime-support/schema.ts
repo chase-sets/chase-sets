@@ -259,6 +259,27 @@ export const authAdminSocialSchemaMigrations: readonly BcSchemaMigration[] = [
   },
 ];
 
+const firstProofStatements = [
+  // Set while a password waits for its person to confirm or replace it after their first proof.
+  "ALTER TABLE identity_password_credentials ADD COLUMN IF NOT EXISTS set_aside_at timestamptz NULL;",
+  // One row per User whose first proven contact method ended what was set up before it. Auth's own
+  // record, not a projection: no reset or rebuild may clear it.
+  `CREATE TABLE IF NOT EXISTS auth_first_contact_proofs (
+  user_id text PRIMARY KEY,
+  proven_at timestamptz NOT NULL,
+  unconfirmed_contact_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  settled_at timestamptz NULL
+);`,
+] as const;
+
+export const authFirstProofSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261228_auth_first_contact_proof",
+    description: "Record a User's first proven contact method and set aside the password from before it.",
+    statements: ["SET lock_timeout = '5s';", ...firstProofStatements],
+  },
+];
+
 export const authSchemaSql = [
   eventCorePostgresSchemaSql,
   notificationOutboxSchemaSql,
@@ -269,5 +290,6 @@ export const authSchemaSql = [
   agentWebhookOutboxSchemaSql,
   authSessionSchemaSql,
   authCredentialSchemaSql,
+  ...firstProofStatements,
   invitationAttemptSchemaSql,
 ].join("\n\n");

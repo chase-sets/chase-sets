@@ -12,6 +12,7 @@ import {
   removePasskeyCredential,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
+import { isEndedSocialLogin } from "./first-proof";
 import { endOtherSignIns } from "./other-sign-ins";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "./password-change";
 
@@ -97,19 +98,21 @@ type LinkedLogin = Parameters<IdentityAuthMutationClient["resolveSocialLoginSubj
 
 /** The logins linked to a User whose provider this host signs people in with. */
 async function listLinkedLogins(
-  services: Pick<AuthServices, "identity" | "socialLoginProviders">,
+  services: Pick<AuthServices, "db" | "identity" | "socialLoginProviders">,
   userId: string,
 ): Promise<readonly LinkedLogin[]> {
   const user = await services.identity.getUser(userId);
-  const links = (user?.social_login_links ?? []) as readonly LinkedLogin[];
-  return links.filter((link) =>
-    services.socialLoginProviders.some((provider) => provider.providerName === link.providerName),
-  );
+  const usable: LinkedLogin[] = [];
+  for (const link of (user?.social_login_links ?? []) as readonly LinkedLogin[]) {
+    if (!services.socialLoginProviders.some((provider) => provider.providerName === link.providerName)) continue;
+    if (!(await isEndedSocialLogin(services.db, user!, link))) usable.push(link);
+  }
+  return usable;
 }
 
 /** Whether a linked login signs this User in: Identity's ownership claim decides that, not Auth's copy of the link. */
 async function ownsLinkedLogin(
-  services: Pick<AuthServices, "identity" | "socialLoginProviders">,
+  services: Pick<AuthServices, "db" | "identity" | "socialLoginProviders">,
   identity: PasskeyIdentity,
   userId: string,
 ) {

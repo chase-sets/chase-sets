@@ -1,3 +1,4 @@
+import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { t } from "@chase-sets/localization";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
@@ -15,6 +16,8 @@ import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity
 import {
   consumeChallenge,
   getPasskeyCredentialByExternalId,
+  isEndedByFirstProof,
+  lockSignInCredentials,
   insertChallenge,
   updatePasskeySignCount,
   upsertPasskeyCredential,
@@ -260,7 +263,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       userId,
       credentialId,
     });
-    await upsertPasskeyCredential(services.db, {
+    const passkey = {
       credentialId,
       userId,
       externalCredentialId: verifiedPasskey.externalCredentialId,
@@ -269,7 +272,22 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       signCount: verifiedPasskey.signCount,
       credentialDeviceType: verifiedPasskey.credentialDeviceType,
       credentialBackedUp: verifiedPasskey.credentialBackedUp,
-    });
+    };
+    const added = await withPgTransaction(
+      services.pool,
+      async (db) => {
+        await lockSignInCredentials(db, passkey.userId);
+        // The person may have proven the address elsewhere since this sign-in, which ended it.
+        if (actor && (await isEndedByFirstProof(db, passkey.userId, actor.authenticatedAt ?? null))) return false;
+        await upsertPasskeyCredential(db, passkey);
+        return true;
+      },
+      { isolationLevel: "read committed" },
+    );
+    if (!added) {
+      const message = t("auth.support.apiSupport.passkeyRoutes.add.recentRequired");
+      return c.json({ error: { code: "recent_sign_in_required", message } }, 403);
+    }
 
     const authResult =
       !actor && accountId

@@ -12,6 +12,7 @@ import {
   clearAccountSelectionCookie,
   createRedirectResponse,
 } from "../auth-support/http";
+import { applyFirstProof, isEndedSocialLogin, type FirstProofOutcome } from "../../features/sign-in/api/first-proof";
 import { consumeSocialLoginState, insertSocialLoginState } from "../auth-support/store";
 import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
@@ -106,6 +107,11 @@ function buildSocialLoginLinkStartPath(providerName: SocialLoginProviderName, re
   url.searchParams.set("journey", "link");
   url.searchParams.set("returnTo", returnTo);
   return `${url.pathname}${url.search}`;
+}
+
+/** The marketplace page that asks for the password again and shows the details from before the first proof. */
+function buildCheckDetailsPath(returnTo: string) {
+  return `/account/check-details?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
 function completeSocialLoginAuthentication(
@@ -415,6 +421,31 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return fallback("admin_permission_required");
     }
 
+    // The provider's word proves an address, so it follows the same first-proof rule as an emailed link.
+    let firstProof: FirstProofOutcome = "continue";
+    const provenEmail =
+      profile.email && profile.emailVerified && !created ? services.identity.normalizeEmail(profile.email) : null;
+    const ownEmail = provenEmail ? findEmailContactMethod(user, provenEmail) : undefined;
+    if (provenEmail && ownEmail) {
+      try {
+        firstProof = await applyFirstProof(services, identityMutations, {
+          userId: user.user_id,
+          contact: { type: "email", value: provenEmail },
+          verified: Boolean(ownEmail.verifiedAt),
+          actor: c.var.actor,
+          context: getBootstrapContext(c),
+        });
+      } catch {
+        return fallback("provider_failed");
+      }
+      if (firstProof === "refused") return fallback("user_unavailable");
+    } else if (
+      ownerUserId &&
+      (await isEndedSocialLogin(services.db, user, { providerName, providerSubject: profile.providerSubject }))
+    ) {
+      return fallback("authentication_required");
+    }
+
     if (emailForNewLink) {
       try {
         identityWrites.push(
@@ -436,20 +467,14 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       } catch (error) {
         return fallback(socialLoginLinkFailureCode(error));
       }
-    } else if (profile.email && profile.emailVerified) {
+    } else if (provenEmail && ownEmail && !ownEmail.verifiedAt) {
       // Already linked: the provider's word still proves the address when it is one of the person's own.
-      const method = findEmailContactMethod(user, profile.email);
-      if (method && !method.verifiedAt) {
-        try {
-          identityWrites.push(
-            await identityMutations.verifyEmailContactMethod({
-              userId: user.user_id,
-              email: services.identity.normalizeEmail(profile.email),
-            }),
-          );
-        } catch {
-          return fallback("provider_failed");
-        }
+      try {
+        identityWrites.push(
+          await identityMutations.verifyEmailContactMethod({ userId: user.user_id, email: provenEmail }),
+        );
+      } catch {
+        return fallback("provider_failed");
       }
     }
 
@@ -494,7 +519,8 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
         completeSocialLoginAuthentication(
           c.req.raw,
           authResult,
-          adminDestination?.returnTo ?? stateRecord.return_to,
+          adminDestination?.returnTo ??
+            (firstProof === "ended" ? buildCheckDetailsPath(stateRecord.return_to) : stateRecord.return_to),
           journey,
         ),
       );
