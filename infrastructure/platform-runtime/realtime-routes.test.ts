@@ -230,6 +230,35 @@ describe("realtime SSE routes", () => {
     }
   });
 
+  it("ends the stream and reports the error when its release fails", async () => {
+    const limiter = createInMemoryRealtimeStreamLimiter();
+    const lost = new AbortController();
+    const error = new Error("control plane unavailable");
+    const errors: unknown[] = [];
+    const closed: unknown[] = [];
+    const app = createRealtimeRoutes({
+      stores: [{ contextName: "discovery", db: { query: async () => ({ rows: [] }) } }],
+      resolveActor: async () => actor,
+      streamLimiter: {
+        ...limiter,
+        acquire: async (request) => {
+          const lease = await limiter.acquire(request);
+          return lease && { ...lease, lost: lost.signal, release: () => Promise.reject(error) };
+        },
+      },
+      observer: { streamError: (event) => errors.push(event.error), connectionClosed: (event) => closed.push(event) },
+    });
+    const response = await app.request("/public/events?topic=public%3Amarket");
+    const reader = response.body!.getReader();
+    await reader.read();
+    lost.abort();
+    while (!(await reader.read()).done) {
+      // A frame sent before the end.
+    }
+    await expect.poll(() => closed).toHaveLength(1);
+    expect(errors).toEqual([error]);
+  });
+
   it("rejects new streams while the process is draining", async () => {
     const app = createRealtimeRoutes({
       stores: [{ contextName: "discovery", db: { query: async () => ({ rows: [] }) } }],

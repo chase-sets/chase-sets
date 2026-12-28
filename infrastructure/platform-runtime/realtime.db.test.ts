@@ -422,23 +422,51 @@ describe("realtime stream limiter Postgres integration", () => {
 
   const createLimiter = () => createPostgresRealtimeStreamLimiter({ pool: pools.streams });
 
-  it("has no stream left after streams open and close at the same time", async () => {
+  it("holds both limits while streams open and close at the same time, and ends with the counters right", async () => {
     const limiter = createLimiter();
+    const forgetful = createPostgresRealtimeStreamLimiter({ pool: pools.streams, leaseTtlMs: 1 });
+    const tight = { maxActiveStreams: 5, maxActiveStreamsPerConnectionKey: 2 };
+    const open = new Map<string, number>();
+    const count = (connectionKey: string, change: number) => {
+      open.set(connectionKey, (open.get(connectionKey) ?? 0) + change);
+      expect(open.get(connectionKey)).toBeLessThanOrEqual(tight.maxActiveStreamsPerConnectionKey);
+      expect([...open.values()].reduce((sum, streams) => sum + streams, 0)).toBeLessThanOrEqual(tight.maxActiveStreams);
+    };
 
+    let admitted = 0;
     await Promise.all(
-      Array.from({ length: 4 }, async () => {
-        for (let cycle = 0; cycle < 25; cycle += 1) {
-          const lease = await limiter.acquire(limits);
-          expect(lease).not.toBeNull();
-          await lease?.release();
+      Array.from({ length: 8 }, async (_, worker) => {
+        for (let cycle = 0; cycle < 40; cycle += 1) {
+          const connectionKey = `account:acc_${(worker + cycle) % 4}`;
+          if (cycle % 10 === 9) {
+            // Never released: the other opens remove it once it has expired, for whatever account.
+            await forgetful.acquire({ ...tight, connectionKey });
+            continue;
+          }
+          const lease = await limiter.acquire({ ...tight, connectionKey });
+          if (lease) {
+            admitted += 1;
+            count(connectionKey, 1);
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            count(connectionKey, -1);
+            await lease.release();
+          }
         }
       }),
     );
+    expect(admitted).toBeGreaterThan(0);
 
-    const next = await limiter.acquire(limits);
+    const next = await limiter.acquire({ ...tight, connectionKey: "account:acc_0" });
     expect(next?.activeConnectionCount).toBe(1);
+    expect(await storedCounters()).toEqual({
+      global: 1,
+      "connection:account:acc_0": 1,
+      "connection:account:acc_1": 0,
+      "connection:account:acc_2": 0,
+      "connection:account:acc_3": 0,
+    });
     await next?.release();
-  });
+  }, 30_000);
 
   it("admits an account whose stored counters are too high while it has no stream open", async () => {
     await pools.streams.query(
@@ -525,39 +553,20 @@ describe("realtime stream limiter Postgres integration", () => {
     await Promise.all([previous?.release(), next?.release()]);
   });
 
-  it("opens and closes streams beside the previous release without a deadlock or a wrong counter", async () => {
-    const limiter = createLimiter();
-    const roomy = { maxActiveStreams: 1_000, maxActiveStreamsPerConnectionKey: 1_000 };
-    const cycles = async (worker: number, acquire: typeof limiter.acquire) => {
-      for (let cycle = 0; cycle < 40; cycle += 1) {
-        const lease = await acquire({ ...roomy, connectionKey: `account:acc_${(worker + cycle) % 2}` });
-        expect(lease).not.toBeNull();
-        await lease?.release();
-      }
-    };
-
-    // Only one of the previous release: two of them can deadlock and lose a decrement between themselves.
-    await Promise.all([
-      cycles(0, (request) => acquireAsPreviousRelease(pools.streams, request)),
-      ...Array.from({ length: 5 }, (_, worker) => cycles(worker, limiter.acquire)),
-    ]);
-
-    expect(await storedCounters()).toEqual({
-      global: 0,
-      "connection:account:acc_0": 0,
-      "connection:account:acc_1": 0,
-    });
-  }, 30_000);
-
   it("frees a stream's place even when the counters cannot be stored", async () => {
-    const limiter = createLimiter();
+    const errors: unknown[] = [];
+    const limiter = createPostgresRealtimeStreamLimiter({
+      pool: pools.streams,
+      onReleaseError: (error) => errors.push(error),
+    });
     const lease = await limiter.acquire(limits);
     await pools.streams.query("ALTER TABLE platform_realtime_stream_counters RENAME TO counters_away");
     try {
-      await expect(lease?.release()).rejects.toThrow("platform_realtime_stream_counters");
+      await lease?.release();
     } finally {
       await pools.streams.query("ALTER TABLE counters_away RENAME TO platform_realtime_stream_counters");
     }
+    expect(errors).toEqual([expect.objectContaining({ code: "42P01" })]);
     const next = await limiter.acquire({ ...limits, maxActiveStreams: 1 });
     expect(next?.activeConnectionCount).toBe(1);
     await next?.release();

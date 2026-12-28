@@ -890,14 +890,73 @@ describe("realtime outbox", () => {
     expect(lease).toMatchObject({ activeConnectionCount: 2 });
     expect(statements).toContain("BEGIN");
     expect(statements.some((sql) => sql.includes("INSERT INTO platform_realtime_stream_leases"))).toBe(true);
-    const lock = "LOCK TABLE platform_realtime_stream_counters IN EXCLUSIVE MODE";
-    expect(statements.slice(0, 2)).toEqual(["BEGIN", lock]);
-    // The lease goes first and alone; the stored counters follow under their lock.
-    const release = statements.slice(-5);
+    // The counter rows are locked in order before the leases are counted.
+    expect(statements[1]).toMatch(/INSERT INTO platform_realtime_stream_counters[^;]*ORDER BY[^;]*ON CONFLICT/);
+    expect(statements[2]).toContain("SELECT counter.counter_key");
+    // The release: the lease alone, then the stored counters.
+    const release = statements.slice(statements.indexOf("COMMIT") + 2);
+    expect(release).toHaveLength(2);
     expect(release[0]).toContain("DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1");
-    expect(release.slice(1, 3)).toEqual(["BEGIN", lock]);
-    expect(release[3]).toContain("INSERT INTO platform_realtime_stream_counters");
-    expect(release[4]).toBe("COMMIT");
+    expect(release[1]).toMatch(/^UPDATE platform_realtime_stream_counters[^;]*ORDER BY counter_key[^;]*FOR UPDATE/);
+  });
+
+  it("reports a release that failed and does not reject", async () => {
+    const unavailable = new Error("control plane unavailable");
+    const errors: unknown[] = [];
+    const onReleaseError = (error: unknown) => {
+      errors.push(error);
+      throw new Error("telemetry observer failed");
+    };
+    let open = true;
+    const query = async (sql: string) => {
+      if (!open) {
+        throw unavailable;
+      }
+      return { rows: [], rowCount: 1, command: sql };
+    };
+    for (const limiter of [
+      createPostgresRealtimeStreamLimiter({
+        pool: { connect: async () => ({ query, release: () => undefined }), query } as never,
+        onReleaseError,
+      }),
+      createRedisRealtimeStreamLimiter({
+        client: { eval: async (script) => (await query(script)).rowCount },
+        onReleaseError,
+      }),
+    ]) {
+      open = true;
+      const lease = await limiter.acquire({
+        connectionKey: "account:account_1",
+        maxActiveStreams: 10,
+        maxActiveStreamsPerConnectionKey: 2,
+      });
+      open = false;
+      await lease?.release();
+    }
+    expect(errors).toEqual([unavailable, unavailable]);
+  });
+
+  it("says that a Redis stream lease is lost when renewal finds no lease", async () => {
+    vi.useFakeTimers();
+    try {
+      let renewed = 1;
+      const limiter = createRedisRealtimeStreamLimiter({
+        renewIntervalMs: 10_000,
+        client: { eval: async () => renewed },
+      });
+      const lease = await limiter.acquire({
+        connectionKey: "account:account_1",
+        maxActiveStreams: 10,
+        maxActiveStreamsPerConnectionKey: 2,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lease?.lost?.aborted).toBe(false);
+      renewed = 0;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lease?.lost?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("absorbs Postgres connection-ceiling failures from background stream lease renewal", async () => {

@@ -138,6 +138,23 @@ describe("durable job event streams", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it("ends the stream when its release fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const error = new Error("control plane unavailable");
+      const response = await createDurableJobEventStream({
+        streamLimiter: { acquire: () => ({ release: () => Promise.reject(error) }) },
+        loadEvents: async () => [{ sequence: 1, eventName: "status", data: { status: "completed" } }],
+        isTerminal: () => true,
+      });
+
+      await expect(response.text()).resolves.toContain("id: 1");
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), error);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("rejects durable job streams when the limiter is exhausted", async () => {
     const limiter = createInMemoryDurableJobStreamLimiter({ maxActiveStreams: 1, maxActiveStreamsPerConnectionKey: 1 });
     const held = await limiter.acquire({ connectionKey: "account_1" });
