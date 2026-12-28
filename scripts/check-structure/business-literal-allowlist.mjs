@@ -86,6 +86,14 @@ export const businessLiteralAllowlist = [
     ref: "#9324",
   },
   {
+    file: "bounded-contexts/channels/features/ebay-listing-labels/read-model/store.ts",
+    pattern: "interval '90 days'",
+    reason:
+      "How long Channels keeps what became of a custom label after the seller asked for it, in one retention sweep. No listing, stock or money changes when it passes: the listing keeps its label on eBay and the next listing check reads it from there.",
+    owner: "channels",
+    ref: "#14261",
+  },
+  {
     file: "bounded-contexts/channels/features/ebay-publication/read-model/new-listings.ts",
     pattern: "interval '90 days'",
     reason:
