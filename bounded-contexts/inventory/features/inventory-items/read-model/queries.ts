@@ -5,6 +5,7 @@ import type {
   InventoryProducerAdjustmentReason,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { GradedCardDetails } from "../domain/domain";
+import { certificationKeySql, namesOneCard } from "./certified-slabs";
 import type { InventoryHoldRow } from "../../holds/read-model/queries";
 import {
   summarizeSelectedOptions,
@@ -394,17 +395,12 @@ export async function listNativeInventoryExportItems(
   }));
 }
 
-/** A certification number as it is compared: without spaces, a leading # or a difference of case. */
-const certificationKeySql = (value: string) =>
-  `regexp_replace(regexp_replace(upper(normalize(${value}, NFKC)), '\\s', '', 'g'), '^#', '')`;
-
 /** Whether the account already has this slab in stock: one card carries each company's certification number. */
 export async function hasSlabInStock(
   db: PgQueryable,
   params: Readonly<{ accountId: string; gradingCompany: string; certificationNumber: string }>,
 ) {
-  // Text such as "N/A" or "000" names no card.
-  if (!/[1-9]/.test(params.certificationNumber)) return false;
+  if (!namesOneCard(params.certificationNumber)) return false;
   const result = await db.query(
     `SELECT 1
      FROM inventory_items AS item

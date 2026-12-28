@@ -3,6 +3,15 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { enrollInventoryStockStreamsInTransaction, stockOwnerStreams } from "../api/stock-reservations";
 import { enrollOwnerPredicateWriteInTransaction, ownerPredicateKey } from "@chase-sets/event-core-postgres";
 
+// Not a projection: the writers of items keep it.
+const certificateHoldersTableSql = `CREATE TABLE IF NOT EXISTS inventory_certificate_holders (
+  account_id text NOT NULL,
+  grading_company text NOT NULL,
+  certificate text NOT NULL,
+  item_id text NOT NULL,
+  PRIMARY KEY (account_id, grading_company, certificate)
+)`;
+
 export const inventoryItemSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_items (
   item_id text PRIMARY KEY,
@@ -73,6 +82,8 @@ CREATE TABLE IF NOT EXISTS inventory_item_adjustment_idempotency (
 
 CREATE INDEX IF NOT EXISTS inventory_item_adjustment_idempotency_item_idx
   ON inventory_item_adjustment_idempotency (account_id, item_id, created_at DESC);
+
+${certificateHoldersTableSql};
 `;
 
 export const inventoryItemSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -755,5 +766,10 @@ $migration$`,
         throw new Error("Inventory consumed-hold handoff incomplete", { cause });
       }
     },
+  },
+  {
+    migrationId: "20261229_inventory_certificate_holders",
+    description: "Record which item of an account has each graded card's certification number.",
+    statements: [certificateHoldersTableSql],
   },
 ];

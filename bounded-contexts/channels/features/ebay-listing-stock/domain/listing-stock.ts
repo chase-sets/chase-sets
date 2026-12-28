@@ -96,7 +96,7 @@ export type StockSkip =
   | "grading"
   // The same certificate is on more than one listing.
   | "duplicate"
-  // The certificate is in inventory already, also when that item is sold out.
+  // The certificate is on an item in stock already.
   | "in-inventory"
   // The seller's last listing check did not see the certificate for sale.
   | "unchecked";

@@ -494,9 +494,11 @@ Limits:
 - The seller's last finished listing check must have seen the certificate for sale.
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
-- A certificate that is already in the seller's inventory is refused, also when that item is sold
-  out. Stock added elsewhere in the last moments may not be seen yet. An item from an imported file has
-  no certificate number, so it is never recognised.
+- A certificate that an item in stock already has is refused, however that item was added. An item from
+  an imported file has no certificate number, so it is never recognised.
+- A graded card that was sold here is offered again when its eBay listing is still there. The listing it
+  was first added from answers with the old item and puts nothing back in stock: the seller raises that
+  item's quantity instead.
 - Until the seller checks their eBay listings again and lets Chase Sets manage this one, an eBay sale
   does not reduce the inventory, and a sale in Chase Sets or on TCGplayer does not end the eBay listing.
   Once the eBay listing has ended, a check no longer sees the certificate, and the seller could list the

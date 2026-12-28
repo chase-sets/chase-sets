@@ -38,6 +38,18 @@ export const contextManifest = {
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:inventory.checkout-hold-expiry",
     },
+    {
+      id: "inventory.certificate-records",
+      schedule: {
+        kind: "interval",
+        intervalMs: 3_600_000,
+      },
+      runnerExport: "createInventoryCertificateRecordRunners",
+      group: "scheduled",
+      order: 129,
+      runtimeProfiles: ["proof", "public"],
+      lockScope: "job:inventory.certificate-records",
+    },
   ],
   contextName: "inventory",
   packageName: "@chase-sets/inventory",

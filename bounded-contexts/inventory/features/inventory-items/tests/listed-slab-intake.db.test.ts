@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -11,8 +12,10 @@ import { inventoryDraftListingMessageSchema } from "@chase-sets/inventory-draft-
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "../../../index";
+import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import type { ListedSlab } from "../api/listed-slab-intake";
 import type { InventoryProductSchema } from "../integrations/catalog/versioning";
+import { recordHeldCertificates } from "../read-model/certified-slabs";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -165,8 +168,9 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
     expect(await drafts()).toHaveLength(1);
   });
 
-  it("refuses a certificate any item has, also one that is sold out, and not another company's or seller's", async () => {
-    await held("inv_sold", "PSA", "#1234 5678", 0);
+  it("refuses a certificate an item in stock has, and not a sold-out one's, another company's or another seller's", async () => {
+    await held("inv_here", "PSA", "#1234 5678", 1);
+    await held("inv_sold", "PSA", "999", 0);
     expect(await services.listedSlabs.addListedSlab(slab(), context)).toEqual({
       outcome: "refused",
       reason: "certificate",
@@ -180,6 +184,122 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
       await services.listedSlabs.addListedSlab(slab({ selectedOptions: options("cgc", "9") }), context),
     ).toMatchObject({
       outcome: "added",
+    });
+    expect(
+      await services.listedSlabs.addListedSlab(slab({ source: "ebay:sandbox:2", certificationNumber: "999" }), context),
+    ).toMatchObject({ outcome: "added" });
+  });
+
+  describe("one certificate, one item in stock", () => {
+    const attempt = () => withInventoryMutationAttempt(context, randomUUID());
+    const byHand = (certificationNumber: string, company = "psa") =>
+      services.items.createItem(
+        {
+          accountId,
+          catalogItemId: "cat_card",
+          selectedOptions: options(company, "10"),
+          certificationNumber,
+          storageLocationId: "loc_shelf",
+          totalQuantity: 1,
+        },
+        attempt(),
+      );
+    const byListing = (certificationNumber: string) =>
+      services.items.ensureListingStock(
+        {
+          accountId,
+          catalogItemId: "cat_card",
+          selectedOptions: options("psa", "10"),
+          gradedCard: {
+            gradingCompany: "PSA",
+            grade: "10",
+            certificationNumber,
+            population: null,
+            conditionDescriptors: [],
+          },
+          quantity: 1,
+          shipFromAddress: address,
+        },
+        attempt(),
+      );
+    const change = (itemId: string, quantityDelta: number) =>
+      services.items.adjustItem({ accountId, itemId, quantityDelta, reason: "Counted again" }, attempt());
+    const items = async () => (await events()).filter(({ event_type }) => event_type === "inventory.item.created");
+    const holders = async () =>
+      (
+        await pools.inventory.query<{ certificate: string; item_id: string }>(
+          "SELECT certificate,item_id FROM inventory_certificate_holders ORDER BY certificate,item_id",
+        )
+      ).rows;
+
+    it("leaves one item when all three ways to add it run at the same moment", async () => {
+      // The projection never runs here, so only the record can tell them apart.
+      await byListing("1");
+      for (const number of ["500", "501", "502", "503"]) {
+        const before = (await items()).length;
+        const [hand, listing, ebay] = await Promise.allSettled([
+          byHand(number),
+          byListing(" #" + number),
+          services.listedSlabs.addListedSlab(slab({ source: number, certificationNumber: number }), context),
+        ]);
+        expect((await items()).length - before).toBe(1);
+        const refusals = [hand, listing].flatMap((answer) => (answer.status === "rejected" ? [answer.reason] : []));
+        for (const refusal of refusals)
+          expect(String(refusal)).toMatch(/PSA certification number .*50\d is already in your inventory\./u);
+        const added = ebay.status === "fulfilled" && ebay.value.outcome === "added";
+        if (!added) expect(ebay).toMatchObject({ value: { outcome: "refused", reason: "certificate" } });
+        expect(refusals).toHaveLength(added ? 2 : 1);
+      }
+    });
+
+    it("lets a sold card come back as a new item, and the old item only once that one is gone", async () => {
+      const first = await byHand("12345678");
+      await expect(byHand("# 1234 5678")).rejects.toThrow("already in your inventory");
+      await change(first.itemId, -1);
+      const second = await byHand("12345678");
+      expect(second.itemId).not.toBe(first.itemId);
+      await expect(change(first.itemId, 1)).rejects.toThrow("already in your inventory");
+      await change(second.itemId, -1);
+      await change(first.itemId, 1);
+      expect(await holders()).toEqual([{ certificate: "12345678", item_id: first.itemId }]);
+      await expect(byListing("12345678")).rejects.toThrow("already in your inventory");
+    });
+
+    it("finds an item stored without a record, and believes its own events over a list that lags", async () => {
+      const first = await byHand("12345678");
+      const [created] = await events();
+      await buildInventoryItemProjectionHandlers(pools.inventory)["inventory.item.created"]!({
+        data: created!.payload,
+        streamVersion: 1,
+        timing: { recordedAt: "2026-12-28T00:00:00Z" },
+      } as never);
+      await pools.inventory.query("DELETE FROM inventory_certificate_holders");
+      await expect(byListing("12345678")).rejects.toThrow("already in your inventory");
+      expect(await holders()).toEqual([]);
+      // Sold, while the list still shows one.
+      await change(first.itemId, -1);
+      expect(await byListing("12345678")).toMatchObject({ createdInventoryItem: true });
+    });
+
+    it("keeps nothing for text that names no card, and tells grading companies apart", async () => {
+      for (const [number, company] of [["777", "psa"], ["777", "cgc"], ["N/A"], ["N/A"], ["000"], ["000"]] as const)
+        await byHand(number, company);
+      expect(await items()).toHaveLength(6);
+      expect(await holders()).toHaveLength(2);
+    });
+
+    it("records the items already in stock a few at a time and counts the certificates held twice", async () => {
+      await held("inv_1", "PSA", "1", 1);
+      await held("inv_2", "psa", "# 1", 2);
+      await held("inv_3", "PSA", "3", 1);
+      await held("inv_4", "PSA", "4", 0);
+      await held("inv_5", "PSA", "N/A", 1);
+      await held("inv_6", "PSA", "1", 1, "acc_other");
+      const twice = { heldTwice: 1, examples: [{ accountId, gradingCompany: "PSA", itemIds: ["inv_1", "inv_2"] }] };
+      for (const recorded of [2, 1, 0])
+        expect(await recordHeldCertificates(pools.inventory, 2)).toEqual({ recorded, ...twice });
+      expect((await holders()).map(({ item_id }) => item_id)).toEqual(["inv_1", "inv_6", "inv_3"]);
+      expect(await events()).toEqual([]);
     });
   });
 

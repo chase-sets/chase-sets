@@ -13,7 +13,8 @@ import {
   parseSelectedOptionsInput,
   type InventorySelectedOptionEntry,
 } from "../integrations/catalog/versioning";
-import { findCertifiedSlabs, type CertifiedSlab } from "../read-model/certified-slabs";
+import { findCertifiedSlabs, namesOneCard, type CertifiedSlab } from "../read-model/certified-slabs";
+import { CertificateInUseError } from "./certificate-claim";
 import type { InventoryItemServices } from "./runtime";
 
 /** One graded card a seller already sells somewhere else, and what they confirmed about it. */
@@ -28,14 +29,14 @@ export type ListedSlab = Readonly<{
   priceUsd: string;
 }>;
 
-/** Why nothing was added: the certificate is on another item, or the storage location or card can't take it. */
+/** Why nothing was added: the certificate is on another item in stock, or the storage location or card can't take it. */
 export type ListedSlabRefusal = "certificate" | "location" | "card";
 export type ListedSlabResult =
   | Readonly<{ outcome: "added"; itemId: string; listingId: string }>
   | Readonly<{ outcome: "refused"; reason: ListedSlabRefusal }>;
 
 export type ListedSlabServices = Readonly<{
-  /** Which of these certification numbers the account has on any item, also one that is sold out. */
+  /** Which of these certification numbers the account has on an item in stock. */
   readKnownSlabs: (
     params: Readonly<{ accountId: string; certificationNumbers: readonly string[] }>,
   ) => Promise<readonly CertifiedSlab[]>;
@@ -79,8 +80,8 @@ export function createListedSlabServices(
 
   async function add(slab: ListedSlab, context: EventStoreContext): Promise<ListedSlabResult> {
     const { accountId, certificationNumber } = slab;
-    // One slab of the account at a time, so the same listing asked for twice at once is one item. It does not make a
-    // certificate unique: the check below reads inventory_items, which can lag behind an item added moments ago.
+    // One slab of the account at a time, so the same listing asked for twice at once is one item. The check below
+    // reads inventory_items, which can lag; storing the item refuses a certificate another item took moments ago.
     await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`listed-slabs:${accountId}`]);
     const id = createHash("sha256")
       .update(JSON.stringify([accountId, slab.source]))
@@ -148,8 +149,13 @@ export function createListedSlabServices(
     readKnownSlabs: (params) => findCertifiedSlabs(deps.db, params),
     addListedSlab: async (slab, context) => {
       assert(context.audit.forAccountId === slab.accountId, "Inventory mutation is not authorized.");
-      assert(/[1-9]/u.test(slab.certificationNumber), "A certification number is required.");
-      return deps.transaction(context, () => add(slab, context));
+      assert(namesOneCard(slab.certificationNumber), "A certification number is required.");
+      try {
+        return await deps.transaction(context, () => add(slab, context));
+      } catch (error) {
+        if (error instanceof CertificateInUseError) return refused("certificate");
+        throw error;
+      }
     },
   };
 }
