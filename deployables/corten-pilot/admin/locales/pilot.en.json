@@ -38,7 +38,9 @@
     "bps_hint": "In hundredths of a percent: 100 is 1%.",
     "utc_hint": "In UTC, like the other dates on this page.",
     "until_hint": "In UTC. Leave blank for no end.",
-    "start_from_account": "Start over from this account's fees"
+    "start_from_account": "Start over from this account's fees",
+    "history_created": "Created",
+    "history_revised": "Revised"
   },
   "error": {
     "brand": "Chase Sets Admin",
