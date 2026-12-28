@@ -845,12 +845,15 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
             total: job.progress.total,
         })
         .to_string();
-    let counts = job.result.as_ref().map(|r| {
+    // A running job counts in its progress, and one that ended in its result.
+    let running = job.progress.counts.as_ref().map(|c| (c.promoted, c.deferred, c.skipped_not_eligible, c.failed));
+    let ended = job.result.as_ref().map(|r| (r.promoted, r.deferred, r.skipped_not_eligible, r.failed));
+    let counts = running.or(ended).map(|(promoted, deferred, skipped, failed)| {
         t.scope_detail_candidate_review_jobs_counts(crate::text::cat::ScopeDetailCandidateReviewJobsCounts {
-            promoted: r.promoted,
-            deferred: r.deferred,
-            skipped: r.skipped_not_eligible,
-            failed: r.failed,
+            promoted,
+            deferred,
+            skipped,
+            failed,
         })
         .to_string()
     });
@@ -870,7 +873,8 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
         })
         .to_string()
     });
-    let cancel = (manage && matches!(job.status.as_str(), "queued" | "running"))
+    let open = matches!(job.status.as_str(), "queued" | "running");
+    let cancel = (manage && open)
         .then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
         <tr data-candidate-review-job-id={&job.job_id}>
@@ -914,7 +918,9 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
             </td>
             <td>
                 <CellLabel>{t.scope_detail_candidate_review_jobs_column_catalog_items()}</CellLabel>
-                if items.is_empty() {
+                if items.is_empty() && open {
+                    <span class={Muted}>{t.scope_detail_candidate_review_jobs_catalog_items_pending()}</span>
+                } else if items.is_empty() {
                     <span class={Muted}>{t.scope_detail_candidate_review_jobs_catalog_items_none()}</span>
                 } else {
                     <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>

@@ -2853,7 +2853,12 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
                 .into_response()
         }
         (Method::GET, "/source-observations/bulk-jobs/active") if query.contains("scp_paf") => Json(json!({
-            "items": [job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null)]
+            "items": [
+                job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null),
+                // Its counts so far come with its progress, and its result only once it ends.
+                { "jobId": "job_counted", "kind": "merge-candidate-promote", "status": "running", "result": null, "errorMessage": null,
+                  "progress": { "completed": 6, "total": 9, "counts": { "promoted": 3, "deferred": 0, "skippedNotEligible": 2, "failed": 1 } } }
+            ]
         }))
         .into_response(),
         (Method::GET, "/source-observations/merge-candidate-bulk-jobs/failed") if query.contains("scp_paf") => Json(json!({
@@ -6089,6 +6094,10 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     // The jobs: running, failed with its reason, completed with its Catalog Item once, and the next page.
     assert!(html.contains(r#"data-candidate-review-job-id="job_run""#) && html.contains("The candidate moved."), "{html}");
     assert_eq!(html.matches(r#"data-promoted-catalog-item-id="itm_1""#).count(), 1, "{html}");
+    // A running job says how many it has done of each, when its progress does, and lists nothing yet.
+    assert!(html.contains("3 promoted · 0 deferred · 2 skipped · 1 failed"), "{html}");
+    assert_eq!(html.matches("No outcome counts yet.").count(), 1, "{html}");
+    assert_eq!(html.matches("Listed when the job ends.").count(), 2, "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf?jobs=c2" rel="next""#), "{html}");
     // The editions: English canonical, Japanese open with its candidate and its commands.
     assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "only what needs a decision is open: {html}");
@@ -6121,9 +6130,11 @@ async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_w
     let pilot = Pilot::new().await;
     let action = |job: &str| format!("/catalog/scopes/scp_paf/review-jobs/{job}/cancel");
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
-    // Only the job still running offers Cancel.
-    assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
-    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
+    // Only the jobs still running offer Cancel.
+    for job in ["job_run", "job_counted"] {
+        assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action(job))), "{html}");
+    }
+    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 2, "{html}");
     assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
     assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
 

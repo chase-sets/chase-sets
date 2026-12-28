@@ -3439,6 +3439,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancel": "Cancel job",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancelled": "Cancelled: {done} processed, {left} left. A new job continues with what is left.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.none": "None",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.pending": "Listed when the job ends.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.column.catalogItems": "Linked Catalog Items",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.column.counts": "Outcome",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.column.job": "Job",
