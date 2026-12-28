@@ -54,6 +54,46 @@ export async function releaseWalletFundingCreation(db: PgQueryable, fundingId: W
     fundingId,
   ]);
 }
+/** A card payment can be disputed for up to 540 days, so one that nothing happened to for longer is left alone. */
+const RETURNED_MONEY_CHECK_DAYS = 540;
+/** How long until a payment is asked about again: after an answer, and after none that settles it. */
+const RETURNED_MONEY_CHECK_HOURS = 24;
+const RETURNED_MONEY_RETRY_HOURS = 1;
+/** A captured funding to ask about, and when that was due as this read found it, to the microsecond. */
+export type ReturnedMoneyCheck = Readonly<{ fundingId: WalletFundingId; dueAt: string | null }>;
+/**
+ * Captured fundings whose payment the processor is due to be asked about again, longest due first. A
+ * rebuilt page counts as just changed, so a rebuild only makes the asking go on for longer. One the
+ * processor still owes an answer for is asked about however old it is.
+ */
+export async function listWalletFundingsDueForReturnedMoneyCheck(
+  db: PgQueryable,
+  limit: number,
+): Promise<readonly ReturnedMoneyCheck[]> {
+  const rows = await db.query<{ funding_id: WalletFundingId; due_at: string | null }>(
+    `SELECT c.funding_id, c.returned_money_check_at::text AS due_at FROM payments_wallet_funding_creation_reservations c
+     JOIN payments_wallet_funding_pages p ON p.funding_id = c.funding_id
+     WHERE p.state->>'capturedAt' IS NOT NULL
+       AND (p.updated_at > now() - make_interval(days => $1) OR c.returned_money_unanswered_since IS NOT NULL)
+       AND COALESCE(c.returned_money_check_at, c.created_at) <= now()
+     ORDER BY COALESCE(c.returned_money_check_at, c.created_at), c.funding_id LIMIT $2`,
+    [RETURNED_MONEY_CHECK_DAYS, limit],
+  );
+  return rows.rows.map((row) => ({ fundingId: row.funding_id, dueAt: row.due_at }));
+}
+/**
+ * Says when a funding is asked about next, unless another pass has said so since it was read: a pass
+ * that got no answer must not have its early retry put off by one that overlapped it.
+ */
+export async function scheduleReturnedMoneyCheck(db: PgQueryable, check: ReturnedMoneyCheck, answered: boolean) {
+  await db.query(
+    `UPDATE payments_wallet_funding_creation_reservations
+     SET returned_money_check_at = now() + make_interval(hours => $3),
+       returned_money_unanswered_since = CASE WHEN $4 THEN NULL ELSE COALESCE(returned_money_unanswered_since, now()) END
+     WHERE funding_id = $1 AND returned_money_check_at IS NOT DISTINCT FROM $2::timestamptz`,
+    [check.fundingId, check.dueAt, answered ? RETURNED_MONEY_CHECK_HOURS : RETURNED_MONEY_RETRY_HOURS, answered],
+  );
+}
 export async function listWalletFundings(db: PgQueryable, accountId: string) {
   const rows = await db.query<{ funding_id: WalletFundingId; state: WalletFundingState }>(
     "SELECT funding_id, state FROM payments_wallet_funding_pages WHERE account_id = $1 ORDER BY funding_id DESC LIMIT 100",
