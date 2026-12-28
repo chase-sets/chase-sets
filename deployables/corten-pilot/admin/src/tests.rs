@@ -4932,6 +4932,31 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
 }
 
+/// The item and what contains it wait for the write. What it contains is read from the write's own
+/// stream and its names are not written here: a receipt on either would hold the page for all of
+/// Catalog's projections.
+#[tokio::test]
+async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
+    let pilot = Pilot::new().await;
+    let add = "content_type_id=pct_1&inclusion_policy_id=&contained_catalog_item_id=cat_b&contained_options=&quantity=2\
+               &expected_version=4";
+    let (_, headers, _) = pilot.send(post("/catalog/catalog-items/cat_box/contents", add, true)).await;
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let before = pilot.catalog_calls().len();
+    let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let reads = pilot.catalog_calls().split_off(before);
+    let waits = |path: &str| {
+        let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
+        read.headers.contains_key("chase-sets-read-after-write")
+    };
+    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
+    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+        assert!(!waits(path), "{path}: {reads:?}");
+    }
+}
+
 #[tokio::test]
 async fn contents_that_changed_since_the_page_was_read_are_refused_and_drawn_as_they_are_now() {
     let pilot = Pilot::new().await;

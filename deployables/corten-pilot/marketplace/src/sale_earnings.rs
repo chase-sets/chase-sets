@@ -385,7 +385,7 @@ pub fn EarningsPage<'a>(
             } else {
                 <div class={Panel}>
                     if earnings.complete_count == 0 {
-                        <strong class={Result}>{t.earnings_none_complete()}</strong>
+                        <strong class={Result}>{t.earnings_unknown()}</strong>
                     } else {
                         <div class={Lead}>
                             <strong class={Result}>{result(t, &earnings.earned)}</strong>
