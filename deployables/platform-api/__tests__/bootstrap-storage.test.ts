@@ -9,6 +9,7 @@ import { openSupportEvidenceCanonicalizer } from "@chase-sets/platform-operation
 
 import { createImageWorkBudget } from "../src/image-work-budget";
 import {
+  createListingPhotoStorage,
   createPlatformBootstrapStoragePorts,
   createSupportEvidenceAttachmentStorage,
   openPlatformSupportEvidenceCanonicalizer,
@@ -154,6 +155,36 @@ describe("platform bootstrap storage ports", () => {
     ).resolves.toEqual({ status: "match" });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[0][0].input).toMatchObject({ Bucket: "synthetic", CacheControl: "private, no-store" });
+  });
+
+  it("limits each listing photo storage call to 30 seconds and leaves the other stores as they were", async () => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    const send = vi.fn(async (..._call: unknown[]) => ({}));
+    const config = {
+      kind: "s3" as const,
+      bucket: "synthetic",
+      region: "synthetic",
+      publicBaseUrl: "https://synthetic.invalid",
+      client: { send } as never,
+    };
+    const file = { key: "a.webp", body: Uint8Array.of(1), contentType: "image/webp" };
+    try {
+      const listing = createListingPhotoStorage(config);
+      await listing.putObject(file);
+      await listing.getObject(file.key);
+      await listing.deleteObjects([file.key]);
+      expect(limit.mock.calls).toEqual([[30_000], [30_000], [30_000]]);
+      expect(send.mock.calls.map(([, options]) => options)).toEqual(
+        limit.mock.results.map(({ value }) => ({ abortSignal: value })),
+      );
+
+      const ports = createPlatformBootstrapStoragePorts({ catalogAssetStorage: config, listingPhotoStorage: config });
+      await ports.catalogAssetStorage.putObject(file);
+      await ports.returnIntakeEvidenceStorage.putObject(file);
+      expect(limit).toHaveBeenCalledTimes(3);
+    } finally {
+      limit.mockRestore();
+    }
   });
 
   it("opens the existing fingerprint gate before composing its bounded queue, including production failure", async () => {

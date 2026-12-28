@@ -41,6 +41,17 @@ export function createPlatformBootstrapStoragePorts(
   };
 }
 
+// A listing photo keeps its place in the photo line, and a download its turn, until storage answers. Well inside the
+// 120 seconds the pages wait for an upload, and enough for one photo's files on a slow connection.
+const LISTING_PHOTO_STORAGE_CALL_TIMEOUT_MS = 30_000;
+
+/** The API's listing photo storage. Only its calls are limited; the other stores keep the client's behavior. */
+export function createListingPhotoStorage(config: PlatformApiBootstrapConfig["listingPhotoStorage"]) {
+  return config.kind === "s3"
+    ? createS3ObjectStorage({ ...config, callTimeoutMs: LISTING_PHOTO_STORAGE_CALL_TIMEOUT_MS })
+    : createFilesystemObjectStorage(config);
+}
+
 export function createSupportEvidenceAttachmentStorage(config: PlatformApiBootstrapConfig["listingPhotoStorage"]) {
   if (config.kind === "filesystem")
     return createFilesystemPrivateObjectStore({ rootDir: `${config.rootDir}-private-support-evidence` });

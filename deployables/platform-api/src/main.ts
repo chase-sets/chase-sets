@@ -109,7 +109,11 @@ import {
 import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiStartup } from "./database-pools";
 import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
-import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
+import {
+  createListingPhotoStorage,
+  createSupportEvidenceAttachmentStorage,
+  openPlatformSupportEvidenceCanonicalizer,
+} from "./bootstrap-storage";
 import { createImageWorkBudget } from "./image-work-budget";
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
@@ -770,12 +774,6 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     return {
       recordCheckoutEvent: recordCheckoutObservabilityEvent,
     };
-  }
-
-  function createListingPhotoStorage(storageConfig: PlatformApiListingPhotoStorageConfig): ObjectStorage {
-    return storageConfig.kind === "s3"
-      ? createS3ObjectStorage(storageConfig)
-      : createFilesystemObjectStorage(storageConfig);
   }
 
   function createReturnIntakeEvidenceStorage(storageConfig: PlatformApiListingPhotoStorageConfig): ObjectStorage {

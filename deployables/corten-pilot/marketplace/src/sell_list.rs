@@ -1271,7 +1271,8 @@ pub(crate) async fn evidence(
         }
         Done::Status(status) => Err(corten::Error::status(status)),
         Done::Failed(error) => {
-            let message = error.refusal().map_or(failed, str::to_owned);
+            // A browser does not keep a chosen file.
+            let message = error.refusal().map_or(failed, |refused| format!("{refused} {}", p.sell_list_photo_again()));
             render(&req, session, &config, &headers, surface, &Place::default(), Some(Notice::Refused(message))).await
         }
     }

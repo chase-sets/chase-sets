@@ -30041,6 +30041,13 @@ async fn a_photo_is_classified_or_added_to_the_offers_listing_from_the_sell_list
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Each photo must be a JPEG, PNG or WebP image."), "{html}");
     assert_eq!(listing_writes(&pilot, "lst_pika").len(), sent);
+    // One the API has no room for says when to try again, and that the photo has to be chosen again.
+    let (status, _, html) = pilot
+        .send(post_multipart("/account/sell-list/evidence", "lister", &fields, &[("listingPhoto", "busy.png", "image/png", PNG)]))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains(&format!("{PHOTOS_BUSY} Choose the photo again.")), "{html}");
+    assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
 }
 
 #[tokio::test]

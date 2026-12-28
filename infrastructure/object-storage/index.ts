@@ -55,6 +55,12 @@ export type S3ObjectStorageOptions = Readonly<{
   accessKeyId?: string;
   secretAccessKey?: string;
   forcePathStyle?: boolean;
+  /**
+   * The longest one putObject, getObject or deleteObjects may take, retries and the response body included. The
+   * request is aborted then, which does not prove that a write was not stored. Without it a call has no limit:
+   * the SDK sets none.
+   */
+  callTimeoutMs?: number;
   client?: Pick<S3Client, "send">;
   clientConfig?: Omit<S3ClientConfig, "region" | "endpoint" | "credentials" | "forcePathStyle">;
 }>;
@@ -152,6 +158,8 @@ export function createS3PrivateObjectStoreFromOptions(options: S3ObjectStorageOp
 
 export function createS3ObjectStorage(options: S3ObjectStorageOptions): ObjectStorage {
   const client = s3Client(options);
+  const callLimit = () =>
+    options.callTimeoutMs === undefined ? {} : { abortSignal: AbortSignal.timeout(options.callTimeoutMs) };
 
   return {
     async putObject(input) {
@@ -165,6 +173,7 @@ export function createS3ObjectStorage(options: S3ObjectStorageOptions): ObjectSt
           ContentType: input.contentType,
           CacheControl: input.cacheControl,
         }),
+        callLimit(),
       );
 
       return {
@@ -175,7 +184,10 @@ export function createS3ObjectStorage(options: S3ObjectStorageOptions): ObjectSt
     async getObject(key) {
       const safeKey = normalizeObjectKey(key);
       try {
-        const response = await client.send(new GetObjectCommand({ Bucket: options.bucket, Key: safeKey }));
+        const response = await client.send(
+          new GetObjectCommand({ Bucket: options.bucket, Key: safeKey }),
+          callLimit(),
+        );
         if (!response.Body) {
           return null;
         }
@@ -200,6 +212,7 @@ export function createS3ObjectStorage(options: S3ObjectStorageOptions): ObjectSt
           Bucket: options.bucket,
           Delete: { Objects: keys.map((key) => ({ Key: normalizeObjectKey(key) })), Quiet: true },
         }),
+        callLimit(),
       );
     },
   };

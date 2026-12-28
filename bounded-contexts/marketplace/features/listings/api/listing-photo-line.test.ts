@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import { createS3ObjectStorage, type ObjectStorage } from "@chase-sets/object-storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { hydrateStoredListingPhoto, initialMarketplaceListingState } from "../domain/domain";
 import { ListingPhotosBusyError, type ListingPhotoImageWork } from "./listing-photo-line";
@@ -41,7 +44,7 @@ function heldImageWork() {
 }
 
 /** A runtime with one listing for each seller, each with one stored photo. */
-async function shop(sellers: number, imageWork?: ListingPhotoImageWork) {
+async function shop(sellers: number, imageWork?: ListingPhotoImageWork, listingPhotoStorage?: ObjectStorage) {
   const { eventStore } = createInMemoryEventStore();
   const body = new Uint8Array(
     await sharp({ create: { width: 40, height: 60, channels: 3, background: "white" } })
@@ -100,12 +103,13 @@ async function shop(sellers: number, imageWork?: ListingPhotoImageWork) {
     eventStore,
     commercialTermsResolver: { resolveListingTerms: vi.fn() } as never,
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
-    listingPhotoStorage: storage as never,
+    listingPhotoStorage: listingPhotoStorage ?? (storage as never),
     ...(imageWork ? { listingPhotoImageWork: imageWork } : {}),
   });
   const upload = { body, contentType: "image/png", originalFilename: "front.png", altText: null };
   return {
     append,
+    body,
     storage,
     photoId: photo.photoId,
     add: (seller: number, photos = 1) =>
@@ -202,6 +206,50 @@ describe("listing photo line", () => {
     });
     for (let attempt = 0; attempt < 5; attempt++) {
       expect(await settled(attempt % 2 ? add(0) : replace(0))).toMatchObject({ message: "Synthetic image failure" });
+    }
+  });
+
+  it("gives the place and the turn back when storage never answers a read or a write", async () => {
+    let answers = false;
+    let file = new Uint8Array();
+    let unanswered = 0;
+    const server = createServer((request, response) => {
+      if (!answers) return void (unanswered += 1);
+      request.resume().on("end", () => response.end(request.method === "GET" ? file : undefined));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { add, replace, download, body } = await shop(
+        1,
+        undefined,
+        createS3ObjectStorage({
+          bucket: "synthetic",
+          region: "synthetic-region-1",
+          endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+          publicBaseUrl: "https://synthetic.invalid",
+          accessKeyId: "SYNTHETIC_ACCESS_KEY",
+          secretAccessKey: "synthetic-secret",
+          forcePathStyle: true,
+          callTimeoutMs: 300,
+        }),
+      );
+      file = body;
+
+      // More of each than one account has places for, so a place that was kept would refuse the next.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect(await settled(attempt % 2 ? add(0) : replace(0))).toMatchObject({ name: "AbortError" });
+      }
+      for (let attempt = 0; attempt < 6; attempt++) {
+        expect(await settled(download(0))).toMatchObject({ name: "AbortError" });
+      }
+      expect(unanswered).toBeGreaterThanOrEqual(9);
+
+      answers = true;
+      expect(await settled(download(0))).toBe("done");
+      expect(await settled(add(0))).toBe("done");
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 
