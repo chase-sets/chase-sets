@@ -259,7 +259,10 @@ describe("issue creation type contract", () => {
     ["shell", 'url="repos/o/r/issues"\ngh api -X POST "$url" -f title=x@@'],
     ["javascript", 'await github.rest.issues.create({@@ title: "x" });'],
     ["javascript", 'await octokit.request("POST /repos/{owner}/{repo}/issues", {@@ title: "x" });'],
-    ["javascript", 'await fetch(`${api}/repos/${repo}/issues`, { method: "POST", body: JSON.stringify({@@ title }) });'],
+    [
+      "javascript",
+      'await fetch(`${api}/repos/${repo}/issues`, { method: "POST", body: JSON.stringify({@@ title }) });',
+    ],
     [
       "javascript",
       'const url = new URL("/issues", api); await fetch(url, { method: "POST", body: { ...{@@ title } } });',
@@ -290,7 +293,11 @@ describe("issue creation type contract", () => {
     };
     try {
       expect(plant(template.replace("@@", "")).map((creator) => creator.typed)).toEqual([false, false, false]);
-      expect(plant(template.replace("@@", typed[language])).map((creator) => creator.typed)).toEqual([true, true, true]);
+      expect(plant(template.replace("@@", typed[language])).map((creator) => creator.typed)).toEqual([
+        true,
+        true,
+        true,
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
