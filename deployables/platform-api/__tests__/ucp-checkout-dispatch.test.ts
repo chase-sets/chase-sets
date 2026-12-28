@@ -1237,6 +1237,7 @@ const routeOrder = {
       quantity: 1,
       line_total_amount: "20.00",
       listing_evidence_gallery: [],
+      card_variant: null,
     },
   ],
   money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },

@@ -1,4 +1,5 @@
 // Catalog-owned public event payloads: the Catalog Item facts other contexts read through this map.
+import type { JsonValue } from "../../primitives/json";
 
 export type CatalogItemBlueprintAssignedPayload = Readonly<{
   blueprintId: string;
@@ -6,8 +7,8 @@ export type CatalogItemBlueprintAssignedPayload = Readonly<{
 
 export type CatalogItemFieldValueSetPayload = Readonly<{
   fieldId: string;
-  /** Any JSON value; the Field's definition decides its shape. */
-  value: unknown;
+  /** The Field's definition decides its shape. */
+  value: JsonValue;
 }>;
 
 export type CatalogItemFieldValueClearedPayload = Readonly<{
