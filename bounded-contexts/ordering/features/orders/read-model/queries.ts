@@ -18,6 +18,7 @@ export type OrderingOrderLineRow = Readonly<{
   item_subtitle: string | null;
   selected_options: readonly VersionSelectedOptionEntry[];
   product_summary: string | null;
+  card_variant: string | null;
   unit_price_amount: string;
   quantity: number;
   line_total_amount: string;
@@ -254,6 +255,7 @@ type OrderLinePageRow = Readonly<{
   item_subtitle: string | null;
   selected_options: unknown;
   product_summary: string | null;
+  card_variant: string | null;
   unit_price_amount: string;
   quantity: number;
   line_total_amount: string;
@@ -546,6 +548,7 @@ export async function getPurchase(
          item_subtitle,
          selected_options,
          product_summary,
+         card_variant,
          unit_price_amount::text AS unit_price_amount,
          quantity,
          line_total_amount::text AS line_total_amount,
@@ -674,6 +677,7 @@ export async function getSale(
          item_subtitle,
          selected_options,
          product_summary,
+         card_variant,
          unit_price_amount::text AS unit_price_amount,
          quantity,
          line_total_amount::text AS line_total_amount,

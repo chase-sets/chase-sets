@@ -109,6 +109,7 @@ function orderToUcpOrder(row: UcpOrderRow, perspective: "purchase" | "sale") {
               : {}),
             catalog_item_id: line.catalog_catalog_item_id,
             product_id: line.product_id,
+            card_variant: line.card_variant,
           },
         },
       },

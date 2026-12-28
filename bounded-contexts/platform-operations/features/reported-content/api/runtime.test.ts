@@ -108,6 +108,27 @@ describe("reported content runtime moderation actions (m108, #4269)", () => {
     }
   });
 
+  it("refuses an id that is not a moderation action's before it reads or appends anything", async () => {
+    for (const actionId of ["", "rca_1", createId("raa"), createId("rca").toLowerCase()]) {
+      const deps = createDeps();
+      await expect(
+        createReportedContentRuntime(deps).recordModerationAction(
+          {
+            actionId,
+            targetType: "listing",
+            targetId: createId("lst"),
+            action: "dismiss",
+            note: null,
+            operatorUserId: null,
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ name: "ReportedContentActionRejectedError", code: "invalid-request" });
+      expect(deps.db.query).not.toHaveBeenCalled();
+      expect(deps.appendToStream).not.toHaveBeenCalled();
+    }
+  });
+
   it("preserves a nullable directive actor and propagates the failed atomic append", async () => {
     const deps = createDeps();
     const failure = new Error("append failed");

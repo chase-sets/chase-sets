@@ -13,6 +13,7 @@ pub mod money;
 mod page;
 mod query;
 mod reaction;
+mod route_waits;
 pub mod rows;
 
 pub use commits::Commits;

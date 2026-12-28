@@ -89,6 +89,34 @@ describe("Scope Sync Batch", () => {
     );
   });
 
+  it("fingerprints the choice to import again and leaves an ordinary plan as it was", () => {
+    const build = (importAgain?: boolean) =>
+      buildScopeSyncBatchPreview({
+        selection: { mode: "ids", scopeRecordIds: ["scope-1"] },
+        plans: [plan()],
+        resolvedAt: "2026-07-14T00:00:00.000Z",
+        importAgain,
+      });
+
+    expect(build(false)).toEqual(build());
+    expect(build()).not.toHaveProperty("importAgain");
+    expect(build(true)).toMatchObject({ importAgain: true, confirmAllowed: true });
+    expect(build(true).planFingerprint).not.toBe(build().planFingerprint);
+  });
+
+  it("counts the credits a new import would use against the limit", () => {
+    const preview = buildScopeSyncBatchPreview({
+      selection: { mode: "ids", scopeRecordIds: ["scope-1"] },
+      budget: { creditedProviderRequestLimits: { scrydex: 1 } },
+      plans: [plan({ providerKeys: ["scrydex"], creditedProviderRequestEstimates: { scrydex: 2 } })],
+      resolvedAt: "2026-07-14T00:00:00.000Z",
+      importAgain: true,
+    });
+
+    expect(preview.confirmAllowed).toBe(false);
+    expect(preview.blockers.map((blocker) => blocker.code)).toEqual(["credited-provider-budget-exceeded"]);
+  });
+
   it("fails closed for unavailable or over-limit credited provider evidence", () => {
     const preview = buildScopeSyncBatchPreview({
       selection: { mode: "ids", scopeRecordIds: ["scope-1"] },

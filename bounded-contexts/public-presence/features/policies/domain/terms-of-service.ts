@@ -273,7 +273,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:37,82-93,220-256,345-350 (AccountStatus and account enforcement commands/lifecycle)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:38,83-94,221-257,346-351 (AccountStatus and account enforcement commands/lifecycle)",
           "bounded-contexts/settlement/GLOSSARY.md:186-194",
         ],
         openQuestions: [
@@ -284,7 +284,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Identity Account status supports active/suspended/closed; there is no separate dormant-balance or legal-hold state machine today.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:41-43,159-161,345-350,485-491 (Account enforcement latest/open state and lifecycle events)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:42-44,160-162,346-351,486-492 (Account enforcement latest/open state and lifecycle events)",
           },
         ],
       },

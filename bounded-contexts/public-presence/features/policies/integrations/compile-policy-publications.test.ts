@@ -612,7 +612,7 @@ describe("public policy corpus compiler", () => {
     // added above it.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:393d104ffd346b9670d66d3bcd77cb1da5ed7c800bbdf32b7abcf5c424335372");
+    ).toBe("sha256:db7e0d9476fec1eb0b1cf3593370ab3f3e792f360114dd3b7b4d279258b8fe36");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

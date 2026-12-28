@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { OperatorAuthority, ResolvedActor } from "@chase-sets/auth-context";
+import { actsAsPlatformAdmin, type OperatorAuthority, type ResolvedActor } from "@chase-sets/auth-context";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
@@ -245,7 +245,7 @@ export function createSellerShippingSetupServices(
   const eventStore = options.eventStore ?? createPostgresEventStore({ pool });
 
   async function platformAdmin(actor: ResolvedActor | null): Promise<Readonly<{ membershipId: string }>> {
-    if (!actor) throw new SellerShippingError("forbidden");
+    if (!actor || !actsAsPlatformAdmin(actor)) throw new SellerShippingError("forbidden");
     let decision;
     try {
       decision = await operatorAuthority?.(actor);

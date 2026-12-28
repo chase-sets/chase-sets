@@ -170,7 +170,8 @@ impl Item {
     }
 }
 
-/// Returns once every projection the rule names has applied what the request's receipt names.
+/// Returns once every projection the rule names has applied what the request's receipt names. A route
+/// with limits of its own waits by those, not by the host's.
 pub async fn wait(
     mount: &Mount,
     rule: &Rule,
@@ -178,6 +179,7 @@ pub async fn wait(
     hosted: &Hosted,
     patience: Patience,
 ) -> Waited {
+    let patience = patience.of(rule.path);
     let mut waited = Waited {
         has_looked: false,
         handled: None,

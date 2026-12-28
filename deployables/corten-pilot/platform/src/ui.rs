@@ -77,6 +77,7 @@ pub const COMPONENTS: &[Component] = &[
     input_group::InputGroup,
     meter::Meter,
     missing_picture::MissingPicture,
+    missing_picture::lost::COMPONENT,
     motion::Motion,
     motion::gesture::COMPONENT,
     motion::page::COMPONENT,
