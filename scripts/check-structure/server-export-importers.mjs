@@ -1,14 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
 
-// Every value a checked context exports from server.ts needs a production importer, or a scheduled job that
-// names it in context.json. Type exports are not checked: they cost nothing at runtime. Add a context here
-// once its server.ts is clean.
+// Every value a context exports from server.ts needs a production importer, or a scheduled job that names it
+// in context.json. Type exports are not checked: they cost nothing at runtime.
 //
-// The listed names are the exception: only a deployable's test imports them, and a deployable may not
-// import a context's internal files. An entry is refused as soon as that is no longer true.
-export const checkedServerExports = new Map([
+// The listed names are the exception: only another package's test imports them, and that test may not
+// import the context's internal files. An entry is refused as soon as that is no longer true.
+export const testOnlyServerExports = new Map([
   [
     "bounded-contexts/auth",
     new Set(["createConnectorOAuthService", "parseReceiptLookupCredential", "resolveActorFromSessionId"]),
@@ -80,9 +79,7 @@ export const checkedServerExports = new Map([
     "bounded-contexts/commercial-terms",
     new Set(["createIdentityCommercialTermsAccountSource", "createNoopCommercialTermsResolver"]),
   ],
-  ["bounded-contexts/customer-feedback", new Set()],
   ["bounded-contexts/discovery", new Set(["discoveryRealtimeManifest", "discoveryRealtimeTopicPolicyManifest"])],
-  ["bounded-contexts/fulfillment", new Set()],
   [
     "bounded-contexts/identity",
     new Set([
@@ -195,13 +192,18 @@ function collectValueExports(file, content) {
 
 // The structure check already reads every source file, so it hands each one to `observe` instead of
 // having this check read them again.
-export function createServerExportImporterCheck({ repoRoot, checked = checkedServerExports }) {
-  const violations = [];
-  const contexts = [...checked].map(([root, testOnly]) => {
+export function createServerExportImporterCheck({ repoRoot, testOnlyExports = testOnlyServerExports }) {
+  const roots = readdirSync(path.join(repoRoot, "bounded-contexts"))
+    .map((name) => `bounded-contexts/${name}`)
+    .filter((root) => existsSync(path.join(repoRoot, root, "server.ts")));
+  const violations = [...testOnlyExports.keys()]
+    .filter((root) => !roots.includes(root))
+    .map((root) => `${checkFile}: ${root} has no server.ts; remove its entry`);
+  const contexts = roots.map((root) => {
     const readJson = (file) => JSON.parse(readFileSync(path.join(repoRoot, root, file), "utf8"));
     return {
       root,
-      testOnly,
+      testOnly: testOnlyExports.get(root) ?? new Set(),
       specifier: `${readJson("package.json").name}/server`,
       production: new Set((readJson("context.json").scheduledJobs ?? []).map((job) => job.runnerExport)),
       tests: new Set(),
@@ -237,7 +239,7 @@ function findUnimportedExports({ repoRoot, root, testOnly, specifier, production
     .filter((name) => !production.has(name) && !(testOnly.has(name) && tests.has(name)))
     .map((name) =>
       tests.has(name)
-        ? `${label}: only tests import ${name} from ${specifier}; import it from its own file, or list it in ${checkFile} when a deployable's test needs it`
+        ? `${label}: only tests import ${name} from ${specifier}; import it from its own file, or list it in ${checkFile} when another package's test needs it`
         : `${label}: nothing imports ${name} from ${specifier}; remove the export`,
     );
   for (const name of testOnly) {
