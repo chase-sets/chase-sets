@@ -1022,7 +1022,7 @@ it.skipIf(!config)(
         expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         // A replay runs both members, so the closure that was held back is applied.
-        await captures([], ["req_2"]);
+        await captures([], ["req_2", "req_n_seller"]);
         console.info("h: a replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
