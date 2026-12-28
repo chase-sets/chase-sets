@@ -296,7 +296,8 @@ test.describe.serial("catalog admin modeling", () => {
       await expect(row.getByRole("link", { name: "View" })).toBeVisible();
 
       await page.goto(`/catalog/catalog-items/${catalogItemId}`, { waitUntil: "domcontentloaded" });
-      await expectAdminPageReady(page, { heading: catalogItemId });
+      await expectAdminPageReady(page, { heading: "Untitled item" });
+      await expect(page.getByText(catalogItemId, { exact: true }).first()).toBeVisible();
       await expect(page.getByText(description).first()).toBeVisible();
       await expect(page.getByText("draft", { exact: true }).first()).toBeVisible();
 
@@ -312,7 +313,7 @@ test.describe.serial("catalog admin modeling", () => {
         await expect(page.getByText(section, { exact: true }).first()).toBeVisible();
       }
 
-      for (const action of ["Edit Description", "Assign Blueprint", "Set Field Value", "Assign Category"]) {
+      for (const action of ["Edit Description", "Choose a blueprint", "Assign Category"]) {
         await expect(page.getByRole("button", { name: action }).first()).toBeVisible();
       }
 

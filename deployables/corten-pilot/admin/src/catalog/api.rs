@@ -1011,6 +1011,31 @@ pub struct Readiness {
     pub missing_tokens: Vec<String>,
     #[serde(default)]
     pub retryable: bool,
+    #[serde(default)]
+    pub precondition: Option<Precondition>,
+}
+
+/// What a draft still needs before its name matters (`CatalogItemPublicationPreconditionDto`).
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct Precondition {
+    pub code: String,
+    #[serde(default)]
+    pub missing_fields: Vec<MissingField>,
+}
+
+/// A required field the item has no value for.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct MissingField {
+    pub field_id: String,
+    pub name: String,
+}
+
+/// What a person does next so that a draft can be published, by the API's code.
+#[derive(Clone, Copy, Debug)]
+pub enum Need<'a> {
+    Blueprint,
+    ActiveBlueprint,
+    Fields(&'a [MissingField]),
 }
 
 /// Why an item has no name to publish with yet, by the API's status (`CatalogItemPublicationReadiness`).
@@ -1041,6 +1066,23 @@ impl Readiness {
         }
     }
 
+    /// The first thing the API says the draft needs. None for nothing, and for a code this page does
+    /// not know, where publishing says what it is.
+    pub fn need(&self) -> Option<Need<'_>> {
+        let precondition = self.precondition.as_ref()?;
+        match precondition.code.as_str() {
+            "blueprint-missing" => Some(Need::Blueprint),
+            "blueprint-inactive" => Some(Need::ActiveBlueprint),
+            "fields-missing" => Some(Need::Fields(&precondition.missing_fields)),
+            _ => None,
+        }
+    }
+
+    /// Whether the API already says it would refuse to publish the item.
+    pub fn refuses(&self) -> bool {
+        self.need().is_some() || matches!(self.naming(), Naming::NoTemplate | Naming::Missing)
+    }
+
     /// The values the template needs, without the words of its syntax: `field.card-number` is
     /// `card-number` and `reference.expansion.attributes.code` is `expansion code`.
     pub fn missing_values(&self) -> String {
@@ -1058,6 +1100,7 @@ impl Readiness {
     /// What the page says when the API has none (admin-web's fallback).
     pub fn unavailable() -> Self {
         Readiness {
+            precondition: None,
             status: "unavailable".into(),
             reason_code: Some("display-identity-unavailable".into()),
             missing_tokens: Vec::new(),

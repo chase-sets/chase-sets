@@ -1419,6 +1419,10 @@ it.skipIf(!config)(
           japanese: { ...card, language: "ja", title: { defaultLocale: "en", values: japanese } },
           british: { ...card, language: "EN-gb" },
           linked: card,
+          // Made by hand, so its own id is its title until it is published.
+          untitled: { ...card, title: english("itm_untitled") },
+          untitled_british: { ...card, title: english("itm_untitled_british"), language: "EN-gb" },
+          untitled_short: { fields: { fld_name: "Pikachu" }, blueprint: "bp_card", title: english("itm_untitled_short") },
           bare: {},
           unapproved: { ...card, blueprint: "bp_draft" },
           unknown_blueprint: { ...card, blueprint: "bp_unknown" },
@@ -1440,6 +1444,7 @@ it.skipIf(!config)(
         const tampered: Record<string, string> = {
           refreshed: "title='Old',display_identity_hash='old'",
           refreshed_subtitle: "subtitle='Old'",
+          refreshed_untitled: "title='Old',display_identity_hash='old'",
           refreshed_template: "display_template_key='old',display_template_target_id=NULL",
           refreshed_status: "resolution_status='degraded',missing_tokens='[\"field.card-number\"]'",
           refreshed_degraded: "display_identity_hash='old'",
@@ -1472,7 +1477,14 @@ it.skipIf(!config)(
         await shop();
         for (const [id, given] of Object.entries(cards)) await item("itm_" + id, given);
         for (const id of [...Object.keys(tampered), ...Object.keys(since), "unidentified"])
-          await item("itm_" + id, id === "refreshed_degraded" ? cards.degraded : card);
+          await item(
+            "itm_" + id,
+            id === "refreshed_degraded"
+              ? cards.degraded
+              : id === "refreshed_untitled"
+                ? { ...card, title: english("itm_refreshed_untitled") }
+                : card,
+          );
         await onItem("itm_linked", "external-product-reference-linked", {
           providerKey: "scry",
           externalKey: "x1",

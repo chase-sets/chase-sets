@@ -87,7 +87,8 @@ async fn command(
     }
     titled(found.resolved.as_ref().ok_or(Error::State)?)?;
     let payload = json!({ "blueprintId": state.blueprint });
-    if !append(handler, context, &stream, &history, PUBLISHED, payload).await? {
+    let events = found.naming()?.into_iter().chain([(PUBLISHED, payload)]);
+    if !append(handler, context, &stream, &history, events).await? {
         return Err(failed().into());
     }
     Ok(())
@@ -96,7 +97,7 @@ async fn command(
 /// Stores what the item resolves to now. Rows that moved since they were read are an
 /// error that has the item read again.
 async fn refresh(handler: &Handler<'_>, found: &mut Found) -> Result<(), Stop> {
-    let identity = found.resolved.as_ref().ok_or(Error::State)?;
+    let identity = found.resolved.clone().ok_or(Error::State)?;
     // The row of a language that is not written as it is normalized is not the
     // identity's.
     if identity.language != found.row.language {
@@ -105,7 +106,7 @@ async fn refresh(handler: &Handler<'_>, found: &mut Found) -> Result<(), Stop> {
     if !found.refresh(handler).await? {
         return Err(Error::Database.into());
     }
-    found.row.stored = Some(Stored::of(identity));
-    found.readiness = found.row.readiness(Some(identity), found.collation);
+    found.row.stored = Some(Stored::of(&identity));
+    found.readiness = found.row.readiness(Some(&identity), found.collation);
     Ok(())
 }
