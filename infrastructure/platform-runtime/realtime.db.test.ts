@@ -7,7 +7,9 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { bootstrapPlatformControlPlane } from "./control-plane";
 import {
+  createPostgresRealtimeStreamLimiter,
   pruneExpiredRealtimePatchesWithAdvisoryLock,
   readRealtimePatches,
   recordRealtimeProjectionPatch,
@@ -392,6 +394,82 @@ describe("realtime outbox Postgres integration", () => {
     } finally {
       await cleanupOpenClient(holder, false);
     }
+  });
+});
+
+describe("realtime stream limiter Postgres integration", () => {
+  let pools: Readonly<Record<"streams", PgTransactionalPool>>;
+  const limits = { connectionKey: "account:acc_1", maxActiveStreams: 1_000, maxActiveStreamsPerConnectionKey: 6 };
+
+  beforeAll(async () => {
+    if (!adminDatabaseUrl) {
+      throw new Error("TEST_DATABASE_URL is required for platform-runtime realtime DB tests.");
+    }
+
+    const databaseUrls = createMultiContextTestDatabaseUrls(adminDatabaseUrl, ["streams"], "platform_realtime");
+    await ensureMultiContextTestDatabases(adminDatabaseUrl, databaseUrls);
+    pools = createMultiContextTestPools(databaseUrls);
+  });
+
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapPlatformControlPlane(pools.streams);
+  });
+
+  afterAll(async () => {
+    await closeMultiContextTestPools(pools);
+  });
+
+  const createLimiter = () => createPostgresRealtimeStreamLimiter({ pool: pools.streams as never });
+
+  it("has no stream left after streams open and close at the same time", async () => {
+    const limiter = createLimiter();
+
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (let cycle = 0; cycle < 25; cycle += 1) {
+          const lease = await limiter.acquire(limits);
+          expect(lease).not.toBeNull();
+          await lease?.release();
+        }
+      }),
+    );
+
+    const next = await limiter.acquire(limits);
+    expect(next?.activeConnectionCount).toBe(1);
+    await next?.release();
+  });
+
+  it("admits an account whose stored counters are too high while it has no stream open", async () => {
+    await pools.streams.query(
+      `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+       VALUES ('global', 1000, now()), ('connection:account:acc_1', 6, now())`,
+    );
+
+    const lease = await createLimiter().acquire(limits);
+    expect(lease?.activeConnectionCount).toBe(1);
+    await lease?.release();
+  });
+
+  it("holds both limits when streams open at the same time, and frees the place of an expired one", async () => {
+    const limiter = createLimiter();
+    const opened = await Promise.all(Array.from({ length: 12 }, () => limiter.acquire(limits)));
+    const held = opened.filter((lease) => lease !== null);
+    expect(held).toHaveLength(6);
+
+    const other = { ...limits, connectionKey: "account:acc_2" };
+    expect(await limiter.acquire({ ...other, maxActiveStreams: 6 })).toBeNull();
+
+    await pools.streams.query(
+      `UPDATE platform_realtime_stream_leases
+       SET expires_at = now() - interval '1 second'
+       WHERE lease_id = (SELECT MIN(lease_id) FROM platform_realtime_stream_leases)`,
+    );
+    const replacement = await limiter.acquire(limits);
+    expect(replacement?.activeConnectionCount).toBe(6);
+    expect(await limiter.acquire(limits)).toBeNull();
+
+    await Promise.all([...held, replacement].map((lease) => lease?.release()));
   });
 });
 
