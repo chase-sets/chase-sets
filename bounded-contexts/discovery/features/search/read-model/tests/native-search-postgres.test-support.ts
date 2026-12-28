@@ -153,9 +153,12 @@ export async function compareNativeSearch(connection: string, seed: (db: PgQuery
           assert.deepEqual((await db.query("SELECT system_user = 'scram-sha-256:'||current_user AS scram")).rows, [
             { scram: true },
           ]);
+          // The refused write fails its transaction, which then could not commit.
+          await db.query("SAVEPOINT refused");
           await expect(db.query(`DELETE FROM ${schema}.discovery_search_items WHERE false`)).rejects.toMatchObject({
             code: "42501",
           });
+          await db.query("ROLLBACK TO SAVEPOINT refused");
         },
         { isolationLevel: "repeatable read" },
       );
