@@ -175,13 +175,12 @@ export async function postponeNewListing(
 }
 
 /**
- * Keeps a request until the seller's eBay setup works again, without counting this try. eBay has said there is no
- * listing of an earlier try, so nothing is looked for until then.
+ * Keeps a request until the seller's eBay setup works again. eBay has said there is no listing of an earlier try, so
+ * nothing is looked for until then, and the listing starts over with all its tries.
  */
 export async function awaitSetup(db: PgQueryable, claim: Held, listingId: string, seconds: number) {
   await db.query(
-    `UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$4),attempts=attempts-1,
-       publishing_at=NULL
+    `UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$4),attempts=0,publishing_at=NULL
      WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3`,
     [...held(claim, listingId), seconds],
   );

@@ -244,6 +244,15 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
           [connectionId],
         )
       ).rows,
+    /** How many checks still hold eBay calls they have not used. */
+    reserved: async () =>
+      (
+        await db.query<{ count: number }>(
+          `SELECT count(*)::integer AS count FROM channels_ebay_listing_census_reservations
+           WHERE calls>used AND binding_id=(SELECT binding_id FROM channels_ebay_listing_checks WHERE connection_id=$1)`,
+          [connectionId],
+        )
+      ).rows[0]!.count,
     view: () => service.newListings(target),
     list: (listings: unknown) => service.newListings(target, { context: context(), value: { listings } }),
     process: () => service.processNewListings(),
@@ -533,14 +542,20 @@ describe("listing on eBay what it does not have yet", () => {
     // eBay was asked to publish it once and never showed it.
     await s.db.query("UPDATE channels_ebay_new_listings SET publishing_at=now(),attempts=11");
     expect(await s.process()).toBe(1);
-    expect(await s.rows()).toMatchObject([{ listing_id: "lst_alpha", attempts: 11, waits: 600 }]);
+    expect(await s.rows()).toMatchObject([{ listing_id: "lst_alpha", attempts: 0, waits: 600 }]);
     // eBay said there is none, so it is not asked again until the setup works.
     expect(s.ebay.looked).toEqual(["itmalpha"]);
     await s.due();
     expect(await s.process()).toBe(1);
-    expect(await s.rows()).toMatchObject([{ attempts: 11, waits: 600, publishing_at: null }]);
+    expect(await s.rows()).toMatchObject([{ attempts: 0, waits: 600, publishing_at: null }]);
     expect(s.ebay.looked).toEqual(["itmalpha"]);
+    // The tries used before the wait do not count, so one more failure does not end the request.
     await s.setupCheck("current");
+    s.ebay.failures.set("offers", "unreachable");
+    await s.due();
+    await s.process();
+    expect(await s.view()).toMatchObject({ waiting: { count: 1 }, refused: { count: 0 } });
+    s.ebay.failures.clear();
     await s.due();
     await s.process();
     expect(s.ebay.published).toEqual(["itmalpha"]);
@@ -560,7 +575,9 @@ describe("listing on eBay what it does not have yet", () => {
     // A repeat of the same save changes nothing, and a later one replaces the check.
     await expect(s.choose(1)).rejects.toMatchObject({ code: "generation-conflict" });
     await s.choose(2);
-    expect(await s.checks()).toHaveLength(1);
+    expect(await s.checks()).toMatchObject([{ state: "checking", intent: "scan" }]);
+    // The replaced check gave back the calls it held.
+    expect(await s.reserved()).toBe(1);
     await s.due();
     await s.process();
     expect(s.ebay.published).toEqual(["itmalpha"]);
@@ -647,6 +664,15 @@ describe("listing on eBay what it does not have yet", () => {
     );
     await s.choose(1);
     expect(await s.checks()).toMatchObject([{ state: "checking", intent: "adopt" }]);
+  });
+
+  it("replaces an answer the seller gave for the setup they changed with a new check", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.db.query(
+      `UPDATE channels_ebay_listing_checks SET state='checking',request='{"action":{"intent":"manage"}}'`,
+    );
+    await s.choose(1);
+    expect(await s.checks()).toMatchObject([{ state: "checking", intent: "scan" }]);
   });
 
   it("lists as usual while eBay never answered the setup check", async () => {
