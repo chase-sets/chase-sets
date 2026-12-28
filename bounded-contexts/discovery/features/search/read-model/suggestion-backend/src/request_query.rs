@@ -17,12 +17,18 @@ pub(super) fn parameter<'a>(query: &'a str, name: &str) -> Option<Cow<'a, str>> 
 }
 
 /// The route decodes a component as a whole. One that has an escape without a meaning stays as it
-/// was sent, with its pluses.
+/// was sent, with its pluses, but for what `new URL` writes as an escape.
 fn decode_component(raw: &str) -> Cow<'_, str> {
     if !raw.contains(['%', '+']) {
         return Cow::Borrowed(raw);
     }
-    decode_uri_component(&raw.replace('+', " ")).map_or(Cow::Borrowed(raw), Cow::Owned)
+    let decoded = decode_uri_component(&raw.replace('+', " "));
+    Cow::Owned(decoded.unwrap_or_else(|| {
+        let url = [("'", "%27"), ("\"", "%22"), ("<", "%3C"), (">", "%3E")];
+        url.iter().fold(raw.to_owned(), |text, (is, written)| {
+            text.replace(is, written)
+        })
+    }))
 }
 
 fn decode_uri_component(text: &str) -> Option<String> {
@@ -64,6 +70,7 @@ mod tests {
             ("%E2%98%83+%31", "☃ 1"),
             ("%E2%98%83+%FF%31+x", "%E2%98%83+%FF%31+x"),
             ("a+%GZ", "a+%GZ"),
+            ("'a'%GZ", "%27a%27%GZ"),
             ("a+%4", "a+%4"),
             ("a+%+1", "a+%+1"),
             (
