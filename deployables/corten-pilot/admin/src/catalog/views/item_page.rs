@@ -22,7 +22,7 @@ use serde_json::Value;
 use super::{
     Draft,
     detail_page::{ActionBar, DetailPage, KeyValues, LifecycleForm, Transition},
-    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Toasts, Trigger},
+    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Refusal, Toasts, Trigger},
     ids::item as ids,
     item_list::language,
     list_page::{Empty, Table},
@@ -1167,7 +1167,7 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
     html! {
         <form class={Form} id={ids::PUBLISH} method="post" action={&action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.item_publish_2()}</button>
-            {form.errors.form_message()}
+            <Refusal errors={&form.errors} />
             <KeyValues items={&status} />
             match naming {
                 Naming::Ready => {}
