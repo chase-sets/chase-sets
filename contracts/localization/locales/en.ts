@@ -7025,6 +7025,8 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
   "fulfillment.features.channelFulfillment.postage.unavailable": "Order {order} is no longer ready to ship, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.unavailableAction": "Refresh the ready orders.",
+  "fulfillment.features.channelFulfillment.postage.uninsured": "Order {order}'s label came without the insurance you reviewed, so we gave it back. You were not charged.",
+  "fulfillment.features.channelFulfillment.postage.uninsuredAction": "Review again to buy a new label.",
   "fulfillment.features.channelFulfillment.postage.voidAsking": "We have not heard back about voiding order {order}'s label. Do not use it. We will keep asking.",
   "fulfillment.features.channelFulfillment.postage.voided": "Order {order}'s label was voided.",
   "fulfillment.features.channelFulfillment.postage.voidedAction": "Choose the order again to buy a new label.",

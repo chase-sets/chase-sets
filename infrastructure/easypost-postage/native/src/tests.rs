@@ -393,6 +393,7 @@ async fn a_purchase_passes_on_its_options_and_checks_its_insurance() {
     for (shipment, asked) in [
         (&insured, Some("100")),
         (&bought(), Some("")),
+        (&bought(), Some("0.00")),
         (&bought(), None),
     ] {
         let found = recovers(asked, vec![ok(shipment)]).await;
@@ -603,18 +604,32 @@ fn a_service_is_asked_for_by_easyposts_name() {
 #[test]
 fn insurance_is_the_same_amount() {
     for (asked, covered, same) in [
-        ("100", "100.00", true),
-        ("100.5", "100.50000", true),
-        ("100.50", "100.50", true),
-        ("100", "100", false),
-        ("100", "100.0", false),
-        ("100", "100.001", false),
-        ("100", "99.00", false),
-        ("1e2", "100.00", false),
-        ("100.", "100.00", false),
-        ("", "0.00", false),
+        ("100", Some("100.00"), true),
+        ("100.5", Some("100.50000"), true),
+        ("100.50", Some("100.50"), true),
+        ("100", Some("100"), true),
+        ("100", Some("100.0"), true),
+        (" 0100.00 ", Some("\u{feff}100"), true),
+        ("100", Some("100.001"), false),
+        ("100", Some("99.00"), false),
+        ("100", Some("0.00"), false),
+        ("100", Some(""), false),
+        ("100", None, false),
+        // As floating point these two are the same number.
+        ("90071992547409.91", Some("90071992547409.92"), false),
+        ("1e2", Some("100.00"), false),
+        ("100.", Some("100.00"), false),
+        (".50", Some("0.50"), false),
+        ("-1", Some("-1"), false),
+        (" ", None, false),
+        ("much", None, false),
+        ("", None, true),
+        ("", Some("0.00"), true),
+        ("0", None, true),
+        ("0.00", None, true),
+        ("0.00", Some("5.00"), true),
     ] {
-        assert_eq!(order::covers(asked, covered), same, "{asked} {covered}");
+        assert_eq!(order::covers(asked, covered), same, "{asked} {covered:?}");
     }
 }
 
@@ -760,7 +775,9 @@ fn the_incumbent_still_asks_this_way() {
         "...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),",
         "providerRateId: shipment.selected_rate?.id ?? fallbackRate?.id ?? null,",
         "refundStatus: refunded.refund_status ?? \"submitted\",",
-        "const match = /^(\\d+)\\.(\\d+)$/.exec(providerAmount);",
+        "const match = /^(\\d+)(?:\\.(\\d{1,2})0*)?$/.exec(value.trim());",
+        "const asked = insuredCents(requestedAmount || \"0\");",
+        "return asked === 0n || (asked !== null && asked === insuredCents(shipment.insurance));",
     ] {
         assert!(incumbent.contains(kept), "{kept}");
     }
