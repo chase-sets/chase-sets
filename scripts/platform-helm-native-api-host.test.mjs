@@ -206,6 +206,7 @@ describe("the platform API's native host in its pod", () => {
       expect(shared).toEqual(
         expect.arrayContaining([
           "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+          "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
           "CATALOG_ASSET_PUBLIC_BASE_URL",
           "STRIPE_PUBLISHABLE_KEY",
         ]),

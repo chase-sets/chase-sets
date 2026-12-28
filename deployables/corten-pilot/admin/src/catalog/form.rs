@@ -1260,7 +1260,11 @@ fn required(errors: &mut Errors, field: FieldName<String>, text: &str, p: Pilot)
 /// The publish dialog. It takes nothing: the Catalog API decides a Catalog Item's publish
 /// preconditions from the item and its blueprint (chase-sets/chase-sets#10535).
 #[derive(Clone, Debug, Default, Deserialize)]
-pub struct PublishInput {}
+pub struct PublishInput {
+    /// What a refused publish leads to: the first required field the item has no value for.
+    #[serde(skip)]
+    pub missing_field: Option<String>,
+}
 
 impl PublishInput {
     /// `publishCatalogItem`'s body, empty as admin-web's.
@@ -1669,7 +1673,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(" a,, b ,", ','), ["a", "b"]);
-        assert_eq!(PublishInput {}.body(), json!({}), "the API decides the preconditions");
+        assert_eq!(PublishInput::default().body(), json!({}), "the API decides the preconditions");
 
         let bad = FallbackInput { url: "u".into(), alt: "a".into(), usage: "other".into(), variants: "[1]".into() };
         assert!(bad.body(p).is_err_and(|e| e.has(FallbackInput::FIELDS.variants)));

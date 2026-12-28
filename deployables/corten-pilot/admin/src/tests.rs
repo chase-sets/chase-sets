@@ -2623,6 +2623,11 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         (Method::POST, "/cat_named_ready/publish") => {
             refusal(StatusCode::CONFLICT, "invalid_transition", "Catalog Item blueprint must be active before publish.")
         }
+        (Method::POST, "/cat_named_unfilled/publish") => {
+            let error = json!({ "code": "publication-precondition", "reason_code": "publication-precondition",
+                                "message": "Missing required field values: Language, Set.", "missingFieldIds": ["fld_seed", "fld_set"] });
+            (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response()
+        }
         (Method::POST, path) if path.starts_with("/cat_named_") && path.ends_with("/publish") => {
             refusal(StatusCode::CONFLICT, "display-identity-degraded", "Display identity is degraded. Missing: template.")
         }
@@ -5012,6 +5017,28 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
     assert!(!html.contains("Display identity is"), "{html}");
     let (_, _, html) = pilot.send(publish("ready")).await;
     assert!(html.contains("Catalog Item blueprint must be active before publish."), "{html}");
+}
+
+#[tokio::test]
+async fn publishing_an_item_without_a_required_value_leads_to_where_it_is_set() {
+    let pilot = Pilot::new().await;
+    let fields = "/catalog/catalog-items/cat_named_unfilled/fields?field_id=fld_seed";
+    let link = format!(r##"<a href="{fields}#item-field-dialog">Set Field Value</a>"##);
+    for script in [false, true] {
+        let (status, _, html) = pilot.send(post("/catalog/catalog-items/cat_named_unfilled/publish", "", script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("Missing required field values: Language, Set.") && html.contains(&link), "{html}");
+    }
+    // The page it leads to has the first of them picked.
+    let (status, _, html) = pilot.send(get(fields, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="fld_seed" selected"#), "{html}");
+    // A refusal that is not about a value leads nowhere.
+    let (_, _, html) = pilot.send(post("/catalog/catalog-items/cat_named_ready/publish", "", false)).await;
+    assert!(
+        html.contains("Catalog Item blueprint must be active before publish.") && !html.contains("/fields?field_id"),
+        "{html}"
+    );
 }
 
 /// What each fold on a page is titled, with the note beside it, in order.

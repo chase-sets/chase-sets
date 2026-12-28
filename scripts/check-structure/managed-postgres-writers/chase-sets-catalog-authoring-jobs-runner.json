@@ -9,12 +9,12 @@
     "src/lib.rs": "01794c33b6595a87bc58781be9899899f562cd8f4586d54e952ef73c30ca47a3",
     "src/lifecycle.rs": "44835f3bc1cc9396af345562e9a26751fcbf33999bf2c85b3e94f0869dce86d2",
     "src/postgres.rs": "00bd7b93a2adb9316e27ddb1ddd24fdb3b60448197eed984db4515453f3cfc2a",
-    "src/postgres/found.rs": "c4669ec72e5f84413957b5c050fbea01a3f1b15948978ae1abcb11f72557ece5",
+    "src/postgres/found.rs": "bce93d49fe965c3e2887077fbafe785e3d96ab64248691eae5932dab78dd1367",
     "src/postgres/publish.rs": "a112db5a957deb3b9dbbdb66ba0fe28afcdffd01b2c0acc604ce3dab05f36f4e",
     "src/postgres/whole.rs": "eacc9bdf007a19211fe58a6863bca878d79b25c205f5e5d71fef00e47caa59d1",
-    "src/publication.rs": "2360892bca6a3cfdf8f6388487940bc8f7607f57b8c7570608e62b3f76ddd8fb",
+    "src/publication.rs": "9463149ae30406dc77b99340f44ddc88ed6674094f3b976c5176133e0e5c4a8d",
     "src/selection.rs": "a9000d55d718e9966b07615e2aedb2c0266531044ad5d13e49586a54e0f4f09c",
-    "src/tests.rs": "bb3883d220549cce8de9710690fd93ed8673af4ba8a3aa891f1d5cfdf03764d6",
-    "src/tests/publishing.rs": "150531fd75bfd760cc194950b239b1e2f8cdd5e7fdb7c4d4c217f8d0436c3d54"
+    "src/tests.rs": "14c6f74d5945d68c62bccec2d43d89a82a8978443afa5200d9a14ff1b2701e88",
+    "src/tests/publishing.rs": "315fbd26a3da9633f46483993e7ae683d94726b19ab1e3aa535889f7b8c897be"
   }
 }
