@@ -6,6 +6,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   EVENT_STORE_MAX_PAYLOAD_BYTES,
+  isPgRetryableTransientError,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -1102,9 +1103,10 @@ async function executeAdmittedProductRound(
       input.markEffectPossible?.();
       break;
     } catch (error) {
-      if (!isConcurrencyConflict(error) || attempt === ROUND_RECORD_ATTEMPTS) throw error;
-      // This attempt kept nothing. An evaluation that is there now is another run's, which counted the round too.
-      // Without one the conflict was a passing one, and the prices already changed still need their record.
+      const passing = isConcurrencyConflict(error) || isPgRetryableTransientError(error);
+      if (!passing || attempt === ROUND_RECORD_ATTEMPTS) throw error;
+      // An evaluation that is there now was recorded by another run, or by this attempt if only its answer was lost.
+      // Either counted the round too. Without one nothing was kept, and the prices already changed need their record.
       const left: (typeof facts)[number][] = [];
       for (const entry of unrecorded) if (!(await hasEvaluationStream(deps.db, entry.streamId))) left.push(entry);
       if (left.length < unrecorded.length) countsRound = false;

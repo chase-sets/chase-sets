@@ -1691,12 +1691,15 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
 
     const passing = () => createEventStoreError("concurrency_conflict", "Retryable Postgres conflict.");
 
-    it("records the round once the conflict has passed", async () => {
+    it.each([
+      ["the event store reports", passing],
+      ["PostgreSQL reports", () => Object.assign(new Error("deadlock detected"), { code: "40P01" })],
+    ])("records the round once a conflict that %s has passed", async (_case, conflict) => {
       const pool = pools.pricing;
       await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
       const { processed, attempts } = await runRound(pool, (append, attempt) => async (client, request) => {
         const stored = await append(client, request);
-        if (attempt === 1) throw passing();
+        if (attempt === 1) throw conflict();
         return stored;
       });
 
@@ -1723,6 +1726,33 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       expect(await changesUsed(pool)).toEqual([2]);
       expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 0 });
       expect(await evaluationJobs(pool)).toEqual([expect.objectContaining({ status: "failed" })]);
+    });
+
+    it("records the round once when only the answer to its commit is lost", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      let recording = false;
+      const { processed, attempts } = await runRound(
+        pool,
+        (append) => (client, request) => {
+          recording = true;
+          return append(client, request);
+        },
+        interceptedPool(pool, async (sql, _values, next) => {
+          const result = await next();
+          if (recording && /^\s*commit\b/i.test(sql)) {
+            recording = false;
+            throw new Error("Connection terminated unexpectedly");
+          }
+          return result;
+        }),
+      );
+
+      await expect(processed).resolves.toBe(1);
+      expect(attempts).toBe(1);
+      expect(await evaluationFacts(pool)).toHaveLength(1);
+      expect(await changesUsed(pool)).toEqual([1]);
+      expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 1 });
     });
 
     it("leaves the round as another run recorded it", async () => {
