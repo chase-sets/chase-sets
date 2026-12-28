@@ -69,6 +69,7 @@ export const category = {
   archived: id("ctg", 4),
   /** It says nothing of what it is under, and nothing about itself. */
   old: id("ctg", 5),
+  /** Under itself, from before that was refused. */
   nameless: id("ctg", 6),
   signs: id("ctg", 7),
   missing: id("ctg", 999),
@@ -413,7 +414,12 @@ function categoryEvents(): Readonly<Record<string, readonly Event[]>> {
     [category.old]: [
       ["catalog.category.created", { categoryId: category.old, key: "old", name: "Old", displayOrder: 7 }],
     ],
-    [category.nameless]: [created(category.nameless, "nameless", { name: text("", { ja: "\u540d" }) })],
+    [category.nameless]: [
+      created(category.nameless, "nameless", {
+        name: text("", { ja: "\u540d" }),
+        parentCategoryId: category.nameless,
+      }),
+    ],
     [category.signs]: [created(category.signs, "100%_a\\b", { parentCategoryId: category.active })],
   };
 }

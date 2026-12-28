@@ -424,10 +424,16 @@ describe("refund reservations survive a processor that fails or does not answer 
 
   const resume = (services: PaymentsServices, refundId: string) =>
     services.refunds.resumeParkedRefund({ refundId, reason: resumeReason }, context);
-  const held = (refundId: string | null, processorRefundReference: string, amount: string) => ({
+  const held = (
+    refundId: string | null,
+    processorRefundReference: string,
+    amount: string,
+    currencyCode: string | null = "usd",
+  ) => ({
     refundId,
     processorRefundReference,
     amount,
+    currencyCode,
     processorStatus: "succeeded",
   });
   const deliver = (services: PaymentsServices, report: PaymentProcessorWebhookEvent) => {
@@ -833,6 +839,18 @@ describe("refund reservations survive a processor that fails or does not answer 
       code: "refund_processor_mismatch",
     });
     expect(await operation(refundId)).toMatchObject({ status: "failed" });
+
+    // A refund in another currency, or in none that can be read, is not taken for this one.
+    for (const currencyCode of ["eur", null]) {
+      heldByProcessor = { refunds: [held(refundId, "re_synthetic_held", "10.00", currencyCode)] };
+      expect(await resume(services, refundId)).toMatchObject({
+        outcome: "refused",
+        code: "refund_processor_state_unknown",
+      });
+      expect(await operation(refundId)).toMatchObject({ status: "failed" });
+      expect(await cancellationEffect(orderId)).toMatchObject({ status: "manual-review" });
+      expect((await scan(services)).attention_items).toContainEqual(parkedAttention(refundId));
+    }
 
     heldByProcessor = { refunds: [held(refundId, "re_synthetic_held", "10.00")] };
     expect(await resume(services, refundId)).toEqual({
@@ -2012,6 +2030,19 @@ describe("refund reservations survive a processor that fails or does not answer 
     heldByProcessor = { refunds: [held(refundId, `re_synthetic_${refundId}`, "10.00")] };
     expect(await unreported()).toEqual([
       expect.objectContaining({ reason: expect.stringContaining("is not recorded as issued here") }),
+    ]);
+
+    // Listed as completed in another currency, it is asked about again and listed after a day.
+    heldByProcessor = { refunds: [held(refundId, `re_synthetic_${refundId}`, "10.00", "eur")] };
+    expect(await unreported()).toEqual([]);
+    await pools.payments.query(
+      `UPDATE payments_provider_operations SET completed_at = now() - interval '25 hours' WHERE operation_key = $1`,
+      [operationKeyFor(refundId)],
+    );
+    expect(await unreported()).toEqual([
+      expect.objectContaining({
+        reason: expect.stringContaining("does not list it in the currency recorded here"),
+      }),
     ]);
 
     // Asking sends nothing and records nothing as issued.

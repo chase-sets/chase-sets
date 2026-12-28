@@ -51,7 +51,8 @@ them. A test compares both with the TypeScript text they follow.
 3. Stock, places, decisions, files, records, links and money are of the session's account. Another
    account's are not found. A card is of the catalog and is told to every seller. What came back is the
    facility's, and is told to its operators whichever account it was sold from.
-4. Work on a file is told only to the user, the account and the tenant that asked for it.
+4. Work on a file is told only to the user, the account and the tenant that asked for it, and to nobody
+   where it does not say who did.
 5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
    shared with every channel.
 
@@ -81,27 +82,29 @@ The host reads `DATABASE_URL_INVENTORY`, besides what every context needs. Its l
 
 ## What it refuses and what it keeps
 
-1. Stock and what came back have 1 to 250 rows a page, 50 unless asked, and files 1 to 100, 25 unless
-   asked. A limit or an offset out of range is held within it. One that is no whole number is 400
-   `invalid_query`, where the TypeScript route answers 500.
+1. Stock and what came back have 1 to 250 rows a page, 50 unless asked, files 1 to 100, 25 unless
+   asked, and the listings of a channel 1 to 100, 20 unless asked. A whole number out of range is held
+   within it. Anything else is 400 `invalid_query`.
 2. The other pages refuse what is out of range: decisions and places `validation_failed` and
    `invalid-request`, the rows of a file `invalid_page`, and a record `invalid-page`.
-3. An item tells what was paid for each of its lots from its own events, which are read whole. Where they
+3. A total is of everything that was asked about, on a page past the last one and on a page of places
+   that leaves some out as well.
+4. A stored option that cannot be read is left out of its item, and the item is told with the others. A
+   card whose choices cannot be read costs its items their summary, has no way to be counted in, and
+   leaves a listing of it only to be ignored. The export marks such an option and logs how many there
+   are, in the TypeScript alone, to which it is left.
+5. An item tells what was paid for each of its lots from its own events, which are read whole. Where they
    do not agree with each other or with the item it is 400 `validation_failed`, and tells nothing.
-4. A record is compared with the stock as it is at one moment: every statement of
+6. A record is compared with the stock as it is at one moment: every statement of
    `GET /switching-tools` runs in one read-only transaction.
-5. Money is counted in whole cents without a loss, whatever its size.
-6. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
+7. Money is counted in whole cents without a loss, whatever its size.
+8. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
    Inventory's. An item, the places and the decisions wait for those they are made of alone. The
    TypeScript API waits for the same ones, unless `Chase-Sets-Read-Target-Context` names another
    context: then it waits for that context's.
-7. A stored value that cannot be read is 500, and so are a time that is stored as `infinity`, which the
-   TypeScript routes tell as none, and one before the year 100. Nothing writes either. Such an answer to
-   `GET /switching-tools` is `private, no-cache`, where the TypeScript route says `no-store`.
-8. Work on a file whose stored request does not say who asked for it is 404. The TypeScript route
-   answers 500.
-9. The result of a change is told to `HEAD` as to `GET`. The TypeScript route refuses a `HEAD` without
-   `inventory.view`. The answer has no body either way.
+9. Any other stored value that cannot be read is 500, and so are a time that is stored as `infinity`,
+   which the TypeScript routes tell as none, and one before the year 100. Nothing writes either. Such an
+   answer to `GET /switching-tools` is `private, no-cache`, where the TypeScript route says `no-store`.
 10. A route asks for the permission of its own pattern. The TypeScript asks for
     `recovered-inventory.view` wherever a path holds `/recovered-items`, so for an item or a card whose
     id begins with it as well. No id does.

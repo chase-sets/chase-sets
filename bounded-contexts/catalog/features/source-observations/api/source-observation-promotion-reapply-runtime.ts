@@ -13,6 +13,7 @@ import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runt
 import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ProductContentServices } from "../../product-contents/api/runtime";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import {
   isLorcanaSetReferenceSourceObservationNormalized,
@@ -24,6 +25,7 @@ import {
   type SourceObservationOnePieceSetReferenceNormalized,
   type SourceObservationYugiohSetReferenceNormalized,
   type SourceObservationPromotionProfileEvidence,
+  type SourceObservationCommand,
 } from "../domain/domain";
 import {
   getSourceObservationDetail,
@@ -156,8 +158,9 @@ export type SourceObservationPromotionReapplyRuntimeDeps = Readonly<{
 
 /**
  * Single-observation review and bulk promote/reapply/reject/defer facets. The
- * bulk id-list entry points are also the work bodies the bulk-review and
- * integration job runtimes drive, so they are returned alongside the services.
+ * bulk promote and reapply entry points and a single review's plan are also the
+ * work bodies the bulk-review and integration job runtimes drive, so they are
+ * returned alongside the services.
  */
 export function createSourceObservationPromotionReapplyRuntime({
   deps,
@@ -776,78 +779,81 @@ export function createSourceObservationPromotionReapplyRuntime({
     return summarizeReapplyOutcomes(requestedIds.length, outcomes);
   }
 
-  async function rejectObservationIds(input: {
-    observationIds: readonly string[];
+  // What a review will say of an observation, and the command that makes it so.
+  // An observation that is missing or already settled needs none. The row can be
+  // behind, so the command still decides on the observation's own stream.
+  async function planObservationReview(input: {
+    action: ObservationReviewAction;
+    observationId: string;
     reason: string;
-    context: EventStoreContext;
-    onProgress?: SourceObservationProgressHandler;
-    runRejectObservation?: DurableSideEffectRunner;
-  }): Promise<BulkSourceObservationPromotionResult> {
+  }): Promise<PlannedObservationReview> {
+    const { action, observationId, reason } = input;
+    const observation = await getSourceObservationDetail(deps.db, observationId);
+    if (!observation) {
+      return {
+        name: null,
+        outcome: failedObservationReview(observationId, "Source observation was not found."),
+        command: null,
+      };
+    }
+
+    const name = observation.normalized.name;
+    const catalogItemId = observation.promoted_catalog_item_id as CatalogItemId | null;
+    const settled = (words: string): PlannedObservationReview => ({
+      name,
+      outcome: { observationId, status: "skipped", catalogItemId, reason: words },
+      command: null,
+    });
+    if (action === "reject") {
+      return observation.status === "observed"
+        ? {
+            name,
+            outcome: { observationId, status: "rejected", catalogItemId: null, reason: null },
+            command: { type: "RejectSourceObservation", reason },
+          }
+        : settled(`Source observation is already ${observation.status}.`);
+    }
+    return isReviewableObservationStatus(observation.status)
+      ? {
+          name,
+          outcome: { observationId, status: "deferred", catalogItemId, reason: null },
+          command: { type: "DeferSourceObservation", reason, deferredAt: new Date().toISOString() },
+        }
+      : settled(`Source observation is ${observation.status}.`);
+  }
+
+  async function reviewObservationIds(
+    action: ObservationReviewAction,
+    input: {
+      observationIds: readonly string[];
+      reason: string;
+      context: EventStoreContext;
+      onProgress?: SourceObservationProgressHandler;
+    },
+  ): Promise<BulkSourceObservationPromotionResult> {
     const requestedIds = uniqueObservationIds(input.observationIds);
     const outcomes: BulkSourceObservationPromotionOutcome[] = [];
     await input.onProgress?.(bulkProgress(0, requestedIds.length));
 
     for (const observationId of requestedIds) {
-      let currentName: string | null = null;
-      const outcomeCountBefore = outcomes.length;
+      let name: string | null = null;
+      let outcome: BulkSourceObservationPromotionOutcome;
       try {
-        const observation = await getSourceObservationDetail(deps.db, observationId);
-        currentName = observation?.normalized.name ?? null;
-
-        if (!observation) {
-          outcomes.push({
-            observationId,
-            status: "failed",
-            catalogItemId: null,
-            reason: "Source observation was not found.",
-          });
-          continue;
-        }
-
-        if (observation.status !== "observed") {
-          outcomes.push({
-            observationId,
-            status: "skipped",
-            catalogItemId: observation.promoted_catalog_item_id as CatalogItemId | null,
-            reason: `Source observation is already ${observation.status}.`,
-          });
-          continue;
-        }
-
-        await (input.runRejectObservation ?? runSourceObservationSideEffectImmediately)(() =>
-          commandHandler({
+        const review = await planObservationReview({ action, observationId, reason: input.reason });
+        name = review.name;
+        if (review.command) {
+          await commandHandler({
             streamId: sourceObservationStreamId(observationId),
-            command: {
-              type: "RejectSourceObservation",
-              reason: input.reason,
-            },
+            command: review.command,
             context: input.context,
-          }),
-        );
-        outcomes.push({
-          observationId,
-          status: "rejected",
-          catalogItemId: null,
-          reason: null,
-        });
+          });
+        }
+        outcome = review.outcome;
       } catch (error) {
-        if (isDurableJobHandoffError(error)) {
-          throw error;
-        }
-        outcomes.push({
-          observationId,
-          status: "failed",
-          catalogItemId: null,
-          reason: error instanceof Error ? error.message : "Rejection failed.",
-        });
-      } finally {
-        if (outcomes.length > outcomeCountBefore) {
-          const outcome = outcomes[outcomes.length - 1];
-          await input.onProgress?.(
-            bulkProgress(outcomes.length, requestedIds.length, currentName, outcome?.status ?? null),
-          );
-        }
+        outcome = failedObservationReview(observationId, observationReviewFailureReason(action, error));
       }
+      outcomes.push(outcome);
+      await input.onProgress?.(bulkProgress(outcomes.length, requestedIds.length, name, outcome.status));
     }
 
     await input.onProgress?.(bulkProgress(requestedIds.length, requestedIds.length, null, null, "completed"));
@@ -855,85 +861,10 @@ export function createSourceObservationPromotionReapplyRuntime({
     return summarizePromotionOutcomes(requestedIds.length, outcomes);
   }
 
-  async function deferObservationIds(input: {
-    observationIds: readonly string[];
-    reason: string;
-    context: EventStoreContext;
-    onProgress?: SourceObservationProgressHandler;
-    runDeferObservation?: DurableSideEffectRunner;
-  }): Promise<BulkSourceObservationPromotionResult> {
-    const requestedIds = uniqueObservationIds(input.observationIds);
-    const outcomes: BulkSourceObservationPromotionOutcome[] = [];
-    await input.onProgress?.(bulkProgress(0, requestedIds.length));
-
-    for (const observationId of requestedIds) {
-      let currentName: string | null = null;
-      const outcomeCountBefore = outcomes.length;
-      try {
-        const observation = await getSourceObservationDetail(deps.db, observationId);
-        currentName = observation?.normalized.name ?? null;
-
-        if (!observation) {
-          outcomes.push({
-            observationId,
-            status: "failed",
-            catalogItemId: null,
-            reason: "Source observation was not found.",
-          });
-          continue;
-        }
-
-        if (!isReviewableObservationStatus(observation.status)) {
-          outcomes.push({
-            observationId,
-            status: "skipped",
-            catalogItemId: observation.promoted_catalog_item_id as CatalogItemId | null,
-            reason: `Source observation is ${observation.status}.`,
-          });
-          continue;
-        }
-
-        await (input.runDeferObservation ?? runSourceObservationSideEffectImmediately)(() =>
-          commandHandler({
-            streamId: sourceObservationStreamId(observationId),
-            command: {
-              type: "DeferSourceObservation",
-              reason: input.reason,
-              deferredAt: new Date().toISOString(),
-            },
-            context: input.context,
-          }),
-        );
-        outcomes.push({
-          observationId,
-          status: "deferred",
-          catalogItemId: observation.promoted_catalog_item_id as CatalogItemId | null,
-          reason: null,
-        });
-      } catch (error) {
-        if (isDurableJobHandoffError(error)) {
-          throw error;
-        }
-        outcomes.push({
-          observationId,
-          status: "failed",
-          catalogItemId: null,
-          reason: error instanceof Error ? error.message : "Deferral failed.",
-        });
-      } finally {
-        if (outcomes.length > outcomeCountBefore) {
-          const outcome = outcomes[outcomes.length - 1];
-          await input.onProgress?.(
-            bulkProgress(outcomes.length, requestedIds.length, currentName, outcome?.status ?? null),
-          );
-        }
-      }
-    }
-
-    await input.onProgress?.(bulkProgress(requestedIds.length, requestedIds.length, null, null, "completed"));
-
-    return summarizePromotionOutcomes(requestedIds.length, outcomes);
-  }
+  const rejectObservationIds = (input: Parameters<typeof reviewObservationIds>[1]) =>
+    reviewObservationIds("reject", input);
+  const deferObservationIds = (input: Parameters<typeof reviewObservationIds>[1]) =>
+    reviewObservationIds("defer", input);
 
   // Read-only validation over a bounded page of eligible observations, in
   // observation-id order. Sequential per observation: one resolver call per
@@ -1187,9 +1118,29 @@ export function createSourceObservationPromotionReapplyRuntime({
     previewPromotionSelection,
     promoteObservationIds,
     reapplyObservationIds,
-    rejectObservationIds,
-    deferObservationIds,
+    planObservationReview,
   };
+}
+
+export type ObservationReviewAction = "reject" | "defer";
+
+export type PlannedObservationReview = Readonly<{
+  name: string | null;
+  outcome: BulkSourceObservationPromotionOutcome;
+  command: SourceObservationCommand | null;
+}>;
+
+function failedObservationReview(observationId: string, reason: string): BulkSourceObservationPromotionOutcome {
+  return { observationId, status: "failed", catalogItemId: null, reason };
+}
+
+/** Catalog's own refusals are written for people. Any other error is told in fixed words. */
+export function observationReviewFailureReason(action: ObservationReviewAction, error: unknown): string {
+  return error instanceof CatalogDomainError && !error.message.startsWith("Unhandled variant: ")
+    ? error.message
+    : action === "reject"
+      ? "Rejection failed."
+      : "Deferral failed.";
 }
 
 export type SourceObservationPromotionReapplyRuntime = ReturnType<

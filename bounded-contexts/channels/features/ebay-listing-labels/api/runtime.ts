@@ -251,7 +251,7 @@ export function createEbayListingLabels(deps: {
       });
       reservation = before.reservation;
       let latest: LabelCheckpoint | undefined =
-        claim.checkpoint && (fresh || !checked) ? JSON.parse(claim.checkpoint) : undefined;
+        claim.checkpoint && (fresh || !checked) ? readCheckpoint(claim.checkpoint) : undefined;
       const single = new Set(latest?.single);
       const readEbay = async (reserved: string) => {
         const signal = AbortSignal.timeout(readMs);
@@ -557,6 +557,15 @@ function warn(claim: LabelRunClaim, { step, kind, status, errorIds }: EbayFeedEr
     status,
     errorIds,
   });
+}
+
+/** What was kept of a read. One that is damaged counts as a read that did not work, so the run ends after its tries. */
+function readCheckpoint(kept: string): LabelCheckpoint {
+  try {
+    return JSON.parse(kept);
+  } catch {
+    throw new EbaySetupError("incomplete");
+  }
 }
 
 /** What the seller is told about an error, or null for one that is not about eBay or their access to it. */
