@@ -33,6 +33,7 @@ export const checkedServerExports = new Map([
       "reserveReadyToShipCanary",
     ]),
   ],
+  ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
   ["bounded-contexts/fulfillment", new Set()],
   [
     "bounded-contexts/identity",
