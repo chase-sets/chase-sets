@@ -42,6 +42,8 @@ export type ReportedContentServices = Readonly<{
     params: Readonly<{
       /** The id the action's page gave it: under one id the action is recorded once. */
       actionId?: string | undefined;
+      /** When the latest action its page showed was recorded: a later one refuses this. */
+      seen?: number | undefined;
       targetType: string;
       targetId: string;
       action: ReportedContentModerationAction;
@@ -150,10 +152,12 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
       return recordOperatorAction(deps.eventStore, {
         streamId: `platform-operations.reported-content-${targetType}-${targetId}`,
         actionId: params.actionId,
+        seen: params.seen,
         newActionId: () => createId("rca"),
         asked: { action, note, operatorUserId },
         prepare,
-        reused: () => new ReportedContentActionRejectedError("action-id-reused"),
+        prepareActs: false,
+        refuse: (code) => new ReportedContentActionRejectedError(code),
         context,
       });
     },

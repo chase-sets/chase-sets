@@ -25,27 +25,56 @@ export function readOperatorActionId<Prefix extends string>(
 
 const MAX_ATTEMPTS = 8;
 
+/** The header in which a page names the latest action it showed: when it was recorded, or "none". */
+export const OPERATOR_ACTION_SEEN_HEADER = "If-Match";
+
+/**
+ * When the latest action a page showed was recorded (before any time for a page that showed none),
+ * undefined when the page named nothing (a page drawn before it did), or null when it names no time.
+ */
+export function readSeenAction(value: string | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  const seen = /^"(.*)"$/.exec(value)?.[1] ?? "";
+  if (seen === "none") return Number.NEGATIVE_INFINITY;
+  const at = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d/.test(seen) ? Date.parse(seen) : Number.NaN;
+  return Number.isNaN(at) ? null : at;
+}
+
+/** Whether `history` has an action that a page which showed the one recorded at `seen` did not show. */
+function hasUnseenAction(history: readonly StoredEvent[], seen: number): boolean {
+  const recordedAt = history
+    .filter((event) => event.eventType.endsWith(".action-recorded"))
+    .map((event) => Date.parse(String(event.payload.recordedAt)));
+  // Later in the stream and in time: clocks that differ must not make the shown action look old for good.
+  return recordedAt.slice(recordedAt.lastIndexOf(seen) + 1).some((at) => at > seen);
+}
+
 /**
  * Records an operator's action, and only once for the id its page gave it. Sent again after a lost
  * answer, or twice at once, it answers the first record and appends nothing: the append requires the
  * stream version at which the id was not there yet, and a conflict looks for it again. Without an id
- * each request is an action of its own.
+ * each request is an action of its own. An action from a page that had not shown the latest one is
+ * refused, when the page says what it had shown.
  */
 export async function recordOperatorAction(
   eventStore: EventStore,
   input: Readonly<{
     streamId: string;
     actionId: string | undefined;
+    /** What the page had shown, as `readSeenAction` reads it. */
+    seen: number | undefined;
     newActionId: () => string;
     asked: Readonly<{ action: string; note: string | null; operatorUserId: string | null }>;
     /** Checks the action, does what comes before recording it, and returns its events, the action first. */
     prepare: (actionId: string) => Promise<AppendToStreamInput["events"]>;
-    /** The refusal when the id already names another action. */
-    reused: () => Error;
+    /** Whether `prepare` changes something itself, so that the action is recorded once it has run. */
+    prepareActs: boolean;
+    /** The refusal when the id already names another action, or the page had not shown the latest one. */
+    refuse: (code: "action-id-reused" | "action-outdated") => Error;
     context: EventStoreContext;
   }>,
 ): Promise<{ actionId: string; recordedAt: string }> {
-  const { streamId, asked, context } = input;
+  const { streamId, asked, seen, context } = input;
   const append = async (
     actionId: string,
     expectedVersion: AppendToStreamInput["expectedVersion"],
@@ -62,12 +91,11 @@ export async function recordOperatorAction(
     return { actionId, recordedAt: String(events[0]?.payload.recordedAt) };
   };
 
-  if (input.actionId === undefined) {
-    const actionId = input.newActionId();
+  const actionId = input.actionId ?? input.newActionId();
+  if (input.actionId === undefined && seen === undefined) {
     return append(actionId, "any", await input.prepare(actionId));
   }
 
-  const { actionId } = input;
   let events: AppendToStreamInput["events"] | undefined;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const history: readonly StoredEvent[] = await readCompleteStream(eventStore, { streamId });
@@ -76,11 +104,14 @@ export async function recordOperatorAction(
     if (first) {
       const { action, note, operatorUserId, recordedAt } = first.payload;
       if (action !== asked.action || note !== asked.note || operatorUserId !== asked.operatorUserId) {
-        throw input.reused();
+        throw input.refuse("action-id-reused");
       }
       // A repeat answers the first one's receipt, so a read after it waits for it too.
       recordCommittedEvents(recorded, "platform-operations");
       return { actionId, recordedAt: String(recordedAt) };
+    }
+    if (seen !== undefined && !(events && input.prepareActs) && hasUnseenAction(history, seen)) {
+      throw input.refuse("action-outdated");
     }
     events ??= await input.prepare(actionId);
     try {

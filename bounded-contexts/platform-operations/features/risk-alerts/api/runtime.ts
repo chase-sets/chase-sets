@@ -15,6 +15,8 @@ export type RiskAlertServices = Readonly<{
     params: Readonly<{
       /** The id the action's page gave it: under one id the action is recorded once. */
       actionId?: string | undefined;
+      /** When the latest action its page showed was recorded: a later one refuses this. */
+      seen?: number | undefined;
       alertId: string;
       action: RiskAlertAction;
       note: string | null;
@@ -71,10 +73,13 @@ export function createRiskAlertRuntime(
       return recordOperatorAction(deps.eventStore, {
         streamId: `platform-operations.risk-alert-${alertId}`,
         actionId: params.actionId,
+        seen: params.seen,
         newActionId: () => createId("raa"),
         asked: { action, note, operatorUserId },
         prepare,
-        reused: () => new RiskAlertActionRejectedError("action-id-reused"),
+        // It places the payout hold.
+        prepareActs: action === "request-manual-payout-review",
+        refuse: (code) => new RiskAlertActionRejectedError(code),
         context,
       });
     },
