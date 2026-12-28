@@ -49,8 +49,6 @@ type Name = (typeof names)[number];
 /** What is in force changes, and with it what each route tells. */
 export async function policies(bench: Bench) {
   const { compare, at } = bench;
-  // From here on each schedule has a time of its own, so that both copies are read in one order.
-  for (const [n, one] of schedules.alike.entries()) await change(bench, one, "updated_at = $2", ago(5 * day + n));
   const asks: Readonly<Record<Name, Ask>> = {
     checkout: at(checkout, operator),
     authenticity: at(authenticity, operator),
@@ -253,8 +251,13 @@ const follows = {
 /** A read that names what was just stored waits for the projections it is made of. */
 export async function readAfterWrite(bench: Bench) {
   const { compare } = bench;
-  /** The reads that wait for the policy documents alone. Every other one waits for all there is. */
-  const some = [main, schedule(schedules.held), agreement(agreements.running), options];
+  /** The reads that wait for one projection alone. Every other one waits for all there is. */
+  const alone: Readonly<Record<string, string>> = {
+    [main]: "platform-policy-document-projection",
+    [schedule(schedules.held)]: "platform-policy-document-projection",
+    [agreement(agreements.running)]: "platform-policy-document-projection",
+    [options]: "commercial-terms-account-projection",
+  };
   const rest = [
     allSchedules,
     allAgreements,
@@ -266,29 +269,33 @@ export async function readAfterWrite(bench: Bench) {
   const asks = (sources: Readonly<Record<string, number>>) => {
     const { headers } = after(bench, main, sources, "nobody");
     return [
-      ...[...some, ...rest].map((path) => [path, after(bench, path, sources, operator)] as const),
+      ...[...Object.keys(alone), ...rest].map((path) => [path, after(bench, path, sources, operator)] as const),
       ["the published fees", published(bench, "nobody", { headers })] as const,
     ];
   };
-  const step = async (when: string, sources: Readonly<Record<string, number>>, status: (name: string) => 200 | 503) => {
-    for (const [name, ask] of asks(sources)) await compare.same(`${name} ${when}`, status(name), ask);
+  const step = async (when: string, sources: Readonly<Record<string, number>>, behind: readonly string[]) => {
+    for (const [name, ask] of asks(sources)) {
+      const waits = behind.some((projection) => projection === (alone[name] ?? projection));
+      await compare.same(`${name} ${when}`, waits ? 503 : 200, ask);
+    }
   };
   // The answer names every projection that is behind, in one order.
-  await step("before anything was applied", noted, () => 503);
+  const all = Object.values(follows).flatMap((projections) => projections.map(([name]) => name));
+  await step("before anything was applied", noted, all);
   for (const [source, projections] of Object.entries(follows) as [keyof typeof noted, readonly Subscribed[]][]) {
     const named = { [source]: noted[source] };
-    const status = (name: string) => (source === "identity" && some.includes(name) ? 200 : 503);
-    await step(`before ${source}`, named, status);
-    for (const [index, one] of projections.entries()) {
+    const behind = projections.map(([name]) => name);
+    await step(`before ${source}`, named, behind);
+    for (const one of projections) {
       await applied(bench, "commercial-terms", source, noted[source], [one]);
-      const isLast = index === projections.length - 1;
-      await step(`with ${one[0]} of ${source}`, named, isLast ? () => 200 : status);
+      await step(`with ${one[0]} of ${source}`, named, behind.slice(behind.indexOf(one[0]) + 1));
     }
   }
-  await step("when all is there", noted, () => 200);
-  await step("behind something newer", { "commercial-terms": noted["commercial-terms"] + 1 }, () => 503);
+  await step("when all is there", noted, []);
+  const newer = { "commercial-terms": noted["commercial-terms"] + 1 };
+  await step("behind something newer", newer, ["platform-policy-document-projection"]);
   // It follows none of these.
-  await step("beside others", { payments: 99, auth: 99 }, () => 200);
+  await step("beside others", { payments: 99, auth: 99 }, []);
 }
 
 /** What an operator writes, which the TypeScript API does, is read at either one. */

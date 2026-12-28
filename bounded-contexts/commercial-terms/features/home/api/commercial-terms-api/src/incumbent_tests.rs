@@ -87,7 +87,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCHEDULES,
             "const scheduleSelect =",
             "\nexport async function findOverlappingActiveSchedule(",
-            0xce76_ca43_2277_c828,
+            0xcb5b_07fd_45f6_18a7,
         ),
         (AGREEMENT_ROUTES, ACCESS, FUNCTION, 0xf039_247b_b70c_a341),
         (AGREEMENT_ROUTES, LIST, ROUTE, 0x3e09_aa5e_274d_eadb),
@@ -102,7 +102,7 @@ fn the_typescript_is_the_one_this_follows() {
             AGREEMENTS,
             "const agreementSelect =",
             "\nexport async function findOverlappingActiveAgreement(",
-            0x27fa_7578_8348_a58b,
+            0xd545_f39a_96a1_eace,
         ),
         (
             AGREEMENTS,
@@ -171,7 +171,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICIES,
             "const policyDocumentColumns =",
             "\nexport async function findOverlappingActivePolicyDocument(",
-            0x592b_db5e_3046_35a9,
+            0xcd8d_81ca_2b76_bb78,
         ),
     ];
     let moved: Vec<String> = pins
@@ -356,7 +356,15 @@ fn a_read_waits_for_what_the_context_names() {
         assert_eq!(on, owners, "{path}");
     }
     named.dedup();
-    assert_eq!(named, ["/home", "/schedules/:id", "/agreements/:id"]);
+    assert_eq!(
+        named,
+        [
+            "/home",
+            "/schedules/:id",
+            "/agreements/account-options",
+            "/agreements/:id"
+        ]
+    );
 }
 
 #[test]

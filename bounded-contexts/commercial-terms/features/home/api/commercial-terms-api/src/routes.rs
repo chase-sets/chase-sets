@@ -37,6 +37,7 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 }
 
 const DOCUMENTS: Waits = Waits::On(&["platform-policy-document-projection"]);
+const KNOWN_ACCOUNTS: Waits = Waits::On(&["commercial-terms-account-projection"]);
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
@@ -46,7 +47,7 @@ pub static CONTEXT: Context = Context {
             read(SCHEDULES, Waits::All),
             read(SCHEDULE, DOCUMENTS),
             read(AGREEMENTS, Waits::All),
-            read(ACCOUNTS, DOCUMENTS),
+            read(ACCOUNTS, KNOWN_ACCOUNTS),
             read(AGREEMENT, DOCUMENTS),
             read(CHECKOUT_FEE, Waits::All),
             read(CHECKOUT_DOCUMENT, Waits::All),

@@ -58,11 +58,12 @@ The host reads `DATABASE_URL_COMMERCIAL_TERMS`, besides what every context needs
 6. A time stored as `infinity` or `-infinity` is 500. The TypeScript tells such a time as none, but for
    the home, which is 500 there too. So is a time before the year 100, which the TypeScript tells.
    Nothing writes either.
-7. A document's revisions begin with the last one recorded. Those recorded at one moment follow the text
+7. A document's revisions begin with the last one recorded. Those recorded at one moment follow the number
    of their id, the greatest first.
 8. A read that names the writes it must see waits for the projections in `routes.rs`. The home, one
-   schedule, one agreement and the accounts wait for the policy documents alone, and every other read for
-   all there are. The permission is checked first, where the TypeScript waits first.
+   schedule and one agreement wait for the policy documents alone, the accounts to choose from for the
+   accounts alone, and every other read for all there are. The permission is checked first, where the
+   TypeScript waits first.
 9. The home does not log what it could not tell.
 
 ## Proof
