@@ -149,7 +149,9 @@ fn ClosedWallets<'a>(t: Com, p: Pilot, rows: Option<&'a [ClosedWallet]>, total: 
                             </KitTable>
                         </div>
                         if total > rows.len() as u64 {
-                            <p class={Muted}>{p.access_showing(crate::text::pilot::AccessShowing { shown: rows.len(), total })}</p>
+                            <p class={Muted}>
+                                {p.access_showing(crate::text::pilot::AccessShowing { shown: rows.len(), total })}
+                            </p>
                         }
                     }
                 }
