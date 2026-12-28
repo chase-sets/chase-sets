@@ -10078,7 +10078,8 @@ async fn packing_says_which_printing_to_pack_in_each_lines_words_and_controls() 
     ] {
         assert!(html.contains(&format!(r#"aria-label="{name}""#)), "{name}: {html}");
     }
-    let scan = |code: &str| post(&format!("{page}/scan"), "shipper", &format!("attempt={ATTEMPT}&code={code}&after_write="), true);
+    let scan =
+        |code: &str| post(&format!("{page}/scan"), "shipper", &format!("attempt={ATTEMPT}&code={code}&after_write="), true);
     let (_, _, patch) = pilot.send(scan("pikachu")).await;
     assert!(text(&patch).contains(&format!("Added one packed item for Pikachu, {LONGEST}.")), "{}", text(&patch));
     assert_eq!(printing_lines(&patch), 1, "the line drawn again keeps it: {patch}");

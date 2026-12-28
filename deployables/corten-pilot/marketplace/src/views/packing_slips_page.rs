@@ -14,7 +14,9 @@ use platform::{
     heading::{Eyebrow, PageTitle},
 };
 
-use super::{order_page::display_reference, packing_page::address_lines, product_options::options_text};
+use super::{
+    order_page::display_reference, packing_page::address_lines, printing_line::PrintingLine, product_options::options_text,
+};
 use crate::{
     api::ShipmentDetail,
     app::url,
@@ -136,6 +138,11 @@ fn Slip<'a>(t: ShipmentsMsg, slip: &'a ShipmentDetail) -> impl Render {
                                     if let Some(subtitle) = &line.item_subtitle {
                                         <div>{subtitle}</div>
                                     }
+                                    <PrintingLine
+                                        printing={line.card_variant.as_deref()}
+                                        said={line.item_subtitle.as_deref()}
+                                        lead={false}
+                                    />
                                 </td>
                                 <td>
                                     {options_text(line.product_summary.as_deref()).unwrap_or_else(|| t.slip_standard().to_owned())}

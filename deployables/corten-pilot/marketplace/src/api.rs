@@ -4656,6 +4656,9 @@ pub struct OrderLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// Which printing of a card was sold. Null for anything else, and in an order made before
+    /// Ordering kept it.
+    pub card_variant: Option<String>,
     pub unit_price_amount: String,
     pub quantity: u64,
     pub line_total_amount: String,
@@ -5316,6 +5319,8 @@ pub struct ShipmentLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// As [`OrderLine::card_variant`].
+    pub card_variant: Option<String>,
     pub quantity: u64,
     /// The references a packer scans (the packing page).
     pub order_line_id: String,
@@ -5327,6 +5332,11 @@ pub struct ShipmentLine {
 }
 
 impl ShipmentLine {
+    /// The item in words, where only its title is said.
+    pub fn name(&self) -> String {
+        crate::printing::named(&self.item_title, self.card_variant.as_deref())
+    }
+
     /// How many are packed (`packedQuantity`).
     pub fn packed(&self) -> u64 {
         self.packing_confirmed_quantity.unwrap_or(if self.packing_confirmed_at.is_some() { self.quantity } else { 0 })
