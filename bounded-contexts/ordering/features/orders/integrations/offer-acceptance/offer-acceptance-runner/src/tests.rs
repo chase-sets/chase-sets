@@ -1,5 +1,6 @@
 use super::{
     address,
+    ended::{self, End, Ending, Recorded, ends},
     money::Cents,
     order::{Draft, Group, Ids, Terms, events, groups},
     plan::{Listing, Offer, Priced, Usage, price},
@@ -128,28 +129,35 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
     .unwrap();
     let context: Value =
         serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
+    replayed(&contract, &context, &REPLAY, OWNED_TABLES);
+    replayed(&contract, &context, &ENDED_REPLAY, ENDED_OWNED_TABLES);
+    assert_eq!(CHECKPOINT, format!("{PROJECTION}:marketplace:v4"));
+    assert_eq!(ENDED_CHECKPOINT, format!("{ENDED_PROJECTION}:checkout:v1"));
+}
+
+fn replayed(contract: &Value, context: &Value, replay: &Replay, tables: &[&str]) {
     let named = |within: &Value, list: &str, key: &str| -> Value {
         let entries = within[list].as_array().unwrap().iter();
         let found: Vec<_> = entries
-            .filter(|entry| entry[key] == json!(PROJECTION))
+            .filter(|entry| entry[key] == json!(replay.projection))
             .collect();
         assert_eq!(found.len(), 1, "{list}");
         found[0].clone()
     };
-    assert!(REPLAY.valid());
-    let s = named(&contract, "runners", "projectionName");
-    assert_eq!(s["subscriptionName"], json!(REPLAY.subscription));
+    assert!(replay.valid());
+    let s = named(contract, "runners", "projectionName");
+    assert_eq!(s["subscriptionName"], json!(replay.subscription));
     assert_eq!(s["handlerKind"], json!("reaction"));
-    assert_eq!(s["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(s["targetContextName"], json!(REPLAY.target));
-    assert_eq!(s["subscriptionVersion"], json!(REPLAY.version));
-    assert_eq!(s["checkpointKey"], json!(REPLAY.checkpoint));
+    assert_eq!(s["sourceContextName"], json!(replay.source));
+    assert_eq!(s["targetContextName"], json!(replay.target));
+    assert_eq!(s["subscriptionVersion"], json!(replay.version));
+    assert_eq!(s["checkpointKey"], json!(replay.checkpoint));
     assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
     assert_eq!(
         s["checkpointBatchSize"],
-        json!(REPLAY.checkpoint_stride.get())
+        json!(replay.checkpoint_stride.get())
     );
-    assert!(matches!(REPLAY.cascades, Cascades::Disabled));
+    assert!(matches!(replay.cascades, Cascades::Disabled));
     for unset in [
         "projectionCascadeChunkSize",
         "projectionTransactionTimeoutMs",
@@ -159,20 +167,20 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
         assert_eq!(s[unset], json!("<undefined>"), "{unset}");
     }
     assert_eq!(s["inlineApply"], json!(false));
-    assert_eq!(s["eventTypes"], json!(EVENT_TYPES));
-    assert_eq!(CHECKPOINT, format!("{PROJECTION}:{}:v4", REPLAY.source));
-    assert_eq!(LEASE, format!("projection-group:ordering.{PROJECTION}"));
-    let g = named(&context, "projectionGroups", "projectionName");
+    assert_eq!(s["eventTypes"], json!(replay.event_types));
+    let lease = format!("projection-group:ordering.{}", replay.projection);
+    assert_eq!(replay.lease, lease);
+    let g = named(context, "projectionGroups", "projectionName");
     assert_eq!(g["handlerKind"], json!("reaction"));
     assert_eq!(g["resetStrategy"], json!("replay-only"));
-    assert_eq!(g["ownedTables"], json!(OWNED_TABLES));
-    assert_eq!(g["sourceContextNames"], json!([REPLAY.source]));
+    assert_eq!(g["ownedTables"], json!(tables));
+    assert_eq!(g["sourceContextNames"], json!([replay.source]));
     assert!(g.get("projectionRevision").is_none());
-    assert_eq!(REPLAY.revision, 1);
-    let r = named(&context, "eventReactions", "reactionName");
-    assert_eq!(r["sourceContextName"], json!(REPLAY.source));
-    assert_eq!(r["subscriptionVersion"], json!(REPLAY.version));
-    assert_eq!(r["eventTypes"], json!(EVENT_TYPES));
+    assert_eq!(replay.revision, 1);
+    let r = named(context, "eventReactions", "reactionName");
+    assert_eq!(r["sourceContextName"], json!(replay.source));
+    assert_eq!(r["subscriptionVersion"], json!(replay.version));
+    assert_eq!(r["eventTypes"], json!(replay.event_types));
 }
 
 /// The incumbent rules this port follows, by the FNV-1a hash of each one's
@@ -211,6 +219,18 @@ fn the_rules_are_the_incumbent_text() {
             "export async function findEndedOfferBatchSize",
             "\n}\n",
             0x1378_1bef_e0ec_6f2c,
+        ),
+        (
+            unfinished,
+            "export function buildUnfinishedOfferBatchReactionHandlers",
+            "\n}\n",
+            0xffcc_0300_5b8e_4128,
+        ),
+        (
+            index,
+            "\"checkout.ordering-unfinished-offer-batch\": () =>",
+            "),\n            ),\n",
+            0x8ffb_2708_8f67_4872,
         ),
         (
             include_str!("../../../supply/supply-projection.ts"),
@@ -375,6 +395,158 @@ fn the_rules_are_the_incumbent_text() {
         "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],"
     );
     assert!(unfinished.replace('\r', "").contains(&ended));
+}
+
+#[test]
+fn an_end_reads_and_marks_what_the_incumbent_does() {
+    // The statements are the incumbent's, whatever its indentation.
+    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let incumbent = plain(include_str!("../../unfinished-offer-batch.ts"));
+    for sql in [ended::RECORDED_SQL, ended::END_SQL] {
+        assert!(incumbent.contains(&format!("`{}`", plain(sql))), "{sql}");
+    }
+}
+
+/// A confirmed sale whose summary is this.
+fn confirmed(summary: Value) -> Fact {
+    Fact {
+        kind: ended::CONFIRMED.into(),
+        stream: "checkout.sell-list-acc_s".into(),
+        ..fact(json!({"sellerAccountId": "acc_s", "handoffSummary": summary}))
+    }
+}
+
+fn end(batch: &str, offers: &[&str]) -> End {
+    End {
+        batch: batch.into(),
+        offers: offers.iter().map(|offer| (*offer).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn a_sale_ends_the_batches_its_outcomes_name_in_order() {
+    let outcomes = |outcomes: Value| ends(&confirmed(json!({"lineOutcomes": outcomes})));
+    let named = |batch: Value, offers: Value| json!({"references": {"unfinishedOfferBatchId": batch, "offerIds": offers}});
+    assert_eq!(
+        outcomes(json!([
+            named(json!("bat_1"), json!(["ofr_1", "ofr_1"])),
+            named(json!("bat_2"), json!(["ofr_2"])),
+        ])),
+        Ok(vec![
+            Ok(end("bat_1", &["ofr_1", "ofr_1"])),
+            Ok(end("bat_2", &["ofr_2"])),
+        ])
+    );
+    // What names no batch, or no offer, ends nothing.
+    for outcome in [
+        json!({}),
+        json!(1),
+        json!("text"),
+        json!([]),
+        json!({"references": null}),
+        json!({"references": "text"}),
+        json!({"references": {"offerIds": ["ofr_1"]}}),
+        json!({"references": {"unfinishedOfferBatchId": "bat_1"}}),
+        named(json!(null), json!(["ofr_1"])),
+        named(json!(""), json!(["ofr_1"])),
+        named(json!(0), json!(["ofr_1"])),
+        named(json!(false), json!(["ofr_1"])),
+        named(json!("bat_1"), json!(null)),
+        named(json!("bat_1"), json!([])),
+        named(json!("bat_1"), json!("")),
+        named(json!(7), json!([])),
+    ] {
+        assert_eq!(outcomes(json!([outcome])), Ok(vec![]), "{outcome}");
+    }
+    for summary in [
+        json!(null),
+        json!(1),
+        json!("text"),
+        json!([]),
+        json!({}),
+        json!({"lineOutcomes": null}),
+        json!({"lineOutcomes": []}),
+        json!({"lineOutcomes": "text"}),
+    ] {
+        assert_eq!(ends(&confirmed(summary.clone())), Ok(vec![]), "{summary}");
+    }
+    assert_eq!(ends(&fact(accepted())), Ok(vec![]));
+    let bare = Fact {
+        payload: json!({}),
+        ..confirmed(json!(null))
+    };
+    assert_eq!(ends(&bare), Ok(vec![]));
+    let not_an_object = Fact {
+        payload: json!([]),
+        ..confirmed(json!(null))
+    };
+    assert_eq!(ends(&not_an_object), Err(Stop::Data));
+}
+
+#[test]
+fn an_outcome_that_cannot_be_read_stops_the_sale_only_when_it_is_reached() {
+    let outcomes = |outcomes: Value| ends(&confirmed(json!({"lineOutcomes": outcomes})));
+    for poison in [json!(1), json!(true), json!({})] {
+        assert_eq!(outcomes(poison.clone()), Err(Stop::Poison), "{poison}");
+    }
+    let good = json!({"references": {"unfinishedOfferBatchId": "bat_1", "offerIds": ["ofr_1"]}});
+    assert_eq!(
+        outcomes(json!([good, null])),
+        Ok(vec![Ok(end("bat_1", &["ofr_1"])), Err(Stop::Poison)])
+    );
+    // Read as JavaScript would these end a batch of another name or count.
+    for (batch, offers) in [
+        (json!(7), json!(["ofr_1"])),
+        (json!({}), json!(["ofr_1"])),
+        (json!("bat_1"), json!([7])),
+        (json!("bat_1"), json!([null])),
+        (json!("bat_1"), json!("ofr_1")),
+        (json!("bat_1"), json!({})),
+        (json!("bat_1"), json!(1)),
+    ] {
+        let outcome = json!({"references": {"unfinishedOfferBatchId": batch, "offerIds": offers}});
+        assert_eq!(
+            outcomes(json!([outcome])),
+            Ok(vec![Err(Stop::Shape)]),
+            "{outcome}"
+        );
+    }
+}
+
+#[test]
+fn an_end_counts_the_offers_that_can_be_ordered() {
+    let recorded = |offer: &str, size: Option<i32>, orderable: bool| Recorded {
+        offer: offer.into(),
+        size,
+        orderable,
+    };
+    let dollars = |offer: &str| recorded(offer, Some(3), true);
+    let euros = |offer: &str| recorded(offer, Some(3), false);
+    let ending = |count, complete| Some(Ending { count, complete });
+    let two = end("bat_1", &["ofr_1", "ofr_2", "ofr_1"]);
+    assert_eq!(two.ending(&[]), ending(2, false));
+    assert_eq!(two.ending(&[dollars("ofr_1")]), ending(2, false));
+    let both = [dollars("ofr_1"), dollars("ofr_2")];
+    assert_eq!(two.ending(&both), ending(2, true));
+    // An offer it did not name counts among those that are here.
+    let other = [dollars("ofr_1"), dollars("ofr_3")];
+    assert_eq!(two.ending(&other), ending(2, true));
+    // A named offer in another currency is not counted, nor waited for.
+    let mixed = [dollars("ofr_1"), euros("ofr_2")];
+    assert_eq!(two.ending(&mixed), ending(1, true));
+    assert_eq!(two.ending(&[euros("ofr_2")]), ending(1, false));
+    let none = [euros("ofr_1"), euros("ofr_2")];
+    assert_eq!(two.ending(&none), ending(0, false));
+    assert_eq!(end("bat_1", &["ofr_2"]).ending(&mixed), ending(0, true));
+    // A batch as large as any of its offers says is whole already, and one
+    // without a size always is.
+    for size in [None, Some(0), Some(1)] {
+        assert_eq!(two.ending(&[recorded("ofr_1", size, true)]), None);
+    }
+    let sizes = [dollars("ofr_1"), recorded("ofr_2", Some(2), true)];
+    assert_eq!(two.ending(&sizes), None);
+    let foreign = [recorded("ofr_1", Some(1), false)];
+    assert_eq!(two.ending(&foreign), ending(1, false));
 }
 
 #[test]

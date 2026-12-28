@@ -203,6 +203,8 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
 
   it("finds public listing 51 outside the first page but never exposes held or inactive stock", async () => {
     const db = pools.marketplace;
+    await db.query(`INSERT INTO marketplace_account_pages (account_id, display_name, status)
+      SELECT 'acc_' || n, 'Seller ' || n, 'active' FROM generate_series(1, 52) AS n`);
     await db.query(`INSERT INTO marketplace_supply_items
       (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity)
       SELECT 'inv_' || n, 'acc_' || n, 'cat_c4', 'cat_c4::', 'loc_' || n, 1

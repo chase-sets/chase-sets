@@ -25,6 +25,11 @@ No transaction is open while eBay is asked.
    once. Each is drafted, read here again, and published only if nothing about it changed. All
    that eBay took are then linked in one transaction.
 
+A new listing whose eBay policy or location no longer works, as the last setup check found it,
+is not sent. It stays asked for and is looked at every 10 minutes without asking eBay, and has
+all its tries once the setup works. One that eBay may already have from an earlier try is
+looked for first.
+
 `due` counts the check or the new listings taken up, `ran` those that no database failure
 stopped, and `acted` those that came to something. A pass in which one failed is not recorded
 as completed.
@@ -66,6 +71,9 @@ as completed.
   are due again after two minutes and no try counts. The incumbent counts one, and they wait
   five.
 - A request whose stored context cannot be read is reported as failed and not sent.
+- What the last setup check recorded cannot be read when only its time is malformed, as when
+  anything else in it is. All the seller's new listings then wait two minutes. For the time
+  alone the incumbent's pass fails instead.
 - What eBay says about the product and condition of an offer it never published is not read, so
   an answer that is malformed there does not end the check as `incomplete`.
 - A title eBay cut in the middle of a character ends in a replacement character.
@@ -81,10 +89,11 @@ as completed.
 each over its own copy of the deployed Channels and Inventory schemas, with one stand-in for
 eBay on the same machine. After each pass it compares the requests eBay got, the rows and
 events written, the schedule and the commit wakes. It covers matches of every kind, moves,
-changes made while a check reads, eBay's failures and new listings. For the native job alone
-it ends the process at each step above, takes its lease away, cuts its sessions, locks its
-rows for longer than a statement waits and keeps eBay silent. It also hands a check from one
-runtime to the other halfway, and runs both at once over the same databases.
+changes made while a check reads, eBay's failures, new listings and a setup that is broken.
+For the native job alone it ends the process at each step above, takes its lease away, cuts
+its sessions, locks its rows for longer than a statement waits and keeps eBay silent. It also
+hands a check from one runtime to the other halfway, and runs both at once over the same
+databases.
 
 The Channels role needs:
 

@@ -3,7 +3,7 @@
 
 use crate::{
     Refused, Stop,
-    command::{Commands, Event, Record, Status, read},
+    command::{Commands, Event, Record, Status, conflict, read},
     must, order, sent,
     table::{Row, Table},
     text,
@@ -13,10 +13,11 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 pub const ALL: &str = "/api/catalog/dimensions";
 pub const PREVIEW: &str = "/api/catalog/dimensions/bulk-lifecycle/preview";
@@ -58,6 +59,7 @@ const DEPRECATED: &str = "catalog.dimension.deprecated";
 const ARCHIVED: &str = "catalog.dimension.archived";
 
 const NOT_AN_OPTION: &str = "Option does not exist on this dimension.";
+const CHANGED: &str = "This option changed since it was read.";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -269,6 +271,62 @@ struct Wanted {
     numeric_value: Value,
     /// None leaves what the Option has.
     applies_when: Option<Vec<Clause>>,
+    /// Only a revision looks at it.
+    expected: Option<Expected>,
+}
+
+/// An Option as the caller read it before revising it.
+#[derive(Clone, Debug)]
+struct Expected {
+    code: String,
+    label: Value,
+    numeric_value: Option<f64>,
+    applies_when: Vec<Clause>,
+}
+
+impl Expected {
+    /// `parseExpectedOption`
+    fn sent(expected: &Value) -> Result<Self, Refused> {
+        let applies_when = expected.get("appliesWhen");
+        let applies_when = applies_when.map(|given| clauses(given, "expected.appliesWhen"));
+        let applies_when = applies_when.transpose()?.unwrap_or_default();
+        let code = expected.get("code").and_then(Value::as_str);
+        let code = code.ok_or_else(|| Refused("expected.code must be text.".into()))?;
+        let numeric_value = sent::given(expected, "numericValue");
+        must(
+            numeric_value.is_none_or(Value::is_number),
+            "expected.numericValue must be a number.",
+        )?;
+        Ok(Self {
+            code: js::trim(code).to_owned(),
+            label: text::label(expected.get("label"))?,
+            numeric_value: numeric_value.and_then(Value::as_f64),
+            applies_when,
+        })
+    }
+
+    /// `isAsExpected`. An older event may lack the number, or the label, which the read model then
+    /// has from elsewhere.
+    fn is(&self, choice: &Choice) -> Result<bool, Refused> {
+        fn sorted(clauses: &[Clause]) -> Vec<(&str, BTreeSet<&str>)> {
+            let clauses = clauses.iter().map(|clause| {
+                let options = clause.option_ids.iter().map(String::as_str);
+                (clause.dimension_id.as_str(), options.collect())
+            });
+            let mut clauses: Vec<_> = clauses.collect();
+            clauses.sort_by_key(|(dimension, _)| *dimension);
+            clauses
+        }
+        let has_its_label = match &choice.label {
+            Some(label) => text::localized(Some(label))?["values"] == self.label["values"],
+            None => true,
+        };
+        let applies_when = choice.applies_when.as_deref().unwrap_or_default();
+        Ok(has_its_label
+            && js::trim(&choice.code) == self.code
+            && choice.numeric_value.as_ref().and_then(Value::as_f64) == self.numeric_value
+            && sorted(applies_when) == sorted(&self.applies_when))
+    }
 }
 
 impl Wanted {
@@ -283,12 +341,14 @@ impl Wanted {
             Some(number @ Value::Number(_)) => sent::as_written(number),
             Some(_) => return Err(Refused("numericValue must be a number.".into())),
         };
+        let expected = body.get("expected").map(Expected::sent).transpose()?;
         Ok(Self {
             id,
             code,
             label,
             numeric_value,
             applies_when,
+            expected,
         })
     }
 
@@ -371,6 +431,19 @@ enum Command {
 }
 
 impl Command {
+    /// `assertOptionIsAsExpected`
+    fn is_expected(&self, now: Option<&Dimension>) -> Result<bool, Refused> {
+        let Self::ReviseOption(wanted) = self else {
+            return Ok(true);
+        };
+        let mut options = now.iter().flat_map(|dimension| &dimension.options);
+        let choice = options.find(|choice| choice.id == wanted.id);
+        match (&wanted.expected, choice) {
+            (Some(expected), Some(choice)) => expected.is(choice),
+            _ => Ok(true),
+        }
+    }
+
     /// `decideDimension`
     fn decide(self, now: Option<&Dimension>) -> Result<Event, Refused> {
         if let Self::Create(id, about) = self {
@@ -553,8 +626,12 @@ pub async fn command(
         _ => StatusCode::OK,
     };
     let stream = format!("catalog.dimension-{id}");
-    let decide = |now: Option<&Dimension>| command.decide(now);
-    let told = commands.carry_out(&stream, &id, decide).await?;
+    let seen = commands.look::<Dimension>(&stream).await?;
+    if !command.is_expected(seen.now.as_ref())? {
+        return Err(Stop::Told(conflict(CHANGED)));
+    }
+    let event = command.decide(seen.now.as_ref())?;
+    let told = commands.change(&stream, &id, seen, event).await?;
     Ok(Some(Answer::new(status, told)))
 }
 
@@ -1016,6 +1093,113 @@ mod tests {
         ] {
             assert_eq!(number(given), kept);
         }
+    }
+
+    #[test]
+    fn a_revision_of_an_option_may_say_what_it_expects() {
+        let mut life = Life::new();
+        life.does(create(json!({ "key": "a", "name": "A" })))
+            .unwrap();
+        let clause = |dimension: &str, options: &[&str]| json!({ "dimensionId": dimension, "optionIds": options });
+        let clauses = json!([
+            clause("dim_3", &["chc_1"]),
+            clause("dim_2", &["chc_9", "chc_8"])
+        ]);
+        let label = json!({ "values": { "en": "Ten", "ja": "J" } });
+        let about =
+            json!({ "code": "10", "label": label, "numericValue": 10, "appliesWhen": clauses });
+        life.does(add("chc_a", about.clone())).unwrap();
+        life.does(add("chc_b", json!({ "code": "b" }))).unwrap();
+        let is = |id: &str, expected: &Value| {
+            let revise = change(id, json!({ "expected": expected }));
+            revise.is_expected(life.0.as_ref()).unwrap()
+        };
+        assert!(is("chc_a", &about));
+        let but = |name: &str, value: Value| {
+            let mut about = about.clone();
+            about[name] = value;
+            is("chc_a", &about)
+        };
+        let reordered = json!([
+            clause("dim_2", &["chc_8", "chc_9", "chc_8"]),
+            clause("dim_3", &["chc_1"])
+        ]);
+        assert!(but("appliesWhen", reordered));
+        assert!(but("code", " 10 ".into()));
+        assert!(but("numericValue", json!(10.0)));
+        let list = json!([{ "locale": "ja", "value": "J" }, { "locale": "en", "value": " Ten" }]);
+        assert!(but("label", list));
+        for (name, other) in [
+            ("code", json!("9")),
+            ("label", json!("Ten")),
+            ("numericValue", json!(null)),
+            ("numericValue", json!(9.5)),
+            ("appliesWhen", json!([])),
+            ("appliesWhen", json!([clause("dim_3", &["chc_1"])])),
+        ] {
+            assert!(!but(name, other), "{name}");
+        }
+        assert!(is("chc_b", &json!({ "code": "b", "label": "Label" })));
+        assert!(!is(
+            "chc_b",
+            &json!({ "code": "b", "label": "Label", "numericValue": 0 })
+        ));
+        // One that is not there is refused as it always was, and so is one nobody expects anything of.
+        assert!(is("chc_none", &about));
+        assert!(
+            change("chc_a", json!({}))
+                .is_expected(life.0.as_ref())
+                .unwrap()
+        );
+        assert!(
+            change("chc_a", json!({ "expected": about }))
+                .is_expected(None)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn what_an_older_option_never_said_is_as_expected() {
+        let mut life = Life::new();
+        life.does(create(json!({ "key": "a", "name": "A" })))
+            .unwrap();
+        let older =
+            json!({ "optionId": "chc_a", "code": "a", "displayOrder": 0, "status": "active" });
+        life.told(OPTION_ADDED, older);
+        let is = |expected: Value| {
+            let revise = change("chc_a", json!({ "expected": expected }));
+            revise.is_expected(life.0.as_ref()).unwrap()
+        };
+        assert!(is(
+            json!({ "code": "a", "label": "Any", "numericValue": null })
+        ));
+        assert!(!is(json!({ "code": "b", "label": "Any" })));
+    }
+
+    #[test]
+    fn what_an_option_is_expected_to_be_is_checked_in_order() {
+        let told = |expected: Value| {
+            let about = json!({ "code": "a", "label": "A", "expected": expected });
+            Wanted::sent("chc_1".into(), &about).unwrap_err().0
+        };
+        let list = "expected.appliesWhen must be a list of applicability clauses.";
+        assert_eq!(told(json!({ "appliesWhen": null })), list);
+        for none in [
+            json!(null),
+            json!("a"),
+            json!([]),
+            json!({ "code": 1, "numericValue": "1" }),
+        ] {
+            assert_eq!(told(none), "expected.code must be text.");
+        }
+        assert_eq!(
+            told(json!({ "code": "a", "numericValue": "1", "label": { "values": { "e": "a" } } })),
+            "expected.numericValue must be a number."
+        );
+        assert_eq!(
+            told(json!({ "code": "a", "label": { "values": { "e": "a" } } })),
+            "Locale codes must be valid BCP 47 language tags."
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { OutboundSyncError } from "./contracts";
 import { assertRfc3339Instant } from "../../connections/domain/validation";
-import { assertCanaryHandoff, canaryAuthority, canaryMaxOrders, type CanaryHandoff } from "./ready-to-ship-canary";
+import { assertCanaryHandoff, type CanaryHandoff } from "./ready-to-ship-canary";
 import {
   assertOrderPullCheckpoint,
   assertOrderPullChunk,
@@ -178,14 +178,6 @@ export function resolveOrderPullBudget(authority: unknown, plan?: OrderPullPlan)
 }
 
 /** Keep the follow-up reservation while reducing intake until this allocation fits. */
-export function canaryOrderPullBounds(sales: number): OrderPullBounds {
-  const budget = resolveOrderPullBudget(canaryAuthority, { listReads: 0, intakeReads: sales, followUpReads: 0 });
-  if (budget.kind !== "fits") invalid("Canary budget does not fit.");
-  return budget.bounds;
-}
-
-export const canaryDispatchDeadlineMs = canaryOrderPullBounds(canaryMaxOrders).budgetMs;
-
 export function allocateOrderPullBudget(
   authority: unknown,
   listReads: number,

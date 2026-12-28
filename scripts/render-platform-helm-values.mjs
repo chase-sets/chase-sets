@@ -405,7 +405,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
 ];
 
 // Staging hands the host the same groups and the payment page, then the read models of Channels and Public Presence,
-// on a binding each. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
+// on a binding each, then ten more read models that need no further binding. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
 // 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -418,6 +418,17 @@ export const doksStagingNativeProjectionGroups = [
   "policy-channels",
   "waitlist",
   "policy-presence",
+  // Read models that write what they keep and nothing else, or queue a return label request for the TypeScript job.
+  "wallets",
+  "cart-picture",
+  "listing-picture",
+  "policy-terms",
+  "seller-evidence",
+  "channel-catalog",
+  "channel-stock",
+  "channel-listing",
+  "channel-state",
+  "support-return",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.

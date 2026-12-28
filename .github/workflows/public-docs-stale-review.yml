@@ -2,7 +2,7 @@ name: Public Docs Stale Review
 
 on:
   schedule:
-    # Weekly, Monday 15:00 UTC (morning US Central), after the review-cadence digest.
+    # Weekly, Monday 15:00 UTC (morning US Central).
     - cron: "0 15 * * 1"
   workflow_dispatch:
     inputs:

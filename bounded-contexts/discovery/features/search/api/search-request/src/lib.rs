@@ -200,18 +200,10 @@ impl<'a> Scalars<'a> {
     }
 
     fn get(&self, key: &str) -> Option<String> {
-        // Hono's fast path scans literal keys before trying decoded keys.
-        // A bare literal key counts as the empty value and still wins.
-        let value = self
-            .0
-            .iter()
-            .find(|(name, _)| *name == key)
-            .or_else(|| {
-                self.0
-                    .iter()
-                    .find(|(name, _)| name.contains(['%', '+']) && decode_scalar(name) == key)
-            })?
-            .1;
+        // Hono takes the first name that decodes to the key. A bare name counts
+        // as the empty value and still wins.
+        let named = |(name, _): &&(&str, &str)| decode_scalar(name) == key;
+        let (_, value) = self.0.iter().find(named)?;
         Some(decode_scalar(value))
     }
 }
@@ -269,12 +261,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn literal_scalars_win_but_filter_entries_keep_order_and_duplicates() {
+    fn first_scalars_win_and_filter_entries_keep_order_and_duplicates() {
         let got = SearchRequest::from_query(concat!(
             "se%61rch=encoded&search=literal&search=later&statu%73=archived&",
             "reference.x=a&reference.x=b&field.color=+&field.=x&dimension.form=raw&%69nterpreted",
         ));
-        assert_eq!(got.search.as_deref(), Some("literal"));
+        assert_eq!(got.search.as_deref(), Some("encoded"));
         assert_eq!(got.status, Status::Active);
         assert_eq!(got.interpreted, Some(true));
         assert_eq!(
@@ -293,7 +285,7 @@ mod tests {
         );
         assert_eq!(got.dimension_filters[0].option_id, "raw");
         assert!(
-            SearchRequest::from_query("se%61rch=encoded&search")
+            SearchRequest::from_query("se%61rch&search=literal")
                 .search
                 .is_none()
         );

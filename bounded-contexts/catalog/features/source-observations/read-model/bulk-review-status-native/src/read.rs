@@ -4,7 +4,7 @@
 use crate::{
     STATUS_SQL,
     list::{ACTIVE_SQL, COMPLETED_SQL, FAILED_SQL, OBS_SQL},
-    outcome::OUTCOME_EVENTS_SQL,
+    outcome::LAST_EVENT_SQL,
 };
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ pub enum ReadKind {
     ActiveCandidateList,
     FailedCandidateList,
     CompletedCandidateList,
-    OutcomeEvents,
+    LastEvent,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,7 +24,6 @@ pub enum ReadParam {
     NullableText(Option<String>),
     TextArray(&'static [&'static str]),
     NullableTimestampKey(Option<String>),
-    Int4(i32),
     Int8(i64),
 }
 
@@ -36,7 +35,6 @@ impl From<&ReadParam> for Value {
             ReadParam::Text(value) => json!(value),
             ReadParam::NullableText(value) | ReadParam::NullableTimestampKey(value) => json!(value),
             ReadParam::TextArray(values) => json!(values),
-            ReadParam::Int4(value) => json!(value),
             ReadParam::Int8(value) => json!(value),
         }
     }
@@ -53,11 +51,8 @@ impl Read {
         Self::new(ReadKind::Status, vec![ReadParam::Text(id.to_owned())])
     }
 
-    pub(super) fn outcome_events(id: &str) -> Self {
-        Self::new(
-            ReadKind::OutcomeEvents,
-            vec![ReadParam::Text(id.to_owned()), ReadParam::Int4(0)],
-        )
+    pub(super) fn last_event(id: &str) -> Self {
+        Self::new(ReadKind::LastEvent, vec![ReadParam::Text(id.to_owned())])
     }
 
     pub(super) fn new(kind: ReadKind, params: Vec<ReadParam>) -> Self {
@@ -75,7 +70,7 @@ impl Read {
             ReadKind::ActiveCandidateList => ACTIVE_SQL,
             ReadKind::FailedCandidateList => FAILED_SQL,
             ReadKind::CompletedCandidateList => COMPLETED_SQL,
-            ReadKind::OutcomeEvents => OUTCOME_EVENTS_SQL,
+            ReadKind::LastEvent => LAST_EVENT_SQL,
         }
     }
 
@@ -90,7 +85,7 @@ mod tests {
     use crate::{
         Owner,
         list::{ListFilter, plan, plan_failed},
-        outcome::admitted_events,
+        outcome::admitted_last_event,
     };
 
     const OWNER: Owner<'static> = Owner {
@@ -209,18 +204,15 @@ mod tests {
                 "audit": { "forAccountId": OWNER.account, "performedByUserId": OWNER.user },
             },
         });
-        let query = admitted_events(OWNER, job_id, &row)
+        let query = admitted_last_event(OWNER, job_id, &row)
             .unwrap()
             .expect("owned job");
-        assert_eq!(query.kind(), ReadKind::OutcomeEvents);
-        assert_eq!(query.sql(), OUTCOME_EVENTS_SQL);
+        assert_eq!(query.kind(), ReadKind::LastEvent);
+        assert_eq!(query.sql(), LAST_EVENT_SQL);
+        assert_eq!(query.params(), &[ReadParam::Text(job_id.into())]);
+        assert_eq!(admitted_last_event(OWNER, "different_job", &row), Ok(None));
         assert_eq!(
-            query.params(),
-            &[ReadParam::Text(job_id.into()), ReadParam::Int4(0)]
-        );
-        assert_eq!(admitted_events(OWNER, "different_job", &row), Ok(None));
-        assert_eq!(
-            admitted_events(
+            admitted_last_event(
                 Owner {
                     user: "different_user",
                     ..OWNER

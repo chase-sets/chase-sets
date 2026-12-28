@@ -123,11 +123,18 @@ describe("decodeFeatureFlagEnvironmentState", () => {
     expect(decoded.badgeAnyOf).not.toBe(raw.badgeAnyOf);
   });
 
-  it("rejects unsorted, duplicate, permissive-ID, and unknown nested values", () => {
+  it("accepts Accounts with named ids", () => {
+    const accountAllowlist = [accountA, "acc_platform_admin", "acc_seed_demo_account"];
+    expect(decodeFeatureFlagEnvironmentState(environmentState({ accountAllowlist })).accountAllowlist).toEqual(
+      accountAllowlist,
+    );
+  });
+
+  it("rejects unsorted, duplicate, impossible-ID, and unknown nested values", () => {
     const invalidValues: unknown[] = [
       environmentState({ accountAllowlist: [accountB, accountA] }),
       environmentState({ accountAllowlist: [accountA, accountA] }),
-      environmentState({ accountAllowlist: ["acc_not-a-canonical-ulid"] }),
+      environmentState({ accountAllowlist: ["acc_not an account"] }),
       environmentState({ badgeAnyOf: ["new-view", "beta"] }),
       environmentState({ badgeAnyOf: ["beta", "beta"] }),
       environmentState({ badgeAnyOf: ["Beta"] }),
@@ -293,7 +300,7 @@ describe("decodeFeatureFlagReadResult", () => {
     const state = environmentState({ accountAllowlist: [accountA] });
     Object.defineProperty(state.accountAllowlist, Symbol.iterator, {
       value: function* () {
-        yield "acc_not-a-canonical-ulid";
+        yield "acc_not an account";
       },
       enumerable: false,
     });
