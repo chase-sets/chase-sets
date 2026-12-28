@@ -63,7 +63,7 @@ macro_rules! statements {
         $crate::sql::Statements {
             names: concat!(r#"SELECT dimension_id AS id, name AS name FROM "#, $dimensions, r#" WHERE dimension_id = ANY($1)"#),
             blueprint: concat!(r#"SELECT * FROM "#, $blueprints, r#" WHERE blueprint_id = $1"#),
-            choices: concat!(r#"SELECT option_id, code, label_i18n, label
+            choices: concat!(r#"SELECT option_id, code, label_i18n, label, applies_when
            FROM "#, $options, r#"
            WHERE option_id = ANY($1)"#),
             item: concat!(r#"SELECT catalog_item_id, language_code, title, subtitle, blueprint_id, status, updated_at
@@ -123,14 +123,16 @@ macro_rules! statements {
          code,
          label_i18n,
          label,
-         updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6)
+         updated_at,
+         applies_when
+       ) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::jsonb, '[]'::jsonb))
        ON CONFLICT (option_id) DO UPDATE SET
          dimension_id = EXCLUDED.dimension_id,
          code = EXCLUDED.code,
          label_i18n = EXCLUDED.label_i18n,
          label = EXCLUDED.label,
-         updated_at = EXCLUDED.updated_at"#),
+         updated_at = EXCLUDED.updated_at,
+         applies_when = COALESCE($7::jsonb, "#, $options, r#".applies_when)"#),
             item_created: concat!(r#"INSERT INTO "#, $items, r#" (
            catalog_item_id,
            language_code,
