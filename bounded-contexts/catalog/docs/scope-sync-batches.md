@@ -36,13 +36,21 @@ A set that still has blocked merge candidates (`has-conflicts`) is the exception
 
 A provider unit that is skipped says so. The batch reports how many provider units each set has and how many of them were skipped (`providerUnitCount`, `skippedProviderUnitCount`), and its row on the page says when all or some of them were skipped.
 
+## Credits when syncing one set
+
+A sync of one set (`POST /source-observations/catalog-sync-scope/runs`, the Sync form on the set's page) has no credit limit. It may skip a selected Scrydex unit that is already imported, but it never asks Scrydex. When a selected Scrydex unit would be asked, for the first time or again, the request is refused with 409 `credit_limit_required` before a run or job exists. A repeated request while the same sync is still under way returns that run.
+
+The set's page offers the batch preview for that set instead, where the credit limit applies. The set's other providers can be synced on its page with the Scrydex units left out. There is no agent tool that syncs one set; agents use the batch tools.
+
+This does not cover an import of a single provider unit (`POST /source-observations/integration-jobs`), which starts one provider job and has no credit limit.
+
 ## Importing a set again
 
 An operator can choose to import sets again. The choice is `importAgain: true` on the batch preview and confirm requests (`POST /scope-sync-batches/preview` and `POST /scope-sync-batches/confirm`), on the `catalog.preview-scope-sync-batch` and `catalog.confirm-scope-sync-batch` tools, and on `POST /source-observations/catalog-sync-scope/runs` for one set. On the admin pages it is the "Import again what is already imported" checkbox. It needs the same permission as any other sync. Left out or `false`, nothing changes: a set that is already imported calls no provider.
 
 - The choice is part of the plan fingerprint, so a preview without it cannot confirm a batch with it.
 - In a batch, every provider the set selects is asked again, including Scrydex. Scrydex requests spend credits, so the batch's credit limit and credit evidence apply as they do for a batch's first import.
-- A sync of one set has no credit limit, so it refuses to import again when a Scrydex unit is selected (409, `credit_limit_required`). The set's page offers the batch preview for that set instead. Its other providers can be imported again there with the Scrydex units left out.
+- A sync of one set refuses to import a Scrydex unit again. See "Credits when syncing one set".
 - The import runs as a Scope Sync Run, so merge candidates are built from what the providers answer. A card that is new since the last import gets a candidate. A candidate that was promoted or rejected keeps its decision, and the Catalog Item it made is not created again or changed.
 - One confirmed preview starts at most one batch. The confirm request names its preview with `previewedAt`, the preview's `resolvedAt`, which is required with `importAgain`. Repeating the confirm returns the batch it started, also when both arrive at the same moment or the batch has finished. A batch of the same plan that was still under way when the preview was made answers it too. This is so whatever became of the batch, also when it failed or was cancelled: retry or resume it, or preview again after it has ended to start a new import.
 - This holds for each operator. A batch is readable only by the operator who confirmed it, so two operators who each confirm their own preview start two batches.

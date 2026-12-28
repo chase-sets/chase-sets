@@ -635,14 +635,10 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let action = at(&daily::url::Sync.href(), context);
     let f = SyncInput::FIELDS;
     let read_at = jiff::Timestamp::now().to_string();
-    // A batch holds the credits an import spends against a limit; this form has none.
+    // A batch holds the credits an import spends against a limit; the sync form has none, so the API
+    // refuses a sync that would spend them.
     let spends = !estimate.credit_consuming_providers.is_empty();
-    let batch = scope
-        .reference
-        .scope_record_id
-        .as_deref()
-        .filter(|_| spends && start)
-        .map(|id| BatchInput { import_again: "true".into(), ..BatchInput::for_scopes(&[id]) });
+    let batch = scope.reference.scope_record_id.as_deref().filter(|_| spends && start).map(|id| BatchInput::for_scopes(&[id]));
     let status = state_label(&sync.status);
     html! {
         <Module
@@ -777,9 +773,12 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                 </div>
             </form>
             if let Some(batch) = &batch {
-                <form method="post" action={SyncBatches::default().href()} class={Stack} data-catalog-sync-import-again-batch>
-                    <p class={Muted}>{p.integrations_sync_import_again_credits()}</p>
+                <form method="post" action={SyncBatches::default().href()} class={Stack} data-catalog-sync-credit-batch>
+                    <p class={Muted}>{p.integrations_sync_batch_credits()}</p>
                     <Carried input={batch} />
+                    <Checkbox label={p.integrations_sync_import_again()}>
+                        <input type="checkbox" name={BatchInput::FIELDS.import_again} value="true">
+                    </Checkbox>
                     <div class={Row}>
                         <button
                             type="submit"
@@ -787,7 +786,7 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                             name={BatchInput::FIELDS.intent}
                             value="preview"
                         >
-                            {p.integrations_sync_import_again_batch()}
+                            {p.integrations_sync_batch_preview()}
                         </button>
                     </div>
                 </form>

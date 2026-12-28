@@ -208,7 +208,7 @@ export async function listCatalogScopeSyncState(
   return result.rows;
 }
 
-/** The durable unit states under these keys, and whether the job each one points at is still there and completed. */
+/** The durable unit states under these keys, latest first, and whether the job each one points at is still there and completed. */
 export async function listCatalogScopeSyncUnitCompletion(
   db: PgQueryable,
   scopeKeys: readonly string[],
@@ -229,28 +229,32 @@ export async function listCatalogScopeSyncUnitCompletion(
             COALESCE(job.status = 'completed', false) AS job_completed
      FROM catalog_scope_sync_state state
      LEFT JOIN catalog_source_observation_integration_durable_jobs job ON job.job_id = state.last_job_id
-     WHERE state.scope_key = ANY($1::text[])`,
+     WHERE state.scope_key = ANY($1::text[])
+     ORDER BY state.updated_at DESC`,
     [scopeKeys],
   );
   return result.rows;
 }
 
+/** A provider unit's latest durable state under any of these keys. */
 export async function readCatalogScopeSyncUnitState(
   db: PgQueryable,
-  input: Readonly<{ scopeKey: string; providerKey: string; unitKey: string }>,
+  input: Readonly<{ scopeKeys: readonly string[]; providerKey: string; unitKey: string }>,
 ): Promise<CatalogScopeSyncUnitStateRow | null> {
   const result = await db.query<CatalogScopeSyncUnitStateRow>(
     catalogIsoUtcListSql(
       `SELECT *
      FROM catalog_scope_sync_state
-     WHERE scope_key = $1
-      AND provider_key = $2
-       AND unit_key = $3`,
+     WHERE scope_key = ANY($1::text[])
+       AND provider_key = $2
+       AND unit_key = $3
+     ORDER BY updated_at DESC
+     LIMIT 1`,
       "last_started_at",
       "last_completed_at",
       "updated_at",
     ),
-    [input.scopeKey, input.providerKey, input.unitKey],
+    [input.scopeKeys, input.providerKey, input.unitKey],
   );
 
   return result.rows[0] ?? null;

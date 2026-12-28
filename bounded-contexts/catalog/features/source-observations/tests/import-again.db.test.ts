@@ -379,6 +379,34 @@ const secondSliver = {
     60_000,
   );
 
+  it("skips on a set's own page, which names a language, what a batch without one imported", async () => {
+    await pool.query(
+      `UPDATE catalog_provider_scope_mappings SET language_coordinates = '{"languageCode":"en"}' WHERE scope_record_id = $1`,
+      [scopeRecordId],
+    );
+    await sync();
+    asked.length = 0;
+
+    const run = await services.sourceObservations.enqueueCatalogSyncRun({
+      scope: {
+        scopeVersion: "catalog-sync-scope-v2",
+        productDomain: "magic",
+        productForm: "single-card",
+        languageCode: "en",
+        reference: { kind: "set", scopeRecordId },
+        providerParticipation: null,
+      },
+      context,
+    });
+
+    expect(run.status).toBe("completed");
+    expect(run.childJobs.map((child) => [child.unitKey, child.syncRunLinkState])).toEqual([
+      ["mtgjson:mtg:single-card:reference-data", "reused-settled-child-job"],
+      ["scryfall:mtg:single-card:reference-data", "reused-settled-child-job"],
+    ]);
+    expect(asked).toEqual([]);
+  }, 60_000);
+
   it("starts a run of its own on one set, also while an ordinary run that skips is under way", async () => {
     await sync();
     const start = (importAgainSince?: string) =>

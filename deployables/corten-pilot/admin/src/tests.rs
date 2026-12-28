@@ -11958,6 +11958,8 @@ fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
             let selected = &sent["scope"]["providerParticipation"]["selectedUnitKeys"];
             if selected.as_array().is_none_or(Vec::is_empty) {
                 refusal(StatusCode::BAD_REQUEST, "invalid_scope", "Select at least one provider unit to sync.")
+            } else if selected.to_string().contains("scrydex:") {
+                refusal(StatusCode::CONFLICT, "credit_limit_required", "Preview a scope sync batch to import them.")
             } else {
                 let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
                 let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
@@ -13968,13 +13970,24 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
     assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
-    // A provider that spends credits is imported again only in a batch, which has a credit limit: its preview is one press away.
-    let batch = html.split(r#"data-catalog-sync-import-again-batch"#).nth(1).and_then(|rest| rest.split("</form>").next());
-    let batch = batch.unwrap_or_default();
-    for field in
-        [r#"name="scopeRecordIds" value="sr_sv1""#, r#"name="importAgain" value="true""#, r#"name="intent" value="preview""#]
-    {
-        assert!(batch.contains(field), "{field}: {html}");
+    // A provider that spends credits is imported only in a batch, which has a credit limit: its preview is one press
+    // away, also on the page a refused sync lands on. Importing again stays the operator's choice there.
+    let refused = "productDomain=pokemon&referenceKind=expansion&scopeRecordId=sr_sv1&units=scrydex%3Apokemon%3Acard\
+        &selected=scrydex%3Apokemon%3Acard";
+    let (status, _, refused) = pilot.send(post("/catalog/integrations/catalog-sync?providerKey=tcgplayer", refused, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(refused.contains("Preview a scope sync batch to import them."), "{refused}");
+    for page in [&html, &refused] {
+        let batch = page.split("data-catalog-sync-credit-batch").nth(1).and_then(|rest| rest.split("</form>").next());
+        let batch = batch.unwrap_or_default();
+        for field in [
+            r#"name="scopeRecordIds" value="sr_sv1""#,
+            r#"type="checkbox" name="importAgain" value="true""#,
+            r#"name="intent" value="preview""#,
+        ] {
+            assert!(batch.contains(field), "{field}: {page}");
+        }
+        assert!(!batch.contains(r#"type="hidden" name="importAgain""#) && !batch.contains("checked"), "{batch}");
     }
     let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
     assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
