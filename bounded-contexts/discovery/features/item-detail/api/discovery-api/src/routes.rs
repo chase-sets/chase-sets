@@ -229,7 +229,8 @@ mod tests {
         let call = Call {
             caller,
             params: rule.params(path),
-            query: Query::default(),
+            // Nothing is looked for when nothing is typed.
+            query: Query::parse(Some("q=mew")),
             headers: HeaderMap::new(),
             body: Body::empty(),
             trace: None,

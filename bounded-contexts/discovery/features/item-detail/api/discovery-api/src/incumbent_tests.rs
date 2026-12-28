@@ -102,8 +102,8 @@ fn the_typescript_is_the_one_this_follows() {
         (ITEM_ROUTES, "function readSimilarItemsLimit(", "", 0),
         (
             ITEM_RUNTIME,
-            "findSimilarItems: ",
-            "\n    getSellerOverlay",
+            "findSimilarItems: (itemId, queryOptions",
+            "\n    projectors: [",
             0,
         ),
         (
@@ -192,7 +192,30 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0,
         ),
-        (REFERENCES, "export ", "", 0),
+        (
+            REFERENCES,
+            "export const MAX_REFERENCE_EXPANSION_DEPTH",
+            "\n\n",
+            0,
+        ),
+        (
+            REFERENCES,
+            "export function setCodeFromReferenceAttributes(",
+            "\nexport type ReferenceRelationship",
+            0,
+        ),
+        (
+            REFERENCES,
+            "export async function loadReferenceRecordMap(",
+            "\nexport function flattenReferenceRecordText(",
+            0,
+        ),
+        (
+            REFERENCES,
+            "async function loadReferenceRecordRowsByGraph(",
+            "\nfunction recordValueText(",
+            0,
+        ),
         (
             CATEGORY_ROUTES,
             "app.get(\"/\"",

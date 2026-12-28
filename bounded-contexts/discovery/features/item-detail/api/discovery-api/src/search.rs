@@ -329,6 +329,7 @@ mod tests {
     fn a_number_nobody_reads_is_asked_for_as_text() {
         let item = json!({
             "catalog_item_id": "cit_1", "slug": "a", "title": "A", "blueprint_id": "bpr_1",
+            "image_urls": [], "product_asset_sets": [],
         });
         let page = PreviewPage::new(rows::read(json!([item])).unwrap(), None);
         let statement = page.schema_statement().unwrap();
