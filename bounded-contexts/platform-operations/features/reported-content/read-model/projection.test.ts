@@ -30,6 +30,7 @@ function createDb() {
   const rows = new Map<string, Record<string, unknown>>();
   const db = {
     query: vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+      if (sql.startsWith("SELECT pg_advisory_xact_lock(")) return { rows: [], rowCount: 1 };
       // Response derivation has pure matrix coverage and PostgreSQL replay coverage;
       // this stand-in only models the original report/action merge below.
       if (sql.includes("response_actions = (") || sql.includes("SELECT q.*")) return { rows: [], rowCount: 0 };
