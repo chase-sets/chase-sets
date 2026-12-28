@@ -1007,8 +1007,8 @@ describeDb("channel package lifecycle (hosted DB)", () => {
 
     const attempt = "00000000-0000-4000-8000-0000000000a1";
     const batch = postageBatchId(seller.sellerAccountId, attempt);
-    /** The seller's confirmation of one parcel for each name. */
-    const confirmBatch = async (names: readonly string[]) => {
+    /** The seller's confirmation of one parcel for each name, the first one holding the orders of `others` too. */
+    const confirmBatch = async (names: readonly string[], others: readonly string[] = []) => {
       await createPostgresEventStore({ pool }).appendToStream({
         streamId: `fulfillment.channel-postage-batch-${batch}`,
         expectedVersion: "no_stream",
@@ -1021,7 +1021,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
               batch,
               attempt,
               digest: "0".repeat(64),
-              recordIds: names.map((name) => `cfr_${name}`),
+              recordIds: [...names, ...others].map((name) => `cfr_${name}`),
               separate: [],
               totalCents: 499 * names.length,
               currency: "USD",
@@ -1036,6 +1036,15 @@ describeDb("channel package lifecycle (hosted DB)", () => {
                 currency: "USD",
                 parcelReasons: [],
                 signature: false,
+                ...(index === 0 && others.length
+                  ? {
+                      others: others.map((other, position) => ({
+                        recordId: `cfr_${other}`,
+                        externalOrderReference: `order-${names.length + position + 1}`,
+                        version: 1,
+                      })),
+                    }
+                  : {}),
               })),
             },
           },
@@ -1444,9 +1453,9 @@ describeDb("channel package lifecycle (hosted DB)", () => {
 
       const subjectId = "cfr_bare";
       /** Its purchase, after a request that asked for the insurance and never heard back. */
-      const lost = async () => {
-        await confirmBatch(["bare"]);
-        const claim = await started("bare", { insuranceAmount: "600.00" });
+      const lost = async (name = "bare", others: readonly string[] = []) => {
+        await confirmBatch([name], others);
+        const claim = await started(name, { insuranceAmount: "600.00" });
         await transitionPostageOperation(pool, {
           claim,
           from: "reserved",
@@ -1476,8 +1485,13 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         );
       const operations = async () =>
         (
-          await pool.query<{ operation_kind: string; status: string; closed_reason: string | null }>(
-            `SELECT operation_kind, status, closed_reason FROM fulfillment_postage_label_operations
+          await pool.query<{
+            operation_kind: string;
+            status: string;
+            closed_reason: string | null;
+            provider_invoked: boolean;
+          }>(
+            `SELECT operation_kind, status, closed_reason, provider_invoked FROM fulfillment_postage_label_operations
               ORDER BY operation_kind`,
           )
         ).rows;
@@ -1488,11 +1502,17 @@ describeDb("channel package lifecycle (hosted DB)", () => {
                   claim_expires_at = CASE WHEN claim_token IS NULL THEN NULL ELSE ${ago("6 minutes")} END`,
         );
       const nothing = { checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] };
+      // The carrier did sell the label, and its purchase goes on saying so.
       const closed = [
-        { operation_kind: "purchase-usps-label", status: "failed-safe", closed_reason: "label-uninsured" },
-        { operation_kind: "void-label", status: "effect-applied", closed_reason: null },
+        {
+          operation_kind: "purchase-usps-label",
+          status: "failed-safe",
+          closed_reason: "label-uninsured",
+          provider_invoked: true,
+        },
+        { operation_kind: "void-label", status: "effect-applied", closed_reason: null, provider_invoked: true },
       ];
-      const services = () => {
+      const services = (ports: object = {}) => {
         const release = vi.fn(async (_hold: LabelFundingHold): Promise<void> => {});
         const settle = vi.fn(async () => {});
         const refunds = vi.fn(async () => ({ status: "refunded" as const, refundReference: "re_bare" }));
@@ -1504,6 +1524,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
           throw new Error("Nothing is bought.");
         });
         const { postage } = fulfillment.createServices(pool, {
+          ...ports,
           postageLabelProvider: {
             ...real,
             createUspsShipment: buys,
@@ -1557,8 +1578,13 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         const claim = await lost();
         expect(await giveBack(claim)).toMatchObject({ operation_kind: "void-label", status: "reserved" });
         expect(await operations()).toEqual([
-          { operation_kind: "purchase-usps-label", status: "reserved", closed_reason: "label-uninsured" },
-          { operation_kind: "void-label", status: "reserved", closed_reason: null },
+          {
+            operation_kind: "purchase-usps-label",
+            status: "reserved",
+            closed_reason: "label-uninsured",
+            provider_invoked: true,
+          },
+          { operation_kind: "void-label", status: "reserved", closed_reason: null, provider_invoked: false },
         ]);
         const { postage, release, settle, refunds, reads, buys } = services();
         // The same claim cannot do it twice, and its request may still be closing it.
@@ -1574,11 +1600,87 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         for (const unused of [settle, reads, buys]) expect(unused).not.toHaveBeenCalled();
       });
 
+      it.each(["list", "check"] as const)(
+        "lets go of its package's other orders at the seller's next %s when nothing followed its close",
+        async (next) => {
+          const order = (externalOrderReference: string) => ({
+            connectionId: "conn_1",
+            providerKey: "tcgplayer",
+            externalOrderReference,
+          });
+          const orders = [order("order-1"), order("order-2")];
+          const [lead, other] = orders.map((identity) =>
+            channelFulfillmentRecordId({ ...identity, accountId: "acc_seller" } as never),
+          ) as [string, string];
+          const nameOf = (recordId: string) => recordId.slice("cfr_".length);
+          await lost(nameOf(lead), [nameOf(other)]);
+          await purchase(nameOf(other), "", {
+            request: { batch, subjectId: other, combinedInto: lead },
+            keyDigest: packageKeyDigest(batch, other),
+          });
+          for (const [index, recordId] of [lead, other].entries())
+            await pool.query(
+              `UPDATE fulfillment_channel_fulfillment_record_tenant_resolutions SET pick_summary = $2
+                WHERE channel_fulfillment_record_id = $1`,
+              [
+                recordId,
+                {
+                  ...orders[index],
+                  recordId,
+                  packageId: `pkg_${index}`,
+                  lines: [{ saleKey: {}, inventoryItemId: "i", catalogItemId: null, productId: null, quantity: 1 }],
+                },
+              ],
+            );
+          const { postage, release, settle, refunds } = services({
+            channelPickReadyResolver: async () => orders,
+            channelPickSaleResolver: async (_: string, asked: readonly unknown[]) => asked.map(() => ({ sku: "s" })),
+            channelPickProductResolver: async () => [],
+          });
+          const held = async () =>
+            (
+              await pool.query<{ status: string; closed_reason: string | null }>(
+                "SELECT status, closed_reason FROM fulfillment_postage_label_operations WHERE subject_id = $1",
+                [other],
+              )
+            ).rows;
+
+          // The pass closes the package's own purchase, and stops there as a request may.
+          await untouched();
+          expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+          expect(await postage.settlePurchases()).toEqual(nothing);
+          expect(await held()).toEqual([{ status: "reserved", closed_reason: null }]);
+
+          if (next === "list") expect(await postage.work("acc_seller")).toMatchObject({ readyCount: 2 });
+          else await postage.check({ accountId: "acc_seller" }, context, attempt, lead);
+          expect(await held()).toEqual([{ status: "failed-safe", closed_reason: "combined-package-not-bought" }]);
+          expect(release).toHaveBeenCalledTimes(1);
+          expect(refunds).toHaveBeenCalledTimes(1);
+          expect(settle).not.toHaveBeenCalled();
+          for (const subjectId of [lead, other])
+            expect(
+              await reservePostageOperation(pool, {
+                ...seller,
+                ...real,
+                subjectKind: "channel-fulfillment-record",
+                subjectId,
+                keyDigest: `again_${subjectId}`,
+                requestHash: "again",
+                targetKey: purchaseTarget(subjectId, real.providerMode),
+                operationKind: "purchase-usps-label",
+                request: {},
+              }),
+            ).toMatchObject({ targetConflict: false, operation: { status: "reserved" } });
+        },
+      );
+
       it("changes nothing once its claim lapsed, or when its refund cannot be recorded", async () => {
         const claim = await lost();
         await pool.query("DELETE FROM fulfillment_channel_fulfillment_record_tenant_resolutions");
         await expect(giveBack(claim)).rejects.toThrow("tenant authority is unavailable");
-        const before = [{ operation_kind: "purchase-usps-label", status: "invoking", closed_reason: null }];
+        const before = [
+          { operation_kind: "purchase-usps-label", status: "invoking", closed_reason: null, provider_invoked: true },
+        ];
         expect(await operations()).toEqual(before);
         await untouched();
         expect(await giveBack(claim)).toBeNull();

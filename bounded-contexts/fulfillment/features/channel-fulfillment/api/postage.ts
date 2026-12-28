@@ -2238,8 +2238,9 @@ export function createChannelPostage(deps: Deps) {
     closedReason: string,
     from: "reserved" | "invoking" | "ambiguous" = "reserved",
   ) {
-    if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason })))
-      return false;
+    // A label the carrier sold was asked for, whatever becomes of it, so its purchase goes on saying so.
+    const nothingSold = closedReason === soldUninsured ? {} : { providerInvoked: false };
+    if (!(await operations.transition({ claim, from, to: "reserved", ...nothingSold, closedReason }))) return false;
     try {
       await funding.release(hold(access, claim.operation_id, pkg));
     } catch {
