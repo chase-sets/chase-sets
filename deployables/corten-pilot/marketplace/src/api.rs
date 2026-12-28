@@ -197,6 +197,8 @@ pub struct InventoryItem {
     #[serde(default)]
     pub item_subtitle: Option<String>,
     #[serde(default)]
+    pub card_variant: Option<String>,
+    #[serde(default)]
     pub language_code: Option<String>,
     #[serde(default)]
     pub product_summary: Option<String>,
@@ -639,6 +641,9 @@ pub struct CartLine {
     pub item_language_code: Option<String>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub item_image_url: Option<String>,
     pub item_image_srcset: Option<String>,
     pub product_summary: Option<String>,
@@ -1274,6 +1279,8 @@ pub struct SellListRow {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub quantity: u64,
@@ -2364,6 +2371,11 @@ pub struct SessionLine {
     pub item_title: String,
     #[serde(default)]
     pub item_subtitle: Option<String>,
+    #[serde(default)]
+    pub catalog_item_id: String,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub product_id: String,
     #[serde(default)]
@@ -3534,6 +3546,7 @@ pub struct AccountListing {
     pub catalog_catalog_item_id: String,
     pub catalog_item_slug: Option<String>,
     pub item_title: Option<String>,
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub ship_from_code: Option<String>,
     pub price_amount: String,
@@ -3564,6 +3577,9 @@ pub struct PublicListing {
     pub catalog_item_slug: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Which printing of a card it is, as in [`SimilarItem`].
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub ship_from_code: Option<String>,
     #[serde(default)]
     pub shipping_allowance_percentage_bps: u64,
@@ -3744,6 +3760,8 @@ pub struct BulkCartLine {
     pub product_id: String,
     pub title: String,
     pub subtitle: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub image_url: Option<String>,
     pub image_srcset: Option<String>,
     pub image_loading_url: Option<String>,
@@ -3760,7 +3778,20 @@ pub struct BulkCartLine {
 pub struct BulkCartSkipped {
     pub slug: Option<String>,
     pub title: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub message: String,
+}
+
+#[derive(Deserialize)]
+struct CardVariants {
+    items: Vec<CardVariant>,
+}
+
+#[derive(Deserialize)]
+struct CardVariant {
+    catalog_item_id: String,
+    card_variant: String,
 }
 
 /// Marketplace search's calls.
@@ -3776,6 +3807,9 @@ pub trait Search {
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
+    /// The printings of the catalog items `ids`, by item; the API takes 1 to 250. An item with none
+    /// is left out.
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
 }
 
 impl Search for Caller<'_> {
@@ -3785,6 +3819,12 @@ impl Search for Caller<'_> {
 
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError> {
         self.read(&format!("{ITEMS}/bulk-cart-preview?{query}"), DISCOVERY).await
+    }
+
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&ids.join(","));
+        let answer: CardVariants = self.read(&format!("{ITEMS}/card-variants?catalogItemIds={ids}"), DISCOVERY).await?;
+        Ok(answer.items.into_iter().map(|item| (item.catalog_item_id, item.card_variant)).collect())
     }
 
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
@@ -4146,6 +4186,13 @@ struct Suggestions {
     items: Vec<Suggestion>,
 }
 
+impl Suggestion {
+    /// It in words, for the button that chooses it.
+    pub fn identity(&self) -> String {
+        crate::printing::identity(&self.title, self.subtitle.as_deref(), self.card_variant.as_deref())
+    }
+}
+
 /// A catalog item as Inventory reads it (`/api/inventory/catalog-items/{id}`): its words, whether
 /// it is active, and the product options a listing of it chooses.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -4154,10 +4201,22 @@ pub struct CatalogItem {
     pub title: String,
     pub subtitle: Option<String>,
     pub status: String,
+    #[serde(default)]
+    pub blueprint_id: Option<String>,
+    /// As Catalog keeps it, a sealed product's form included; [`CatalogItem::printing`] is the card's.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_schema: Option<Schema>,
     /// The options that make the product Graded, as Inventory names them. Absent from an older API.
     #[serde(default)]
     pub graded_selections: Vec<Selected>,
+}
+
+impl CatalogItem {
+    /// Which printing of a card it is.
+    pub fn printing(&self) -> Option<&str> {
+        crate::printing::of_card(self.blueprint_id.as_deref(), self.card_variant.as_deref())
+    }
 }
 
 /// A guest's listing draft an account claims (`MarketplaceAnonymousListingDraftIntent`): the form
@@ -6823,6 +6882,9 @@ pub struct SellerListing {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// "Form: raw | Condition: near-mint".
     pub product_summary: Option<String>,
     /// A graded card's grading, without its certification number until the seller adds it.
@@ -6875,6 +6937,11 @@ impl SellerListing {
     /// its price, quantity or limits.
     pub fn channel_only(&self) -> bool {
         self.publication_scope.as_deref() == Some("channel-only")
+    }
+
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
     }
 
     /// See [`left_in_stock`].
@@ -7351,6 +7418,9 @@ pub struct ListingRow {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub product_measure_snapshot: Option<serde_json::Value>,
     pub storage_location_name: Option<String>,
@@ -7375,6 +7445,11 @@ pub struct ListingRow {
 }
 
 impl ListingRow {
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
+    }
+
     /// See [`active_photos`].
     pub fn active_photos(&self) -> Vec<&ListingPhoto> {
         active_photos(&self.evidence)
@@ -7648,6 +7723,8 @@ pub struct OfferMatch {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub price_amount: String,
@@ -7765,6 +7842,8 @@ pub struct SubmittedOffer {
     pub selected_options: Vec<Selected>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub price_amount: String,
     pub price_currency_code: Option<String>,
@@ -11071,7 +11150,7 @@ pub trait Imports {
         attempt: &str,
         body: &RowFix,
     ) -> Result<ImportResolution, ApiError>;
-    /// The storage locations a row or a batch may name (`limit=100&offset=0`, not archived).
+    /// Every storage location a row or a batch may name: all that are not archived.
     async fn import_locations(&self) -> Result<LocationList, ApiError>;
     /// The native template or the account's inventory as CSV (`templates/native-csv`,
     /// `exports/native-csv`): the API's answer as it came, to pass on.
@@ -11119,7 +11198,7 @@ impl Imports for Caller<'_> {
     }
 
     async fn import_locations(&self) -> Result<LocationList, ApiError> {
-        self.read(&format!("{LOCATIONS}?limit=100&offset=0"), INVENTORY).await
+        self.read(LOCATIONS, INVENTORY).await
     }
 
     async fn import_csv(&self, which: &str) -> Result<reqwest::Response, ApiError> {
@@ -12345,9 +12424,25 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// What eBay will not take a new listing with, as Channels found it.
+    pub problems: Vec<EbaySetupProblem>,
+    /// eBay shows something working again that the last check found broken, so it is checked now.
+    pub rechecking: bool,
     /// The seller lets Chase Sets create eBay inventory locations.
     #[serde(rename = "canCreateLocations")]
     pub can_create_locations: bool,
+}
+
+/// A chosen policy or location that stops new eBay listings (`SetupProblem`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbaySetupProblem {
+    /// `fulfillment`, `payment`, `return` or `location`.
+    pub item: String,
+    /// The policy ID, or the eBay location's key.
+    pub key: String,
+    /// `missing` from eBay, or `unusable`: a policy for vehicles only, or a location turned off.
+    pub reason: String,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.
@@ -12469,7 +12564,7 @@ impl EbayCalls for Caller<'_> {
     }
 
     async fn setup_locations(&self) -> Result<Vec<SetupLocation>, ApiError> {
-        let list: SetupLocations = self.read(&format!("{LOCATIONS}?includeArchived=false&limit=200"), INVENTORY).await?;
+        let list: SetupLocations = self.read(LOCATIONS, INVENTORY).await?;
         Ok(list.items)
     }
 }

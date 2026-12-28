@@ -181,6 +181,11 @@
       "portName": "addressVerificationProvider",
       "providedBy": "platform-api",
       "purpose": "Verifies buyer-saved shipping addresses through the configured postage provider before Identity commits address snapshots."
+    },
+    {
+      "portName": "accountWallet",
+      "providedBy": "settlement",
+      "purpose": "Read what an account's Wallet holds before the account is closed, so an account that still has or owes money closes only for an enforcement reason."
     }
   ],
   "apiDeployables": ["platform-api"],

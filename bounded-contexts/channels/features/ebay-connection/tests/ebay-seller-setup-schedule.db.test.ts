@@ -17,7 +17,7 @@ import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbaySellerSetupReconciliation } from "../api/setup-reconciliation";
 import { ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
 import { createEbaySellerSetupReconciliationProjector } from "../read-model/setup-reconciliation-projection";
-import { readEbaySetupJson, type SetupRead } from "../api/setup-listing";
+import { EbaySelectedItemAbsent, readEbaySetupJson, type SetupRead } from "../api/setup-listing";
 import type { ChannelHealthObservation } from "../../connection-health/domain/contracts";
 
 const f = fixture("setup_reconciliation");
@@ -38,7 +38,7 @@ beforeEach(async () => {
     ]);
 });
 
-async function harness() {
+async function harness(accountId = owner) {
   let ms = Date.parse(at);
   const now = () => new Date(ms);
   const advance = (seconds: number) => {
@@ -55,17 +55,10 @@ async function harness() {
     accessExpiresAt: "2030-01-01T00:00:00.000Z",
     refresh: { kind: "present", token: "synthetic-refresh", expiresAt: "2030-01-01T00:00:00.000Z" },
   });
-  const { connectionId } = await f.connect(r);
-  const target = { accountId: owner, connectionId };
+  vi.mocked(r.provider.identity).mockResolvedValue(`synthetic-subject-${accountId}`);
+  const { connectionId } = await f.connect(r, accountId);
+  const target = { accountId, connectionId };
   const connectionStream = `channels.connection-${connectionId}`;
-  const select = createEbaySellerSetupRuntime({
-    db: f.db(),
-    eventStore,
-    ebayConnection: r.service,
-    read: setupRead,
-    now,
-    storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
-  }).select;
   const connections = createChannelConnectionRuntime({ db: f.db(), eventStore });
   const health = createConnectionHealthRuntime({
     db: f.db(),
@@ -77,7 +70,16 @@ async function harness() {
   const attention = createConnectionAttentionRuntime({ db: f.db(), eventStore, connectionHealth: health });
   const submit = vi.spyOn(health, "submitObservation");
   const read = vi.fn<SetupRead>(setupRead);
-  const admission = { environment: "sandbox" as const, ...target };
+  const setup = (reading: SetupRead = setupRead) =>
+    createEbaySellerSetupRuntime({
+      db: f.db(),
+      eventStore,
+      ebayConnection: r.service,
+      health,
+      read: reading,
+      now,
+      storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
+    });
   const pool = f.db();
   const db: PgTransactionalPool = {
     ...pool,
@@ -104,7 +106,6 @@ async function harness() {
       eventStore,
       ebayConnection: r.service,
       health,
-      admission,
       read,
       now,
       ...overrides,
@@ -135,7 +136,7 @@ async function harness() {
     };
   }
   const selectGeneration = async (previous = 0) => {
-    await select(target, choice(previous), context());
+    await setup().select(target, choice(previous), context(accountId));
     const lifecycle = await events(connectionStream);
     for (const event of lifecycle) await connections.projectors[0].handlers[event.eventType]!(toTransportEvent(event));
     return {
@@ -195,8 +196,35 @@ async function harness() {
     health,
     attention,
     submit,
+    setup,
     r,
   };
+}
+
+/** An empty list of payment policies, which eBay does not explain. */
+const unlistedPayment: SetupRead = async (url, token, signal) =>
+  url.includes("payment_policy?") ? { total: 0 } : setupRead(url, token, signal);
+/** eBay's answers once the chosen payment policy is gone. */
+const withoutPayment: SetupRead = async (url, token, signal) => {
+  if (url.endsWith("/payment_policy/payment-1")) throw new EbaySelectedItemAbsent();
+  return unlistedPayment(url, token, signal);
+};
+const paymentGone = { item: "payment", key: "payment-1", reason: "missing" };
+
+/** Sellers whose check is due first and cannot be claimed, all since the same microsecond. */
+async function unclaimable(count: number) {
+  await f.db().query(
+    `WITH ghost AS (SELECT 'chn_ghost_'||lpad(n::text,2,'0') AS id FROM generate_series(1,$2::integer) n),
+       bound AS (INSERT INTO channels_ebay_seller_bindings
+         (binding_id,account_id,environment,subject_fingerprint,subject_key_id,iv,ciphertext,tag,
+          current_connection_id,credential_reference,capabilities)
+         SELECT id,'acc_ghost','sandbox','v1:ebay-subject-root-v1:'||repeat(md5(id),2),'synthetic',
+           decode(repeat('00',12),'hex'),'\\x00',decode(repeat('00',16),'hex'),id,id,'[]' FROM ghost),
+       started AS (INSERT INTO channels_ebay_setup_lifecycle (connection_id) SELECT id FROM ghost RETURNING connection_id)
+       INSERT INTO channels_ebay_setup_cycles (connection_id,setup_generation,account_id,selected_at,policy_revision,due_at)
+       SELECT connection_id,1,'acc_ghost',now(),'fallback',$1::timestamptz FROM started`,
+    ["2026-11-20T00:00:00.123456Z", count],
+  );
 }
 
 describe("ebay-seller-setup-schedule", () => {
@@ -267,7 +295,7 @@ describe("ebay-seller-setup-schedule", () => {
     h.advance(-1);
     const first = await h.publishPolicy();
     expect(await runner.sweep()).toBe(0);
-    expect(await h.rows()).toMatchObject([{ policy_revision: first.revision, schedule_generation: "2", attempt: 0 }]);
+    expect(await h.rows()).toMatchObject([{ policy_revision: "fallback", schedule_generation: "1", attempt: 0 }]);
     h.advance(1);
     h.read.mockRejectedValue(new Error("synthetic incomplete"));
     let revision = first.revision;
@@ -286,21 +314,21 @@ describe("ebay-seller-setup-schedule", () => {
       expect(await runner.sweep()).toBe(0);
       h.advance(1);
     }
-    const observations = await h.observations();
-    const expectedId = (policyRevision: string, generation: number) =>
-      healthDigest(["ebay-seller-setup", h.target.connectionId, 1, policyRevision, generation]);
-    expect(observations.map((entry) => [entry.sourceAttempt, entry.sourceWorkId])).toEqual([
-      [1, expectedId(first.revision, 2)],
-      [2, expectedId(first.revision, 2)],
-      [3, expectedId(revision, 3)],
-      [4, expectedId(revision, 3)],
-      [5, expectedId(revision, 3)],
+    const facts = (await h.facts()).map(({ payload }) => payload as { result: string; scheduleGeneration: number });
+    expect(facts.map(({ result, scheduleGeneration }) => [result, scheduleGeneration])).toEqual([
+      ["unknown", 2],
+      ["unknown", 2],
+      ["unknown", 3],
+      ["unknown", 3],
+      ["unknown", 3],
     ]);
+    // An eBay that does not answer says nothing about the seller's setup.
+    expect(await h.observations()).toEqual([]);
     h.read.mockImplementation(setupRead);
     expect(await runner.sweep()).toBe(1);
     expect((await h.observations()).at(-1)).toMatchObject({
       sourceAttempt: 1,
-      sourceWorkId: expectedId(revision, 4),
+      sourceWorkId: healthDigest(["ebay-seller-setup", h.target.connectionId, 1, revision, 4]),
       outcome: "success",
     });
   });
@@ -388,16 +416,12 @@ describe("ebay-seller-setup-schedule", () => {
     expect(h.read).not.toHaveBeenCalled();
   });
 
-  it("refuses unadmitted and foreign authority before transport", async () => {
+  it("checks only this environment's Connections, and settles one it may not read as unknown", async () => {
     const h = await harness();
     await h.start();
     const rows = await h.rows();
-    expect(await h.runner({ admission: undefined }).sweep()).toBe(0);
-    expect(await h.runner({ ebayConnection: { ...h.r.service, environment: null } }).sweep()).toBe(0);
-    expect(await h.runner({ admission: { ...h.target, accountId: "acc_other", environment: "sandbox" } }).sweep()).toBe(
-      0,
-    );
-    expect(await h.runner({ admission: { ...h.target, environment: "production" as "sandbox" } }).sweep()).toBe(0);
+    for (const environment of [null, "production" as const])
+      expect(await h.runner({ ebayConnection: { ...h.r.service, environment } }).sweep()).toBe(0);
     expect(await h.rows()).toEqual(rows);
     await f
       .db()
@@ -407,6 +431,57 @@ describe("ebay-seller-setup-schedule", () => {
     expect(await h.runner().sweep()).toBe(1);
     expect(await h.runner().readEligibility(h.target)).toMatchObject({ result: "unknown", eligible: false });
     expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("checks every seller in turn, one each pass, and is not stopped by one it cannot claim", async () => {
+    const first = await harness();
+    await first.start();
+    const second = await harness("acc_second");
+    await second.start();
+    const third = await harness("acc_third");
+    await third.start();
+    const runner = first.runner();
+    expect(await runner.sweep()).toBe(1);
+    expect(first.read).toHaveBeenCalledTimes(4);
+    const facts = async () =>
+      (await Promise.all([first, second, third].map((h) => h.facts()))).map((all) => all.length);
+    expect((await facts()).reduce((sum, count) => sum + count)).toBe(1);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.sweep()).toBe(1);
+    expect(await facts()).toEqual([1, 1, 1]);
+    expect(await runner.sweep()).toBe(0);
+    expect(first.read).toHaveBeenCalledTimes(12);
+
+    first.advance(cadence);
+    await f
+      .db()
+      .query("UPDATE channels_ebay_setup_cycles SET attempt=5,due_at=due_at-interval '1 hour' WHERE account_id=$1", [
+        "acc_second",
+      ]);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.sweep()).toBe(1);
+    expect(await facts()).toEqual([2, 1, 2]);
+    await expect(runner.sweep()).rejects.toThrow("seller-setup-attempt-budget-exhausted");
+  });
+
+  it("tries a bounded number in one pass and goes on behind them in the next", async () => {
+    const h = await harness();
+    await h.start();
+    await unclaimable(75);
+    const runner = h.runner();
+    expect(await runner.sweep()).toBe(0);
+    expect(h.read).not.toHaveBeenCalled();
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current" });
+  });
+
+  it("reaches a seller behind any number of due ones it cannot claim", async () => {
+    const h = await harness();
+    await h.start();
+    await unclaimable(25);
+    expect(await h.runner().sweep()).toBe(1);
+    expect(await h.runner().readEligibility(h.target)).toMatchObject({ result: "current" });
+    expect(await h.runner().sweep()).toBe(0);
   });
 });
 
@@ -437,7 +512,7 @@ describe("ebay-seller-setup-reconciliation-pagination", () => {
       const url = new URL(input);
       if (url.pathname.includes("fulfillment_policy")) {
         if (mode === "deletion-plus-incomplete") throw new Error("synthetic incomplete item");
-        return { total: 1, fulfillmentPolicies: [policy("fulfillment", "changed material")] };
+        return { total: 1, fulfillmentPolicies: [policy("fulfillment", "renamed")] };
       }
       if (url.pathname.endsWith("/location/warehouse-1")) {
         const transport = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -501,17 +576,21 @@ describe("ebay-seller-setup-reconciliation-pagination", () => {
 });
 
 describe("ebay-seller-setup-attention-recovery", () => {
-  it("publishes first drift without early system pause and closes the shipped reason only on a fresh current read", async () => {
+  it("says once that a chosen policy is gone, never pauses updates for it, and clears it when it is back", async () => {
     const h = await harness();
     await h.start();
-    const changed: SetupRead = async (url, token, signal) =>
-      url.includes("payment_policy")
-        ? { total: 1, paymentPolicies: [policy("payment", "changed material")] }
-        : setupRead(url, token, signal);
-    h.read.mockImplementation(changed);
+    h.read.mockImplementation(withoutPayment);
     const runner = h.runner();
-    expect(await runner.sweep()).toBe(1);
-    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "attention-required", eligible: false });
+    // Five days, which is more failures in a row than any other health reason is allowed.
+    for (let day = 0; day < 5; day++) {
+      expect(await runner.sweep()).toBe(1);
+      expect(await runner.readEligibility(h.target)).toMatchObject({
+        result: "attention-required",
+        eligible: false,
+        problems: [paymentGone],
+      });
+      h.advance(cadence);
+    }
     expect(await h.observations()).toHaveLength(1);
     expect(await h.health.readConnectionHealth(h.target)).toMatchObject({
       systemPaused: false,
@@ -519,30 +598,245 @@ describe("ebay-seller-setup-attention-recovery", () => {
       health: { state: "degraded" },
     });
     expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [{ reasonCode: "seller-setup" }] }]);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      h.advance(cadence);
-      expect(await runner.sweep()).toBe(1);
-    }
-    expect(await h.health.readConnectionHealth(h.target)).toMatchObject({ systemPaused: true });
     h.read.mockImplementation(setupRead);
-    h.advance(cadence);
     expect(await runner.sweep()).toBe(1);
-    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current", eligible: true });
+    const fact = await runner.readEligibility(h.target);
+    expect(fact).toMatchObject({ result: "current", eligible: true });
+    expect(fact).not.toHaveProperty("problems");
     expect(await h.health.readConnectionHealth(h.target)).toMatchObject({
       systemPaused: false,
       health: { reasons: [{ reasonCode: "seller-setup", state: "closed" }] },
     });
     expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [] }]);
+
+    // The same policy going again is a new problem, so the seller hears of it again.
+    h.read.mockImplementation(withoutPayment);
+    h.advance(cadence);
+    expect(await runner.sweep()).toBe(1);
+    expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [{ reasonCode: "seller-setup" }] }]);
+    expect(await h.health.readConnectionHealth(h.target)).toMatchObject({ systemPaused: false });
+  });
+
+  it("never calls a policy gone because eBay's list left it out", async () => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(unlistedPayment);
+    expect(await h.runner().sweep()).toBe(1);
+    const fact = await h.runner().readEligibility(h.target);
+    expect(fact).toMatchObject({ result: "unknown" });
+    expect(fact).not.toHaveProperty("problems");
+    expect(await h.observations()).toEqual([]);
+    expect(await h.setup(unlistedPayment).load(h.target)).toMatchObject({ problems: [], rechecking: false });
+  });
+
+  it("keeps a known problem through a policy revision until a new check decides", async () => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    await h.publishPolicy();
+    h.advance(cadence);
+    const problems = async () => (await h.setup(withoutPayment).load(h.target)).problems;
+    const claim = (await runner.claim(h.target))!;
+    expect(claim.scheduleGeneration).toBe(3);
+    expect(await problems()).toEqual([paymentGone]);
+    h.read.mockRejectedValue(new DOMException("synthetic outage", "NetworkError"));
+    expect(await runner.process(claim)).toBe(true);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "unknown", problems: [paymentGone] });
+    h.read.mockImplementation(setupRead);
+    h.advance(60);
+    expect(await runner.sweep()).toBe(1);
+    expect(await problems()).toEqual([]);
+  });
+
+  it("checks right away when the seller fixed it on eBay and opens the page", async () => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    const checkedAt = h.now().getTime();
+    const due = async () => (await h.rows())[0]!.due_at!.getTime();
+    expect(await h.setup(withoutPayment).load(h.target)).toMatchObject({ problems: [paymentGone], rechecking: false });
+    expect(await due()).toBe(checkedAt + cadence * 1000);
+    h.advance(20);
+    // Opened again and again, it still asks eBay at most once a minute.
+    for (let open = 0; open < 2; open++)
+      expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: true });
+    expect(await due()).toBe(checkedAt + 60_000);
+    h.advance(40);
+    h.read.mockImplementation(setupRead);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current" });
+    expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [] }]);
+    expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: false });
+    expect(await due()).toBe(h.now().getTime() + cadence * 1000);
+  });
+
+  it.each([
+    ["finishes", 2],
+    ["never finishes", 4],
+  ] as const)("checks once more when the seller fixes it while a check runs that %s", async (end, attempts) => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    h.advance(cadence);
+    // Late in its tries, so the usual next one would be hours away.
+    await f.db().query("UPDATE channels_ebay_setup_cycles SET attempt=$1", [attempts - 1]);
+    const claim = (await runner.claim(h.target))!;
+    expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: true });
+    if (end === "finishes") expect(await runner.process(claim)).toBe(true);
+    else {
+      h.advance(61);
+      expect(await runner.sweep()).toBe(1);
+    }
+    expect(await runner.readEligibility(h.target)).toMatchObject({ problems: [paymentGone] });
+    expect((await h.rows())[0]!.due_at!.getTime()).toBe(h.now().getTime() + 60_000);
+    h.read.mockImplementation(setupRead);
+    h.advance(60);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current" });
+    expect((await h.rows())[0]!.due_at!.getTime()).toBe(h.now().getTime() + cadence * 1000);
+  });
+
+  it("does not say it is checking when no check will run", async () => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(withoutPayment);
+    expect(await h.runner().sweep()).toBe(1);
+    await f.db().query("UPDATE channels_ebay_setup_cycles SET due_at=NULL");
+    expect(await h.setup().load(h.target)).toMatchObject({ problems: [paymentGone], rechecking: false });
+  });
+
+  it.each(["the save", "the check"])("leaves no old problem behind when %s commits first", async (first) => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(withoutPayment);
+    const observed = signal();
+    const settle = signal();
+    const sweep = h
+      .runner({
+        ebayConnection: {
+          environment: "sandbox",
+          async withSellerSetupCredential(target, work, transaction) {
+            const result = await h.r.service.withSellerSetupCredential(target, work, transaction);
+            observed.resolve();
+            await settle.promise;
+            return result;
+          },
+        },
+      })
+      .sweep();
+    await observed.promise;
+    // The save is inside its transaction, reading eBay's lists, while the check goes on to record.
+    const reading = signal();
+    const save = signal();
+    const saving = h
+      .setup(async (...request) => {
+        reading.resolve();
+        await save.promise;
+        return setupRead(...request);
+      })
+      .select(h.target, choice(1), context());
+    await reading.promise;
+    try {
+      if (first === "the save") {
+        save.resolve();
+        await saving;
+        settle.resolve();
+        expect(await sweep).toBe(0);
+      } else {
+        settle.resolve();
+        expect(await sweep).toBe(1);
+        expect(await h.attention.listOpenAttention(h.target)).toMatchObject([
+          { health: [{ reasonCode: "seller-setup" }] },
+        ]);
+        h.advance(1);
+        save.resolve();
+        await saving;
+      }
+    } finally {
+      settle.resolve();
+      save.resolve();
+    }
+    expect(await h.setup().load(h.target)).toMatchObject({
+      selection: { setupGeneration: 2 },
+      problems: [],
+      rechecking: false,
+    });
+    for (const open of await h.attention.listOpenAttention(h.target)) expect(open.health).toEqual([]);
+    await h.project((await h.events(`channels.ebay-seller-setup-${h.target.connectionId}`)).at(-1)!);
+    expect(await h.rows()).toMatchObject([{ retired: true }, { setup_generation: "2", retired: false, attempt: 0 }]);
+    expect(await h.runner().readEligibility(h.target)).toBeNull();
+  });
+
+  it("keeps what eBay last said while eBay does not answer, and never calls that a problem", async () => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    const outage = new DOMException("synthetic outage", "NetworkError");
+    h.read.mockRejectedValue(outage);
+    for (const wait of [60, 300, 1800, 7200, cadence]) {
+      expect(await runner.sweep()).toBe(1);
+      h.advance(wait);
+    }
+    const silent = await runner.readEligibility(h.target);
+    expect(silent).toMatchObject({ result: "unknown" });
+    expect(silent).not.toHaveProperty("problems");
+    expect(await h.observations()).toEqual([]);
+    expect((await h.setup().load(h.target)).problems).toEqual([]);
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    h.read.mockRejectedValue(outage);
+    h.advance(cadence);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "unknown", problems: [paymentGone] });
+    expect(await h.observations()).toHaveLength(1);
+  });
+
+  it("tells the seller what is wrong and clears it as soon as they choose again", async () => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(withoutPayment);
+    expect(await h.runner().sweep()).toBe(1);
+    expect((await h.setup(withoutPayment).load(h.target)).problems).toEqual([paymentGone]);
+    // Without a full answer the page still shows what the check found.
+    const partly: SetupRead = async (url, token, signal) => {
+      if (url.includes("payment_policy")) throw new Error("synthetic incomplete");
+      return setupRead(url, token, signal);
+    };
+    expect((await h.setup(partly).load(h.target)).problems).toEqual([paymentGone]);
+    h.advance(60);
+    await h.setup().select(h.target, choice(1), context());
+    expect((await h.setup().load(h.target)).problems).toEqual([]);
+    expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [] }]);
+    expect((await h.observations()).map(({ outcome }) => outcome)).toEqual(["failure", "success"]);
+  });
+
+  it("leaves the attention open when the seller saves a location eBay has turned off", async () => {
+    const h = await harness();
+    await h.start();
+    const shut: SetupRead = async (url, token, signal) =>
+      url.includes("/location")
+        ? { total: 1, limit: 100, locations: [{ ...location(), merchantLocationStatus: "DISABLED" }] }
+        : setupRead(url, token, signal);
+    h.read.mockImplementation(shut);
+    expect(await h.runner().sweep()).toBe(1);
+    h.advance(60);
+    await h.setup(shut).select(h.target, choice(1), context());
+    expect((await h.setup(shut).load(h.target)).problems).toEqual([
+      { item: "location", key: "warehouse-1", reason: "unusable" },
+    ]);
+    expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [{ reasonCode: "seller-setup" }] }]);
   });
 
   it("submits current while seller-paused without mutating or resuming the seller lifecycle", async () => {
     const h = await harness();
     await h.start();
-    h.read.mockImplementation(async (url, token, signal) =>
-      url.includes("payment_policy")
-        ? { total: 1, paymentPolicies: [policy("payment", "changed material")] }
-        : setupRead(url, token, signal),
-    );
+    h.read.mockImplementation(withoutPayment);
     const runner = h.runner();
     expect(await runner.sweep()).toBe(1);
     const before = await h.attention.listOpenAttention(h.target);

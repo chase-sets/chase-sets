@@ -1,10 +1,67 @@
-use crate::{check::*, material::*};
-use chase_sets_channels_connection_health_runner::health::Outcome;
+use crate::{
+    check::*,
+    material::*,
+    problems::{LOCATION, Problem, Reason, find, recorded, stops},
+};
+use chase_sets_channels_connection_health_runner::health::{self, Outcome};
+use chase_sets_channels_ebay_setup_runner::Selection;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
 const RULES_TS: &str = include_str!("../../../domain/setup-reconciliation.ts");
 const MATERIAL_TS: &str = include_str!("../../../domain/setup-material.ts");
 const LISTING_TS: &str = include_str!("../../setup-listing.ts");
+
+/// The incumbent's rules this crate has its own copy of, each with the digest of its text
+/// without line breaks and indentation. One that changes has to be read again, and its
+/// change made here.
+const RULES_OF: [(&str, &str, &str); 6] = [
+    (
+        "domain/setup-problems.ts",
+        include_str!("../../../domain/setup-problems.ts"),
+        "bf47578f9f4ad88c2fe2ff57f4bce50fc06add2a95b10015764493a6a1533992",
+    ),
+    (
+        "domain/setup-reconciliation.ts",
+        RULES_TS,
+        "b6a3ba3d8942f422e262c8a0d0c30a9bafdbaff1ead20c0ad69130ea11e01d55",
+    ),
+    (
+        "read-model/setup-problems.ts",
+        include_str!("../../../read-model/setup-problems.ts"),
+        "e08e5158d12fe5e5fdc6215d1315c0b60b1f9dfbe1f08b62f07250e774afab35",
+    ),
+    (
+        "api/setup-health.ts",
+        include_str!("../../setup-health.ts"),
+        "b223fa2c97bb2c86c09b7899d3478e60feefba12570b36cf689a6f08d6a89794",
+    ),
+    (
+        "api/setup-observation.ts",
+        include_str!("../../setup-observation.ts"),
+        "28ac19c7794c3d7c025063f3b351fd2cbd3035550c641740b6235903a779c22c",
+    ),
+    (
+        "api/setup-reconciliation.ts",
+        include_str!("../../setup-reconciliation.ts"),
+        "aa5f695af29c160465417f4d32b9f62a4c977503cc088e33c4eab2240d2ec2f8",
+    ),
+];
+
+#[test]
+fn the_rules_are_the_incumbents() {
+    let digest = |text: &str| -> String {
+        let hash = Sha256::digest(flat(text).as_bytes());
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
+    };
+    let changed: Vec<_> = RULES_OF
+        .iter()
+        .map(|(name, source, known)| (name, digest(source), known))
+        .filter(|(_, now, known)| now != *known)
+        .collect();
+    assert_eq!(changed, []);
+}
 
 /// Text without its line breaks and indentation.
 fn flat(text: &str) -> String {
@@ -37,30 +94,92 @@ fn a_check_is_known_by_the_incumbent_names() {
         assert_eq!(check(revision, 1).work(), work);
         assert_eq!(check(revision, 4).work(), work);
     }
-    assert_eq!(
-        check("fallback", 1).fingerprint(),
-        "752b9bd829d1bc9ed2b7af3b7479dbe21b53a275cdf1f638a1af523f90551afc"
-    );
     let at = "2026-12-25T00:00:00.000Z";
-    for (found, result, eligible, outcome) in [
-        (Found::Current, "current", true, Outcome::Success),
-        (
-            Found::Changed,
-            "attention-required",
-            false,
-            Outcome::Failure,
-        ),
-        (Found::Unknown, "unknown", false, Outcome::Failure),
+    let fact = |found, problems: &[Problem]| check("fallback", 1).eligibility(found, problems, at);
+    for (found, result, eligible) in [
+        (Found::Current, "current", true),
+        (Found::Broken, "attention-required", false),
+        (Found::Unknown, "unknown", false),
     ] {
         assert_eq!(
-            check("fallback", 1).eligibility(found, at),
+            fact(found, &[]),
             json!({
                 "schemaVersion": "ChannelSellerSetupEligibility/v1", "connectionId": "chn_1",
                 "setupGeneration": 2, "scheduleGeneration": 3, "result": result,
                 "eligible": eligible, "observedAt": at,
             })
         );
-        assert_eq!(found.outcome(), outcome);
+        assert!(RESULTS.contains(&result));
+    }
+    let problems = [
+        problem("return", "return-1", Reason::Missing),
+        problem(LOCATION, "warehouse-1", Reason::Unusable),
+    ];
+    assert_eq!(
+        fact(Found::Broken, &problems)["problems"],
+        json!([
+            { "item": "return", "key": "return-1", "reason": "missing" },
+            { "item": "location", "key": "warehouse-1", "reason": "unusable" },
+        ])
+    );
+}
+
+fn problem(item: &'static str, key: &str, reason: Reason) -> Problem {
+    Problem {
+        item,
+        key: key.into(),
+        reason,
+    }
+}
+
+/// The digest of a problem is recorded from `setupHealthAnswer`.
+#[test]
+fn health_hears_of_a_problem_once_and_of_its_end() {
+    let known = |state| health::Reason {
+        reason_code: REASON.into(),
+        generation: 1,
+        fingerprint: "a".repeat(64),
+        state,
+        consecutive_failures: 1,
+        trailing_failures: 1,
+        opening: health::Opening {
+            source_work_id: "b".repeat(64),
+            source_attempt: 1,
+            occurred_at: "2026-12-25T00:00:00.000Z".into(),
+        },
+        last_occurred_at: "2026-12-25T00:00:00.000Z".into(),
+    };
+    let setup = "752b9bd829d1bc9ed2b7af3b7479dbe21b53a275cdf1f638a1af523f90551afc";
+    let this = "93ca5f1b2334cb395c4d92abca685d706a106effc335b02a12b5b4c30471bf42";
+    let same = "a".repeat(64);
+    let [open, failing, closed] = [
+        health::State::Degraded,
+        health::State::Failing,
+        health::State::Closed,
+    ]
+    .map(known);
+    let check = check("fallback", 2);
+    for (found, known, told) in [
+        (Found::Current, None, Some((Outcome::Success, setup))),
+        (
+            Found::Current,
+            Some(&open),
+            Some((Outcome::Success, &*same)),
+        ),
+        (
+            Found::Current,
+            Some(&closed),
+            Some((Outcome::Success, &*same)),
+        ),
+        (Found::Broken, None, Some((Outcome::Failure, this))),
+        (Found::Broken, Some(&open), None),
+        (Found::Broken, Some(&failing), None),
+        (Found::Broken, Some(&closed), Some((Outcome::Failure, this))),
+        (Found::Unknown, None, None),
+        (Found::Unknown, Some(&open), None),
+    ] {
+        let told = told.map(|(outcome, name)| (outcome, name.to_owned()));
+        assert_eq!(check.told(found, known), told, "{found:?} {known:?}");
     }
 }
 
@@ -72,7 +191,7 @@ fn a_check_is_due_when_the_incumbent_has_it_due() {
         due: 7 + CADENCE,
     };
     for attempt in 1..=ATTEMPTS {
-        for found in [Found::Current, Found::Changed] {
+        for found in [Found::Current, Found::Broken] {
             assert_eq!(check("fallback", attempt).next(found, 7), cycle);
         }
     }
@@ -176,50 +295,172 @@ fn listed(kind: &str, item: Value) -> Option<Listed> {
     }
 }
 
-/// The fingerprints are recorded from `materialFingerprint`.
+/// `coversOnlyMotors`, and a location that eBay has turned off. Whatever else a seller
+/// changes there is no matter.
 #[test]
-fn material_has_the_incumbent_fingerprint() {
-    for (kind, id, expected) in [
-        (
-            "fulfillment",
-            "fulfillment-1",
-            "83dc06b09a581604171ac24b25309a22426456b41c5cbee20f3ece70b2871d5e",
-        ),
-        (
-            "payment",
-            "payment-1",
-            "1a03e9a8e957f2740bbe4b09d2eade1f178be82ef6543405ce29c48a1706cecc",
-        ),
-        (
-            "return",
-            "return-1",
-            "ce3a38c17d02bf3325dad0868f95eef20f7e3de90b90ba9e7a4728b577334489",
-        ),
-        (
-            "location",
-            "warehouse-1",
-            "0a1459ab57c133cd1633729bb1c10cf6d0e5f92c7209601d8a2543cdafc11325",
-        ),
-    ] {
-        let listed = listed(kind, item(kind)).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[id], format!("v1:{expected}"), "{kind}");
+fn what_no_card_can_be_listed_with_is_told_from_the_rest() {
+    let [cards, motors] = ["ALL_EXCLUDING_MOTORS_VEHICLES", "MOTORS_VEHICLES"]
+        .map(|name| json!({ "name": name, "default": true }));
+    for kind in ["fulfillment", "payment", "return"] {
+        for (types, usable) in [
+            (json!([motors]), false),
+            (json!([motors, motors]), false),
+            (json!([motors, cards]), true),
+            (json!([cards]), true),
+            (json!([]), true),
+        ] {
+            let mut item = item(kind);
+            item["categoryTypes"] = types.clone();
+            let id = format!("{kind}-1");
+            assert_eq!(listed(kind, item).unwrap()[&id], usable, "{kind} {types}");
+        }
+        let mut item = item(kind);
+        item.as_object_mut().unwrap().remove("categoryTypes");
+        item["name"] = "Another name".into();
+        assert_eq!(listed(kind, item).unwrap(), usable([format!("{kind}-1")]));
     }
-    for (text, expected) in [
-        (
-            r#"{"name":"n","marketplaceId":"EBAY_US","paymentPolicyId":"p","zero":-0,"one":1.0,"half":0.5,"third":0.3333333333333333,"big":12345678901234567890,"far":1e21,"near":1e-7,"list":[2.50,1E2]}"#,
-            "0e7c0e42e995dda7b0c321217290ec2e1f1730e7108991bd31c11aa38e3bd4ee",
-        ),
-        (
-            r#"{"paymentPolicyId":"p","marketplaceId":"EBAY_US","name":"Caf\u00e9 \ud83d\ude00","description":"one\n\ttwo \"three\" \\ \u2028","\uff61":1,"\ud83d\ude00":2,"10":3,"9":4,"__proto__":{"b":[],"a":{}}}"#,
-            "4b471bc5892d8baf96e76040bf4538800e6660458de2fc7369fd60e2d860f4c1",
-        ),
-    ] {
-        let item = serde_json::from_str(text).unwrap();
+    for (status, on) in [("ENABLED", true), ("DISABLED", false), ("ANOTHER", true)] {
+        let mut item = item("location");
+        item["merchantLocationStatus"] = status.into();
+        assert_eq!(listed("location", item).unwrap()["warehouse-1"], on);
+    }
+}
+
+fn usable<const N: usize>(ids: [String; N]) -> Listed {
+    ids.map(|id| (id, true)).into()
+}
+
+/// A choice whose policies are not in the order eBay is asked for them.
+fn chosen(locations: &[&str]) -> Selection {
+    let material = format!("v1:{}", "a".repeat(64));
+    let policy = |kind: &str| json!({ "policyType": kind, "policyId": format!("{kind}-1"), "materialFingerprint": material });
+    let policies = ["return", "fulfillment", "payment"].map(policy);
+    let pairs = locations.iter().enumerate().map(|(at, key)| {
+        json!({ "storageLocationId": format!("s{at}"), "merchantLocationKey": key, "materialFingerprint": material })
+    });
+    Selection::read(&json!({
+        "connectionId": "chn_1", "setupGeneration": 2,
+        "policies": policies,
+        "locationPairs": pairs.collect::<Vec<_>>(),
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_problem_is_named_once_in_the_order_the_seller_chose() {
+    let whole = || {
+        let policies = KINDS
+            .iter()
+            .map(|kind| (kind.name, usable([format!("{}-1", kind.name)])));
+        let mut lists: HashMap<&str, Listed> = policies.collect();
+        lists.insert(LOCATION, usable(["a".into(), "b".into()]));
+        lists
+    };
+    let choice = chosen(&["b", "a", "b"]);
+    assert_eq!(find(&choice, &whole()), []);
+
+    let mut lists = whole();
+    for kind in ["return", "payment", LOCATION] {
+        lists.insert(kind, Listed::new());
+    }
+    lists
+        .get_mut("fulfillment")
+        .unwrap()
+        .insert("fulfillment-1".into(), false);
+    let problems = find(&choice, &lists);
+    assert_eq!(
+        problems,
+        [
+            problem("return", "return-1", Reason::Missing),
+            problem("fulfillment", "fulfillment-1", Reason::Unusable),
+            problem("payment", "payment-1", Reason::Missing),
+            problem(LOCATION, "b", Reason::Missing),
+            problem(LOCATION, "a", Reason::Missing),
+        ]
+    );
+    // A list that was not read says nothing.
+    lists.remove("return");
+    lists.remove(LOCATION);
+    assert_eq!(find(&choice, &lists), problems[1..3]);
+
+    // A policy stops every location, and a location only itself.
+    assert!(stops(&problems[..1], "a") && stops(&problems[3..4], "b"));
+    assert!(!stops(&problems[3..4], "a") && !stops(&[], "a"));
+}
+
+/// What the incumbent makes of each of these was recorded.
+#[test]
+fn what_a_check_recorded_is_read_as_the_incumbent_reads_it() {
+    let found = [
+        problem("payment", "payment-1", Reason::Unusable),
+        problem(LOCATION, &"\u{1f600}".repeat(128), Reason::Missing),
+    ];
+    let at = "2026-12-25T00:00:00.000Z";
+    let stored =
+        |found, problems: &[Problem]| check("fallback", 1).eligibility(found, problems, at);
+    for result in [Found::Broken, Found::Unknown] {
         assert_eq!(
-            listed("payment", item).unwrap()["p"],
-            format!("v1:{expected}")
+            recorded(&stored(result, &found)).as_deref(),
+            Some(&found[..])
         );
+        assert_eq!(recorded(&stored(result, &[])), Some(Vec::new()));
+    }
+    assert_eq!(recorded(&stored(Found::Current, &[])), Some(Vec::new()));
+    let known = stored(Found::Broken, &found);
+    for (at, value, read) in [
+        ("/setupGeneration", json!(1.0), true),
+        ("/setupGeneration", json!(0), false),
+        ("/scheduleGeneration", json!(1.5), false),
+        ("/scheduleGeneration", json!("3"), false),
+        (
+            "/schemaVersion",
+            json!("ChannelSellerSetupEligibility/v2"),
+            false,
+        ),
+        ("/connectionId", json!(""), false),
+        ("/connectionId", json!("a\nb"), false),
+        ("/connectionId", json!("a".repeat(257)), false),
+        ("/result", json!("changed"), false),
+        ("/result", json!("current"), false),
+        ("/eligible", json!(true), false),
+        ("/eligible", json!(null), false),
+        ("/observedAt", json!("2026-12-25T00:00:00Z"), true),
+        ("/observedAt", json!("2026-12-25T00:00:00.1Z"), true),
+        ("/observedAt", json!("2026-12-25T00:00:00.Z"), false),
+        ("/observedAt", json!("2026-12-25T00:00:00.1234Z"), false),
+        ("/observedAt", json!("2026-12-25T00:00:00+00:00"), false),
+        ("/observedAt", json!("2026-12-25 00:00:00Z"), false),
+        ("/observedAt", json!("2026-13-25T00:00:00Z"), false),
+        ("/observedAt", json!("today"), false),
+        ("/more", json!(1), false),
+        ("/problems", json!(null), false),
+        ("/problems", json!([]), false),
+        ("/problems", json!({}), false),
+        ("/problems/0/item", json!("shipping"), false),
+        ("/problems/0/key", json!(""), false),
+        ("/problems/0/key", json!("\u{1f600}".repeat(129)), false),
+        ("/problems/0/reason", json!("gone"), false),
+        ("/problems/0/more", json!(1), false),
+        ("/problems/0", json!("payment-1"), false),
+    ] {
+        let mut stored = known.clone();
+        let (parent, name) = at.rsplit_once('/').unwrap();
+        let parent = stored.pointer_mut(parent).unwrap();
+        match name.parse::<usize>() {
+            Ok(index) => parent[index] = value.clone(),
+            Err(_) => parent[name] = value.clone(),
+        }
+        assert_eq!(recorded(&stored).is_some(), read, "{at} {value}");
+    }
+    let many = |count| vec![found[0].clone(); count];
+    assert!(recorded(&stored(Found::Broken, &many(1000))).is_some());
+    assert!(recorded(&stored(Found::Broken, &many(1001))).is_none());
+    // One that works has no problem, not even none.
+    let mut current = stored(Found::Current, &[]);
+    current["problems"] = json!([found[0].stored()]);
+    assert_eq!(recorded(&current), None);
+    for unreadable in [json!(null), json!([]), json!("current"), json!({})] {
+        assert_eq!(recorded(&unreadable), None, "{unreadable}");
     }
 }
 
@@ -382,7 +623,11 @@ fn every_known_field_is_read_as_the_incumbent_reads_it() {
         }
     }
     let mut ours = Vec::new();
-    for shape in KINDS.iter().map(|kind| &kind.item).chain([&LOCATION]) {
+    for shape in KINDS
+        .iter()
+        .map(|kind| &kind.item)
+        .chain([&crate::material::LOCATION])
+    {
         fields(shape, &mut ours);
     }
     let incumbent = flat(MATERIAL_TS);
@@ -575,39 +820,76 @@ fn locations_are_read_page_by_page_until_the_count_and_the_link_agree() {
 
 /// What the incumbent makes of each of these was recorded.
 #[test]
-fn only_one_answer_says_that_a_location_is_gone() {
-    let gone = json!({ "errorId": 25805, "domain": "API_INVENTORY", "category": "REQUEST" });
-    let with = |name: &str, value: Value| {
-        let mut error = gone.clone();
+fn only_one_answer_says_that_an_item_is_gone() {
+    let location = json!({ "errorId": 25805, "domain": "API_INVENTORY", "category": "REQUEST" });
+    let policy = json!({ "errorId": 20404, "domain": "API_ACCOUNT", "category": "REQUEST" });
+    let with = |error: &Value, name: &str, value: Value| {
+        let mut error = error.clone();
         error[name] = value;
         json!({ "errors": [error] })
     };
-    for (answer, absent) in [
-        (json!({ "errors": [gone] }), true),
-        (with("message", json!("x")), true),
-        (with("errorId", json!(25805.0)), true),
-        (json!({ "errors": [gone, gone] }), false),
-        (json!({ "errors": [] }), false),
-        (json!({}), false),
-        (json!([gone]), false),
-        (with("errorId", json!("25805")), false),
-        (with("errorId", json!(25806)), false),
-        (with("domain", json!("API_ACCOUNT")), false),
-        (with("category", json!("APPLICATION")), false),
+    // Whether it says so of a location, and of a policy.
+    for (answer, of_location, of_policy) in [
+        (json!({ "errors": [location] }), true, true),
+        (json!({ "errors": [policy] }), false, true),
+        (with(&location, "message", json!("x")), true, true),
+        (with(&policy, "message", json!("x")), false, true),
+        (with(&location, "errorId", json!(25805.0)), true, true),
+        (json!({ "errors": [location, location] }), false, false),
+        (json!({ "errors": [policy, policy] }), false, false),
+        (json!({ "errors": [] }), false, false),
+        (json!({}), false, false),
+        (json!([location]), false, false),
+        (with(&location, "errorId", json!("25805")), false, false),
+        (with(&location, "errorId", json!(25806)), false, false),
+        (
+            with(&location, "domain", json!("API_ACCOUNT")),
+            false,
+            false,
+        ),
+        (
+            with(&location, "category", json!("APPLICATION")),
+            false,
+            false,
+        ),
+        (with(&policy, "errorId", json!(20403)), false, false),
+        (
+            with(&policy, "domain", json!("API_INVENTORY")),
+            false,
+            false,
+        ),
+        (
+            with(&policy, "category", json!("APPLICATION")),
+            false,
+            false,
+        ),
     ] {
-        assert_eq!(says_absent(&answer), absent, "{answer}");
+        assert_eq!(says_absent(&answer, false), of_location, "{answer}");
+        assert_eq!(says_absent(&answer, true), of_policy, "{answer}");
     }
+    let odd = "a b/c?\u{e9}\u{1f600}!~*'()";
+    let written = "a%20b%2Fc%3F%C3%A9%F0%9F%98%80!~*'()";
     assert_eq!(
-        location_path("a b/c?\u{e9}\u{1f600}!~*'()").as_deref(),
-        Some("/sell/inventory/v1/location/a%20b%2Fc%3F%C3%A9%F0%9F%98%80!~*'()")
+        location_path(odd),
+        Some(format!("/sell/inventory/v1/location/{written}"))
     );
-    for key in [".", ".."] {
-        assert_eq!(location_path(key), None);
+    for kind in &KINDS {
+        let one = format!("/sell/account/v1/{}_policy/{written}", kind.name);
+        assert_eq!(kind.one(odd), Some(one));
+    }
+    for id in [".", ".."] {
+        assert_eq!(location_path(id), None);
+        assert_eq!(KINDS[0].one(id), None);
     }
     let incumbent = flat(LISTING_TS);
     for rule in [
+        "const onePolicy = policyItemPath.test(pathname) && (response.status === 400 || response.status === 404);",
+        "if (onePolicy || (response.status === 404 && pathname.startsWith(`${locationPath}/`))) {",
         "if (item.errorId === 25805 && item.domain === \"API_INVENTORY\" && item.category === \"REQUEST\")",
+        "if (onePolicy && item.errorId === 20404 && item.domain === \"API_ACCOUNT\" && item.category === \"REQUEST\")",
         "if (key === \".\" || key === \"..\") throw new Error(\"incomplete\");",
+        "if (id === \".\" || id === \"..\") throw new Error(\"incomplete\");",
+        "return `${ebayHosts(environment).api}/sell/account/v1/${type}_policy/${encodeURIComponent(id)}`;",
     ] {
         assert!(incumbent.contains(rule), "{rule}");
     }
@@ -625,16 +907,27 @@ mod job {
     const CONNECTION_TS: &str =
         include_str!("../../../read-model/setup-reconciliation-connection.ts");
     const SELECTION_TS: &str = include_str!("../../../read-model/setup-selection.ts");
+    const PROBLEMS_TS: &str = include_str!("../../../read-model/setup-problems.ts");
     const JOBS_TS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 
     #[test]
     fn it_reads_and_writes_the_cycles_as_the_incumbent_does() {
         let schedule = flat(SCHEDULE_TS);
         let connection = flat(CONNECTION_TS);
-        let (claim, _) = CLAIM.split_once("gen_random_uuid()").unwrap();
-        let settled = flat(SETTLE);
-        let written =
-            &settled[settled.find("lease_id=NULL").unwrap()..settled.find("=$9").unwrap()];
+        let claimed = CLAIM
+            .replace("$3,", "$6,")
+            .replace("gen_random_uuid()", "$7")
+            .replace("$4::text::timestamptz", "$8");
+        let (claimed, _) = claimed.split_once("WHERE").unwrap();
+        let settled = flat(SETTLE)
+            .replace("$7,", "$10,")
+            .replace("$10::text::timestamptz", "$15::timestamptz")
+            .replace("$8::text::timestamptz", "$11");
+        let written = &settled
+            [settled.find("schedule_generation=$10").unwrap()..settled.find("=$9").unwrap()];
+        let due = DUE
+            .replace("$2::text::timestamptz", "$2")
+            .replace("$4::text", "$4");
         for (sql, incumbent) in [
             (LOCK_STREAM, &connection),
             (VERSION, &connection),
@@ -644,9 +937,11 @@ mod job {
                 &CYCLE.replace("lease_id IS NOT NULL", "lease_id,due_at,lease_until"),
                 &schedule,
             ),
-            (&claim.replace("$3", "$6"), &schedule),
+            (claimed, &schedule),
+            (&due, &schedule),
             (written, &schedule),
             (SELECTION, &flat(SELECTION_TS)),
+            (PROBLEMS, &flat(PROBLEMS_TS)),
         ] {
             let sql = flat(sql);
             assert!(incumbent.contains(&sql), "{sql}");
@@ -661,9 +956,15 @@ mod job {
                 &schedule,
             ),
             (
-                "UPDATE channels_ebay_setup_cycles SET attempt=$9,schedule_generation=$10,due_at=$11,",
+                "UPDATE channels_ebay_setup_cycles SET attempt=$9,schedule_generation=$10,",
                 &schedule,
             ),
+            (
+                &format!("new Date(completedAt.getTime() + {SOON}),").replace("60000", "60_000"),
+                &schedule,
+            ),
+            (&format!("const dueAtOnce = {AT_ONCE};"), &flat(CHECK_TS)),
+            (&format!("const triedPerPass = {TRIED};"), &flat(CHECK_TS)),
             (
                 "FROM decision WHERE ${claimPredicate} AND lease_until>decision.at",
                 &schedule,
@@ -720,7 +1021,7 @@ mod job {
         // Even where taking the claim, the last look before a request and recording wait
         // their longest for one statement each.
         let statement = Duration::from_secs(schedule.statement_seconds.get().into());
-        assert!(READING + 3 * statement < schedule.pass_timeout);
+        assert!(TRYING + READING + 3 * statement < schedule.pass_timeout);
         assert!(schedule.pass_timeout < Duration::from_millis(HELD.unsigned_abs()));
     }
 }

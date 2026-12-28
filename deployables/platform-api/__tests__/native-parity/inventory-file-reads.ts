@@ -104,9 +104,7 @@ export async function imports(bench: Bench) {
   await compare.same("the owner's work, asked by a member", 404, at(job(jobs.failed), "manager"));
   await compare.same("no work", 404, at(job(999), "owner"));
   await compare.same("work nobody is said to have asked for", 404, at(job(jobs.withoutContext), "owner"));
-  // The TypeScript API fails where the stored context does not say who asked.
-  await compare.alone("work without an audit", "typescript", at(job(jobs.withoutAudit), "owner"), "front", 500);
-  await compare.alone("work without an audit", "native", at(job(jobs.withoutAudit), "owner"), "front", 404);
+  await compare.same("work without an audit", 404, at(job(jobs.withoutAudit), "owner"));
 }
 
 export async function switching(bench: Bench) {

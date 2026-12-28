@@ -4,6 +4,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { withDraftArchiveCheck } from "../../../support/authoring-support/draft-archive";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { assert } from "../../../support/runtime-support/common";
 import { withCatalogAdminRealtimeInvalidation } from "../../../support/projection-support/realtime-invalidation";
 import { afterCatalogSourceProjections } from "../../../support/projection-support/source-projection-gate";
 import {
@@ -53,6 +54,35 @@ export function createCategoryRuntime(deps: CatalogRuntimeDeps): CategoryService
     kind: "category",
     archive: "ArchiveCategory",
   });
+
+  /**
+   * Refuses a parent that is already below the Category. Parents are read from their own streams, so
+   * every change that is stored counts, whatever the read models have applied. Two changes made at
+   * the same moment do not see each other, and can still close a loop.
+   */
+  async function assertParentIsNotBelow(streamId: string, parentCategoryId: string | null | undefined) {
+    const walked = new Set<string>();
+    let above = parentCategoryId ? `catalog.category-${parentCategoryId}` : null;
+    // A Category that is its own parent is the domain's to refuse.
+    if (above === streamId) return;
+    while (above && !walked.has(above)) {
+      assert(
+        above !== streamId,
+        "The parent you chose is already below this Category. Choose another parent, or none.",
+      );
+      walked.add(above);
+      const parent: string | null = (await aggregateRuntime.repository.load(above)).state.parentCategoryId;
+      above = parent ? `catalog.category-${parent}` : null;
+    }
+  }
+
+  const authoredCommandHandler: CategoryServices["commandHandler"] = async (input) => {
+    const { command, streamId } = input;
+    if (command.type === "CreateCategory" || command.type === "ReviseCategory") {
+      await assertParentIsNotBelow(streamId, command.parentCategoryId);
+    }
+    return commandHandler(input);
+  };
 
   const projectors = [
     createProjectionHandlerSet({
@@ -104,7 +134,7 @@ export function createCategoryRuntime(deps: CatalogRuntimeDeps): CategoryService
   });
 
   return {
-    commandHandler,
+    commandHandler: authoredCommandHandler,
     listCategories: (params) => listCategories(deps.db, params),
     getCategoryDetail: (categoryId) => getCategoryDetail(deps.db, categoryId),
     getCategoryItemCounts: (categoryIds) => getCategoryItemCounts(deps.db, categoryIds),

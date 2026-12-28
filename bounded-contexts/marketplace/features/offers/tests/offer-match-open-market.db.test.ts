@@ -137,6 +137,25 @@ describeDb("open-market Offer Matches on Postgres", () => {
     }
   });
 
+  it("keeps every Match readable whatever price a buyer offers", async () => {
+    const db = pools.marketplace;
+    await seedListing("acc_seller_a", "lst_lowest", "0.01");
+    await db.query("UPDATE marketplace_listing_pages SET status = 'paused' WHERE listing_id = 'lst_acc_seller_a'");
+    await seedOffer("off_plain", "0.01");
+    await seedOffer("off_highest", "9999999999.99");
+    await seedOffer("off_high", "5000000.00");
+
+    for (const offerId of ["off_plain", "off_high", "off_highest"]) {
+      await expectVisibleEverywhere(offerId, "acc_seller_a", "lst_lowest");
+    }
+    const list = await listOfferMatches(db, { sellerAccountId: "acc_seller_a" });
+    expect(list.items).toMatchObject([
+      { offer_id: "off_highest", offer_to_listing_price_bps: 2_147_483_647 },
+      { offer_id: "off_high", offer_to_listing_price_bps: 2_147_483_647 },
+      { offer_id: "off_plain", offer_to_listing_price_bps: 10_000 },
+    ]);
+  });
+
   it("ignores historical buyer mutes and future cooldowns in all four Match reads", async () => {
     await seedOffer("off_one");
     await pools.marketplace.query(

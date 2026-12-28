@@ -162,7 +162,7 @@ export const identityService = {
         "identity",
         "close-account",
         "Close Account",
-        "Close an account with an enforcement reason and reference.",
+        "Close an account with an enforcement reason and reference. While its wallet holds or owes money, only policy-violation, fulfillment-failure, payment-risk or identity-verification closes it.",
         "accounts.manage",
         accountEnforcementInput([
           "policy-violation",

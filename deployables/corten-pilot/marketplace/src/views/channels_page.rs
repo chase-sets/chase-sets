@@ -26,8 +26,9 @@ use platform::{
 use super::Fold;
 use crate::{
     api::{
-        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
-        ManualSyncPanel, MappingCandidate, OrderToCheck, PairingState, PublicationSettings, SetupLocation, SyncRun,
+        AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetup, EbaySetupList,
+        EbaySetupSelection, IngestReceipt, ManualSyncPanel, MappingCandidate, OrderToCheck, PairingState, PublicationSettings,
+        SetupLocation, SyncRun,
     },
     app::url,
     channels::{
@@ -253,6 +254,11 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                     <a class={outline()} href={publication_href(&connection.connection_id)}>
                         {t.publication_manage()}
                     </a>
+                    if connection.provider_key == "ebay" {
+                        <a class={outline()} href={url::EbayConnect { place: EbayPlace::connection(&connection.connection_id) }}>
+                            {p.ebay_setup_check_open()}
+                        </a>
+                    }
                 </nav>
             </header>
             if let Some(error) = &screen.error {
@@ -794,14 +800,15 @@ fn policy_word(t: ChannelsMsg, kind: &str) -> &'static str {
     }
 }
 
-/// The name of `list`'s item whose `key` is `id`, or `id` when eBay gives none.
-fn item_name<'a>(list: &'a EbaySetupList, key: &str, id: &'a str) -> &'a str {
-    list.items
-        .iter()
-        .find(|item| item_text(item, key) == id)
-        .map(|item| item_text(item, "name"))
-        .filter(|name| !name.is_empty())
-        .unwrap_or(id)
+/// The name of the chosen policy or location `id`, or `id` when eBay has it without a name. One eBay
+/// does not list says so, as `gone` when the check found that out.
+fn item_name(p: Pilot, list: &EbaySetupList, key: &str, id: &str, gone: bool) -> String {
+    match list.items.iter().find(|item| item_text(item, key) == id).map(|item| item_text(item, "name")) {
+        Some("") => id.to_owned(),
+        Some(name) => name.to_owned(),
+        None if gone => p.ebay_setup_check_gone().to_string(),
+        None => p.ebay_setup_check_not_shown().to_string(),
+    }
 }
 
 /// eBay seller setup (`EbaySellerSetup`): why it cannot be chosen yet, the current selection by
@@ -809,6 +816,7 @@ fn item_name<'a>(list: &'a EbaySetupList, key: &str, id: &'a str) -> &'a str {
 #[component(css = ChannelsPage)]
 fn EbaySetupPart<'a>(
     t: ChannelsMsg,
+    p: Pilot,
     setup: &'a SetupScreen,
     connection_id: &'a str,
     here: &'a str,
@@ -821,6 +829,10 @@ fn EbaySetupPart<'a>(
     let current = match &setup.state {
         SetupState::Loaded { setup: read, active: true, .. } => read.selection.as_ref(),
         _ => None,
+    };
+    let broken = matches!(&setup.state, SetupState::Loaded { setup: read, .. } if !read.problems.is_empty());
+    let gone = |read: &EbaySetup, item: &str, key: &str| {
+        read.problems.iter().any(|problem| problem.item == item && problem.key == key && problem.reason == "missing")
     };
     html! {
         <section class={Section} aria-labelledby="ebay-setup">
@@ -852,14 +864,29 @@ fn EbaySetupPart<'a>(
             }
             if let SetupState::Loaded { setup: read, locations, .. } = &setup.state {
                 if let Some(selection) = current {
-                    <div class={Callout::SUCCESS} role="status">
-                        <p class={Strong}>{t.ebay_setup_activated()}</p>
-                        <p>{t.ebay_setup_saved()}</p>
-                    </div>
+                    if broken {
+                        <EbaySetupProblems t={t} p={p} setup={read} selection={selection} locations={locations} choose={!empty} />
+                    } else if read.rechecking {
+                        <div class={Callout::INFO} role="status">
+                            <p class={Strong}>{p.ebay_setup_check_rechecking()}</p>
+                            <p>{p.ebay_setup_check_rechecking_hint()}</p>
+                        </div>
+                    } else {
+                        <div class={Callout::SUCCESS} role="status">
+                            <p class={Strong}>{t.ebay_setup_activated()}</p>
+                            <p>{t.ebay_setup_saved()}</p>
+                        </div>
+                    }
                     <ul class={Scopes}>
                         for ((kind, key), list) in POLICY_TYPES.into_iter().zip(read.lists.policies()) {
                             for choice in selection.policies.iter().filter(|c| c.policy_type == kind) {
-                                <li>{format!("{}: {}", policy_word(t, kind), item_name(list, key, &choice.policy_id))}</li>
+                                <li>
+                                    {format!(
+                                        "{}: {}",
+                                        policy_word(t, kind),
+                                        item_name(p, list, key, &choice.policy_id, gone(read, kind, &choice.policy_id))
+                                    )}
+                                </li>
                             }
                         }
                         for pair in &selection.location_pairs {
@@ -870,7 +897,13 @@ fn EbaySetupPart<'a>(
                                         .iter()
                                         .find(|l| l.storage_location_id == pair.storage_location_id)
                                         .map_or(pair.storage_location_id.as_str(), |l| l.name.as_str()),
-                                    item_name(&read.lists.locations, "merchantLocationKey", &pair.merchant_location_key)
+                                    item_name(
+                                        p,
+                                        &read.lists.locations,
+                                        "merchantLocationKey",
+                                        &pair.merchant_location_key,
+                                        gone(read, "location", &pair.merchant_location_key)
+                                    )
                                 )}
                             </li>
                         }
@@ -894,7 +927,7 @@ fn EbaySetupPart<'a>(
                 }
                 if !blocked && !empty && !needs_access {
                     if current.is_some() {
-                        <Fold title={t.ebay_setup_change()} note={None} open={setup.editing}>
+                        <Fold title={t.ebay_setup_change()} note={None} open={setup.editing || broken}>
                             <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
                         </Fold>
                     } else {
@@ -903,6 +936,66 @@ fn EbaySetupPart<'a>(
                 }
             }
         </section>
+    }
+}
+
+/// What eBay will not take a new listing with, and the one thing that fixes it: choosing again, or
+/// making one on eBay first when nothing is left there to `choose`. Only what eBay still has can be
+/// fixed there instead.
+#[component(css = ChannelsPage)]
+fn EbaySetupProblems<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    setup: &'a EbaySetup,
+    selection: &'a EbaySetupSelection,
+    locations: &'a [SetupLocation],
+    choose: bool,
+) -> impl Render {
+    let policies = setup.problems.iter().any(|problem| problem.item != "location");
+    let missing = setup.problems.iter().any(|problem| problem.reason == "missing");
+    html! {
+        <div class={Callout::WARNING} role="alert">
+            <p class={Strong}>{p.ebay_setup_check_title()}</p>
+            <ul>
+                for problem in &setup.problems {
+                    if problem.item == "location" {
+                        for pair in selection.location_pairs.iter().filter(|pair| pair.merchant_location_key == problem.key) {
+                            let name = locations
+                                .iter()
+                                .find(|location| location.storage_location_id == pair.storage_location_id)
+                                .map_or(pair.storage_location_id.as_str(), |location| location.name.as_str());
+                            <li>
+                                if problem.reason == "missing" {
+                                    {p.ebay_setup_check_location_missing(name)}
+                                } else {
+                                    {p.ebay_setup_check_location_off(name)}
+                                }
+                            </li>
+                        }
+                    } else {
+                        <li>
+                            {match (problem.item.as_str(), problem.reason == "missing") {
+                                ("fulfillment", true) => p.ebay_setup_check_fulfillment_missing(),
+                                ("fulfillment", false) => p.ebay_setup_check_fulfillment_vehicles(),
+                                ("payment", true) => p.ebay_setup_check_payment_missing(),
+                                ("payment", false) => p.ebay_setup_check_payment_vehicles(),
+                                (_, true) => p.ebay_setup_check_return_missing(),
+                                (_, false) => p.ebay_setup_check_return_vehicles(),
+                            }}
+                        </li>
+                    }
+                }
+            </ul>
+            <p>{if policies { p.ebay_setup_check_stops_all() } else { p.ebay_setup_check_stops_some() }}</p>
+            if choose && missing {
+                <p>{p.ebay_setup_check_fix_here(t.ebay_setup_replace())}</p>
+            } else if choose {
+                <p>{p.ebay_setup_check_fix(t.ebay_setup_replace())}</p>
+            } else if missing {
+                <p>{p.ebay_setup_check_fix_new()}</p>
+            }
+            if !missing { <p>{p.ebay_setup_check_fix_on_ebay()}</p> }
+        </div>
     }
 }
 
@@ -1273,7 +1366,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
             if let Some(id) = screen.to_renew() { <EbayRenewalNeeded t={t} p={p} id={id} /> }
             <EbaySalesPanel t={t} p={p} clock={clock} panel={screen.sales.as_ref()} />
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
-                <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
+                <EbaySetupPart t={t} p={p} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
             }
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle {}}>{state}</h2>
@@ -1626,7 +1719,17 @@ pub fn EbayNewListingsPage<'a>(
                 } else if listings.is_empty() {
                     <EmptyState title={p.ebay_new_empty()}><p>{p.ebay_new_empty_hint()}</p></EmptyState>
                 }
-                if listings.waiting.count > 0 {
+                if listings.waiting.count > 0 && listings.needs.as_deref() == Some("setup") {
+                    <section class={Card}>
+                        <h2 class={PartTitle {}}>{p.ebay_new_setup_waiting(listings.waiting.count)}</h2>
+                        <p class={Muted}>{p.ebay_new_setup_waiting_hint()}</p>
+                    </section>
+                } else if listings.waiting.count > 0 && listings.needs.is_some() {
+                    <section class={Card}>
+                        <h2 class={PartTitle {}}>{p.ebay_new_held_waiting(listings.waiting.count)}</h2>
+                        <p class={Muted}>{p.ebay_new_held_waiting_hint()}</p>
+                    </section>
+                } else if listings.waiting.count > 0 {
                     <section class={Card}>
                         <div role="status"><h2 class={PartTitle {}}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
                         <p class={Muted}>{p.ebay_new_waiting_hint()}</p>
@@ -1766,6 +1869,18 @@ fn EbayNewListingsNeed<'a>(p: Pilot, id: &'a str, needs: &'a str) -> impl Render
                         <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
                     </form>
                 }
+                "setup" => {
+                    <p>{p.ebay_new_needs_setup()}</p>
+                    <p>
+                        <a class={primary()} href={url::EbayConnect { place: EbayPlace::connection(id) }}>
+                            {p.ebay_new_problem_location_action()}
+                        </a>
+                    </p>
+                }
+                "review" => {
+                    <p>{p.ebay_new_needs_review()}</p>
+                    <p><a class={primary()} href={matches_url(id, false)}>{p.ebay_new_problem_matches_action()}</a></p>
+                }
                 "settings" => {
                     <p>{p.ebay_new_needs_settings()}</p>
                     <p><a class={primary()} href={publication_href(id)}>{p.ebay_new_needs_settings_action()}</a></p>
@@ -1785,6 +1900,7 @@ fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_
     let (title, hint) = match group.problem.as_str() {
         "matches" => (p.ebay_new_problem_matches(), p.ebay_new_problem_matches_hint()),
         "location" => (p.ebay_new_problem_location(), p.ebay_new_problem_location_hint()),
+        "setup" => (p.ebay_new_problem_setup(), p.ebay_new_problem_setup_hint()),
         "price" => (p.ebay_new_problem_price(), p.ebay_new_problem_price_hint()),
         "condition" => (p.ebay_new_problem_condition(), p.ebay_new_problem_condition_hint()),
         "settings" => (p.ebay_new_problem_settings(), p.ebay_new_problem_settings_hint()),
@@ -1797,7 +1913,7 @@ fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_
             <p class={Muted}>{hint}</p>
             match group.problem.as_str() {
                 "matches" => { <p><a href={matches_url(id, false)}>{p.ebay_new_problem_matches_action()}</a></p> }
-                "location" => {
+                "location" | "setup" => {
                     <p>
                         <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_problem_location_action()}</a>
                     </p>
@@ -1807,7 +1923,19 @@ fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_
             }
             <ul class={Cards} role="list">
                 for item in &group.listings.items {
-                    <li class={Card}><EbayNewListing p={p} item={item} /></li>
+                    <li class={Card}>
+                        <EbayNewListing p={p} item={item} />
+                        if let Some(slab) = &item.on_ebay {
+                            <p>
+                                {match slab.title.as_deref() {
+                                    Some(title) => {
+                                        p.ebay_new_on_ebay(pilot::EbayNewOnEbay { certificate: &slab.certificate, title }).to_string()
+                                    }
+                                    None => p.ebay_new_on_ebay_untitled(&slab.certificate).to_string(),
+                                }}
+                            </p>
+                        }
+                    </li>
                 }
             </ul>
             <EbayNewListingsFirst p={p} group={&group.listings} />

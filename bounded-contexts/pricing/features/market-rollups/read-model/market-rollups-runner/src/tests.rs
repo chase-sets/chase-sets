@@ -272,7 +272,7 @@ fn the_rules_are_the_incumbent_text() {
             ROLLUPS_TS,
             "export async function recomputeProductMarketAggregate(",
             "\n}\n",
-            0xa839_8e1d_a259_8cd5,
+            0xa6c0_f658_c09f_07e7,
         ),
         (
             ROLLUPS_TS,

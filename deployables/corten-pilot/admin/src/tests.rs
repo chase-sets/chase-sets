@@ -303,6 +303,8 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             actor(&["accounts.view", "security.manage", "memberships.view"])
         } else if cookie.contains("chase_sets_session=accounts-only") {
             actor(&["accounts.view"])
+        } else if cookie.contains("chase_sets_session=accounts-manager") {
+            actor(&["accounts.view", "accounts.manage"])
         } else if cookie.contains("chase_sets_session=staff") {
             actor(&["postage-policies.view", "catalog.view", "catalog.manage"])
         } else if cookie.contains("chase_sets_session=catalog-reader")
@@ -760,6 +762,11 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
     let page = |item: Value| Json(json!({ "items": [item], "total": 120 })).into_response();
     if *method != Method::GET {
         return match rest {
+            "accounts/acc_1/close" if body.contains("seller-requested") => refusal(
+                StatusCode::CONFLICT,
+                "account_close_wallet_not_empty",
+                "This account can't be closed yet. The wallet has $12.50 from sales.",
+            ),
             "invitations" if body.contains("taken@example.test") => {
                 refusal(StatusCode::CONFLICT, "invitation_exists", "That email already has a pending invitation.")
             }
@@ -3114,20 +3121,22 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// the API answers it.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
-        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "imageUrls": [], "providerProductId": "pp_9",
-                "productLineName": "Lorcana", "productCategoryName": null,
+        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
+                "imageUrls": ["https://refused.example/box.jpg"], "productLineName": "Lorcana", "productCategoryName": null,
                 "skuReferences": [{ "externalKey": "sku-1" }, { "externalKey": "sku-2" }] }),
         "obs_set" => json!({ "kind": "yugioh-set-reference", "tcg": "yugioh", "languageCode": "en", "name": "Starter Deck Kaiba",
                 "setId": "000f0093-1847-4db7-a315-5bd07f055c7a", "setCode": "SDK", "setName": "Starter Deck Kaiba",
                 "expansionName": null, "cardNumber": null, "releaseDate": null, "cardCount": null }),
         _ => json!({ "kind": "pokemon-card", "name": "Pikachu", "setName": "Base", "expansionName": null, "cardNumber": "58",
-                "imageUrls": ["https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
+                "imageUrls": ["https://refused.example/pikachu.png", "https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
                 "imageDisclaimer": null, "illustrator": "Atsuko Nishida", "releaseDate": "1999-01-09" }),
     };
     json!({ "observation_id": id, "provider_key": "tcgdex", "external_key": "base1-58", "source_url": "https://api.example/base1-58",
             "language_code": "en", "source_record_hash": "h_1", "source_updated_at": null, "observed_at": "2026-10-30T10:00:00Z",
             "source_profile_key": "tcgdex-cards", "source_profile_version": "3", "source_mapping_fingerprint": "fp_map",
-            "normalized": normalized, "status": status, "status_reason": null,
+            "normalized": normalized,
+            "picture_url": if matches!(id, "obs_product" | "obs_set") { Value::Null } else { json!("https://images.example/pikachu.png") },
+            "status": status, "status_reason": null,
             "promoted_catalog_item_id": if status == "promoted" { json!("cat_pika") } else { Value::Null },
             "promoted_reference_record_id": null, "promoted_at": null,
             "promotion_profile_key": if status == "promoted" { json!("pokemon-cards") } else { Value::Null },
@@ -3232,6 +3241,40 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             detail["options"] = json!([option("chc_a", "nm", "active", 1), option("chc_b", "lp", "deprecated", 2)]);
             Json(detail).into_response()
         }
+        (Method::GET, "/dimensions/dim_grade") => {
+            let mut detail = dimension("dim_grade", "active");
+            let mut ten = option("chc_ten", "10", "active", 1);
+            ten["applies_when"] = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa", "chc_bgs"] }]);
+            let mut odd = option("chc_odd", "odd", "active", 3);
+            odd["applies_when"] = json!([
+                { "dimensionId": "dim_grader", "optionIds": ["chc_sgc"] },
+                { "dimensionId": "dim_missing", "optionIds": ["chc_lost"] },
+            ]);
+            detail["options"] = json!([ten, option("chc_nine", "9", "active", 2), odd]);
+            Json(detail).into_response()
+        }
+        (Method::GET, "/dimensions/dim_grader") => {
+            let mut detail = dimension("dim_grader", "active");
+            detail["name"] = json!("Grading Company");
+            detail["options"] = json!([
+                option("chc_psa", "psa", "active", 1),
+                option("chc_bgs", "bgs", "active", 2),
+                option("chc_cgc", "cgc", "active", 3),
+                option("chc_sgc", "sgc", "deprecated", 4),
+            ]);
+            Json(detail).into_response()
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if !body.contains(r#""expected":{"appliesWhen""#) => {
+            panic!("an edit says what it expects: {body}")
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if body.contains(r#""code":"was 10""#) => {
+            refusal(StatusCode::CONFLICT, "conflict", "This option changed since it was read.")
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if body.contains(r#""dimensionId":"dim_grade""#) => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "Option applicability cannot depend on the option's own dimension.",
+        ),
         (Method::GET, "/dimensions/dim_missing") => refusal(StatusCode::NOT_FOUND, "not_found", "Dimension not found."),
         (Method::POST, "/dimensions") if body.contains(r#""key":"taken""#) => {
             refusal(StatusCode::CONFLICT, "conflict", "A dimension with this key already exists.")
@@ -3890,6 +3933,108 @@ async fn options_are_added_revised_retired_and_reordered() {
     assert_eq!(sent[3].1, "/api/catalog/dimensions/dim_seed/options/chc_b/reactivate");
     assert_eq!((&sent[4].0, sent[4].1.as_str()), (&Method::PUT, "/api/catalog/dimensions/dim_seed/options/order"));
     assert_eq!(serde_json::from_str::<Value>(&sent[4].2).unwrap(), json!({ "optionIds": ["chc_b", "chc_a"] }));
+}
+
+/// The edit form of option `chc_ten` as its page draws it, for an option read with `code`.
+fn grade_ten(code: &str) -> String {
+    let label = json!({ "defaultLocale": "en", "values": { "en": "10", "fr": "fr" } });
+    let rule = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa", "chc_bgs"] }]);
+    let seen = json!({ "code": code, "label": label, "numericValue": 2.5, "appliesWhen": rule }).to_string();
+    let seen = crate::api::segment(&seen);
+    format!("code=10&numeric_value=2.5&label_locale=en&label_value=10&seen={seen}")
+}
+
+#[tokio::test]
+async fn a_dimension_says_when_each_option_applies() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_grade", Some("catalog-reader"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Applies only when Grading Company is PSA or BGS<"), "{html}");
+    assert!(html.contains("Applies only when Grading Company is SGC and dim_missing is chc_lost<"), "{html}");
+    assert!(html.contains("Always applies<"), "{html}");
+    let form = &html[html.find(r#"action="/catalog/dimensions/dim_grade/options/chc_ten""#).unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    let boxed = |option: &str| form.contains(&format!(r#"name="rule_option" value="dim_grader={option}""#));
+    let checked = |option: &str| form.contains(&format!(r#"name="rule_option" value="dim_grader={option}" checked"#));
+    assert!(checked("chc_psa") && checked("chc_bgs"), "{form}");
+    assert!(boxed("chc_cgc") && !checked("chc_cgc"), "{form}");
+    assert!(!boxed("chc_sgc"), "a deprecated option is not offered: {form}");
+    assert!(html.contains(r#"value="dim_grader=chc_sgc" checked"#), "but one that a rule names stays: {html}");
+    assert!(form.contains(r#"<input type="hidden" name="seen" value="{"#), "{form}");
+    assert!(!form.contains("Nothing is saved yet."), "{form}");
+}
+
+#[tokio::test]
+async fn a_rule_is_set_changed_and_lifted_and_told_of_before_it_takes_combinations_away() {
+    let pilot = Pilot::new().await;
+    let (ten, at) = (grade_ten("10"), "/catalog/dimensions/dim_grade/options/chc_ten");
+    let bodies =
+        || -> Vec<Value> { pilot.catalog_writes().iter().map(|write| serde_json::from_str(&write.body).unwrap()).collect() };
+    // One more dimension, by its button or with Save, comes back with its options to check.
+    for button in ["&rerule=add", ""] {
+        let add = format!("option_id=chc_x&code=8&label_locale=en&label_value=8&rule_add=dim_grader{button}");
+        let (status, headers, html) = pilot.send(post("/catalog/dimensions/dim_grade", &add, true)).await;
+        assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, true));
+        assert!(html.contains("<legend>Grading Company</legend>"), "{html}");
+        assert!(html.contains(r#"name="rule_option" value="dim_grader=chc_psa""#), "{html}");
+    }
+    let (_, _, html) = pilot.send(post(at, &format!("{ten}&rule_dimension=dim_grader&rerule=dim_grader"), true)).await;
+    assert!(!html.contains("<legend>Grading Company</legend>") && html.contains("Always applies"), "{html}");
+    assert!(bodies().is_empty());
+
+    // A new option has no combinations to take away.
+    let add = "option_id=chc_x&code=8&rule_dimension=dim_grader&rule_option=dim_grader%3Dchc_psa";
+    let (status, _, _) = pilot.send(post("/catalog/dimensions/dim_grade", add, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let psa = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa"] }]);
+    assert_eq!(bodies()[0]["appliesWhen"], psa);
+
+    // A narrower rule says what it does first, with and without a script, and then is saved.
+    let narrower = format!("{ten}&rule_dimension=dim_grader&rule_option=dim_grader%3Dchc_psa");
+    for script in [true, false] {
+        let (status, _, html) = pilot.send(post(at, &narrower, script)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("People can no longer add, list or buy the combinations this removes"), "{html}");
+        assert!(html.contains(">Save narrower rule</button>"), "{html}");
+    }
+    assert_eq!(bodies().len(), 1, "nothing is saved before it is told");
+    let told = format!("{narrower}&told={}", crate::api::segment(&psa.to_string()));
+    let (status, headers, _) = pilot.send(post(at, &told, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=option_revised"));
+    assert_eq!(bodies()[1]["appliesWhen"], psa);
+    assert_eq!(bodies()[1]["expected"]["appliesWhen"][0]["optionIds"], json!(["chc_psa", "chc_bgs"]));
+
+    // Lifting it takes nothing away.
+    let (status, _, _) = pilot.send(post(at, &ten, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(bodies()[2]["appliesWhen"], json!([]));
+}
+
+#[tokio::test]
+async fn a_rule_the_api_refuses_or_someone_else_changed_is_not_saved() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/dimensions/dim_grade/options/chc_ten";
+    let (status, _, _) = pilot.send(post_as("catalog-reader", at, &grade_ten("10"), true)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(pilot.catalog_writes().is_empty(), "catalog.manage is needed to change a rule");
+
+    let own = "&rule_dimension=dim_grade&rule_option=dim_grade%3Dchc_nine";
+    let told = crate::api::segment(r#"[{"dimensionId":"dim_grade","optionIds":["chc_nine"]}]"#);
+    let (status, _, html) = pilot.send(post(at, &format!("{}{own}&told={told}", grade_ten("10")), true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Option applicability cannot depend on the option&#39;s own dimension."), "{html}");
+
+    // The form comes back with what the option says now, and is sent once.
+    let writes = pilot.catalog_writes().len();
+    for script in [true, false] {
+        let (status, _, html) = pilot.send(post(at, &grade_ten("was 10"), script)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        assert!(html.contains("Someone else changed this option after you opened it, so nothing was saved."), "{html}");
+        assert!(html.contains(r#"name="rule_option" value="dim_grader=chc_bgs" checked"#), "{html}");
+        assert!(!html.contains("was 10"), "{html}");
+    }
+    assert_eq!(pilot.catalog_writes().len(), writes + 2);
 }
 
 #[tokio::test]
@@ -6785,6 +6930,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
         "the expansion falls back to the set: {html}"
     );
     assert!(html.contains(r#"src="https://images.example/pikachu.png""#), "{html}");
+    assert!(!html.contains("refused.example"), "only the picture the API allows: {html}");
     assert!(
         html.contains(r#"value="promote""#) && html.contains(r#"value="reject""#) && html.contains(r#"name="reason""#),
         "{html}"
@@ -6794,6 +6940,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_product", Some("staff"))).await;
     assert!(html.contains(r#"value="promote""#) && !html.contains(r#"value="reject""#), "a changed one is promoted only: {html}");
     assert!(html.contains("sku-1, sku-2") && html.contains("<dd>2</dd>") && !html.contains("Card Number"), "{html}");
+    assert!(!html.contains("refused.example") && !html.contains(r#"width="180""#), "its picture is not allowed: {html}");
 
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_done", Some("staff"))).await;
     assert!(!html.contains(r#"value="promote""#) && html.contains("cat_pika") && html.contains("pokemon-cards@2"), "{html}");
@@ -7592,6 +7739,49 @@ async fn closing_an_account_says_what_it_still_has_to_ship() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-only"))).await;
     assert!(!html.contains(has_orders) && !html.contains(unknown), "{html}");
     assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
+}
+
+/// A platform admin says why an account closes, and Identity gets that reason: only an enforcement one
+/// closes an account whose wallet is not empty. Identity's refusal is shown in its own words.
+#[tokio::test]
+async fn closing_an_account_sends_the_reason_and_shows_why_identity_refuses() {
+    let pilot = Pilot::new().await;
+    let dialog = |html: &str| {
+        let dialog = &html[html.find(r#"id="account-hub-close-"#).expect("the close dialog")..];
+        dialog[..dialog.find("</dialog>").expect("the dialog's end")].replace("&#39;", "'")
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    let asked = dialog(&html);
+    for words in [
+        r#"name="closeReason" required"#,
+        r#"<option value="">Choose a reason</option>"#,
+        r#"<option value="policy-violation">They broke our policies</option>"#,
+        r#"<option value="seller-requested">The seller asked us to</option>"#,
+        "only the first four reasons close the account",
+    ] {
+        assert!(asked.contains(words), "{words}: {asked}");
+    }
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-manager"))).await;
+    assert!(!dialog(&html).contains("closeReason"), "Identity takes a reason that matters from an admin only: {html}");
+
+    let send = async |reason: &str| {
+        let body = format!("intent=close&closeReason={reason}");
+        pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await
+    };
+    assert_eq!(send("policy-violation").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send("because").await.0, StatusCode::BAD_REQUEST);
+    let (status, _, html) = send("seller-requested").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("The wallet has $12.50 from sales."), "{html}");
+    let sent: Vec<Value> = pilot
+        .calls_to("/api/identity/accounts/acc_1/close")
+        .iter()
+        .map(|call| serde_json::from_str(&call.body).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [json!({ "reason": "policy-violation", "reference": null }), json!({ "reason": "seller-requested", "reference": null })]
+    );
 }
 
 /// A platform admin sees whether an account can ship what it sells and turns it on, or one label
@@ -10827,6 +11017,23 @@ fn reconciliation_job(status: &str, done: u64, result: Option<Value>) -> Value {
     })
 }
 
+/// Settlement gives the closed accounts only to a caller with `payouts.platform.view`.
+fn with_closed_accounts(cookie: &str, mut health: Value) -> Value {
+    if cookie.contains("payouts-viewer-unread") {
+        health["closed_account_balances_status"] = json!("unavailable");
+        health["closed_account_balances"] = Value::Null;
+        health["closed_account_balances_total"] = Value::Null;
+    } else if cookie.contains("payouts-viewer") {
+        health["closed_account_balances_status"] = json!("ok");
+        health["closed_account_balances"] = json!([{
+            "account_id": "acc_gone", "currency_code": "usd", "available_balance_amount": "7.10",
+            "pending_balance_amount": "3.20", "prepaid_balance_amount": "41.30", "updated_at": "2026-12-01T00:00:00.000Z",
+        }]);
+        health["closed_account_balances_total"] = json!(26);
+    }
+    health
+}
+
 /// Settlement: two payouts needing attention (one failed with a retry queued, one in transit),
 /// one finished run, a run `job_1` still running whose stream finishes it, and a blocked
 /// operator's run refused.
@@ -10836,7 +11043,7 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
         payout_row("pyo_transit", "in-transit", Some("po_1"), None, 0, ("ready-to-reconcile", "normal")),
     ]);
     match (method.clone(), rest) {
-        (Method::GET, "/money-health") => Json(json!({
+        (Method::GET, "/money-health") => Json(with_closed_accounts(cookie, json!({
             "payouts_needing_attention": payouts,
             "negative_balance_accounts": [{ "account_id": "acc_neg", "negative_balance_status": "collections",
                 "available_balance_amount": "-12.50", "currency_code": "usd", "negative_balance_started_at": "2026-10-01T00:00:00.000Z",
@@ -10850,7 +11057,7 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
             "provider_health": { "provider_name": "stripe", "adapter_mode": "provider", "webhook_signature_required": true,
                 "webhook_failure_classes": ["signature-invalid", "unknown-event"], "platform_balance_supported": true,
                 "connected_account_payouts_supported": false },
-        }))
+        })))
         .into_response(),
         (Method::GET, "/payouts/reconciliation") => {
             let items = if query == "filter=failed" { json!([payouts[0]]) } else { payouts };
@@ -10936,6 +11143,32 @@ async fn money_health_shows_its_one_read() {
     assert!(html.contains("pyo_failed") && html.contains("$19.75"), "{html}");
     assert!(html.contains("Checked 2; reconciled 0; errors 2"), "{html}");
     assert!(!html.contains("/account/desk/payouts/"), "no Marketplace origin, no links: {html}");
+}
+
+/// A closed account whose wallet still has or owes money is listed for an operator to settle. When
+/// they could not be read the page says so, which is not the same as none.
+#[tokio::test]
+async fn money_health_lists_closed_accounts_with_money_to_settle() {
+    let pilot = Pilot::new().await;
+    let closed = |html: &str| {
+        let section = &html[html.find(r#"id="mh-closed""#).expect("the closed accounts")..];
+        section[..section.find("</section>").expect("the section's end")].replace("&#39;", "'")
+    };
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-viewer"))).await;
+    let listed = closed(&html);
+    for words in ["acc_gone", ">$7.10<", ">$3.20<", ">$41.30<", "Showing 1 of 26.", "Nobody can sign in to a closed account."] {
+        assert!(listed.contains(words), "{words}: {listed}");
+    }
+    assert!(!listed.contains("<a "), "a viewer who cannot open wallets gets no link: {listed}");
+
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-viewer-unread"))).await;
+    let unread = closed(&html);
+    assert!(unread.contains("We couldn't read which closed accounts still have money."), "{unread}");
+    assert!(!unread.contains("No closed account has money left"), "{unread}");
+
+    let (status, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-operator"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains(r#"id="mh-closed""#), "no section without `payouts.platform.view`: {html}");
 }
 
 #[tokio::test]

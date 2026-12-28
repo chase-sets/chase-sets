@@ -3,6 +3,7 @@ import { completedMarketplaceAttemptSchema, hashMarketplaceRequest } from "../..
 import { marketplaceMutationRecoveryResultSchema } from "../../mutation-recovery/domain/contracts";
 import { authorizationResultSchema, type PaymentSource } from "../domain/contracts";
 import { buildInstrumentProjection } from "../integrations/payments/instrument-projection";
+import { offerAccessCases } from "../../offers/tests/offer-access-cases";
 import { createOfferPaymentAuthorizationRoutes } from "./route";
 import {
   balance,
@@ -56,6 +57,21 @@ async function projectInstruments(f: ReturnType<typeof fixture>) {
 }
 
 describe("Offer Payment Authorization account routes", () => {
+  it.each(offerAccessCases)("$who: reads $reads, writes $writes", async ({ access, reads, writes }) => {
+    const f = fixture();
+    await f.activate();
+    await projectInstruments(f);
+    const app = withActor(context, access);
+    app.route(path, createOfferPaymentAuthorizationRoutes(f.runtime));
+    const before = await f.store.readAll();
+    const read = await app.request(path);
+    expect(read.status).toBe(reads ? 200 : 403);
+    if (!reads) expect(await read.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+    const written = await app.request(commands, post({ ...identity(0), type: "preview", source: card }));
+    expect(written.status).toBe(writes ? 200 : 403);
+    if (!writes) expect(await f.store.readAll()).toEqual(before);
+  });
+
   it.each([card, bank, balance, { ...card, useBalance: true }])(
     "authorizes only the previewed own source: %j",
     async (source) => {
