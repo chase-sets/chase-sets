@@ -8,7 +8,7 @@ publish = false
 native-postgres = [
   "chase-sets-channels-desired-state-runner/native-postgres",
   "chase-sets-channels-ebay/native-postgres",
-  "dep:chase-sets-channels-ebay-setup-check-runner",
+  "chase-sets-channels-ebay-setup-check-runner/native-postgres",
   "dep:chase-sets-channels-observation-retry-runner",
   "chase-sets-channels-outbound-operations-runner/native-postgres",
   "chase-sets-projection-runner/native-postgres",
@@ -22,8 +22,8 @@ native-postgres = [
 chase-sets-channels-ebay = { path = "../ebay-client" }
 # What a listing's wanted state asks of eBay, and how much of its stock.
 chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
-# The setup a seller has now, read under its lock.
-chase-sets-channels-ebay-setup-check-runner = { path = "../setup-check-runner", features = ["native-postgres"], optional = true }
+# The setup a seller has now, read under its lock, and what is wrong with it.
+chase-sets-channels-ebay-setup-check-runner = { path = "../setup-check-runner" }
 # What a seller chose for their listings on eBay.
 chase-sets-channels-ebay-setup-runner = { path = "../../read-model/setup-reconciliation-runner" }
 # How a seller is asked about an order.
