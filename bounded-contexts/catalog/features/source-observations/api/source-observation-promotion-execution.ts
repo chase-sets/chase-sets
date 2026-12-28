@@ -578,6 +578,7 @@ function pictureToPlan(
   }
   return made;
 }
+
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */
 export async function remakePromotedPicture(input: {
   deps: CatalogRuntimeDeps;
