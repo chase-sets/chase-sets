@@ -118,7 +118,7 @@ const nativeProof = {
         "../search-paging/Cargo.toml": "1f3c6c851de4b2a458e5674ec009628616b80039875e710db073679dd93b7f10",
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
-        "../search-paging/src/bulk_cart.rs": "9ccee571bae5bba596e89b1331eafdce4b866acff6cf189ea41ec102392f33b4",
+        "../search-paging/src/bulk_cart.rs": "6b5413ebc1cc41b7fc367b71f8b9394acb7d77536b329ebe4ca7049484a35a2e",
         "../search-paging/src/lexical.rs": "20c57a78a4e0a98f2c45e231e7d925f8ee81190803f6216cc0287766f9fb8076",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
@@ -276,7 +276,7 @@ const projectionRunner = {
       "217ea16b80ba8985ca90e3c6c9cb45e84f89b4da7e5946737d88d6371ebc4770",
   },
   consumers: {
-    "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
+    "src/postgres/recovery.rs": "83b78ff947bd841a85f48019df4aa4dfad13af919b94acd87bb10bc17852c21c",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "28d5afd631974003e926472412b58923308cf1ed0ed91a83476ca6180f1dbd6b",
     "src/postgres.rs": "d83d615b1f04bea894feaec732ac2e67d1fdcafebea9ebb7acb7f5a673eb3990",
@@ -289,12 +289,12 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "4343e83c24aebd0595d06bb86227a53a1f05a9aec67840862e74a804e19fae6d",
-    "src/postgres/target.rs": "3164eabd7ef2a9f1ed3a779808184939097383ca142a464075dbedef766b0e6c",
+    "src/postgres/target.rs": "d4f5ca254a5fd5b3acfde569e8af9a04e2c39f2a484730842843f3e67f865fa3",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "18f004cfbcee11245ff709fee9016551b4de6706110754df45e199c748357594",
+    "src/postgres/job.rs": "c45f0e5006f312456a1a8513789bd62a14c80e29e9d045e5d92ec2f156aa872f",
     // Runs a job that deletes old rows in batches from several contexts.
     "src/postgres/sweeps.rs": "ac1dd8c5452c019effe3510e8d7fdb0bf91628ced6fadd7e0205bd107adae540",
     // Runs a job in batches until nothing it looks for is left.
@@ -310,7 +310,7 @@ const projectionRunner = {
     // Works through the jobs people and programs ask for in a context's own job tables.
     "src/postgres/lane.rs": "06805a933d3f03564971268ddb0b734c5543222cdd130cbd3111739e486555d5",
     // Runs two lanes over the tables the parity test creates.
-    "examples/durable_job_lane_runner_parity.rs": "ac5dddb39f24f34f4523f49610115f75ff8e5713f564491ee2832b289a6f3437",
+    "examples/durable_job_lane_runner_parity.rs": "c45f11f2847f2d5fc0a20b1ec16f8307f5f681b31775753c08133f582d47b951",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.
@@ -320,7 +320,7 @@ const projectionRunner = {
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "60b29cdd1b8abb7ebf45bddeac3b981ad86ef8f5be3e5f3920b7af6aab55edc8",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
-    "src/postgres/predicate.rs": "82021c9cdd94e9ad3690eaafe1f1017407e837a3fdb151e0f88b089964724ed2",
+    "src/postgres/predicate.rs": "f743d2e4566550da234e6cc25d753d1f52f6d24138ffa2f490bb8c9ee9c02aa6",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     "src/postgres/handler.rs": "db49b38539b6c9d6f3ec137d11a582757fc4dbd9c7cf369ba2fd84790322eb35",
@@ -633,7 +633,7 @@ const marketWriter = {
     "src/postgres/checkout.rs": "adbcef116d9ea02de3679c0ff3ae80e76ed79318134855ed6c56d8b0196f25b2",
     "src/postgres/identity.rs": "fef303a32e36bebff56cf131b3795bc0e847264862b64b126cf78cc4f1b63c73",
     "src/postgres/inventory.rs": "de733170bb9fa4700df7665953382ed306b308941983199a06d7f8037ff0e7b3",
-    "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
+    "src/postgres/market.rs": "a900c6dc0ece8f3c475771d7ba82c9034a9c3510fdb8f24410f981f4a893ddcc",
     "src/postgres/marketplace.rs": "e00f4fec5bd458b9c8674d6a78519a5cda39d64de4252bb16738a21b068e8433",
     "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },

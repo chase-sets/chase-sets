@@ -357,7 +357,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("fields", 3326, 0x311b_964f_8144_582a),
             ("components", 6370, 0x3b7c_9cca_0c90_c463),
             ("blueprints", 6868, 0x964c_c7a6_7ae0_184a),
-            ("categories", 3660, 0xf5e1_9579_a4af_9152),
+            ("categories", 4026, 0x81d7_7f82_d7cc_b410),
             ("reference data", 12113, 0x560a_023a_3139_1782),
             ("an item's blueprint", 343, 0xf432_ea5d_c3a0_57ef),
             (

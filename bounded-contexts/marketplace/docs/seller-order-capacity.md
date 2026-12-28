@@ -12,8 +12,8 @@ Seller Order Capacity is Marketplace's account-level setting for the maximum num
 ## Invariants
 
 1. This setting gates NEW order intake only -- it never affects in-flight orders, payments, fulfillment, refunds, or the account's buying ability.
-2. Offer Acceptance creates an order, so once enforcement lands, an At-Capacity seller's accepts are refused with clear copy through the same ordering seam offer-checkout already flows through.
-3. This slice is additive and INERT: the setting and its events publish, but nothing consumes them yet. No order intake is refused, and no Open Order count is computed, until the enforcement slice lands.
+2. An accepted Offer is a binding sale, so Ordering always creates its order, even over the cap. That order counts as open like any other. Marketplace does not yet refuse the acceptance itself while the seller is At Capacity.
+3. Ordering refuses new cart checkouts for a seller whose open orders have reached the cap, or passed it.
 4. There is no seller-facing UI in this slice.
 
 ## Cross-Context Facts
@@ -23,4 +23,4 @@ Marketplace publishes:
 - `marketplace.seller-order-capacity.set`
 - `marketplace.seller-order-capacity.cleared`
 
-Ordering owns Open Order truth (counting orders that are neither cancelled nor dispatched) and enforcement -- computing the At Capacity signal, excluding at-capacity sellers' supply from new commitments, and refusing new order intake once a seller is at capacity. That consumption is out of scope for this slice; see the Order Capacity enforcement milestone (plan-stage claims, supply exclusion, the At Capacity signal).
+Ordering owns Open Order truth (counting orders that are neither cancelled nor dispatched) and enforcement -- computing the At Capacity signal, excluding at-capacity sellers' supply from new commitments, and refusing new cart orders once a seller is at capacity.

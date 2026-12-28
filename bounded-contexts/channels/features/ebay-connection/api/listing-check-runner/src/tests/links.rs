@@ -40,6 +40,7 @@ pub fn offer(change: impl FnOnce(&mut Offer)) -> Observed {
         offer,
         sold: None,
         sold_out: false,
+        ended: false,
     }
 }
 
@@ -209,6 +210,21 @@ fn a_managed_offer_stays_managed_after_a_sale() {
     assert_eq!(statuses(&next), ["managed"]);
     assert_eq!((next.screen.pending, next.screen.held), (0, false));
     assert_eq!(next.scan.assigned, approved.scan.assigned);
+}
+
+#[test]
+fn a_listing_that_is_over_is_shown_as_such_and_undoes_nothing_the_seller_reviewed() {
+    let up = [offer(|it| it.supported = false)];
+    let over = [Observed {
+        ended: true,
+        ..up[0].clone()
+    }];
+    let (shown, before) = (scan(&over, &[item()]), scan(&up, &[item()]));
+    assert_eq!(shown.scan, before.scan);
+    assert_eq!(shown.screen.proof, before.screen.proof);
+    let row = |found: &Matched| serde_json::to_value(&found.screen.rows[0]).unwrap();
+    assert_eq!(row(&shown)["ended"], json!(true));
+    assert_eq!(row(&before).get("ended"), None);
 }
 
 #[test]

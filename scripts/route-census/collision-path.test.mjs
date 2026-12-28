@@ -1,8 +1,15 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { collisionFixtureVector, deriveCollisionProjection } from "./collision-path.mts";
 import { RouteCensusError } from "./errors.mts";
 import { loadTargetHonoAuthority } from "./target-authority.mts";
-import { repoRoot, targetHonoVersion } from "./test-support.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+// The resolved hono release whose routing helpers the target authority loads;
+// it moves only with the workspace hono floor.
+const targetHonoVersion = "4.13.28";
 
 describe("target-derived collision path vector", () => {
   it("executes every mount, optional, custom, wildcard, trailing, and malformed vector", async () => {

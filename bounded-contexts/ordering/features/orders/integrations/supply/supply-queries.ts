@@ -217,7 +217,13 @@ export async function getOrderingSupplyCandidateByListingId(
     ? ""
     : `AND listing.status = 'active'
        AND seller.status = 'active'
-       AND listing.seller_listing_availability_status = 'available'`;
+       AND listing.seller_listing_availability_status = 'available'
+       -- Order Capacity enforcement (m127): see
+       -- listOrderingSupplyCandidates above -- the locked-listing lookup
+       -- must fail closed the same way so a stale locked listing whose
+       -- seller has since hit capacity re-checks as unavailable. A committed
+       -- Listing is already sold, so the limit no longer applies to it.
+       AND (capacity.max_open_orders IS NULL OR COALESCE(open_claims.open_count, 0) < capacity.max_open_orders)`;
   const result = await db.query<OrderingSupplyCandidateRow>(
     `SELECT
        listing.listing_id,
@@ -285,11 +291,6 @@ export async function getOrderingSupplyCandidateByListingId(
        AND listing.price_currency_code = 'USD'
        AND listing.listing_stream_version > 0
        AND listing.listing_id = $1
-       -- Order Capacity enforcement (m127): see
-       -- listOrderingSupplyCandidates above -- the locked-listing lookup
-       -- must fail closed the same way so a stale locked listing whose
-       -- seller has since hit capacity re-checks as unavailable.
-       AND (capacity.max_open_orders IS NULL OR COALESCE(open_claims.open_count, 0) < capacity.max_open_orders)
        ${currentEligibilitySql}`,
     [listingId, options.ownHoldIds ?? []],
   );
@@ -561,4 +562,41 @@ export async function listAcceptedOfferBatchInputs(
       : [],
     listing_evidence_snapshot: row.listing_evidence_snapshot,
   }));
+}
+
+/**
+ * Why `getOrderingSupplyCandidateByListingId` found no supply for a committed Listing, worded to follow the
+ * Listing's id. Read only after that lookup came back empty.
+ */
+export async function explainUnavailableCommittedListing(db: PgQueryable, listingId: string): Promise<string> {
+  const result = await db.query<{
+    has_item: boolean;
+    has_terms: boolean;
+    in_usd: boolean;
+    quantity_cap: number;
+    unheld_quantity: number;
+  }>(
+    `SELECT
+       item.item_id IS NOT NULL AS has_item,
+       listing.terms_resolved_at IS NOT NULL AS has_terms,
+       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd,
+       listing.quantity_cap,
+       COALESCE(item.total_quantity, 0) - COALESCE((
+         SELECT SUM(hold.quantity)
+         FROM ordering_inventory_hold_inputs AS hold
+         WHERE hold.item_id = item.item_id
+           AND hold.status = 'active'
+       ), 0)::integer AS unheld_quantity
+     FROM ordering_market_listing_inputs AS listing
+     LEFT JOIN ordering_inventory_item_inputs AS item
+       ON item.item_id = listing.inventory_item_id
+     WHERE listing.listing_id = $1`,
+    [listingId],
+  );
+  const row = result.rows[0];
+  if (row?.has_item && !row.has_terms) return "has no fee terms in Ordering";
+  if (row?.has_item && !row.in_usd) return "is not priced in US dollars";
+  if (row?.has_item && row.unheld_quantity <= 0) return "has no stock left";
+  if (row?.has_item && row.quantity_cap <= 0) return "has no quantity left to sell";
+  return "is not available in Ordering";
 }

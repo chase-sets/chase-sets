@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/inventory-reads");
 const files = () => import("./native-parity/inventory-file-reads");
 const changes = () => import("./native-parity/inventory-changes");
+const handled = () => import("./native-parity/inventory-handled");
 
 describeParity(
   "the native host answers for Inventory",
@@ -19,6 +20,7 @@ describeParity(
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
+    "reads that wait for handled events alone": async () => (await handled()).handledEvents,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
   },
