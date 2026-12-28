@@ -100,9 +100,13 @@ async function visit(page, address, theme) {
   await reach(page);
 }
 
+/** Scrolls to each picture and stays until it is drawn: a browser asks for a lazy one only then. */
 async function reach(page) {
   for (const picture of await pictures(page).all())
-    await picture.evaluate((img) => img.scrollIntoView({ block: "center" }));
+    await picture.evaluate(async (img) => {
+      img.scrollIntoView({ block: "center" });
+      for (let frame = 0; frame < 2; frame++) await new Promise((drawn) => requestAnimationFrame(drawn));
+    });
   await page.evaluate(() => scrollTo(0, 0));
 }
 
