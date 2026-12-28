@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import type { MoneyAmount } from "@chase-sets/primitives/money";
-import type { ResolveEconomicsRequest } from "../../domain/contracts";
-import { ECONOMICS_LAUNCH_POLICY_VALUE, toResolvedEconomicsPolicy } from "../../domain/policy";
-import { TermsNotRecordedError } from "../../domain/recorded-terms";
-import { createNativeMarketplaceEconomicsProvider } from "./provider";
-import { createRecordedTermsEconomicsProvider } from "./recorded-terms-provider";
+import type { ResolveEconomicsRequest } from "../domain/contracts";
+import { ECONOMICS_LAUNCH_POLICY_VALUE, toResolvedEconomicsPolicy } from "../domain/policy";
+import { TermsNotRecordedError } from "../domain/recorded-terms";
+import { createNativeMarketplaceEconomicsProvider } from "../integrations/native-commercial-terms/provider";
+import { createRecordedTermsEconomicsProvider } from "./services";
 
 const request: ResolveEconomicsRequest = {
   accountId: "acc_synthetic_owner",

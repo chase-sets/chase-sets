@@ -7,13 +7,14 @@ import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type {
   ChannelConnectionIdentityReader,
   EconomicsProviderRegistry,
+  NativeMarketplaceEconomicsProvider,
   ResolveEconomicsRequest,
 } from "../domain/contracts";
 import { economicsPolicy, toResolvedEconomicsPolicy, type ResolvedEconomicsPolicy } from "../domain/policy";
 import { createEconomicsProviderRegistry } from "../domain/provider-registry";
+import { TermsNotRecordedError } from "../domain/recorded-terms";
 import type { EconomicsResolution, EconomicsResolver } from "../domain/resolution";
 import { createNativeMarketplaceEconomicsProvider } from "../integrations/native-commercial-terms/provider";
-import { createRecordedTermsEconomicsProvider } from "../integrations/native-commercial-terms/recorded-terms-provider";
 import { createPostgresEconomicsEvidenceReader } from "../read-model/evidence-queries";
 import {
   createEconomicsOverrideRuntime,
@@ -44,6 +45,37 @@ export type EconomicsServices = EconomicsResolver &
       request: ResolveEconomicsRequest,
     ) => Promise<EconomicsResolution>;
   }>;
+
+/**
+ * The marketplace provider for a price that can wait. It throws `TermsNotRecordedError` where the other one would
+ * price without the seller's terms, or with those of an account only Identity knows yet, and passes a failed read on.
+ */
+export function createRecordedTermsEconomicsProvider(
+  input: Readonly<{
+    commercialTermsResolver: Pick<CommercialTermsResolver, "resolveRecordedListingTerms">;
+    resolvePolicy: (effectiveAt: string) => Promise<ResolvedEconomicsPolicy>;
+  }>,
+): NativeMarketplaceEconomicsProvider {
+  return {
+    async resolve(request) {
+      const recorded = await input.commercialTermsResolver.resolveRecordedListingTerms({
+        accountId: request.accountId,
+        amount: request.marketUnitPrice.amount,
+        effectiveAt: request.effectiveAt,
+      });
+      if (recorded.kind === "wait") throw new TermsNotRecordedError(recorded.reason);
+      return createNativeMarketplaceEconomicsProvider({
+        commercialTermsResolver: {
+          resolveListingTerms: async () => {
+            if (recorded.kind === "none") throw new Error("The account has no commercial terms.");
+            return recorded.terms;
+          },
+        },
+        resolvePolicy: input.resolvePolicy,
+      }).resolve(request);
+    },
+  };
+}
 
 export function createEconomicsServices(
   deps: Readonly<{
