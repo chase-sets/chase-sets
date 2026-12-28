@@ -221,20 +221,18 @@ async fn page_list(
     create: Option<Draft<BlueprintInput>>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let list = match caller.list::<Blueprint>(Kind::Blueprints, &api_query(query, page)).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen = screen(list, page);
     screen.preview = preview.and_then(|shown| shown.preview.cloned());
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::Blueprints, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.blueprint(t));
-    let view = views::blueprint_list(t, req.t(), query, &screen, create, notice, bulk);
+    let view = views::blueprint_list(t, req.t(), query, &screen, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -284,8 +282,7 @@ async fn create(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Blueprints, "", Some(&input.body(true))).await {
         Sent::Written(written) => {
-            let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-            return req.redirect(&url::Blueprints { query, notice });
+            return to_blueprint(&req, &input.blueprint_id, &written, Done::Created);
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -727,7 +724,7 @@ async fn confirm_bulk(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::Blueprints, &input, selection_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::Blueprints { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),

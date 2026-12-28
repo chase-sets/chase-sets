@@ -46,8 +46,6 @@ fn api_query(query: &url::TemplateQuery, page: u32) -> String {
 pub mod url {
     use corten::{Fields, Route};
 
-    pub use crate::catalog::url::ListNotice;
-
     /// The list's filters (the filter form's fields) and page (from 1).
     #[derive(Clone, Debug, Default, Fields, Route)]
     #[route(query)]
@@ -71,13 +69,11 @@ pub mod url {
     pub struct Templates {
         #[route(query)]
         pub query: TemplateQuery,
-        #[route(query)]
-        pub notice: ListNotice,
     }
 
     impl Templates {
         pub fn of(query: &TemplateQuery) -> Self {
-            Templates { query: query.clone(), notice: ListNotice::default() }
+            Templates { query: query.clone() }
         }
     }
 
@@ -115,8 +111,7 @@ async fn list(
     headers: HeaderMap,
     Params(route): Params<crate::catalog::display_templates::url::Templates>,
 ) -> HtmlResult {
-    let (query, notice) = (route.query, route.notice);
-    page_list(&req, &staff.viewer, &config, &headers, &query, &notice, None).await
+    page_list(&req, &staff.viewer, &config, &headers, &route.query, None).await
 }
 
 /// The list page; `create` is a create form that came back, drawn open.
@@ -126,20 +121,17 @@ async fn page_list(
     config: &Shared,
     headers: &HeaderMap,
     query: &url::TemplateQuery,
-    notice: &url::ListNotice,
     create: Option<Draft<TemplateInput>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let list = match caller.list::<DisplayTemplate>(Kind::DisplayTemplates, &api_query(query, page)).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let screen = screen(list, page);
     let t: Cat = req.t();
-    let notice = notice.done.map(|done| done.template(t));
-    let view = views::template_list(t, req.t(), query, &screen, create, notice);
+    let view = views::template_list(t, req.t(), query, &screen, create);
     req.screen(
         &screen,
         html! {
@@ -190,8 +182,7 @@ async fn create(
             let caller = config.platform.caller(&headers, config.proto, None);
             match command(&caller, Method::POST, Kind::DisplayTemplates, "", Some(&body)).await {
                 Sent::Written(written) => {
-                    let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-                    return req.redirect(&url::Templates { query, notice });
+                    return to_template(&req, &input.display_template_id, &written, Done::Created);
                 }
                 Sent::Refused(errors) => errors,
                 Sent::Denied(denied) => return denied.answer(&req),
@@ -202,8 +193,7 @@ async fn create(
     let draft = Draft { input, errors };
     let action = url::Templates::of(&query).href();
     let form = views::TemplateForm { t: req.t(), id: ids::CREATE, action: &action, create: true, form: &draft };
-    let none = url::ListNotice::default();
-    req.invalid(&draft.errors, form, || page_list(&req, &staff.viewer, &config, &headers, &query, &none, Some(draft.clone())))
+    req.invalid(&draft.errors, form, || page_list(&req, &staff.viewer, &config, &headers, &query, Some(draft.clone())))
         .await
 }
 

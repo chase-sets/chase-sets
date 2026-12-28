@@ -46,9 +46,15 @@ pub struct Filter {
 }
 
 impl Filter {
-    pub fn with(&mut self, value: impl Into<String>, condition: impl FnOnce(usize) -> String) {
+    /// Which parameter `value` is.
+    pub fn value(&mut self, value: impl Into<String>) -> usize {
         self.values.push(value.into());
-        self.conditions.push(condition(self.values.len()));
+        self.values.len()
+    }
+
+    pub fn with(&mut self, value: impl Into<String>, condition: impl FnOnce(usize) -> String) {
+        let at = self.value(value);
+        self.conditions.push(condition(at));
     }
 
     pub fn when(&mut self, condition: impl Into<String>) {
@@ -358,12 +364,20 @@ mod tests {
         assert_eq!(
             sql,
             format!(
-                r" WHERE item.blueprint_id = $1 AND item.language_code = $2 AND item.tags @> $3::text::jsonb AND item.blueprint_id IS NULL AND {source} AND (item.title ILIKE $5 ESCAPE '\' OR item.subtitle ILIKE $5 ESCAPE '\' OR item.tags::text ILIKE $5 ESCAPE '\' OR {searched}) AND status = $6"
+                r" WHERE item.blueprint_id = $1 AND item.language_code = $2 AND item.tags @> $3::text::jsonb AND item.blueprint_id IS NULL AND {source} AND (item.catalog_item_id = $6 OR item.title ILIKE $5 ESCAPE '\' OR item.subtitle ILIKE $5 ESCAPE '\' OR item.tags::text ILIKE $5 ESCAPE '\' OR EXISTS (SELECT 1 FROM catalog_admin_catalog_item_detail_pages AS detail WHERE detail.catalog_item_id = item.catalog_item_id AND detail.description ILIKE $5 ESCAPE '\') OR {searched}) AND status = $7"
             )
         );
         assert_eq!(
             values,
-            ["bpr_1", "ja", r#"["x\""]"#, "tcg", r"%a\%%", "draft"]
+            [
+                "bpr_1",
+                "ja",
+                r#"["x\""]"#,
+                "tcg",
+                r"%a\%%",
+                "a%",
+                "draft"
+            ]
         );
         let sql = |query: &str| filter(&items::TABLE, query).0;
         assert_eq!(

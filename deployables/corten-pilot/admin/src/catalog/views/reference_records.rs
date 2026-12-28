@@ -127,7 +127,6 @@ pub fn ref_record_list<'a>(
     screen: &'a ListScreen<ReferenceRecord>,
     types: &'a [ReferenceType],
     create: Option<RecordDraft>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let title = t.ref_record_list_reference_records();
@@ -211,7 +210,7 @@ pub fn ref_record_list<'a>(
             <dialog id={ids::CREATE_DIALOG}></dialog>
         }
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
