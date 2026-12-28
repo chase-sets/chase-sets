@@ -74,7 +74,7 @@ stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-re
 | --- | --- |
 | `bounded-contexts/pricing/api.ts` | Remove the `createBulkRepriceIngestionRoutes` import and the `app.route("/account/bulk-reprice", ...)` line. |
 | `bounded-contexts/pricing/index.ts` | Remove the `createBulkRepriceIngestionJobRunners` import and its registration in the Pricing module's scheduled-job exports. |
-| `bounded-contexts/pricing/server.ts` | Remove the `BulkRepriceIngestionServices` type export and the `bulkRepriceIngestionPolicy` and `createBulkRepriceIngestionJobRunners` re-exports. |
+| `bounded-contexts/pricing/server.ts` | Remove the `BulkRepriceIngestionServices` type export and the `createBulkRepriceIngestionJobRunners` re-export. |
 | `bounded-contexts/pricing/support/runtime-support/services.ts` | Remove the `createBulkRepriceIngestionRuntime` import, the `bulkRepriceIngestion` field on `PricingServices`, and its construction. |
 | `bounded-contexts/pricing/support/runtime-support/schema.ts` | Remove the `pricingBulkRepriceIngestionSchemaSql` and `pricingBulkRepriceIngestionSchemaMigrations` imports, their entries in `pricingSchemaSql` and `pricingFeatureSchemaMigrations`, and the comments for Bulk Reprice Ingestion. Keep the `platformPolicySchemaSql` entry used by market-stat hygiene and market-analytics display. Leave the historical tables in place unless a separate data-purge decision is approved. |
 | `bounded-contexts/pricing/support/runtime-support/worker-jobs.ts` | Remove `createBulkRepriceIngestionJobRunners`, including its read of `pricing?.bulkRepriceIngestion`. Keep the other Pricing runners and generic worker composition. |
