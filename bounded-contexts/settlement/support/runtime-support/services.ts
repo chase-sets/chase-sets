@@ -30,7 +30,6 @@ import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors"
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
 import {
   createClosedAccountBalances,
-  type ClosedAccountBalances,
   type ClosedAccountsPort,
 } from "../../features/wallets/read-model/closed-account-balances";
 import {
@@ -84,7 +83,6 @@ export type SettlementServices = Readonly<{
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
-  closedAccountBalances?: ClosedAccountBalances;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
   db: PgQueryable;
@@ -184,7 +182,9 @@ export function createSettlementServices(
     walletAdjustments,
     protectionCoverage,
     supportHoldLifecycle,
-    payouts,
+    payouts: ports.closedAccounts
+      ? { ...payouts, listClosedAccountBalances: createClosedAccountBalances(db, ports.closedAccounts) }
+      : payouts,
     payoutReadiness,
     liabilityReconciliation,
     accountLinkage,
@@ -193,7 +193,6 @@ export function createSettlementServices(
     policies,
     ...(activation === undefined ? {} : { marketplaceLabelPostageActivation: activation }),
     ...(ports.walletFundingRefundAttention ? { walletFundingRefundAttention: ports.walletFundingRefundAttention } : {}),
-    ...(ports.closedAccounts ? { closedAccountBalances: createClosedAccountBalances(db, ports.closedAccounts) } : {}),
     projectors: [
       ...wallets.projectors,
       ...protectionCoverage.projectors,

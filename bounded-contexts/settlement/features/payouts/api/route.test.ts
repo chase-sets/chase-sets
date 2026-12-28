@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
-import type { ClosedAccountBalances } from "../../wallets/read-model/closed-account-balances";
 import { createMoneyMovementWebhookRoutes, createPayoutRoutes } from "./route";
 import { toPayoutReconciliationJobStatus, type PayoutReconciliationJob, type PayoutServices } from "./runtime";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
@@ -15,12 +14,7 @@ const context = {
   },
 };
 
-function createAuthenticatedApp(
-  services: unknown,
-  permissions: readonly string[] | null,
-  roleKey = "seller",
-  closedAccountBalances?: ClosedAccountBalances,
-) {
+function createAuthenticatedApp(services: unknown, permissions: readonly string[] | null, roleKey = "seller") {
   const app = new Hono<SettlementApiEnv>();
   app.use("*", async (c, next) => {
     c.set(
@@ -40,7 +34,7 @@ function createAuthenticatedApp(
     c.set("context", permissions ? context : null);
     await next();
   });
-  app.route("/", createPayoutRoutes(services as PayoutServices, closedAccountBalances));
+  app.route("/", createPayoutRoutes(services as PayoutServices));
   return app;
 }
 
@@ -679,11 +673,10 @@ describe("platform payout read authority", () => {
 
   it("lists closed accounts whose wallet is not empty, and keeps the rest when they can't be read", async () => {
     const items = [{ account_id: "acc_closed", available_balance_amount: "12.50" }];
-    const list = vi.fn(async () => ({ items, total: 1 }) as never);
+    const list = vi.fn(async () => ({ items, total: 1 }));
     const health = async () => {
-      const response = await createAuthenticatedApp(services(), ["payouts.reconcile"], "seller", list).request(
-        "/money-health",
-      );
+      const app = createAuthenticatedApp({ ...services(), listClosedAccountBalances: list }, ["payouts.reconcile"]);
+      const response = await app.request("/money-health");
       expect(response.status).toBe(200);
       return response.json();
     };

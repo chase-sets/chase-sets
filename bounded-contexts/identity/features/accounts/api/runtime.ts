@@ -68,6 +68,7 @@ export function createAccountRuntime(deps: IdentityRuntimeDeps, wallet?: Account
   const { commandHandler, repository } = createAccountAggregate(deps.eventStore);
 
   return {
+    ...(wallet ? { wallet } : {}),
     commandHandler,
     listAccounts: (params) => listAccounts(deps.db, params),
     getAccount: (accountId) => getAccount(deps.db, accountId),
@@ -83,7 +84,6 @@ export function createAccountRuntime(deps: IdentityRuntimeDeps, wallet?: Account
       const state = await loadAccountState(accountId);
       return state.id ? state : null;
     },
-    ...(wallet ? { wallet } : {}),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "identity-account-projection",

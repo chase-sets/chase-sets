@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -38,16 +39,15 @@ function host(wallets: readonly Record<string, unknown>[] = []) {
   const { eventStore } = createInMemoryEventStore();
   memory.eventStore = eventStore;
   const asked: { closed?: readonly unknown[] } = {};
-  const pool = (contextName: string) => {
-    const query = async (sql: string, values?: readonly unknown[]) => {
-      if (contextName === "identity" && sql.includes("status = 'closed'")) {
-        return { rows: [{ account_id: "acc_seller" }] };
-      }
+  const pool = (contextName: string): PgTransactionalPool => {
+    const query: PgQueryFunction = async <Row>(sql: string, values?: readonly unknown[]) => {
+      let rows: readonly Record<string, unknown>[] = [];
+      if (contextName === "identity" && sql.includes("status = 'closed'")) rows = [{ account_id: "acc_seller" }];
       if (contextName === "settlement" && sql.includes("account_id = ANY($1::text[])")) {
         asked.closed = values;
-        return { rows: wallets };
+        rows = wallets;
       }
-      return { rows: [] };
+      return { rows: rows as Row[] };
     };
     return { query, connect: async () => ({ query, release: () => {} }) };
   };

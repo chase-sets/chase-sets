@@ -34,6 +34,7 @@ import type {
 import type { SettlementPayoutSummary } from "../read-model/payout-summary";
 import type { WalletServices } from "../../wallets/api/runtime";
 import type { SettlementBalanceCreditShortfallRow, SettlementWalletRow } from "../../wallets/read-model/queries";
+import type { ClosedAccountBalances } from "../../wallets/read-model/closed-account-balances";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import {
   decidePayout,
@@ -221,6 +222,8 @@ export type PayoutServices = Readonly<{
   listBalanceCreditShortfalls: (
     params?: Readonly<{ limit?: number }>,
   ) => Promise<SettlementBalanceCreditShortfallRow[]>;
+  /** Closed accounts whose wallet is not empty. Absent on a host that can't ask Identity which are closed. */
+  listClosedAccountBalances?: ClosedAccountBalances;
   getPlatformBalanceForecast: (params?: Readonly<{ currencyCode?: "usd" }>) => Promise<
     Readonly<{
       currency_code: string;

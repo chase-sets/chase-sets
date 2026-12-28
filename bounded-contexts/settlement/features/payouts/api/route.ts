@@ -8,7 +8,6 @@ import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime"
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { sellerPayout } from "../domain/seller-failure";
 import { buildPayoutOperationsResponse } from "../read-model/payout-operations";
-import type { ClosedAccountBalances } from "../../wallets/read-model/closed-account-balances";
 
 function requirePayoutAccess(
   c: {
@@ -101,7 +100,7 @@ function providerWebhookFailureResponse(c: { json: (body: unknown, status?: numb
   );
 }
 
-export function createPayoutRoutes(services: PayoutServices, closedAccountBalances?: ClosedAccountBalances) {
+export function createPayoutRoutes(services: PayoutServices) {
   const app = new Hono<SettlementApiEnv>();
 
   app.get("/payouts", async (c) => {
@@ -264,7 +263,7 @@ export function createPayoutRoutes(services: PayoutServices, closedAccountBalanc
       services.listNegativeBalanceAccounts({ limit: 25 }),
       services.listBalanceCreditShortfalls({ limit: 25 }),
       // The rest is still shown when the closed accounts can't be read.
-      closedAccountBalances?.({ limit: 25 }).catch(() => null),
+      services.listClosedAccountBalances?.({ limit: 25 }).catch(() => null),
     ]);
 
     return c.json({

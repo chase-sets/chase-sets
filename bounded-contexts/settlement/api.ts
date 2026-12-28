@@ -107,7 +107,7 @@ export function buildSettlementApi(services: SettlementServices) {
   app.route("/", createWalletAdjustmentRoutes(services.walletAdjustments, services.wallets));
   app.route("/", createStagingProofCreditRoutes(services.stagingProofCredits));
   app.route("/", createPayoutReadinessRoutes(services.payoutReadiness));
-  app.route("/", createPayoutRoutes(services.payouts, services.closedAccountBalances));
+  app.route("/", createPayoutRoutes(services.payouts));
   app.route("/clearance-policy", createClearancePolicyRoutes(services.policies));
   app.route("/payout-bounds-policy", createPayoutBoundsPolicyRoutes(services.policies));
 
