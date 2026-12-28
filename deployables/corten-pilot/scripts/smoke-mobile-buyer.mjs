@@ -2249,6 +2249,22 @@ async function accountPages(js, theme, forcedColors = "none") {
 
   await visit(page, "/account/security");
   await asks("account-replace-key", main.getByRole("button", { name: "Replace key" }), "Replace Shop sync?");
+  const [current, next] = [main.getByLabel("Current password"), main.getByLabel("New password")];
+  await current.fill("wrong");
+  await next.fill("synthetic new password");
+  await main.getByRole("button", { name: "Change password" }).tap();
+  const why = main.getByText("That isn't your current password.");
+  await expect(current).toBeFocused();
+  await expect(why).toBeInViewport({ ratio: 1 });
+  const [said, bar] = [await why.boundingBox(), await page.locator(".market-nav__phone").boundingBox()];
+  assert(said.y + said.height <= bar.y, "why the password was refused is under the phone navigation");
+  for (const field of [current, next]) await expect(field).toHaveValue("");
+  await audit(main, "account-password-refused");
+  await capture(page, "account-password-refused", theme, js);
+  await current.fill("synthetic password");
+  await next.fill("synthetic new password");
+  await main.getByRole("button", { name: "Change password" }).tap();
+  await expect(main.getByText("Your password was saved. You're signed out everywhere else.")).toBeVisible();
 
   await visit(page, "/account/sessions");
   const signIns = main.getByRole("region", { name: "Signed in now" }).getByRole("listitem");
@@ -2294,6 +2310,40 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The browser makes a passkey and the page hands it on. WebAuthn takes a named host, so this one is localhost. */
+async function addPasskey() {
+  const host = origin.replace("127.0.0.1", "localhost");
+  const context = await browser.newContext({ baseURL: host, serviceWorkers: "block" });
+  await context.addCookies([{ name: "chase_sets_session", value: "account_owner", url: host }]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(7000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: false,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const made = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.length;
+  const add = page.getByRole("button", { name: "Add a passkey", exact: true });
+
+  await page.goto("/account/security");
+  await add.click();
+  await expect(page.getByText("We couldn't create a passkey", { exact: true })).toBeVisible();
+  assert.equal(await made(), 0, "a person who isn't verified makes no passkey");
+
+  await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
+  await add.click();
+  await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
+  assert.equal(await made(), 1);
+  await context.close();
+}
 /** From an accepted offer to its order and from the order to its payment, with the time left to pay. */
 async function offerToPayment(js, theme, forcedColors = "none") {
   const page = await open(js, "reduce", theme, forcedColors);
@@ -2651,6 +2701,7 @@ try {
   await accountPages(true, "light");
   await accountPages(false, "dark");
   await accountPages(true, "dark", "active");
+  await addPasskey();
   await shippingAddresses(true, "light");
   await shippingAddresses(false, "dark");
   await shippingAddresses(true, "dark", "active");

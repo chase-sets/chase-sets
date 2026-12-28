@@ -4,6 +4,12 @@
 
 Use this procedure when a package physically arrives at a platform return facility. Carrier delivery and facility intake are separate: never complete intake from a tracking scan alone.
 
+## Current scope
+
+- Return intake is for Chase Sets staff. Only the `platform-admin` role holds `return-intake.view` and `return-intake.manage`; no account role does.
+- The API checks that the person is staff and that the package belongs to the facility named in the request. It does not check that the person works at that facility.
+- No facility is configured yet. Before the first one is, the API must check that the person is assigned to the facility they name.
+
 ## Before scanning
 
 1. Confirm the workstation is scoped to the physical facility shown at the station.
@@ -59,7 +65,7 @@ Use this procedure when a package physically arrives at a platform return facili
 
 ## Correction
 
-- Corrections require return-intake manage permission and a specific reason.
+- Corrections require `return-intake.manage` and a specific reason.
 - Correct only the owner, next action, or custody identifier fields supported by the correction form.
 - Never delete or replace the original intake, discrepancy, or evidence. Escalate any evidence-retention or access problem to Security and Fulfillment Operations.
 

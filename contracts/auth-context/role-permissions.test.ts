@@ -23,6 +23,8 @@ const PLATFORM_ONLY_PERMISSIONS = [
   "projection-operations.view",
   "public-presence.manage",
   "public-presence.view",
+  "return-intake.manage",
+  "return-intake.view",
 ] as const satisfies readonly PermissionKey[];
 const platformOnly = new Set<string>(PLATFORM_ONLY_PERMISSIONS);
 const newPlatformGrants = [
@@ -218,6 +220,17 @@ describe("role permission grants", () => {
       expect(permissions.filter((permission) => permission === "commercial-terms.agreements.manage")).toEqual(
         role === "platform-admin" ? ["commercial-terms.agreements.manage"] : [],
       );
+    }
+  });
+
+  it("grants return intake only to platform admins", () => {
+    for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+      expect(permissions.filter((permission) => permission.startsWith("return-intake.")).sort()).toEqual(
+        role === "platform-admin" ? ["return-intake.manage", "return-intake.view"] : [],
+      );
+    }
+    for (const permissions of Object.values(PERMISSION_PRESETS)) {
+      expect(permissions.filter((permission) => permission.startsWith("return-intake."))).toEqual([]);
     }
   });
 

@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS, resolveRolePermissions } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { validateMcpModuleRegistrations } from "@chase-sets/platform-runtime/mcp";
@@ -117,6 +118,34 @@ describe("return-intake MCP source-call contract coverage", () => {
       ),
     ).rejects.toThrow("Missing required permission: return-intake.view.");
     expect(fake.listFacilityIntakeQueue).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    Object.keys(ROLE_PERMISSIONS)
+      .filter((role) => role !== "platform-admin")
+      .flatMap((role) => names.map((name) => [role, name] as const)),
+  )("refuses a member with the %s role: %s", async (roleKey, name) => {
+    const fake = services();
+    const handlers = createFulfillmentReturnIntakeMcpHandlers(fake);
+    await expect(
+      handlers.toolHandlers[name]?.(
+        request({ facilityId: "fac_east" }, { ...operator, roleKey, permissions: resolveRolePermissions(roleKey) }),
+      ),
+    ).rejects.toThrow(/^Missing required permission: return-intake\.(view|manage)\.$/);
+    for (const call of Object.values(fake)) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("serves a platform admin with that role's own permissions", async () => {
+    const handlers = createFulfillmentReturnIntakeMcpHandlers(services());
+    const admin = { ...operator, permissions: resolveRolePermissions("platform-admin") };
+    await expect(
+      handlers.toolHandlers["fulfillment.get-return-intake-queue"]?.(request({ facilityId: "fac_east" }, admin)),
+    ).resolves.toMatchObject({ facilityId: "fac_east" });
+    await expect(
+      handlers.toolHandlers["fulfillment.reconcile-unidentified-return-package"]?.(
+        request({ unidentifiedPackageId: "urp_01", returnShipmentId: "rsh_01", reason: "Matched" }, admin),
+      ),
+    ).resolves.toMatchObject({ version: 2 });
   });
 
   it("completes intake through the aggregate command with operator attribution and stable idempotency", async () => {
