@@ -7,9 +7,17 @@ context's crate depends on this one and on no web framework, and the host depend
 A rule with a parameter also matches the fixed paths beside it: `/payouts/{id}` takes
 `/payouts/forecast`. `Mount::relayed` names the ones the context does not answer. The host looks
 there before all rules, so an entry wins over the most specific of them. An entry may have
-parameters, and one for `GET` counts for `HEAD` too. One with `asked` counts only where the query
-asks for that, so a rule can answer the rest of the same path. A request that no rule matches is relayed
+parameters, and one for `GET` counts for `HEAD` too. A request that no rule matches is relayed
 without an entry.
+
+An entry with `asked` counts only for some requests, so a rule can answer the rest of the same path:
+
+1. `Asked::Query`: the query gives a name a value.
+2. `Asked::Header`: a header is there.
+3. `Asked::NoHeader`: a header is not there, such as the `Idempotency-Key` a write is only served with.
+
+A header that is there and empty is there, as it is to Hono. The choice is made before the caller is
+known and before the body is read.
 
 When a handler runs, the host has already:
 

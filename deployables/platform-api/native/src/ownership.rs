@@ -1,8 +1,8 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
-use chase_sets_api_mounts::{Context, Mount, Query, Rule, coerce};
-use corten::http::Method;
+use chase_sets_api_mounts::{Context, Mount, Rule, coerce};
+use corten::http::{HeaderMap, Method};
 use std::fmt;
 
 /// A route this process answers, and the context it belongs to.
@@ -97,7 +97,13 @@ impl Ownership {
     /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
     /// the TypeScript API. A path the two could read differently has none: the TypeScript API
     /// decides what it means.
-    pub fn route(&self, method: &Method, path: &str, query: Option<&str>) -> Option<Owned> {
+    pub fn route(
+        &self,
+        method: &Method,
+        path: &str,
+        query: Option<&str>,
+        headers: &HeaderMap,
+    ) -> Option<Owned> {
         let segments = path.strip_prefix('/')?;
         if !segments.split('/').all(is_plain) {
             return None;
@@ -111,9 +117,10 @@ impl Ownership {
             .contexts
             .iter()
             .flat_map(|context| context.mount.relayed);
-        let asks = |(name, value)| Query::parse(query).get(name) == Some(value);
         if relayed.any(|one| {
-            one.method == *method && matches(one.path, path) && one.asked.is_none_or(asks)
+            one.method == *method
+                && matches(one.path, path)
+                && one.asked.is_none_or(|asked| asked.by(query, headers))
         }) {
             return None;
         }
@@ -173,7 +180,8 @@ fn matches(template: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Access, Refusals, Relayed, Waits};
+    use chase_sets_api_mounts::{Access, Asked, Refusals, Relayed, Waits};
+    use corten::http::{HeaderName, HeaderValue};
 
     const fn rule(method: Method, path: &'static str) -> Rule {
         Rule {
@@ -208,7 +216,17 @@ mod tests {
                 Relayed {
                     method: Method::GET,
                     path: "/api/lists/{listId}",
-                    asked: Some(("live", "1")),
+                    asked: Some(Asked::Query("live", "1")),
+                },
+                Relayed {
+                    method: Method::GET,
+                    path: "/api/lists/{listId}",
+                    asked: Some(Asked::Header("x-after")),
+                },
+                Relayed {
+                    method: Method::POST,
+                    path: "/api/lists/{listId}/lines",
+                    asked: Some(Asked::NoHeader("x-key")),
                 },
                 Relayed {
                     method: Method::POST,
@@ -239,12 +257,26 @@ mod tests {
         answers: |_| unreachable!("nothing is answered here"),
     };
 
-    fn path(ownership: &Ownership, method: Method, path: &str) -> Option<&'static str> {
+    fn with(
+        ownership: &Ownership,
+        method: Method,
+        path: &str,
+        headers: &[&'static str],
+    ) -> Option<&'static str> {
         let (path, query) = path
             .split_once('?')
             .map_or((path, None), |(path, query)| (path, Some(query)));
-        let owned = ownership.route(&method, path, query);
+        let named = |name: &&'static str| {
+            let name = HeaderName::from_static(name);
+            (name, HeaderValue::from_static(""))
+        };
+        let headers = headers.iter().map(named).collect();
+        let owned = ownership.route(&method, path, query, &headers);
         owned.map(|owned| owned.rule.path)
+    }
+
+    fn path(ownership: &Ownership, method: Method, path: &str) -> Option<&'static str> {
+        with(ownership, method, path, &["x-key"])
     }
 
     #[test]
@@ -275,7 +307,8 @@ mod tests {
         ] {
             assert_eq!(path(&ownership, method, given), Some(owned));
         }
-        let owned = ownership.route(&Method::GET, "/api/lists", None).unwrap();
+        let owned = ownership.route(&Method::GET, "/api/lists", None, &HeaderMap::new());
+        let owned = owned.unwrap();
         assert_eq!(owned.mount.name, "lists");
         for (method, unowned) in [
             (Method::POST, "/api/lists"),
@@ -353,6 +386,33 @@ mod tests {
         assert!(path(&ownership, Method::POST, line).is_some());
     }
 
+    #[test]
+    fn a_header_that_is_there_or_missing_decides_who_answers() {
+        let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        let (one, lines) = ("/api/lists/{listId}", "/api/lists/{listId}/lines");
+        for (method, given, headers, owned) in [
+            (Method::GET, "/api/lists/svl_1", &[][..], Some(one)),
+            (Method::GET, "/api/lists/svl_1", &["x-key"], Some(one)),
+            (Method::GET, "/api/lists/svl_1", &["x-after"], None),
+            (Method::HEAD, "/api/lists/svl_1", &["x-after"], None),
+            (Method::GET, "/api/lists", &["x-after"], Some("/api/lists")),
+            (Method::POST, "/api/lists/svl_1/lines", &[], None),
+            (Method::POST, "/api/lists/svl_1/lines", &["x-after"], None),
+            (
+                Method::POST,
+                "/api/lists/svl_1/lines",
+                &["x-after", "x-key"],
+                Some(lines),
+            ),
+        ] {
+            assert_eq!(
+                with(&ownership, method, given, headers),
+                owned,
+                "{given} {headers:?}"
+            );
+        }
+    }
+
     /// An entry that no rule would answer for says nothing, so it is a mistake.
     #[test]
     fn a_known_context_relays_only_what_its_rules_would_take() {
@@ -373,6 +433,9 @@ mod tests {
                     asked.is_some() || same.all(|rule| rule.path != *path),
                     "{method} {path}"
                 );
+                if let Some(Asked::Header(name) | Asked::NoHeader(name)) = asked {
+                    assert!(name.parse::<HeaderName>().is_ok(), "{name}");
+                }
             }
         }
     }

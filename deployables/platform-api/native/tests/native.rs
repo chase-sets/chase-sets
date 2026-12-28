@@ -4,12 +4,12 @@
 mod wire;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Relayed, Rule,
-    Waits, coerce,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Mount, Refusals, Relayed,
+    Rule, Waits, coerce,
 };
 use chase_sets_event_store::Stored;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
-use corten::http::{Method, StatusCode};
+use corten::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{
@@ -178,9 +178,20 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     );
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
+        // Those without which a route of this context is relayed.
+        let needed = context.mount.relayed.iter().filter_map(|one| {
+            let Some(Asked::NoHeader(name)) = one.asked else {
+                return None;
+            };
+            Some((name.parse().unwrap(), HeaderValue::from_static("1")))
+        });
+        let headers: HeaderMap = needed.collect();
         for rule in context.mount.rules {
             let path = rule.path.replace(['{', '}'], "");
-            let owned = config.ownership.route(&rule.method, &path, None).unwrap();
+            let owned = config
+                .ownership
+                .route(&rule.method, &path, None, &headers)
+                .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
         }
     }

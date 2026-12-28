@@ -14,9 +14,9 @@ What a caller has to know:
 2. A refusal carries the SQLSTATE and never the server's text, which can quote a value.
 3. A gap in a stream's versions fails the read, as `readCompleteStream` does.
 
-Not here, because no native API route needs it yet: event ids chosen by the caller, a time of
-occurrence other than now, owner predicates, configuration grants, request terminals, snapshots and
-projections applied inside the request.
+Not here, because no native API route needs it yet: a time of occurrence other than now, owner
+predicates, configuration grants, request terminals, snapshots and projections applied inside the
+request.
 
 The last of these is a property of a context, so look for it before its writes move: one of its
 handler sets has `inlineApply`. Today only Checkout's cart has it.
@@ -32,6 +32,22 @@ handler sets has `inlineApply`. Today only Checkout's cart has it.
    deadlocking. Events, positions and notices follow the order the appends are given in.
 4. On a session with an open transaction, `append` and `append_all` are part of it. Its caller
    commits, or rolls back after an error.
+
+## A receipt beside what it proves
+
+A command that stores a receipt, which names the events stored with it, needs two more things.
+
+1. `append_identified` is `append_all` with event ids its caller made with `create_id`. An id that is
+   stored already is a conflict. `event-store.ts` answers with the stored event when all of it is
+   the same and the stream has the expected version.
+2. `read_to_head` reads a history with each event's tenant and times, and refuses one that is not as
+   long as the stream's head says. That is also what it finds when another writer commits between its
+   statements, so a caller that has not locked the stream may try again.
+
+Inside an append, and while events are read, `event-store.ts` calls a lock that was not granted in
+time and a statement that was cut off a conflict, as it does another writer's version. `StoreError`
+does the same. Everywhere else a statement's own SQLSTATE is in its `DbError`, so a caller can tell a
+lock it waited for from a version that moved.
 
 ## Commit wakes
 
@@ -59,7 +75,7 @@ and `INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_
 [`native-event-store-parity.test.ts`](../native-event-store-parity.test.ts) makes the same appends
 with `event-store.ts` and with the example `event_store_parity`, on two copies of an empty database.
 It compares the answers, the rows, the notices as they were sent and what was logged. Event ids and
-times may differ, but each id has one counterpart. It is skipped without these:
+times may differ, but each id has one counterpart. It also makes the same reads of the same histories. It is skipped without these:
 
 1. `EVENT_STORE_NATIVE_PARITY_URL`: a new, disposable PostgreSQL 16 or 18 cluster, as
    `postgresql://event_store_native_parity:<64 hexadecimal digits>@127.0.0.1:<port>/event_store_native_parity`.
