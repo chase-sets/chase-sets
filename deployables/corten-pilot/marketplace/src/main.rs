@@ -32,6 +32,7 @@ mod command_center;
 mod consents;
 mod desk;
 mod ebay;
+mod ebay_labels;
 mod ebay_matches;
 mod ebay_new_listings;
 mod email_verification;
