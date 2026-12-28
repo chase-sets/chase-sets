@@ -482,8 +482,10 @@ then the worker's. A switch takes effect when its process restarts.
 
 Nothing here changes eBay. The seller finds their listings, picks one or up to 25, chooses the
 Catalog card for each and a storage location, and confirms. Each listing becomes one inventory item
-of one, with its certificate number, and one draft listing at eBay's price. A draft is not for sale:
-the seller adds photos and publishes it. Nothing is added on a title alone.
+of one, with its certificate number, and one request for a draft listing at eBay's price. Marketplace
+makes the draft a little later. It can refuse, for example when the card has no shipping measure; the
+item then stays without one. A draft is not for sale: the seller adds photos and publishes it. Nothing
+is added on a title alone.
 
 Limits:
 
@@ -493,7 +495,12 @@ Limits:
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
 - A certificate that is already in the seller's inventory is refused, also when that item is sold
-  out. Stock added elsewhere in the last moments may not be seen yet.
+  out. Stock added elsewhere in the last moments may not be seen yet. An item from an imported file has
+  no certificate number, so it is never recognised.
+- Until the seller checks their eBay listings again and lets Chase Sets manage this one, an eBay sale
+  does not reduce the inventory, and a sale in Chase Sets or on TCGplayer does not end the eBay listing.
+  Once the eBay listing has ended, a check no longer sees the certificate, and the seller could list the
+  card on eBay again although it is gone.
 - A seller's listings are read for this at most 6 times in 24 hours. These reads do not use up the
   seller's own 24 listing checks, but count toward the daily limit for all sellers together.
 - eBay doesn't say what a card cost, so the item has no purchase cost until the seller fills it in.

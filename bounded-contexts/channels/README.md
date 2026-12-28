@@ -237,7 +237,7 @@ composition never invoke this helper; it is not a production entrypoint.
 - Custom labels (SKUs) a seller confirms for eBay listings they already have, each
   sent once in an eBay Sell Feed file and followed until the listing shows it
 - Listing stock: the graded cards in a seller's eBay listings, each added to Inventory
-  with a draft listing once the seller confirms its card, and what became of it
+  with a request for a draft listing once the seller confirms its card, and what became of it
 - Channel Operation Feed claim/report and membership-independent write-only inbound admission
 
 A projection rebuild keeps rows that commands write and no event carries. Tracking

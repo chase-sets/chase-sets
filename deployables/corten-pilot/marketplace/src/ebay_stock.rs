@@ -88,7 +88,6 @@ pub struct Added {
     /// Why it was not added.
     pub reason: Option<String>,
     pub item_id: Option<String>,
-    pub draft_id: Option<String>,
 }
 
 /// The fields' names. A listing's card and grade are `card.<key>` and `grade.<key>`.

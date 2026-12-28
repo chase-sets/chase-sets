@@ -39,7 +39,10 @@ export type ListedSlabServices = Readonly<{
   readKnownSlabs: (
     params: Readonly<{ accountId: string; certificationNumbers: readonly string[] }>,
   ) => Promise<readonly CertifiedSlab[]>;
-  /** Adds one item and asks for its draft listing, together or not at all. A repeat answers with the same item. */
+  /**
+   * Adds one item and asks Marketplace for its draft listing, together or not at all. Marketplace makes the draft
+   * later and can refuse it. A repeat answers with the same item.
+   */
   addListedSlab: (slab: ListedSlab, context: EventStoreContext) => Promise<ListedSlabResult>;
 }>;
 
@@ -76,7 +79,8 @@ export function createListedSlabServices(
 
   async function add(slab: ListedSlab, context: EventStoreContext): Promise<ListedSlabResult> {
     const { accountId, certificationNumber } = slab;
-    // Held to the end of the transaction, so two listings of one certificate can't both pass the check below.
+    // One slab of the account at a time, so the same listing asked for twice at once is one item. It does not make a
+    // certificate unique: the check below reads inventory_items, which can lag behind an item added moments ago.
     await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`listed-slabs:${accountId}`]);
     const id = createHash("sha256")
       .update(JSON.stringify([accountId, slab.source]))

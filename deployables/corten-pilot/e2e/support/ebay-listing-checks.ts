@@ -235,7 +235,7 @@ export function registerEbayListingCheckTests() {
     });
   });
 
-  test("seller adds one graded card from an eBay listing and gets its draft @marketplace-seller @browser-e2e-seed @mobile", async ({
+  test("seller adds one graded card from an eBay listing to inventory @marketplace-seller @browser-e2e-seed @mobile", async ({
     page,
   }) => {
     test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
@@ -346,9 +346,9 @@ export function registerEbayListingCheckTests() {
       await page.getByRole("button", { name: "Add to inventory" }).click();
 
       await expect(page.getByRole("heading", { name: "What happened to each listing" })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Open draft listing" })).toHaveAttribute(
+      await expect(page.getByRole("link", { name: "Open in inventory" })).toHaveAttribute(
         "href",
-        "/account/listings/lst_1",
+        "/account/inventory/items/inv_1",
       );
       await expect(page.getByRole("heading", { name: "1 graded card can be added" })).toBeVisible();
       await fits();

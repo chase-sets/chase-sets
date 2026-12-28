@@ -36452,9 +36452,8 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
         if id == "ebay_stock_done" {
             let words = text(&html);
             for expected in [
-                "Added with a draft",
-                "Each draft needs photos before you can publish it.",
-                "so the same card can’t sell twice",
+                "a draft needs photos before you can publish it",
+                "let Chase Sets manage that listing",
                 "Its certificate number is already in your inventory.",
                 "That storage location can’t be used.",
                 "Choose another card.",
@@ -36463,7 +36462,8 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
             ] {
                 assert!(words.contains(expected), "{expected}: {words}");
             }
-            assert_eq!(hrefs(&html, "Open draft listing"), ["/account/listings/lst_1"]);
+            // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
+            assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
             assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_1"]);
         }
     }

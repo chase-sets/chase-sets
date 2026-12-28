@@ -13,6 +13,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "../../../index";
 import type { ListedSlab } from "../api/listed-slab-intake";
 import type { InventoryProductSchema } from "../integrations/catalog/versioning";
+import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -144,6 +145,22 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
   it("adds a certificate once when two requests ask at the same moment", async () => {
     const answers = await Promise.all([1, 2, 3].map(() => services.listedSlabs.addListedSlab(slab(), context)));
     expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
+    expect(await events()).toHaveLength(1);
+    expect(await drafts()).toHaveLength(1);
+  });
+
+  it("refuses a second listing with the certificate of an item added from another, once that item can be read", async () => {
+    await services.listedSlabs.addListedSlab(slab(), context);
+    const [created] = await events();
+    await buildInventoryItemProjectionHandlers(pools.inventory)["inventory.item.created"]!({
+      data: created!.payload,
+      streamVersion: 1,
+      timing: { recordedAt: "2026-12-28T00:00:00Z" },
+    } as never);
+    expect(await services.listedSlabs.addListedSlab(slab({ source: "ebay:sandbox:110000000002" }), context)).toEqual({
+      outcome: "refused",
+      reason: "certificate",
+    });
     expect(await events()).toHaveLength(1);
     expect(await drafts()).toHaveLength(1);
   });

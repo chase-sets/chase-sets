@@ -638,8 +638,8 @@ and counts toward the same daily total for the application.
 inventory from there. Channels reads the live listings into a list that is good for one
 hour, and offers only listings of one slab whose certificate number the last eBay listing
 check saw for sale and inventory does not know. The seller chooses the Catalog card for
-each; the title only suggests it. Inventory then adds one item of one with a draft listing
-at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
+each; the title only suggests it. Inventory then adds one item of one and asks Marketplace for a
+draft listing at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
 Nothing changes on eBay, and matching the listing to the new item is still a separate step.
 
 ## eBay Listing Move

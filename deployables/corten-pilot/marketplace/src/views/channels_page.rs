@@ -2645,11 +2645,8 @@ fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_s
                         </span>
                         <span class={Strong}>{result.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                         <span>{t.ebay_matches_certificate(&result.certificate)}</span>
-                        if let (Some(item), Some(draft)) = (&result.item_id, &result.draft_id) {
-                            <p class={Row}>
-                                <a href={url::SellerListing { id: draft, place: Default::default() }}>
-                                    {p.ebay_stock_open_draft()}
-                                </a>
+                        if let Some(item) = &result.item_id {
+                            <p>
                                 <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
                                     {p.ebay_stock_open_item()}
                                 </a>
