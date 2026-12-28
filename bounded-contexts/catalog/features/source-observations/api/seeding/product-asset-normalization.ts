@@ -5,7 +5,7 @@ import {
   ProviderSendStoppedError,
 } from "../providers/provider-send-admission";
 import { createHash } from "node:crypto";
-import sharp, { type Sharp } from "sharp";
+import sharp from "sharp";
 import {
   PRODUCT_ASSET_VARIANT_SPECS,
   type ProductAssetSet,
@@ -38,6 +38,8 @@ const CARD_SHAPE_VERSION = "card-shape-v1";
 /** Short side over long side. Cards are 63 x 88 mm or 59 x 86 mm, and scans differ a little. */
 const CARD_PROPORTIONS = { min: 0.66, max: 0.77 };
 const TRIM_THRESHOLD = 8;
+/** How long the encoder looks for smaller files. Its default, 4, costs about twice the CPU for files 5% smaller. */
+const VARIANT_ENCODER_EFFORT = 2;
 
 const LORCANA_APPROVED_IMAGE_PROVIDER_PRECEDENCE = ["lorcanajson", "scrydex", "lorcast", "tcgplayer"] as const;
 const PROMOTION_IMAGE_PROVIDERS = {
@@ -92,11 +94,19 @@ export type LorcanaImageEvidenceResult = Readonly<{
   retentionPolicy: typeof CATALOG_PRODUCT_IMAGE_RETENTION_POLICY;
 }>;
 
+/** A picture decoded once, so that no size has to decode it again. */
+export type DecodedPicture = Readonly<{
+  pixels: Uint8Array;
+  width: number;
+  height: number;
+  channels: 1 | 2 | 3 | 4;
+}>;
+
 export type CatalogImageProcessor = Readonly<{
   metadata(body: Uint8Array): Promise<{ width: number; height: number }>;
-  normalizeDisplaySource(body: Uint8Array, shape: ProductAssetShape): Promise<Uint8Array>;
+  normalizeDisplaySource(body: Uint8Array, shape: ProductAssetShape): Promise<DecodedPicture>;
   resizeToWebp(input: {
-    body: Uint8Array;
+    picture: DecodedPicture;
     width: number;
     quality: number;
   }): Promise<{ body: Uint8Array; width: number; height: number }>;
@@ -165,12 +175,12 @@ export async function prepareProductAssetSource(
   imageProcessor: CatalogImageProcessor = sharpImageProcessor,
 ): Promise<PreparedProductAssetSource> {
   const sourceHash = hashBytes(sourceBody);
-  const displayBody = await imageProcessor.normalizeDisplaySource(sourceBody, shape);
-  const displayHash = hashBytes(displayBody);
+  const picture = await imageProcessor.normalizeDisplaySource(sourceBody, shape);
+  const displayHash = hashPicture(picture);
   const metadata = await imageProcessor.metadata(sourceBody);
   const variants: PreparedProductAssetSource["variants"][number][] = [];
   for (const spec of PRODUCT_ASSET_VARIANT_SPECS) {
-    variants.push(await imageProcessor.resizeToWebp({ body: displayBody, width: spec.width, quality: spec.quality }));
+    variants.push(await imageProcessor.resizeToWebp({ picture, width: spec.width, quality: spec.quality }));
   }
   return { shape, sourceHash, displayHash, ...metadata, variants };
 }
@@ -564,21 +574,24 @@ export const sharpImageProcessor: CatalogImageProcessor = {
   },
   async normalizeDisplaySource(body, shape) {
     const card = shape === "as-pictured" ? null : await cardPicture(body, CARD_CORNER_RADII[shape]);
-    const { data } = await (card ?? sharp(body).ensureAlpha().trim({ threshold: TRIM_THRESHOLD }))
-      // Only an intermediate, never stored, so the encoder does not spend seconds making it smaller.
-      .webp({ quality: 100, lossless: true, effort: 0 })
+    if (card) return card;
+    const { data, info } = await sharp(body)
+      .ensureAlpha()
+      .trim({ threshold: TRIM_THRESHOLD })
+      .raw()
       .toBuffer({ resolveWithObject: true });
 
-    return new Uint8Array(data);
+    return { pixels: data, width: info.width, height: info.height, channels: info.channels };
   },
-  async resizeToWebp({ body, width, quality }) {
-    const { data, info } = await sharp(body)
+  async resizeToWebp({ picture, width, quality }) {
+    const { pixels, ...raw } = picture;
+    const { data, info } = await sharp(pixels, { raw })
       .resize({
         width,
         fit: "inside",
         withoutEnlargement: true,
       })
-      .webp({ quality })
+      .webp({ quality, effort: VARIANT_ENCODER_EFFORT })
       .toBuffer({ resolveWithObject: true });
 
     return {
@@ -595,7 +608,7 @@ export const sharpImageProcessor: CatalogImageProcessor = {
  * A border is part of the card, so only transparent padding is trimmed. Padding of a plain color is
  * trimmed too when the picture is not card-shaped with it, such as a card on a square white ground.
  */
-async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Sharp | null> {
+async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<DecodedPicture | null> {
   const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
   // Decoded first: sharp trims before it adds an alpha channel, and would take a black border for transparency.
   const decoded = await sharp(body).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -607,7 +620,7 @@ async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Shar
     const proportions = Math.min(width, height) / Math.max(width, height);
     if (proportions < CARD_PROPORTIONS.min || proportions > CARD_PROPORTIONS.max) continue;
     cutCorners(data, width, height, channels, cornerRadius * Math.min(width, height));
-    return sharp(data, { raw: { width, height, channels } });
+    return { pixels: data, width, height, channels };
   }
   return null;
 }
@@ -631,6 +644,11 @@ function cutCorners(pixels: Buffer, width: number, height: number, channels: num
 
 function hashBytes(body: Uint8Array): string {
   return createHash("sha256").update(body).digest("hex");
+}
+
+/** Names the pixels a picture's sizes are made from, so that other pixels never get the same file names. */
+function hashPicture({ pixels, width, height, channels }: DecodedPicture): string {
+  return createHash("sha256").update(`${width}x${height}x${channels} `).update(pixels).digest("hex");
 }
 
 function hashString(value: string): string {
