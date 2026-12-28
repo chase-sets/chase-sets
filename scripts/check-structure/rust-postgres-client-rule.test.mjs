@@ -96,6 +96,11 @@ describe("Rust sources", () => {
     ["the blocking driver in a call", "fn a() { postgres::Client::connect(u, t); }", /starts at the postgres crate/],
     ["the blocking driver in a use list", "use {postgres::Client, std::fmt};", /starts at the postgres crate/],
     ["an alias of the blocking driver", "use postgres as pg;", /starts at the postgres crate/],
+    [
+      "an alias of the blocking driver in a use list",
+      "use {postgres as pg, std::fmt};",
+      /starts at the postgres crate/,
+    ],
     ["the blocking driver by its own name", "use postgres;", /starts at the postgres crate/],
     [
       "the blocking driver beside a module of that name",
@@ -538,8 +543,8 @@ describe("the tracked files", () => {
     for (const { message } of violations) expect(message).toMatch(/^cannot read this file as UTF-8 text/);
   });
 
-  it("does not take a link for a tracked source", () => {
-    const files = { "a.rs": 'include!("b.rs");' };
+  it("refuses a link even when it can be read, and does not take it for a tracked source", () => {
+    const files = { "a.rs": 'include!("b.rs");', "b.rs": "fn a() {}" };
     const { violations } = scanRustPostgresClients({
       entries: [entry("a.rs"), entry("b.rs", "120000")],
       readBytes: read(files),
