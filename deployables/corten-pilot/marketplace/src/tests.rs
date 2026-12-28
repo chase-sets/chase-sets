@@ -19085,7 +19085,7 @@ async fn a_seller_at_the_open_order_limit_is_told_before_accepting_an_offer() {
     let pilot = Pilot::new().await;
     let says = [
         "You&#39;re at your open order limit",
-        "Your limit is 5. An offer you accept now may not become an order. Ship an order or raise the limit first.",
+        "Your limit is 5. You can&#39;t take another order until you ship one or raise the limit.",
     ];
     for page in [OFFER_MATCHES, "/account/offers/matches/off_ready", SELL_LIST_PAGE, "/account/desk/offers"] {
         let (status, _, html) = pilot.send(get(page, Some("trader_full"))).await;
@@ -19104,6 +19104,14 @@ async fn a_seller_at_the_open_order_limit_is_told_before_accepting_an_offer() {
     let words = text(&html);
     assert!(words.contains("You can fill now 0") && words.contains("At your order limit"), "{words}");
     assert!(words.contains("Not enough stock"), "a shortage is still said: {words}");
+    // What comes next on an offer's page agrees with the notice, and names the limit only once it is reached.
+    let accept = "Accept this match to create the sale";
+    let first = "Ship an order or raise your limit first, then accept this offer.";
+    for (session, says, never) in [("trader_full", first, accept), ("trader", accept, first)] {
+        let (_, _, html) = pilot.send(get("/account/offers/matches/off_ready", Some(session))).await;
+        let words = text(&html);
+        assert!(words.contains(says) && !words.contains(never), "{session}: {words}");
+    }
     // The list drawn again on a change keeps saying it.
     let events = pilot.events(get("/account/offers/matches/live?clock=UTC", Some("trader_full")), 1).await;
     let data = &events[0].2;
@@ -21460,16 +21468,19 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 ("curve-objective", "curve-objective", json!([]), json!([])),
                 ("", "", ask.clone(), json!([])),
                 ("", "", ask.clone(), json!([])),
+                ("", "", ask.clone(), json!([])),
+                ("last-sold", "last-sold", json!([]), json!([])),
+                ("last-sold", "last-sold", json!([]), json!([])),
             ];
             let rows: Vec<Value> = starts
                 .into_iter()
                 .enumerate()
                 .map(|(at, (source, stratum, exhausted, flags))| {
                     let (outcome, skip) = match at {
-                        0 => ("pause-requested", Value::Null),
+                        0 | 9 => ("pause-requested", Value::Null),
                         1 => ("skipped", json!("hopeless-forecast-hold")),
-                        7 => ("notify-only", Value::Null),
-                        8 => ("skipped", json!("terminal-hold")),
+                        7 | 10 => ("notify-only", Value::Null),
+                        8 | 11 => ("skipped", json!("terminal-hold")),
                         _ => ("changed", Value::Null),
                     };
                     let id = format!("lst_{at}");
@@ -22510,9 +22521,6 @@ async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
         "Market estimate, as no listings are priced by hand",
         "Middle of the last 3 sales",
         "Priced from your pricing goal",
-        "Pause requested: no starting price",
-        "Listed for you to check: no starting price",
-        "Price kept: no starting price",
         "Price kept: a sale looks unlikely soon",
         "Raised to the market limit",
     ] {
@@ -22521,11 +22529,28 @@ async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
     for code in ["next-gen", "hard-ask", "any-ask", "band-binding", "curve-objective", "hopeless", "pause-requested"] {
         assert!(!words.contains(code), "{code}: {words}");
     }
-    // A row that found no price to start from says so where the others name theirs.
-    for listing in ["lst_7", "lst_8"] {
+    let row = |listing: &str| {
         let row = &html[html.find(&format!(r#"data-repricing-activity-row="{listing}""#)).unwrap()..];
-        let row = text(&row[..row.find("</tr>").unwrap()]);
-        assert!(row.contains("No starting price") && !row.contains("None"), "{row}");
+        text(&row[..row.find("</tr>").unwrap()])
+    };
+    // A row that found no price to start from says so in its result and where the others name theirs.
+    for (listing, result) in [
+        ("lst_7", "Listed for you to check: no starting price"),
+        ("lst_8", "Price kept: no starting price"),
+        ("lst_9", "Pause requested: no starting price"),
+    ] {
+        let row = row(listing);
+        assert!(row.contains(result) && row.contains("No starting price") && !row.contains("None"), "{row}");
+    }
+    // One that names its starting price never says there was none.
+    for (listing, result, start) in [
+        ("lst_0", "Pause requested", "Lowest listing priced by hand"),
+        ("lst_10", "Listed for you to check", "Middle of the last 3 sales"),
+        ("lst_11", "Price kept", "Middle of the last 3 sales"),
+    ] {
+        let row = row(listing);
+        assert!(row.contains(result) && row.contains(start), "{row}");
+        assert!(!row.to_lowercase().contains("no starting price"), "{row}");
     }
 }
 
