@@ -5,7 +5,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { build, type Plugin } from "vite";
 import { vi } from "vitest";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
-import { assertConnectorClaim, assertConnectorReport, reserveReadyToShipCanary } from "@chase-sets/channels/server";
+import { assertConnectorClaim, assertConnectorReport } from "@chase-sets/channels/server";
 import { syntheticLiveExportClaim, type Claim } from "../__tests__/harness/claim";
 import { syntheticExportHeader } from "../__tests__/harness/origins";
 import { synthetic } from "../e2e/loopback-platform";
@@ -41,7 +41,7 @@ export function assertSyntheticEnvironment(env: Readonly<Record<string, string |
 }
 
 type OperationKind = Claim["operations"][number]["operationKind"];
-export type LoopKind = OperationKind | "ready-to-ship-canary";
+export type LoopKind = OperationKind;
 
 /** The registered executors, read from the registration the artifact is built from, with the work each takes. */
 export function registeredExecutors(): readonly Readonly<{ key: string; kinds: readonly LoopKind[] }>[] {
@@ -51,7 +51,7 @@ export function registeredExecutors(): readonly Readonly<{ key: string; kinds: r
     messageAccess: async () => "granted",
   } as unknown as Parameters<typeof connectorExecutors>[0]).map((executor) => ({
     key: executor.key,
-    kinds: executor.readyToShipCanary ? ["ready-to-ship-canary"] : executor.accepts.map(([kind]) => kind),
+    kinds: executor.accepts.map(([kind]) => kind),
   }));
 }
 
@@ -299,50 +299,7 @@ export const work = {
         }),
       ]),
   }),
-  canary: (): Work => ({
-    kinds: ["ready-to-ship-canary"],
-    reserve: reserveCanary,
-  }),
 };
-/** One sealed Ready to Ship sale, reserved by the server's own reservation code over a synthetic database answer. */
-async function reserveCanary(): Promise<Claim> {
-  const now = Date.now();
-  const at = new Date(now).toISOString();
-  const pageClaim = crypto.randomUUID();
-  const sale = {
-    version: 1,
-    kind: "order",
-    pullId: `ready-to-ship-canary:${pageClaim}`,
-    orderNumber: "SYNTHETIC-CANARY-ORDER",
-    soldAt: at,
-    cancelled: false,
-    lines: [{ productId: "1", skuId: "2", quantity: 1, unitPriceAmount: "1.00" }],
-  };
-  const handoff = {
-    pageClaim,
-    target: { connectionId, pairingId },
-    sealDigest: "a".repeat(64),
-    finishedAt: at,
-    expiresAt: new Date(now + 300_000).toISOString(),
-    sales: [sale],
-  };
-  const answers: unknown[][] = [[{ handoff }], [{ page_claim: pageClaim }]];
-  const query = async () => {
-    const rows = answers.shift();
-    if (!rows) throw new Error("connector-loop-canary-query-refused");
-    return { rows, rowCount: rows.length };
-  };
-  const claim = await reserveReadyToShipCanary({ query } as unknown as Parameters<typeof reserveReadyToShipCanary>[0], {
-    connectionId,
-    claimant: { claimantKind: "connector", claimantId: pairingId },
-    grantId: "synthetic-grant",
-    providerIdentity,
-    reservedAt: at,
-    leaseExpiresAt: new Date(now + 1_800_000).toISOString(),
-  });
-  if (!claim) throw new Error("connector-loop-canary-refused");
-  return claim as Claim;
-}
 function orderOperation(operationKind: OperationKind, externalOrderReference: string, detail: object) {
   const packageId = next("package");
   const recordId = next("record");
@@ -493,7 +450,7 @@ function standInPlatform(live: () => readonly Row[]) {
   /** Work offered again keeps its operations; only the attempt is new. */
   async function offer({ work: offered, last }: Queued): Promise<Claim> {
     const claim = await offered.reserve();
-    if (!last || offered.kinds.includes("ready-to-ship-canary")) return claim;
+    if (!last) return claim;
     return {
       ...claim,
       operations: last.operations.map((operation) => ({
@@ -567,10 +524,7 @@ function standInPlatform(live: () => readonly Row[]) {
       }
       state.claims += 1;
       if (body.history) state.orderReadsOffered += 1;
-      const advertised = new Set<LoopKind>([
-        ...(body.capabilities ?? []),
-        ...(body.readyToShipCanary ? (["ready-to-ship-canary"] as const) : []),
-      ]);
+      const advertised = new Set<LoopKind>(body.capabilities ?? []);
       // Like the server, leased work is not offered again until its lease has run out, and an order update
       // whose lease ran out never is: it may have reached the buyer.
       for (const queued of [...queue]) {
@@ -941,7 +895,7 @@ export async function startConnectorLoop(artifact: string) {
 }
 export type ConnectorLoop = Awaited<ReturnType<typeof startConnectorLoop>>;
 
-/** The work of one ordinary day: a full export, a listing batch, two shipped orders and one new sale. */
+/** The work of one ordinary day: a full export, a listing batch, and two shipped orders. */
 export function queueOneOfEverything(loop: ConnectorLoop) {
   loop.tcgplayer.state.orders.set("SYNTHETIC-TRACKED", { orderStatus: "Ready to Ship", trackingNumbers: [] });
   loop.tcgplayer.state.orders.set("SYNTHETIC-LETTER", { orderStatus: "Ready to Ship", trackingNumbers: [] });
@@ -954,11 +908,10 @@ export function queueOneOfEverything(loop: ConnectorLoop) {
     ]),
     work.tracking("SYNTHETIC-TRACKED"),
     work.letter("SYNTHETIC-LETTER"),
-    work.canary(),
   );
 }
 
-const successes: readonly string[] = ["live-export-complete", "applied", "canary-posted"];
+const successes: readonly string[] = ["live-export-complete", "applied"];
 /** The kinds of work that were reported done, not merely reported. */
 export function settledKinds(loop: ConnectorLoop): readonly LoopKind[] {
   return [

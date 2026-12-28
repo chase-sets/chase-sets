@@ -97,7 +97,17 @@ pub fn listing_id(value: &str) -> bool {
 /// `parseUserId`: any id Identity can hold, the named bootstrap administrator's
 /// among them.
 pub fn user_id(value: &str) -> bool {
-    value.strip_prefix("usr_").is_some_and(|body| {
+    named(value, "usr_")
+}
+
+/// `parseAccountId`: any id Identity can hold, those of the system's and seeded
+/// accounts among them.
+pub fn account_id(value: &str) -> bool {
+    named(value, "acc_")
+}
+
+fn named(value: &str, prefix: &str) -> bool {
+    value.strip_prefix(prefix).is_some_and(|body| {
         (1..=128).contains(&body.len())
             && body
                 .bytes()
@@ -193,7 +203,7 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
     refuse(!strict_ulid(action_id, "rca"))?;
     let (target_type, target_id) = (text("targetType")?, text("targetId")?);
     refuse(!unpadded(target_id))?;
-    refuse(target_type == "account-profile" && !strict_ulid(target_id, "acc"))?;
+    refuse(target_type == "account-profile" && !account_id(target_id))?;
     let action = text("action")?;
     // No target of another type accepts any action.
     let status = action_status(target_type, action).ok_or(Unread::Refused)?;
@@ -285,6 +295,7 @@ mod tests {
             json!({"action": "contact-seller", "note": "  "}),
             json!({"targetType": "listing", "action": "unlist", "note": null}),
             json!({"targetType": "account-profile", "targetId": ACC, "action": "redact-profile-display-name"}),
+            json!({"targetType": "account-profile", "targetId": "acc_platform_admin", "action": "dismiss"}),
             json!({"recordedAt": "2024-02-29T23:59:59+05:30"}),
             json!({"recordedAt": "2000-02-29T00:00:00Z"}),
             // `trim` keeps U+0085, which Rust counts as whitespace.
@@ -306,7 +317,9 @@ mod tests {
             json!({"targetId": ""}),
             json!({"targetId": " rvw_1"}),
             json!({"targetId": null}),
-            json!({"targetType": "account-profile", "targetId": "acc_1", "action": "dismiss"}),
+            json!({"targetType": "account-profile", "targetId": "acc_", "action": "dismiss"}),
+            json!({"targetType": "account-profile", "targetId": "usr_1", "action": "dismiss"}),
+            json!({"targetType": "account-profile", "targetId": "acc_a.b", "action": "dismiss"}),
             json!({"action": "unlist"}),
             json!({"action": null}),
             json!({"note": null}),
@@ -446,7 +459,7 @@ mod tests {
                 ),
                 "export const platformOperationsReportedContentActionsByTargetType",
                 "export type PlatformOperationsListingRemovalDirectedPayload",
-                0x2cc6_6c35_2d5b_b199_u64,
+                0x433a_e0c4_0fa2_ffdb_u64,
             ),
             (
                 include_str!(
@@ -473,6 +486,12 @@ mod tests {
                 "export function parseUserId",
                 "\n}\n",
                 0xf687_d5f8_1981_ad69,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseAccountId",
+                "\n}\n",
+                0x5e94_bbaf_df80_4b51,
             ),
         ] {
             let start = text.find(from).unwrap();

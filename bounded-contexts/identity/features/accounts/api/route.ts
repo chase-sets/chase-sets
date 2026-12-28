@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { parseAccountId } from "@chase-sets/primitives/typed-ids";
 import { accountEnforcementReasonCodes, accountEnforcementReversalReasonCodes } from "@chase-sets/event-core";
 import type { IdentityApiEnv } from "../../../api";
 import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
@@ -11,6 +12,7 @@ import { AccountProfileFieldError } from "../domain/errors";
 import { DisplayNameRejectedError } from "../domain/display-name-safeguard";
 import type { AccountServices } from "./runtime";
 import type { AccountEnforcementRequest } from "./contracts";
+import { AccountCloseRefusedError, closeAccount } from "./account-closure";
 import { readAccountEnforcementRequest, submitAccountEnforcement } from "./account-enforcement";
 
 function readAccountBadgeKey(value: unknown): AccountBadgeKey | null {
@@ -62,6 +64,11 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
     const body = await c.req.json();
     const context = c.get("context");
     const accountId = parseTypedIdBoundary(body.accountId, "acc", "accountId");
+    try {
+      parseAccountId(accountId);
+    } catch (error) {
+      return c.json(validationFailed(error), 400);
+    }
     try {
       const result = await services.commandHandler({
         streamId: `identity.account-${accountId}`,
@@ -156,8 +163,14 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
     } catch (error) {
       return c.json(validationFailed(error), 400);
     }
-    const result = await submitAccountEnforcement(services, accountId, "close", request, c.get("context"));
-    return c.json({ id: accountId, version: result.version, status: result.state.status });
+    try {
+      const operator = isPlatformAdmin(c.var.actor);
+      const result = await closeAccount(services, { accountId, request, operator }, c.get("context"));
+      return c.json({ id: accountId, version: result.version, status: result.state.status });
+    } catch (error) {
+      if (!(error instanceof AccountCloseRefusedError)) throw error;
+      return c.json({ error: { code: error.code, message: error.message } }, error.status);
+    }
   });
 
   app.post("/:id/badges", async (c) => {

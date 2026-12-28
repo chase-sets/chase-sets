@@ -61,7 +61,7 @@ async function station(browser, width, javaScriptEnabled) {
   await page.goto("/commerce/return-intake?facilityId=fac_1");
   await form("reconcile").locator('[name="returnShipmentId"]').fill("rsh_elsewhere");
   await form("reconcile").locator('[name="reason"]').fill("Label found");
-  await refused("reconcile", "This intake form is stale");
+  await refused("reconcile", "Return shipment is not expected at this facility.");
 
   assert.deepEqual(errors, []);
   await context.close();

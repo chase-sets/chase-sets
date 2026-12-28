@@ -1,4 +1,4 @@
-import { parseStrictTypedUlid, type AccountId } from "../../primitives/typed-ids";
+import { parseAccountId, type AccountId } from "../../primitives/typed-ids";
 
 export const collectionsSavedListReportReasons = ["spam", "prohibited-content", "harassment", "other"] as const;
 
@@ -78,12 +78,12 @@ export function parseCollectionsSavedListReportSubmittedPayload(
     throw new Error("Saved List report payload submittedAt must be a calendar-valid timezone instant.");
   }
 
-  const targetOwnerAccountId = parseAccountId(input.targetOwnerAccountId, "targetOwnerAccountId");
+  const targetOwnerAccountId = readAccountId(input.targetOwnerAccountId, "targetOwnerAccountId");
   const reporterAccountId =
-    input.reporterAccountId === null ? null : parseAccountId(input.reporterAccountId, "reporterAccountId");
+    input.reporterAccountId === null ? null : readAccountId(input.reporterAccountId, "reporterAccountId");
 
   if (input.reporterKind === "account") {
-    const reporterKey = parseAccountId(input.reporterKey, "reporterKey");
+    const reporterKey = readAccountId(input.reporterKey, "reporterKey");
     if (reporterAccountId === null || reporterKey !== reporterAccountId) {
       throw new Error("Saved List report payload account reporter must match reporterKey and reporterAccountId.");
     }
@@ -121,14 +121,12 @@ function isNonEmptyTrimmedString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim();
 }
 
-function parseAccountId(value: unknown, key: string): AccountId {
-  if (typeof value !== "string") {
-    throw new Error(`Saved List report payload ${key} must be a canonical account ID.`);
-  }
+function readAccountId(value: unknown, key: string): AccountId {
   try {
-    return parseStrictTypedUlid(value, "acc");
+    if (typeof value !== "string") throw new Error();
+    return parseAccountId(value);
   } catch {
-    throw new Error(`Saved List report payload ${key} must be a canonical account ID.`);
+    throw new Error(`Saved List report payload ${key} must be an account ID Identity can hold.`);
   }
 }
 

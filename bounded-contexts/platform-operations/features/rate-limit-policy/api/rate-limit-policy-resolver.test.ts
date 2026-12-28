@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createNoopRateLimitPolicyResolver, createRateLimitPolicyResolver } from "./rate-limit-policy-resolver";
+import { createRateLimitPolicyResolver } from "./rate-limit-policy-resolver";
 
 const defaults = { max: 30, windowMs: 10 * 60 * 1000 };
 
@@ -119,13 +119,5 @@ describe("createRateLimitPolicyResolver", () => {
     );
     await expect(resolveRateLimitRule("checkout.anonymous-rail-capture", defaults)).resolves.toMatchObject({ max: 20 });
     expect(query).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("createNoopRateLimitPolicyResolver", () => {
-  it("always returns the caller's compiled defaults unchanged", async () => {
-    const resolveRateLimitRule = createNoopRateLimitPolicyResolver();
-
-    await expect(resolveRateLimitRule("checkout.anonymous-rail-capture", defaults)).resolves.toBe(defaults);
   });
 });

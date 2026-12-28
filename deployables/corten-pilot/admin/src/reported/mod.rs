@@ -262,14 +262,39 @@ async fn list(
     )
 }
 
+/// A refused action: which and why, and the note it was sent with.
+struct Refused {
+    words: String,
+    note: String,
+}
+
+impl Refused {
+    /// `action` is the name on its button.
+    fn new(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
+        let (t, p): (Ops, crate::text::Pilot) = (req.t(), req.t());
+        let words = t.reported_action_refused(crate::text::ops::ReportedActionRefused {
+            action,
+            reason: error.refusal().unwrap_or(p.access_refused()),
+        });
+        Refused { words: words.to_string(), note }
+    }
+
+    /// The page's refusal and the note its form starts with.
+    fn shown(refused: Option<Self>) -> (Option<String>, String) {
+        refused.map_or_else(Default::default, |refused| (Some(refused.words), refused.note))
+    }
+}
+
 /// A target's page: what it shows and what a data client gets.
 #[derive(Serialize, ToJson)]
 pub struct ItemScreen {
     pub item: QueueItem,
     /// The marketplace page of a listing target, when the marketplace's origin is configured.
     pub marketplace_href: Option<String>,
-    /// Why the last action was refused.
+    /// Which action was refused last, and why.
     pub refusal: Option<String>,
+    /// The note the refused action was sent with, to send again.
+    pub note: String,
     /// Whether the page was read without the action it follows, which is not readable yet.
     pub catching_up: bool,
 }
@@ -309,7 +334,7 @@ async fn draw(
     headers: &HeaderMap,
     (target_type, target_id): (&str, &str),
     receipt: Option<Receipt>,
-    refusal: Option<String>,
+    refused: Option<Refused>,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -330,7 +355,8 @@ async fn draw(
         .then(marketplace_origin)
         .flatten()
         .map(|origin| format!("{origin}/account/listings/{}", segment(&item.target_id)));
-    let screen = ItemScreen { item, marketplace_href, refusal, catching_up };
+    let (refusal, note) = Refused::shown(refused);
+    let screen = ItemScreen { item, marketplace_href, refusal, note, catching_up };
     let t: Ops = req.t();
     let title = t
         .reported_detail_meta_title(crate::text::ops::ReportedDetailMetaTitle {
@@ -391,13 +417,12 @@ async fn act(
                 Some(status) if status.is_client_error() => status,
                 _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
             };
-            let p: crate::text::Pilot = req.t();
-            let refusal = Some(error.refusal().unwrap_or(p.access_refused()).to_owned());
+            let refused = Refused::new(&req, views::action_name(req.t(), &form.action), &error, form.note);
             let status = match status {
                 StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
                 _ => StatusCode::UNPROCESSABLE_ENTITY,
             };
-            draw(&req, &staff.viewer, &config, &headers, target, None, refusal, status).await
+            draw(&req, &staff.viewer, &config, &headers, target, None, Some(refused), status).await
         }
     }
 }

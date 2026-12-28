@@ -25,6 +25,8 @@ import {
 } from "@chase-sets/platform-runtime/http";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { IdentityApiError } from "./support/request-support/api-error";
+export type { AccountWallet, AccountWalletReader } from "./features/accounts/api/account-closure";
+export { createIdentityClosedAccountsReader } from "./features/accounts/read-model/closed-accounts";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
 export { createCommittedManualPayoutReviewBadgeReader } from "./support/runtime-support/payout-review-badge";
 export {
@@ -110,6 +112,7 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
       postJson(`users/${userId}/password-credential`, { credentialId }),
     registerPasskeyCredential: ({ userId, credentialId }) =>
       postJson(`users/${userId}/passkey-credential`, { credentialId }),
+    disablePasskeySignIn: ({ userId }) => postJson(`users/${userId}/passkey-credential/disable`, {}),
     enableSmsCode: ({ userId }) => postJson(`users/${userId}/sms-code`, {}),
     linkSocialLogin: ({ userId, providerName, providerSubject, email }) =>
       postJson(`users/${userId}/social-login-link`, {

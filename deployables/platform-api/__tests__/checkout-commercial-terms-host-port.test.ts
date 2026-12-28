@@ -1,4 +1,5 @@
 import * as commercialTerms from "@chase-sets/commercial-terms/server";
+import { createIdentityCommercialTermsAccountSource } from "@chase-sets/commercial-terms/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPlatformApiHost } from "../src/app";
 import { getPlatformApiContextsForRuntimeProfile } from "../src/config";
@@ -34,7 +35,7 @@ describe("Checkout Commercial Terms host dependency", () => {
     });
     const getIdentityAccounts = createResolver.mock.calls[0]?.[2];
     if (!getIdentityAccounts) throw new Error("Commercial Terms did not receive an Identity account reader.");
-    const source = commercialTerms.createIdentityCommercialTermsAccountSource(getIdentityAccounts);
+    const source = createIdentityCommercialTermsAccountSource(getIdentityAccounts);
 
     const accountId = "acc_01ARYZ6S41TSV4RRFFQ69G5FAV";
     const getAccountState = vi.fn(async () => ({ id: accountId, accountType: "business", status: "active" }));
