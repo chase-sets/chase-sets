@@ -302,8 +302,13 @@ fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Sh
             if let Some(shipping) = shipping {
                 let saved = shipping.label_preference.as_deref();
                 match saved {
-                    None => <p>{p.access_shipping_no_setup()}</p>,
-                    Some(saved) if !shipping.is_on(saved) => {
+                    None => {
+                        <p>
+                            {p.access_shipping_no_setup()}
+                            if !closed && shipping.support.is_none() { {" "}{p.access_shipping_no_setup_start()} }
+                        </p>
+                    },
+                    Some(saved) if !closed && !shipping.is_on(saved) => {
                         <p class={(Callout::WARNING, CalloutApart {})}>{p.access_shipping_waiting()}</p>
                     }
                     Some(_) => {}

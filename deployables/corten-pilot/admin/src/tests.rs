@@ -659,7 +659,8 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
 }
 
 /// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
-/// `acc_big` has only prepaid labels on and chose to decide later, any other account has nothing.
+/// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
+/// saving a setup, and any other account has nothing.
 fn seller_shipping(account: &str, down: bool) -> Response {
     if down {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": { "code": "source-unavailable" } }))).into_response();
@@ -669,6 +670,10 @@ fn seller_shipping(account: &str, down: bool) -> Response {
         "acc_big" => json!({
             "labelPreference": "seller-label-later",
             "support": { "prepaid-label": "enabled", "seller-label-later": "revoked" },
+        }),
+        "acc_closed_trusted" => json!({
+            "labelPreference": null,
+            "support": { "prepaid-label": "enabled", "seller-label-later": "enabled" },
         }),
         _ => json!({ "labelPreference": null, "support": null }),
     };
@@ -7392,6 +7397,11 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
     let closed = card(&html);
     assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
+    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
+    let already = card(&html);
+    assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
+    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let unread = card(&html);
