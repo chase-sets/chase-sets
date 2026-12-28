@@ -78,19 +78,21 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
   it("fast-forwards a settled unit planned with the same profile content", async () => {
     const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "corrected" });
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit())).resolves.toBe("job_prior");
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), false)).resolves.toBe(
+      "job_prior",
+    );
   });
 
   it("re-imports a settled unit whose profile was corrected in place under the same version", async () => {
     const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "original" });
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit())).resolves.toBeNull();
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), false)).resolves.toBeNull();
   });
 
   it("re-imports a free provider's row settled before the digest was recorded", async () => {
     const { scopeSyncState } = runtime(childExecutionScope);
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit())).resolves.toBeNull();
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), false)).resolves.toBeNull();
   });
 
   it("keeps fast-forwarding a credit-consuming provider's row settled before the digest was recorded", async () => {
@@ -101,6 +103,7 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
       scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
         "scope",
         unit({ providerKey: "scrydex", childExecutionScope: scrydexScope }),
+        false,
       ),
     ).resolves.toBe("job_prior");
   });
@@ -117,8 +120,35 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
           unitKey: "tcgplayer:one-piece:single-card:source-observation-import",
           childExecutionScope: cardScope,
         }),
+        false,
       ),
     ).resolves.toBeNull();
+  });
+
+  it("asks a free provider again while the scope holds blocked candidates", async () => {
+    const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "corrected" });
+
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), true)).resolves.toBeNull();
+  });
+
+  it.each([
+    ["spends provider credits", { providerKey: "scrydex" }, { provider: "scrydex" }],
+    [
+      "is answered by the browser extension",
+      { providerKey: "tcgplayer", unitKey: "tcgplayer:pokemon:sealed-product:source-observation-import" },
+      { provider: "tcgplayer", execution: "extension-sealed-products" as const },
+    ],
+  ])("keeps a settled unit that %s while the scope holds blocked candidates", async (_reason, keys, execution) => {
+    const settledScope = { ...childExecutionScope, ...execution };
+    const { scopeSyncState } = runtime({ ...settledScope, profileContentDigest: "corrected" });
+
+    await expect(
+      scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
+        "scope",
+        unit({ ...keys, childExecutionScope: settledScope }),
+        true,
+      ),
+    ).resolves.toBe("job_prior");
   });
 
   it("records the planned profile content digest when a child job settles", async () => {
