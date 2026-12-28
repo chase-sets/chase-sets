@@ -87,7 +87,8 @@ describe("participant intake staging route", () => {
     return { ...f, runtime, storage, app: attachmentApp(runtime, buyer) };
   }
   const fixturePhoto = (name: string) => readFileSync(`features/support-requests/api/__fixtures__/evidence/${name}`);
-  const goodPhoto = () => new File([fixturePhoto("photo-orientation-6-p3-xmp.jpg")], "photo.jpg", { type: "image/jpeg" });
+  const goodPhoto = () =>
+    new File([fixturePhoto("photo-orientation-6-p3-xmp.jpg")], "photo.jpg", { type: "image/jpeg" });
   async function stage(
     app: ReturnType<typeof attachmentApp>,
     override: Record<string, string | null> = {},
@@ -125,9 +126,21 @@ describe("participant intake staging route", () => {
       "A photo has too many pixels. The limit is 24 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
     ],
     ["of another type", () => fixturePhoto("animated.webp"), "image/heic", "invalid-content-type", wrongType],
-    ["named as another type", () => fixturePhoto("palette-transparency.png"), "image/jpeg", "invalid-content", wrongType],
+    [
+      "named as another type",
+      () => fixturePhoto("palette-transparency.png"),
+      "image/jpeg",
+      "invalid-content",
+      wrongType,
+    ],
     ["that is animated", () => fixturePhoto("animated.png"), "image/png", "invalid-content", severalPictures],
-    ["that holds two pictures", () => fixturePhoto("multi-image-mpf.jpg"), "image/jpeg", "invalid-content", severalPictures],
+    [
+      "that holds two pictures",
+      () => fixturePhoto("multi-image-mpf.jpg"),
+      "image/jpeg",
+      "invalid-content",
+      severalPictures,
+    ],
     [
       "cut short",
       () => fixturePhoto("truncated.jpg"),
@@ -135,14 +148,17 @@ describe("participant intake staging route", () => {
       "invalid-content",
       "A photo is damaged or incomplete, so we can't open it. Take it again, or choose another photo.",
     ],
-  ] as const)("says what is wrong with a photo %s, and takes another one after it", async (_name, body, type, code, message) => {
-    const f = fixture();
-    const refused = await stage(f.app, {}, new File([body()], "photo", { type }));
-    expect(refused.status).toBe(400);
-    expect(await refused.json()).toEqual({ error: { code, message } });
-    expect(f.storage.putPrivate).not.toHaveBeenCalled();
-    expect((await stage(f.app)).status).toBe(201);
-  });
+  ] as const)(
+    "says what is wrong with a photo %s, and takes another one after it",
+    async (_name, body, type, code, message) => {
+      const f = fixture();
+      const refused = await stage(f.app, {}, new File([body()], "photo", { type }));
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ error: { code, message } });
+      expect(f.storage.putPrivate).not.toHaveBeenCalled();
+      expect((await stage(f.app)).status).toBe(201);
+    },
+  );
   it("does not blame the photo when storage gives no answer", async () => {
     const response = await stage(fixture(true).app);
     expect(response.status).toBe(503);
