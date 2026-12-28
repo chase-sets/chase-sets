@@ -7,7 +7,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
-import type { AccountId, ListingId } from "@chase-sets/primitives/typed-ids";
+import { parseListingId, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceListingPurchaseLimits } from "../domain/domain";
 import type { MarketplaceListingServices } from "./runtime";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
@@ -229,6 +229,7 @@ export function createMarketplaceListingMcpHandlers(
     rejectDryRun(args);
     const accountId = readRequiredString(args, "accountId");
     const scopedActor = ensureMcpActorAccount(actor, accountId);
+    const listingIdOverride = readOptionalMcpTypedIdArgument(args, "listingIdOverride", "lst");
     const result = await services.createListing(
       {
         ...readListingAttempt(args),
@@ -238,7 +239,7 @@ export function createMarketplaceListingMcpHandlers(
         priceCurrencyCode: readRequiredPriceCurrencyCode(args),
         quantityCap: readOptionalPositiveInteger(args.quantityCap, "quantityCap"),
         purchaseLimits: readPurchaseLimits(args),
-        listingIdOverride: readOptionalMcpTypedIdArgument(args, "listingIdOverride", "lst") ?? undefined,
+        listingIdOverride: listingIdOverride === null ? undefined : parseListingId(listingIdOverride),
       },
       createActorEventStoreContext(scopedActor),
     );

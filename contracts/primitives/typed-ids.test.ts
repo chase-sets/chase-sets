@@ -2,7 +2,9 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   createId,
   createInternalId,
+  parseListingId,
   parseStrictTypedUlid,
+  parseUserId,
   type EnforcementActionId,
   type ListingEnforcementActionId,
   type OrderGroupId,
@@ -93,6 +95,48 @@ describe("parseStrictTypedUlid", () => {
   ])("rejects a malformed support-request id: %s", (value) => {
     expect(() => parseStrictTypedUlid(value, "sup")).toThrow();
   });
+});
+
+describe("parseListingId", () => {
+  it.each([
+    createId("lst"),
+    "lst_f46cffe263134fbdaa36159b52f24c09",
+    "lst_slc_chk_01_sll-2",
+    "lst_pricing_rec_1_2",
+    "lst_a:b.c,d=e|f%20",
+    `lst_${"a".repeat(1020)}`,
+  ])("reads %s", (id) => {
+    expect(parseListingId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "lst",
+    "lst_",
+    createId("rev"),
+    "LST_1",
+    " lst_1",
+    "lst_1\n",
+    "lst_1 2",
+    "lst_1/2",
+    "lst_\u00e9",
+    `lst_${"a".repeat(1021)}`,
+  ])("refuses %j", (value) => {
+    expect(() => parseListingId(value)).toThrow();
+  });
+});
+
+describe("parseUserId", () => {
+  it.each([createId("usr"), "usr_platform_admin", "usr_a-1", `usr_${"a".repeat(128)}`])("reads %s", (id) => {
+    expect(parseUserId(id)).toBe(id);
+  });
+
+  it.each(["", "usr_", createId("acc"), "usr_1 ", "usr_1:2", "usr_1\n", `usr_${"a".repeat(129)}`])(
+    "refuses %j",
+    (value) => {
+      expect(() => parseUserId(value)).toThrow();
+    },
+  );
 });
 
 describe("listing enforcement ids", () => {

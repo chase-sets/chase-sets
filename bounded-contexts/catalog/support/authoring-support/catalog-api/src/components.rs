@@ -32,6 +32,7 @@ pub static TABLE: Table = Table {
     id: "component_id",
     plural: "Components",
     begin: ("activate", "activated"),
+    drafts_end: false,
     order: "key ASC",
     searched: &["key", "name"],
     equal: &[],

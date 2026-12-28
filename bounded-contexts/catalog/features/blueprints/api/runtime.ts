@@ -2,6 +2,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
+import { withDraftArchiveCheck } from "../../../support/authoring-support/draft-archive";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { withCatalogAdminRealtimeInvalidation } from "../../../support/projection-support/realtime-invalidation";
 import { afterCatalogSourceProjections } from "../../../support/projection-support/source-projection-gate";
@@ -37,12 +38,18 @@ export type BlueprintServices = Readonly<{
 }>;
 
 export function createBlueprintRuntime(deps: CatalogRuntimeDeps): BlueprintServices {
-  const { commandHandler } = createAggregateCommandHandler({
+  const aggregateRuntime = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<BlueprintEvent>(),
     initialState: () => initialBlueprintState,
     evolve: evolveBlueprint,
     decide: decideBlueprint,
+  });
+  const commandHandler = withDraftArchiveCheck({
+    ...aggregateRuntime,
+    db: deps.db,
+    kind: "blueprint",
+    archive: "ArchiveBlueprint",
   });
 
   const projectors = [
@@ -84,7 +91,7 @@ export function createBlueprintRuntime(deps: CatalogRuntimeDeps): BlueprintServi
         readyStatus: "deprecated",
         command: { type: "ArchiveBlueprint" },
         streamId: (id) => `catalog.blueprint-${id}`,
-        blockedReason: (status) => `Only deprecated Blueprints can be archived. Current status: ${status}.`,
+        blockedReason: (status) => `Only deprecated Blueprints can be archived in bulk. Current status: ${status}.`,
       },
     ],
     commandHandler,

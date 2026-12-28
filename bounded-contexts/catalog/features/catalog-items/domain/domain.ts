@@ -854,7 +854,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
     }
     case "ArchiveCatalogItem":
       requireCreatedItem(state);
-      assert(state.status === "active", "Only active items can be archived.");
+      assert(state.status === "draft" || state.status === "active", "Only draft or active items can be archived.");
 
       return [
         {

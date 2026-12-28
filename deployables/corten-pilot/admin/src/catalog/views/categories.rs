@@ -27,7 +27,10 @@ pub fn category_actions(t: Cat) -> [(&'static str, &'static str); 3] {
 /// The transitions a category's status allows (`getTransitions`).
 pub fn category_transitions(t: Cat, status: &str) -> Vec<Transition> {
     match status {
-        "draft" => vec![Transition { action: "publish", label: t.category_publish(), confirm: false }],
+        "draft" => vec![
+            Transition { action: "publish", label: t.category_publish(), confirm: false },
+            Transition { action: "archive", label: t.category_archive(), confirm: true },
+        ],
         "active" => vec![Transition { action: "deprecate", label: t.category_deprecate(), confirm: true }],
         "deprecated" => vec![Transition { action: "archive", label: t.category_archive(), confirm: true }],
         _ => Vec::new(),
@@ -69,7 +72,7 @@ pub fn category_list<'a>(
             <Pick
                 label={t.list_status()}
                 name={f.status}
-                all={t.list_all_statuses()}
+                all={t.list_all_but_archived()}
                 options={&states}
                 value={value(&query.status)}
             />
