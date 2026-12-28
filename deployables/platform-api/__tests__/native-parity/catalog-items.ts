@@ -1,7 +1,7 @@
 import type { Bench } from "./bench";
 import { id } from "./callers";
 import { ids } from "./catalog-authored";
-import { bothAtOnce, changing } from "./catalog-changes";
+import { bothAtOnce, changing, drafts } from "./catalog-changes";
 import { barcodes, blueprint, category, dimension, field, item, option, words } from "./catalog-fixtures";
 
 const english = (en: string, more: Readonly<Record<string, string>> = {}) => ({
@@ -372,13 +372,17 @@ export async function ends(bench: Bench) {
   const [made, other] = [id("cat", 970), id("cat", 971)];
   for (const itemId of [made, other])
     await change(`${itemId} to remove`, 201, ["POST", "/items"], { itemId, title: `To remove ${itemId}` });
-  await change("a draft archived", 400, ["POST", `/items/${made}/archive`]);
+  const [unused, used] = [id("cat", 972), id("cat", 973)];
+  for (const itemId of [unused, used])
+    await change(`${itemId} to archive`, 201, ["POST", "/items"], { itemId, title: `To archive ${itemId}` });
+  await drafts(bench, "items", [unused, used, id("dtp", 953)]);
   await change("a draft removed", 200, ["DELETE", `/items/${made}`]);
   await change("a draft removed at the other host", 200, ["DELETE", `/items/${other}`], undefined, { door: "back" });
   await change("one in use removed", 400, ["DELETE", `/items/${item.full}`]);
   await change("one in use archived", 200, ["POST", `/items/${item.full}/archive`]);
   for (const [name, itemId] of [
     ["archived", item.full],
+    ["archived as a draft", unused],
     ["archived long ago", item.archived],
     ["retired", item.retired],
     ["removed", made],

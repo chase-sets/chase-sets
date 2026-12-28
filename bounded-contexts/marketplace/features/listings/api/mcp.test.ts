@@ -263,6 +263,35 @@ describe("marketplace listing MCP handlers", () => {
     expect(fakeServices.createListing).toHaveBeenCalledTimes(1);
   });
 
+  it("names a new listing as asked, and refuses an id staff could not take off sale", async () => {
+    const fakeServices = services();
+    const create = createMarketplaceListingMcpHandlers(fakeServices).toolHandlers["marketplace.create-listing"]!;
+    const call = (listingIdOverride: string) =>
+      create({
+        actor,
+        tool: null as never,
+        arguments: {
+          idempotencyKey: "listing_mcp_attempt_0001",
+          requestHash: "a".repeat(64),
+          accountId: "acc_1",
+          inventoryItemId: "inv_1",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          listingIdOverride,
+        },
+        request: new Request("https://api.test/mcp"),
+        protocol: legacyMcpProtocol,
+      });
+
+    await call("lst_slc_chk_01_sll-2");
+    expect(fakeServices.createListing).toHaveBeenCalledWith(
+      expect.objectContaining({ listingIdOverride: "lst_slc_chk_01_sll-2" }),
+      expect.any(Object),
+    );
+    for (const refused of ["lst_", "lst_not valid", "lst_1/2"]) await expect(call(refused)).rejects.toThrow();
+    expect(fakeServices.createListing).toHaveBeenCalledTimes(1);
+  });
+
   it("updates listing prices with actor-scoped command context", async () => {
     const fakeServices = services();
     const handlers = createMarketplaceListingMcpHandlers(fakeServices);

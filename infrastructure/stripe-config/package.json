@@ -5,9 +5,14 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
-    "./webhook-events.json": "./webhook-events.json"
+    "./webhook-events.json": "./webhook-events.json",
+    "./wire": "./wire.ts"
   },
   "scripts": {
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/stripe-config"
+  },
+  "dependencies": {
+    "@chase-sets/http": "workspace:*",
+    "@chase-sets/primitives": "workspace:*"
   }
 }

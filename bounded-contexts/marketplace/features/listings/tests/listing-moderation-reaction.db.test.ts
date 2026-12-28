@@ -101,18 +101,21 @@ describeDb("listing moderation reaction real runner", () => {
   function command(listings: MarketplaceListingServices, listingId: ListingId, command: MarketplaceListingCommand) {
     return listings.commandHandler({ streamId: `marketplace.listing-${listingId}`, command, context });
   }
-  async function seed(listings: MarketplaceListingServices) {
-    const listingId = createId("lst");
+  async function seed(listings: MarketplaceListingServices, listingId: ListingId = createId("lst")) {
     await command(listings, listingId, createListing(listingId));
     await command(listings, listingId, publish);
     return listingId;
   }
-  async function appendDirective(listingId: ListingId, actionId = createId("rca")) {
+  async function appendDirective(
+    listingId: ListingId,
+    actionId = createId("rca"),
+    operatorUserId: string | null = null,
+  ) {
     await source().appendToStream({
       streamId: `platform-operations.reported-content-listing-${listingId}`,
       expectedVersion: "any",
       context,
-      events: [{ eventType: directiveType, payload: { actionId, listingId, operatorUserId: null, directedAt } }],
+      events: [{ eventType: directiveType, payload: { actionId, listingId, operatorUserId, directedAt } }],
     });
     return actionId;
   }
@@ -192,6 +195,22 @@ describeDb("listing moderation reaction real runner", () => {
     expect(proof.dispatch).toHaveBeenCalledTimes(1);
     expect(await removals(listingId)).toHaveLength(1);
     expect(await applications(proof.declaration)).toEqual([{ status: "applied" }]);
+  });
+
+  it.each<[string, ListingId]>([
+    ["the Create Listing page", "lst_f46cffe263134fbdaa36159b52f24c09"],
+    ["a Sell List confirmation", "lst_slc_chk_01_sll-2"],
+  ])("takes a listing named by %s off sale for the bootstrap admin", async (_case, listingId) => {
+    const composed = services();
+    await seed(composed.listings, listingId);
+    expect((await composed.listings.loadListingState(listingId)).status).toBe("active");
+    const actionId = await appendDirective(listingId, createId("rca"), "usr_platform_admin");
+    const declaration = subscription(composed);
+    await runner(declaration).runOnce();
+    expect((await composed.listings.loadListingState(listingId)).status).toBe("paused");
+    expect(await removals(listingId)).toMatchObject([{ source: "operator-unlist", sourceActionId: actionId }]);
+    expect(await applications(declaration)).toEqual([{ status: "applied" }]);
+    expect((await pools.marketplace.query("SELECT event_id FROM event_projection_poison_events")).rows).toEqual([]);
   });
 
   it("functional historical-event-plus-adapter mutant separately fails the first-activation oracle", async () => {

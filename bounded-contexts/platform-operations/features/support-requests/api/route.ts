@@ -56,7 +56,12 @@ function requireSupportAccess(
   c: {
     get(key: "actor"): SupportApiEnv["Variables"]["actor"];
   },
-  permission: "support.view" | "support.manage" | PlatformRemedyCapability,
+  permission:
+    | "support.view"
+    | "support.manage"
+    | "support.platform.view"
+    | "support.platform.manage"
+    | PlatformRemedyCapability,
 ) {
   const actor = c.get("actor");
   if (!actor) {
@@ -397,7 +402,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.get("/ops", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -416,7 +421,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.get("/ops/:id", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -446,7 +451,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/escalate-overdue", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -470,7 +475,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/evidence", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body))
       return access.response ?? new Response(null, { status: 400 });
@@ -515,7 +520,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/responses", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -554,7 +559,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/escalate", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -585,7 +590,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/resolve", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -628,7 +633,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/return-delivery", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -659,7 +664,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/return-refund/release", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -931,7 +936,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/close", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -960,7 +965,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/cancel", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }

@@ -75,9 +75,14 @@ export type ScopeCreationOutcome = Readonly<{ proposalId: string; name: string |
  * Creations run one at a time across every process. Each one checks its key and
  * name against what earlier ones created, which holds only while no other
  * creation is between that check and recording its result. Throws
- * `RowLeaseWaitTimeoutError`, with nothing done, when another one holds it.
+ * `RowLeaseWaitTimeoutError`, with nothing done, when another one holds it for
+ * longer than `waitMs`.
  */
-export function withScopeCreationLease<T>(db: PgQueryable, work: (lease: RowLease) => Promise<T>): Promise<T> {
+export function withScopeCreationLease<T>(
+  db: PgQueryable,
+  work: (lease: RowLease) => Promise<T>,
+  waitMs = 5000,
+): Promise<T> {
   return withRowLease(
     db,
     {
@@ -85,7 +90,7 @@ export function withScopeCreationLease<T>(db: PgQueryable, work: (lease: RowLeas
       key: "catalog-scope-creation",
       ttlMs: 30_000,
       pollIntervalMs: 100,
-      backoff: { maxIntervalMs: 1000, timeoutMs: 5000 },
+      backoff: { maxIntervalMs: 1000, timeoutMs: waitMs },
     },
     work,
   );
