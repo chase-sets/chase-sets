@@ -77,7 +77,7 @@ async function expectScheduleOverlapValidation(page: Page, suffix: string) {
   await overlapForm.getByLabel("Effective until").fill(effectiveUntil);
   await overlapForm.getByRole("button", { name: "Save schedule", exact: true }).click();
 
-  await expect(page.getByText(/already covers that account type and effective window/i)).toBeVisible();
+  await expect(page.getByText(/already covers this account type on some of these dates/i)).toBeVisible();
 }
 
 async function createInactiveScheduleAndInspectHistory(page: Page, suffix: string) {
