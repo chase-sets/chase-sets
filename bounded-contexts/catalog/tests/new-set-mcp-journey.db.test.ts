@@ -6,6 +6,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import { createPostgresEventStore, createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -68,6 +69,7 @@ describe("new set over MCP journey", () => {
 
   beforeEach(async () => {
     await resetMultiContextTestSchemas({ catalog: pool });
+    await pool.query(eventSubscriptionSchemaSql);
     await pool.query(catalogModule.schemaSql);
     const eventStore = createPostgresEventStore({ pool });
     const services = createCatalogServices(pool);
