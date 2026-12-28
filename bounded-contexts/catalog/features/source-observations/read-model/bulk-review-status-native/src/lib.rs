@@ -111,10 +111,10 @@ pub fn read_status<E: From<InvalidJob>>(
     mut load: impl FnMut(ReadStage, &'static str, [&str; 1]) -> Result<Option<Value>, E>,
 ) -> Result<Option<Value>, E> {
     for stage in [ReadStage::Observation, ReadStage::MergeCandidate] {
-        if let Some(row) = load(stage, STATUS_SQL, [id])? {
-            if let Some(job) = status_from_row(stage, owner, &row)? {
-                return Ok(Some(job));
-            }
+        if let Some(row) = load(stage, STATUS_SQL, [id])?
+            && let Some(job) = status_from_row(stage, owner, &row)?
+        {
+            return Ok(Some(job));
         }
     }
     Ok(None)
