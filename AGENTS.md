@@ -25,8 +25,8 @@ For external provider contract changes, identify the provider's test-mode
 surface and verify against it when available and authorized. Mocks alone
 do not prove compatibility. Report missing authorization or evidence as a
 blocker, not permission to use a live service.
-For operational work, the [operator boundary](.agents/skills/delivery/SKILL.md#operator-boundary)
-and [target reachability checks](.agents/skills/delivery/SKILL.md#operator-package-target-reachability)
+For operational work, the [operator boundary](docs/runbooks/operator-boundary.md#operator-boundary)
+and [target reachability checks](docs/runbooks/operator-boundary.md#operator-package-target-reachability)
 still apply.
 
 ## Engineering

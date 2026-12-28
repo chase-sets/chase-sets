@@ -139,6 +139,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Production Public App](./runbooks/production-public-app.md): the Corten public app serving chasesets.com and www.chasesets.com, rolling back by deploying an earlier release, and recovering from a refused deploy.
 - [Beta Wave Exposure](./runbooks/beta-wave-exposure.md): policy-gated waitlist admission, proportional Argo exposure, monitoring, halt, and rollback procedure.
 - [Platform Loop Rollback](./runbooks/platform-loop-rollback.md): historical reference only. The platform and controller loops are retired.
+- [Operator Boundary And Target Reachability](./runbooks/operator-boundary.md): which operational steps agents own, which need a human, and how an operator package proves its targets are reachable.
 - [Money Operations](./runbooks/money-operations.md): checkout, wallet, Stripe payments, Connect payouts, launch checks, and smoke tests.
 - [Stripe Connect Accounts v2 Migration](./runbooks/stripe-connect-accounts-v2-migration.md): Accounts v1 compatibility selector, v2 rollout, existing-account disposition, and cleanup handoff for #3203.
 - [Fraud Operations](./runbooks/fraud-operations.md): fraud-control operator policy, including negative-balance collections thresholds and recovery behavior.

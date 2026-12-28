@@ -36,7 +36,7 @@ a pull request only after that Probe's own acceptance criteria are met;
 acceptance is a closure control, not evidence authority. It does not require
 Todd to perform or accept an agent-owned Probe. Agents own preparation,
 execution, monitoring, evidence, cleanup, and reporting under the
-[delivery operator boundary](../../.agents/skills/delivery/SKILL.md#operator-boundary).
+[operator boundary](../runbooks/operator-boundary.md#operator-boundary).
 Preserve external approvals at their ruled lifecycle and unrelated reserved
 authority. Explicit performer-specific acceptance needs prospective repair and
 independent validation before agent execution; never relabel agent evidence as
