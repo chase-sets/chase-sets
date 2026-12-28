@@ -40,6 +40,7 @@
   "ebay.sales.order": "Order {number}",
   "ebay.sales.quantity": "Quantity: {count}",
   "ebay.sales.cancelled": "This order was canceled after the sale was counted. If you still have the item, add it back to your stock.",
+  "ebay.sales.refunded": "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
   "ebay.sales.quantity_changed": "eBay changed the quantity after the sale was counted. Check that your stock is right.",
   "ebay.sales.in_check": "This sold while your listings were being checked, so your stock may not include it yet.",
   "ebay.sales.unmapped_location": "This item’s storage location isn’t in your eBay setup. Add it there and we’ll count the sale, or change the quantity yourself and choose Done.",

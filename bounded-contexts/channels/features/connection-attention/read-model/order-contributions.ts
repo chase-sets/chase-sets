@@ -113,6 +113,7 @@ export async function reconcileOrderAttention(
       WHERE connection_id=$1 AND order_reference=$2 AND state='refused' AND reason='accepted-content-changed'
       UNION ALL
       SELECT CASE ${ebayOrderCheckReasonSql("line")} WHEN 'unmapped' THEN 'channel-order-unmapped'
+          WHEN 'refunded' THEN 'ebay-order-refunded'
           WHEN 'cancelled' THEN 'ebay-order-cancelled' WHEN 'in-check' THEN 'ebay-order-in-check-interval'
           ELSE 'ebay-order-recording-refused' END,line.line_item_id,to_jsonb(line.detail)
       FROM channels_ebay_order_lines line

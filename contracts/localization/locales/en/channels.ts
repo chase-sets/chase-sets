@@ -46,6 +46,8 @@ export const channelsEnglishTranslations = {
   "channels.ebay.sales.quantity": "Quantity: {count}",
   "channels.ebay.sales.cancelled":
     "This order was canceled after the sale was counted. If you still have the item, add it back to your stock.",
+  "channels.ebay.sales.refunded":
+    "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
   "channels.ebay.sales.quantityChanged":
     "eBay changed the quantity after the sale was counted. Check that your stock is right.",
   "channels.ebay.sales.inCheck":

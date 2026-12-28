@@ -288,7 +288,7 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
          quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
-         cancelled=EXCLUDED.cancelled,checked_at=NULL`,
+         cancelled=EXCLUDED.cancelled,checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END`,
         [
           ...identity,
           job.accountId,
@@ -300,6 +300,7 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
           plan.state,
           plan.detail,
           plan.cancelled,
+          plan.checked,
         ],
       );
   }

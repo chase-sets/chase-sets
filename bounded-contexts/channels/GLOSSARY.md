@@ -667,7 +667,10 @@ eBay Sale Link. Channels keeps only what the sale needs, never anything about th
 buyer. Inventory records each line once, by the seller binding, order and line,
 so a reconnected account does not count it again. Lines Channels cannot settle
 (`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
-check** until the seller answers them.
+check** until the seller answers them. A recorded line that is cancelled or
+refunded in full asks once what to do with its stock, and nothing is restocked by
+itself. A refund in part does not ask: eBay reports only its amount, and the buyer
+usually kept the card.
 
 ## eBay Seller Setup Selection
 
