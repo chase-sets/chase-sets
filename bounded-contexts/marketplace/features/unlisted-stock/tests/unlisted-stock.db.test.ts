@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -189,6 +189,44 @@ describeDb("reviewing and listing everything in stock", () => {
     expect((await f.review.confirm({ accountId: seller, revision: fresh.revision }, context)).review?.status).toBe(
       "listing",
     );
+  });
+
+  it("prices nothing while Pricing waits for a record, then asks again and prices the whole stock", async () => {
+    const f = await fixture(pools.marketplace, 2, 2);
+    let recorded = false;
+    const openingPrices = vi.fn<OpeningPrices>(async ({ items }) =>
+      recorded
+        ? items.map(({ listingId }) => ({ listingId, amount: "4.99", currencyCode: "USD", basis: "rules" as const }))
+        : { waitsFor: "account-terms" },
+    );
+    const review = createUnlistedStockRuntime({ db: pools.marketplace, listings: {} as never, openingPrices });
+    const onWait = vi.fn();
+    const stored = async () =>
+      (
+        await pools.marketplace.query<{ status: string; revision: number; waits: number; items: number }>(
+          `SELECT status, revision, extract(epoch FROM available_at - now())::float8 AS waits,
+             (SELECT count(*)::integer FROM marketplace_unlisted_stock_review_items) AS items
+           FROM marketplace_unlisted_stock_reviews`,
+        )
+      ).rows[0]!;
+
+    await f.review.start(seller);
+    expect(await review.run(onWait)).toBe(0);
+    expect(onWait.mock.calls).toEqual([[{ accountId: seller, waitsFor: "account-terms" }]]);
+    const waiting = await stored();
+    expect(waiting).toMatchObject({ status: "pricing", revision: 1, items: 0 });
+    expect(waiting.waits).toBeGreaterThan(20);
+    expect(waiting.waits).toBeLessThanOrEqual(30);
+    // It is not asked again before it is due, so other sellers' reviews have their turn.
+    expect(await review.run(onWait)).toBe(0);
+    expect(openingPrices).toHaveBeenCalledTimes(1);
+
+    recorded = true;
+    await pools.marketplace.query("UPDATE marketplace_unlisted_stock_reviews SET available_at = now()");
+    expect(await review.run(onWait)).toBe(2);
+    expect(onWait).toHaveBeenCalledTimes(1);
+    expect(await stored()).toMatchObject({ status: "ready", revision: 2, items: 2 });
+    expect(await f.items("ready")).toMatchObject([{ priceAmount: "4.99" }, { priceAmount: "4.99" }]);
   });
 
   it.each(["active", "paused"])("leaves a draft the seller published by hand %s", async (status) => {

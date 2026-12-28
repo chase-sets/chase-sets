@@ -33713,11 +33713,15 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         "paused" => json!(["resume", "disconnect"]),
         _ => json!([]),
     };
-    let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": if id == "conn_ebay" { "ebay" } else { "tcgplayer" }, "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
+    let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": if id == "conn_ebay" || id.starts_with("ebay_") { "ebay" } else { "tcgplayer" }, "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
         "conn_active"
         | "conn_ebay"
+        | "ebay_differs"
+        | "ebay_ended"
+        | "ebay_new"
+        | "ebay_partly"
         | "conn_now"
         | "conn_hours"
         | "conn_day"
@@ -33861,8 +33865,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
 /// A connection's listings that differ on TCGplayer, as Channels answers them: `conn_now` has two
 /// changed listings and one that may have sold, of 60, and two that match nothing here;
 /// `conn_hours` has one changed listing with no title, from a comparison that could not check everything; `conn_day` has never been compared;
-/// `conn_failure` cannot be read or answered (503); every other has none. The key `old` changed since
-/// the page was read, and `lost` is refused.
+/// `conn_failure` cannot be read or answered (503); every other has none. On eBay, `ebay_differs` has two changed
+/// listings and one that ended, `ebay_ended` only an ended one, not yet compared, `ebay_new` has never been compared, and
+/// `ebay_partly` could not check everything. The key `old` changed since the page was read, and `lost` is refused.
 fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
     if id == "conn_failure" {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable");
@@ -33874,13 +33879,43 @@ fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
             return refusal(StatusCode::BAD_REQUEST, "invalid-command", "invalid-command");
         }
         let changed = keys.iter().filter(|key| **key == "old").count();
-        return Json(json!({ "settled": keys.len() - changed, "changed": changed })).into_response();
+        let mut done = json!({ "settled": keys.len() - changed, "changed": changed });
+        if id.starts_with("ebay_") && sent["decision"] == "restore" && keys.len() > changed {
+            done["sending"] = json!(true);
+        }
+        return Json(done).into_response();
     }
     let row = |key: &str, title: Value, there: (&str, u64), here: (&str, u64)| {
         json!({ "key": key, "title": title, "detail": if title.is_null() { Value::Null } else { json!("Base Set · Near Mint") },
                 "currency": "USD", "onChannel": { "price": there.0, "quantity": there.1 },
                 "inChaseSets": { "price": here.0, "quantity": here.1 }, "maybeSold": there.1 < here.1 })
     };
+    if id.starts_with("ebay_") {
+        let of = |key: &str, title: &str, there: (&str, u64), here: (&str, u64)| {
+            let mut found = row(key, json!(title), there, here);
+            found["maybeSold"] = json!(false);
+            found["listingId"] = json!(format!("lst_{key}"));
+            found
+        };
+        let rows = match id {
+            "ebay_differs" => {
+                vec![of("price", "Charizard", ("1200.00", 1), ("999.50", 1)), of("more", "Pikachu", ("4.00", 9), ("4.00", 3))]
+            }
+            _ => Vec::new(),
+        };
+        let ended: Vec<Value> = if matches!(id, "ebay_new" | "ebay_partly") {
+            Vec::new()
+        } else {
+            vec![
+                json!({ "key": "k_ended", "title": "Umbreon", "detail": "Neo Discovery", "endedAt": "2026-12-22T18:05:00.000Z" }),
+            ]
+        };
+        let compared = if matches!(id, "ebay_differs" | "ebay_partly") { json!("2026-12-22T17:05:00.000Z") } else { Value::Null };
+        return Json(json!({ "providerKey": "ebay", "comparedAt": compared, "total": rows.len(), "otherCount": 0,
+                            "incomplete": id != "ebay_differs", "rows": rows,
+                            "ended": { "total": ended.len(), "rows": ended } }))
+        .into_response();
+    }
     let (compared, total, other, rows) = match id {
         "conn_now" => (
             json!("2026-12-22T17:05:00.000Z"),
@@ -35292,6 +35327,60 @@ async fn listings_that_differ_show_both_sides_and_keep_the_ones_that_may_have_so
         assert_eq!(status, StatusCode::OK, "{id}");
         assert!(!html.contains("/differences"), "{id}: {html}");
     }
+}
+
+#[tokio::test]
+async fn what_changed_on_ebay_says_how_to_keep_it_and_what_ended_there() {
+    let pilot = Pilot::new().await;
+    let page = "/account/channels/ebay_differs/differences";
+    let (status, _, html) = pilot.send(get(page, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Listings that differ on eBay",
+        "so to keep an eBay price, change it in Chase Sets too.",
+        "Charizard Base Set · Near Mint Change it in Chase Sets eBay $1,200.00 1 for sale From Chase Sets $999.50 1 for sale",
+        "Ended on eBay These listings ended on eBay, and we don&#39;t put them back by ourselves.",
+        "Umbreon Neo Discovery Noticed Dec 22, 2026",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"href="/account/listings/lst_price""#), "{html}");
+    // Only the listing that offers more there than here could sell something the seller doesn't have.
+    assert_eq!(words.matches("eBay offers more than Chase Sets would.").count(), 1, "{words}");
+    assert!(html.contains(r#"href="/account/channels/ebay/ebay_differs/new-listings""#), "{html}");
+    assert!(html.contains(r#"href="/account/channels/ebay/ebay_differs/listings""#), "{html}");
+    // An ended listing only offers that the seller has seen it, and no action on several includes it.
+    assert_eq!(html.matches(r#"value="k_ended""#).count(), 1, "{html}");
+    let seen = html.split("<form").find(|form| form.contains("k_ended")).unwrap();
+    assert!(seen.contains(r#"value="keep""#) && seen.contains("Got it"), "{seen}");
+
+    // Chase Sets sends its values by itself there, without a sync of the seller's.
+    let (status, _, html) = pilot.send(post(page, "channeler", "decision=restore&keys=price", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("1 listing gets its Chase Sets price and quantity in a few minutes."), "{html}");
+    let (status, _, html) = pilot.send(post(page, "channeler", "decision=keep&keys=k_ended", true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("1 listing left as is."), "{html}");
+
+    // The page never says that nothing needs an answer, or that nothing was compared, over an ended listing.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay_ended/differences", Some("channel_reader"))).await;
+    let words = text(&html);
+    assert!(words.contains("Umbreon") && words.contains("Ask an account owner to answer these."), "{words}");
+    assert!(!words.contains("Nothing needs an answer") && !words.contains("compared with eBay yet"), "{words}");
+    assert!(!html.contains("k_ended"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/channels/ebay_new/differences", Some("channeler"))).await;
+    assert!(text(&html).contains("Your listings haven&#39;t been compared with eBay yet."), "{html}");
+    // Its listings are read by themselves there, not with the seller's stock.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay_partly/differences", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Some of your eBay listings haven&#39;t been checked in the last 12 hours"), "{words}");
+    assert!(!words.contains("your stock is next read"), "{words}");
+
+    // The connection counts both.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay_differs", Some("channeler"))).await;
+    assert!(text(&html).contains("3 listings differ on eBay"), "{html}");
+    assert!(html.contains(&format!(r#"href="{page}""#)), "{html}");
 }
 
 #[tokio::test]

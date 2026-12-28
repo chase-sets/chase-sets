@@ -22,7 +22,8 @@ pub async fn page(db: &Pool, page: Page) -> Result<Listed, Failed> {
     let count = format!("SELECT COUNT(*) AS count {SCHEDULES}");
     let items = format!(
         "{COLUMNS} {SCHEDULES} \
-         ORDER BY value->>'accountType' ASC, effective_from DESC, updated_at DESC LIMIT $1 OFFSET $2"
+         ORDER BY value->>'accountType' ASC, effective_from DESC, updated_at DESC, document_id DESC \
+         LIMIT $1 OFFSET $2"
     );
     let binds = [Bind::Whole(page.limit), Bind::Whole(page.offset)];
     Listed::read(db, (&count, &[]), (&items, &binds)).await

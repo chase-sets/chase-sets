@@ -1,5 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { isPgRetryableTransientError, type PgQueryable } from "@chase-sets/event-core-postgres";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
@@ -10,6 +10,7 @@ import {
   type CatalogMergeCandidateStatus,
 } from "../domain/catalog-merge-candidate";
 import { listCatalogMergeCandidateIdsForScope } from "../read-model/queries";
+import { isPassingConflict } from "./bulk-review-retry";
 import type { CatalogIntegrationRolloutControlPolicy } from "./governance/catalog-integration-rollout-controls";
 import {
   applyCatalogMergeCandidatePromotion,
@@ -219,11 +220,14 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       return reconcileTerminalCatalogMergeCandidateBulkJobs();
     }
     const claim = claimResult.claim;
-    const job = toCatalogMergeCandidateBulkJob(claim.job);
+    const { job, malformed } = readClaimableCatalogMergeCandidateBulkJob(claim.job);
     const candidateId = claim.unit.payload.candidateId;
     const context = claim.job.eventContext;
 
     try {
+      if (malformed) {
+        throw malformed;
+      }
       if (!context) {
         throw new Error("Catalog Merge Candidate bulk job is missing claim context.");
       }
@@ -436,7 +440,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         continue;
       }
 
-      const job = toCatalogMergeCandidateBulkJob(rawJob);
+      const { job } = readClaimableCatalogMergeCandidateBulkJob(rawJob);
       const parentUpdate = await parentUpdateFromWorkUnits(deps.db, job);
       if (!parentUpdate.completeJob) {
         // Every unit is terminal yet fewer outcomes exist than candidates were
@@ -714,6 +718,38 @@ export function toCatalogMergeCandidateBulkJob(
   };
 }
 
+/**
+ * A job as the worker works on it. A malformed one is read by its stored kind, with what is wrong with it: its units
+ * fail with those words, and the jobs behind it go on.
+ */
+function readClaimableCatalogMergeCandidateBulkJob(
+  job: DurableJobRecord<
+    CatalogMergeCandidateBulkJobPayload,
+    BulkSourceObservationProgress,
+    CatalogMergeCandidateBulkJobResult
+  >,
+): Readonly<{
+  job: CatalogMergeCandidateBulkJob;
+  malformed: CatalogMergeCandidateBulkJobMalformedError | null;
+}> {
+  try {
+    return { job: toCatalogMergeCandidateBulkJob(job), malformed: null };
+  } catch (error) {
+    if (!(error instanceof CatalogMergeCandidateBulkJobMalformedError)) {
+      throw error;
+    }
+    const { scopeRecordId, reason } = job.payload;
+    const payload: CatalogMergeCandidateBulkJobPayload =
+      job.jobKind === catalogMergeCandidatePromotionApplicationJobKind
+        ? { scopeRecordId, reason, promotionApplicationVersion: catalogMergeCandidatePromotionApplicationVersion }
+        : { scopeRecordId, reason };
+    return {
+      job: { ...toCatalogMergeCandidateBulkJob({ ...job, payload, result: null }), result: job.result },
+      malformed: error,
+    };
+  }
+}
+
 export function toCatalogMergeCandidateBulkJobEventSnapshot(
   job: DurableJobRecord<
     CatalogMergeCandidateBulkJobPayload,
@@ -721,7 +757,7 @@ export function toCatalogMergeCandidateBulkJobEventSnapshot(
     CatalogMergeCandidateBulkJobResult
   >,
 ): CatalogMergeCandidateBulkJob {
-  const snapshot = toCatalogMergeCandidateBulkJob(job);
+  const snapshot = readClaimableCatalogMergeCandidateBulkJob(job).job;
   return snapshot.status === "queued" || snapshot.status === "running" ? { ...snapshot, result: null } : snapshot;
 }
 
@@ -1009,15 +1045,6 @@ function deferredOutcome(candidateId: string): CatalogMergeCandidateBulkUnitResu
 
 function skippedNotEligible(candidateId: string, reason: string): CatalogMergeCandidateBulkUnitResult {
   return { candidateId, status: "skipped-not-eligible", catalogItemId: null, reason };
-}
-
-// A deadlock, timeout, lost connection or competing append. Each unit reads its candidate's stream again, so it can
-// run again.
-function isPassingConflict(error: unknown): boolean {
-  return (
-    isPgRetryableTransientError(error) ||
-    (error instanceof Error && "code" in error && error.code === "concurrency_conflict")
-  );
 }
 
 function unitTerminalState(outcome: CatalogMergeCandidateBulkUnitResult): "completed" | "failed" | "skipped" {
