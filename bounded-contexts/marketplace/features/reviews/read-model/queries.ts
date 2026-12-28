@@ -136,25 +136,23 @@ const reviewSources = `
     ON subject.account_id = page.subject_account_id
 `;
 
+const reviewWords = `
+    page.rating,
+    page.feedback`;
+
 // Public revealed-only lists. Moderation, scoring and reveal bookkeeping stay
 // in the read model.
 const publicReviewSelect = `
-  SELECT${sharedReviewColumns},
-    page.rating,
-    page.feedback${reviewSources}`;
+  SELECT${sharedReviewColumns},${reviewWords}${reviewSources}`;
 
 // The reviewed account's own public list, whose page links each order.
 const ownPublicReviewSelect = `
-  SELECT${sharedReviewColumns},
-    page.rating,
-    page.feedback,
+  SELECT${sharedReviewColumns},${reviewWords},
     page.order_id${reviewSources}`;
 
 // The author's own view: full content always, since the viewer wrote it.
 const writtenReviewSelect = `
-  SELECT${sharedReviewColumns},${reviewPartyColumns},
-    page.rating,
-    page.feedback${reviewSources}`;
+  SELECT${sharedReviewColumns},${reviewPartyColumns},${reviewWords}${reviewSources}`;
 
 // The subject's own "received reviews" view: a not-yet-revealed review
 // redacts rating/feedback to null so the subject sees "a review is pending"
