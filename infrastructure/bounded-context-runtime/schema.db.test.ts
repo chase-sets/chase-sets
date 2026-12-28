@@ -6,7 +6,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, SCHEMA_MIGRATIONS_TABLE, type SchemaBootstrapOptions } from "./schema";
 import {
   closeMultiContextTestPools,
@@ -28,6 +28,18 @@ const ledgerCheckSql = `SELECT 1 FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration
 const ledgerInsertSql = `INSERT INTO ${SCHEMA_MIGRATIONS_TABLE} (migration_id, description, applied_at) VALUES ($1, $2, now())`;
 const stepWriteSql = "INSERT INTO data_step_writes (source) VALUES ($1)";
 const statementWriteSql = "INSERT INTO data_step_writes (source) VALUES ('statement')";
+const invalidIndexReadMarker = "NOT index_row.indisvalid";
+const indexMigration: BcSchemaMigration = {
+  migrationId,
+  description,
+  statements: ["CREATE INDEX CONCURRENTLY IF NOT EXISTS data_step_writes_source_idx ON data_step_writes (source)"],
+};
+const shortLockWaits: SchemaBootstrapOptions = {
+  lockTimeoutMs: 100,
+  lockTimeoutRetryBudgetMs: 1_000,
+  lockTimeoutRetryBaseDelayMs: 50,
+  lockTimeoutRetryJitterMs: 0,
+};
 
 type ForwardedSql = Readonly<{ sql: string; values?: readonly unknown[] }>;
 
@@ -452,10 +464,183 @@ describeDb("applies a migration data step atomically", () => {
     const observed = observeForwardedSql(pool);
     await bootstrap([migration], observed.pool);
 
-    expect(migrationSql(observed.forwarded)).toEqual([ledgerCheckSql, createIndexSql, ledgerInsertSql]);
+    expect(migrationSql(observed.forwarded)).toEqual([
+      ledgerCheckSql,
+      expect.stringContaining(invalidIndexReadMarker),
+      createIndexSql,
+      expect.stringContaining(invalidIndexReadMarker),
+      ledgerInsertSql,
+    ]);
     expect(await writesIndexes()).toEqual(["data_step_writes_source_idx"]);
     expect(await ledgerRows()).toEqual([migrationId]);
   });
+
+  it("does not record an interrupted concurrent build, and rebuilds the index on the next bootstrap", async () => {
+    const writer = await pool.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query("INSERT INTO data_step_writes (source) VALUES ('open transaction')");
+      await expect(bootstrap([indexMigration], pool, shortLockWaits)).rejects.toThrow("lock_timeout");
+      expect(await indexState()).toMatchObject({ valid: false });
+      expect(await ledgerRows()).toEqual([]);
+      await writer.query("COMMIT");
+    } finally {
+      writer.release(true);
+    }
+    const interrupted = await indexState();
+
+    await bootstrap([indexMigration], pool);
+
+    expect(await indexState()).toMatchObject({ valid: true });
+    expect((await indexState())?.oid).not.toBe(interrupted?.oid);
+    expect(await ledgerRows()).toEqual([migrationId]);
+  });
+
+  it("leaves an index alone while another session is still building it", async () => {
+    const writer = await pool.connect();
+    const builder = await pool.connect();
+    let build: Promise<unknown> | undefined;
+    try {
+      await writer.query("BEGIN");
+      await writer.query("INSERT INTO data_step_writes (source) VALUES ('open transaction')");
+      build = builder.query("CREATE INDEX CONCURRENTLY data_step_writes_source_idx ON data_step_writes (source)");
+      build.catch(() => undefined);
+      await expect.poll(indexState).toMatchObject({ valid: false });
+      const started = await indexState();
+
+      const observed = observeForwardedSql(pool);
+      await expect(bootstrap([indexMigration], observed.pool, shortLockWaits)).rejects.toThrow("lock_timeout");
+      expect(observed.forwarded.some((entry) => entry.sql.startsWith("DROP INDEX CONCURRENTLY IF EXISTS \"data"))).toBe(
+        false,
+      );
+      expect(await ledgerRows()).toEqual([]);
+
+      await writer.query("COMMIT");
+      await build;
+      await bootstrap([indexMigration], pool);
+      expect(await indexState()).toEqual({ oid: started?.oid, valid: true });
+      expect(await ledgerRows()).toEqual([migrationId]);
+    } finally {
+      writer.release(true);
+      await build?.catch(() => undefined);
+      builder.release(true);
+    }
+  });
+
+  it("reports an invalid index whose migration is already recorded, without failing the bootstrap", async () => {
+    await pool.query("INSERT INTO data_step_writes (source) VALUES ('same'), ('same')");
+    await expect(
+      pool.query("CREATE UNIQUE INDEX CONCURRENTLY data_step_writes_source_idx ON data_step_writes (source)"),
+    ).rejects.toMatchObject({ code: "23505" });
+    await pool.query(`INSERT INTO ${SCHEMA_MIGRATIONS_TABLE} (migration_id, description) VALUES ($1, $2)`, [
+      migrationId,
+      description,
+    ]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await bootstrap([indexMigration], pool);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid index data_step_writes_source_idx"));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(await indexState()).toMatchObject({ valid: false });
+  });
+
+  it("lets events be appended while the boot schema of a current database is still being applied", async () => {
+    const gate = await pool.connect();
+    const writer = await pool.connect();
+    let bootstrapResult: Promise<unknown> | undefined;
+    try {
+      await gate.query("SELECT pg_advisory_lock(11198, 2)");
+      bootstrapResult = bootstrapContextDatabase(
+        { contextName, schemaSql: `${schemaSql} SELECT pg_advisory_xact_lock(11198, 2);` },
+        pool,
+        { lockTimeoutMs: 30_000 },
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await expect
+        .poll(
+          async () =>
+            (
+              await writer.query(
+                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 11198 AND objid = 2 AND NOT granted",
+              )
+            ).rows.length,
+        )
+        .toBe(1);
+
+      await writer.query("SET lock_timeout = '1s'");
+      await appendEvent(writer);
+      expect((await writer.query("SELECT event_id FROM event_store_events")).rows).toEqual([{ event_id: "evt_1" }]);
+      await writer.query("SELECT * FROM event_subscription_applications");
+    } finally {
+      await gate.query("SELECT pg_advisory_unlock_all()");
+      expect(await bootstrapResult).toBeUndefined();
+      gate.release(true);
+      writer.release(true);
+    }
+  });
+
+  it("upgrades event tables from an earlier release once, and keeps their rows", async () => {
+    await appendEvent(pool);
+    await pool.query(`ALTER TABLE event_store_events DROP COLUMN trace_state, ADD COLUMN correlation_id text;
+      ALTER TABLE event_subscription_checkpoints DROP COLUMN lease_owner_id;
+      ALTER TABLE event_projection_group_generations DROP COLUMN previous_generation_retain_until;
+      ALTER TABLE event_subscription_applications DROP COLUMN lease_fencing_token;
+      CREATE INDEX event_store_events_stream_idx ON event_store_events (stream_id, stream_version);
+      CREATE INDEX event_store_events_global_idx ON event_store_events (global_position)`);
+    await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = ANY($1)`, [
+      ["20261228_event_store_table_upgrades", "20261228_event_store_redundant_indexes"],
+    ]);
+
+    await bootstrap([], pool);
+    const second = observeForwardedSql(pool);
+    await bootstrap([], second.pool);
+
+    const columns = await pool.query<{ name: string }>(
+      `SELECT table_name || '.' || column_name AS name FROM information_schema.columns
+       WHERE table_schema = current_schema() AND column_name = ANY($1) AND table_name LIKE 'event\\_%' ORDER BY 1`,
+      [["trace_state", "correlation_id", "lease_owner_id", "previous_generation_retain_until", "lease_fencing_token"]],
+    );
+    expect(columns.rows.map((row) => row.name)).toEqual([
+      "event_projection_group_generations.previous_generation_retain_until",
+      "event_store_events.trace_state",
+      "event_subscription_applications.lease_fencing_token",
+      "event_subscription_applications.lease_owner_id",
+      "event_subscription_checkpoints.lease_fencing_token",
+      "event_subscription_checkpoints.lease_owner_id",
+    ]);
+    const indexes = await pool.query<{ name: string }>(
+      "SELECT indexname AS name FROM pg_indexes WHERE tablename = 'event_store_events' AND indexname = ANY($1)",
+      [["event_store_events_stream_idx", "event_store_events_global_idx", "event_store_events_type_global_idx"]],
+    );
+    expect(indexes.rows).toEqual([{ name: "event_store_events_type_global_idx" }]);
+    expect((await pool.query("SELECT event_id FROM event_store_events")).rows).toEqual([{ event_id: "evt_1" }]);
+    expect(second.forwarded.filter((entry) => /ALTER (TABLE|SEQUENCE)|(CREATE|DROP) INDEX CONC/.test(entry.sql))).toEqual(
+      [],
+    );
+  });
+
+  async function indexState(): Promise<Readonly<{ oid: string; valid: boolean }> | undefined> {
+    const result = await pool.query<{ oid: string; valid: boolean }>(
+      "SELECT indexrelid::text AS oid, indisvalid AS valid FROM pg_index WHERE indexrelid = to_regclass('data_step_writes_source_idx')",
+    );
+    return result.rows[0];
+  }
+
+  async function appendEvent(db: PgQueryable): Promise<void> {
+    await db.query(
+      "INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES ('runtime.example-1', 1, now())",
+    );
+    await db.query(`INSERT INTO event_store_events (
+        event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload,
+        occurred_at, recorded_at, performed_by_user_id, for_account_id
+      ) VALUES ('evt_1', 'runtime.example-1', 1, 'tenant_1', 'runtime', 'runtime.example', 'runtime.example.created',
+        '{}', now(), now(), 'user_1', 'account_1')`);
+  }
 
   function bootstrap(
     schemaMigrations: readonly BcSchemaMigration[],
@@ -519,9 +704,11 @@ function observeForwardedSql(
   };
 }
 
+/** The migration's own SQL, without the invalid index report that ends a successful bootstrap. */
 function migrationSql(forwarded: readonly ForwardedSql[]): readonly string[] {
   const start = forwarded.findIndex((entry) => entry.values?.includes(migrationId));
-  const end = forwarded.findIndex((entry) => entry.sql === "RESET lock_timeout");
+  const reset = forwarded.findIndex((entry) => entry.sql === "RESET lock_timeout");
+  const end = forwarded[reset - 1]?.sql.includes(invalidIndexReadMarker) ? reset - 1 : reset;
   return start === -1 ? [] : forwarded.slice(start, end).map((entry) => entry.sql);
 }
 
