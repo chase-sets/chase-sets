@@ -2006,7 +2006,7 @@ describe("managed Postgres Rust client recognition", () => {
       'ITEM_STREAM_PREFIX: &str = "catalog.item-"',
       'ITEM_STREAM_PREFIX: &str = "catalog."',
     ],
-    [catalogMirrorRelative + "/src/schema.rs", "Some(_) => return Err(Refusal::Schema),", "Some(_) => Vec::new(),"],
+    [catalogMirrorRelative + "/src/schema.rs", "Some(_) => Err(Refusal::Schema),", "Some(_) => Ok(Vec::new()),"],
     [catalogMirrorRelative + "/src/text.rs", 'eq_ignore_ascii_case("jp")', 'eq_ignore_ascii_case("xx")'],
     [catalogMirrorRelative + "/Cargo.toml", 'ryu-js = "1"', 'ryu-js = "0.2"'],
     ["src/lib.rs", 'retired: "archived",', 'retired: "retired",'],
@@ -2120,7 +2120,7 @@ describe("managed Postgres Rust client recognition", () => {
     ["src/lib.rs", 'ITEM_STREAM_PREFIX: &str = "catalog.item-"', 'ITEM_STREAM_PREFIX: &str = "catalog."'],
     ["src/postgres.rs", "Some(Reset::ReplayOnly)", "Some(Reset::GenerationCutover)"],
     ["src/postgres.rs", "if params.len() != values.len()", "if false"],
-    ["src/schema.rs", "Some(_) => return Err(Refusal::Schema),", "Some(_) => Vec::new(),"],
+    ["src/schema.rs", "Some(_) => Err(Refusal::Schema),", "Some(_) => Ok(Vec::new()),"],
     ["src/text.rs", 'eq_ignore_ascii_case("jp")', 'eq_ignore_ascii_case("xx")'],
     // One level deeper than the other writers.
     ["../" + runnerRelative + "/src/recovery.rs", "WHERE contype = 'f'", "WHERE contype = 'c'"],

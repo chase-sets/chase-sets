@@ -330,6 +330,7 @@ impl Spec {
                             Some(js::stringify(&text::to_json(&values))),
                             Some(text::resolve(&values)),
                             at(),
+                            applies_when(data),
                         ],
                     ),
                     Op::RefreshByOption(option),
@@ -370,6 +371,12 @@ pub fn stream_id(stream: &str, prefix: &str) -> Result<String, Refusal> {
         .strip_prefix(prefix)
         .map(str::to_owned)
         .ok_or(Refusal::WrongStream)
+}
+
+/// `appliesWhen == null ? null : JSON.stringify(appliesWhen)`.
+fn applies_when(data: &Map<String, Value>) -> Option<String> {
+    let clauses = data.get("appliesWhen").filter(|value| !value.is_null());
+    clauses.map(js::stringify)
 }
 
 /// `languageCode ?? "en"`.
