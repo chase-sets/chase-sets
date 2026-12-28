@@ -1,5 +1,4 @@
 import {
-  createReadyToShipCanaryExecutor,
   createRecordedTcgplayerMoveToLiveStage,
   createTcgplayerLiveExportExecutor,
   createTcgplayerShipWithoutTrackingExecutor,
@@ -57,6 +56,5 @@ export const connectorExecutors = (
       : []),
     ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),
     ...stagedImportExecutors(ports.clock),
-    createReadyToShipCanaryExecutor(),
   ];
 };

@@ -261,11 +261,6 @@ describe("channel-listing-composition-scope-fence", () => {
           "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
       },
       {
-        portName: "readyToShipCanaryOwnerUserId",
-        providedBy: "platform-api",
-        purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
-      },
-      {
         portName: "readSoldStockCosts",
         providedBy: "inventory",
         purpose:

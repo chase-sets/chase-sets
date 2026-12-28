@@ -26,7 +26,6 @@ export const checkedServerExports = new Map([
       "readAdmittedConnectorInboundEvents",
       "readConnectorLivenessAuthority",
       "readConnectorLivenessAuthorityInTransaction",
-      "reserveReadyToShipCanary",
     ]),
   ],
   [
