@@ -1381,6 +1381,8 @@ describe("Discovery category host configuration", () => {
       "observe-retry",
       "listing-stock",
       "desired-state",
+      "cancel-refund",
+      "support-refund",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
