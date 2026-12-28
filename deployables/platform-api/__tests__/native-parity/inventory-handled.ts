@@ -70,7 +70,8 @@ export async function handledEvents(bench: Bench) {
       const answers = told[index]!;
       for (const side of sides) {
         const { status } = answers[side];
-        const names = (these: readonly Pick<Runner, "projectionName">[]) => these.map(({ projectionName }) => projectionName).toSorted();
+        const names = (these: readonly Pick<Runner, "projectionName">[]) =>
+          these.map(({ projectionName }) => projectionName).toSorted();
         const expected = names(behind[side]).filter((projection) => some[path]?.includes(projection) ?? true);
         const held = status === 503 ? names(answers[side].json<Refusal>().error.pending) : [];
         const isRight = status === (expected.length > 0 ? 503 : 200) && held.join() === expected.join();
