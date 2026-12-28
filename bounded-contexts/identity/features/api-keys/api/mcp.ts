@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { readMcpTypedIdArgument, type McpResourceHandler, type McpToolHandler } from "@chase-sets/platform-runtime/mcp";
 import { deleteApiKeySecret } from "./secret-store";
@@ -44,7 +45,7 @@ export function createApiKeyMcpHandlers(services: ApiKeyServices, db: PgQueryabl
     const scopedActor = requireOperator(actor);
     const search = optionalString(args, "search");
     const result = await services.listApiKeys({
-      ...(scopedActor.roleKey !== "platform-admin" ? { userId: scopedActor.userId } : { search }),
+      ...(!actsAsPlatformAdmin(scopedActor) ? { userId: scopedActor.userId } : { search }),
       status: optionalString(args, "status"),
       limit: Number(args.limit) || undefined,
       offset: Number(args.offset) || undefined,
@@ -57,7 +58,7 @@ export function createApiKeyMcpHandlers(services: ApiKeyServices, db: PgQueryabl
     const apiKeyId = readMcpTypedIdArgument(args, "apiKeyId", "key");
     const apiKey = await services.getApiKey(apiKeyId);
     if (!apiKey) throw new Error("API key not found.");
-    if (scopedActor.roleKey !== "platform-admin" && scopedActor.userId !== apiKey.user_id) {
+    if (!actsAsPlatformAdmin(scopedActor) && scopedActor.userId !== apiKey.user_id) {
       throw new Error("The authenticated actor cannot manage this API key.");
     }
     return publicApiKey(apiKey);
@@ -68,7 +69,7 @@ export function createApiKeyMcpHandlers(services: ApiKeyServices, db: PgQueryabl
     const apiKeyId = readMcpTypedIdArgument(args, "apiKeyId", "key");
     const apiKey = await services.getApiKey(apiKeyId);
     if (!apiKey) throw new Error("API key not found.");
-    if (scopedActor.roleKey !== "platform-admin" && scopedActor.userId !== apiKey.user_id) {
+    if (!actsAsPlatformAdmin(scopedActor) && scopedActor.userId !== apiKey.user_id) {
       throw new Error("The authenticated actor cannot manage this API key.");
     }
     const result = await services.commandHandler({

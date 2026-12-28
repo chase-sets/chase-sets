@@ -85,6 +85,12 @@ export type ScopeSyncBatchPreview = Readonly<{
   previewVersion: "scope-sync-batch-preview-v1";
   selection: ScopeSyncBatchSelection;
   budget: ScopeSyncBatchBudget;
+  /** Present only when the operator chose to import sets again that are already imported. */
+  importAgain?: true;
+  /** On a batch that imports sets again: when the preview its operator confirmed was made. Names that preview. */
+  confirmedPreviewAt?: string;
+  /** Scopes whose every provider unit is already imported. Current state, so it is not part of the fingerprint. */
+  alreadyImportedScopes?: number;
   planFingerprint: string;
   status: "empty" | "blocked" | "ready";
   confirmAllowed: boolean;
@@ -156,6 +162,7 @@ export function normalizeScopeSyncBatchBudget(budget?: Partial<ScopeSyncBatchBud
 export function buildScopeSyncBatchPreview(input: {
   selection: ScopeSyncBatchSelection;
   budget?: Partial<ScopeSyncBatchBudget> | null;
+  importAgain?: boolean;
   plans: readonly ScopeSyncBatchPlannedScope[];
   excludedScopes?: readonly ScopeSyncBatchExcludedScope[];
   resolvedAt: string;
@@ -225,12 +232,14 @@ export function buildScopeSyncBatchPreview(input: {
     }
   }
   const status = plans.length === 0 ? "empty" : blockers.length > 0 ? "blocked" : "ready";
+  const importAgain = input.importAgain ? { importAgain: true as const } : {};
 
   return {
     previewVersion: "scope-sync-batch-preview-v1",
     selection,
     budget,
-    planFingerprint: scopeSyncBatchPlanFingerprint({ selection, budget, plans, excludedScopes }),
+    ...importAgain,
+    planFingerprint: scopeSyncBatchPlanFingerprint({ selection, budget, ...importAgain, plans, excludedScopes }),
     status,
     confirmAllowed: status === "ready",
     counts: {
@@ -259,6 +268,7 @@ export function buildScopeSyncBatchPreview(input: {
 export function scopeSyncBatchPlanFingerprint(input: {
   selection: ScopeSyncBatchSelection;
   budget: ScopeSyncBatchBudget;
+  importAgain?: boolean;
   plans: readonly ScopeSyncBatchPlannedScope[];
   excludedScopes?: readonly ScopeSyncBatchExcludedScope[];
 }): string {
@@ -268,6 +278,8 @@ export function scopeSyncBatchPlanFingerprint(input: {
       stableJson({
         selection: input.selection,
         budget: input.budget,
+        // Present only when chosen, so an ordinary plan keeps its fingerprint.
+        ...(input.importAgain ? { importAgain: true } : {}),
         plans: input.plans.map((plan) => ({
           scopeRecordId: plan.scopeRecordId,
           scopeRecordVersion: plan.scopeRecordVersion,

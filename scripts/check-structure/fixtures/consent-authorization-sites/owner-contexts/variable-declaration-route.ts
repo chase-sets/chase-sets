@@ -1,1 +1,0 @@
-const neutralLocal = () => authorizeConsentForActor(context);

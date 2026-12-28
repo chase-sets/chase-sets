@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   readMcpStringArgument,
@@ -5,11 +6,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
-import {
-  PLATFORM_ADMIN_ROLE_KEY,
-  type AuthMethodKey,
-  type ContactMethodType,
-} from "../../../support/runtime-support/common";
+import { type AuthMethodKey, type ContactMethodType } from "../../../support/runtime-support/common";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { UserServices } from "./runtime";
 
@@ -47,7 +44,7 @@ function enumString<T extends string>(args: Readonly<Record<string, unknown>>, k
 }
 
 function canManageUser(actor: ResolvedActor, userId: string) {
-  return actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.userId === userId;
+  return actsAsPlatformAdmin(actor) || actor.userId === userId;
 }
 
 function requireUserAccess(actor: ResolvedActor, userId: string) {
@@ -61,7 +58,7 @@ function mutationResult(userId: string, result: Awaited<ReturnType<UserServices[
 export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
   const listUsers: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireOperator(actor, "security.manage");
-    if (scopedActor.roleKey !== PLATFORM_ADMIN_ROLE_KEY) {
+    if (!actsAsPlatformAdmin(scopedActor)) {
       const user = await services.getUser(scopedActor.userId);
       const items = user ? [user] : [];
       return { items, total: items.length, count: items.length };

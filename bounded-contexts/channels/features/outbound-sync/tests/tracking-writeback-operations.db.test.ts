@@ -21,6 +21,8 @@ import {
   reserveTrackingWriteBack,
   settleTrackingWriteBack,
 } from "../api/tracking-writeback";
+import { payloadDigest } from "../api/payload-digest";
+import type { ClaimedShipWithoutTrackingOutcome } from "../domain/tracking-writeback-codec";
 import { buildTrackingWriteBackProjectionHandlers } from "../read-model/tracking-writeback-projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -55,6 +57,12 @@ const shipPayload = {
   attemptKey: "attempt_letter",
   shippedMessage: null,
 };
+
+const letterKey = (attemptKey: string) => ({
+  kind: "ship-without-tracking" as const,
+  connectionId: shipPayload.connectionId,
+  attemptKey,
+});
 
 describeDb("tracking write-back operation claim/report fences", () => {
   beforeAll(async () => {
@@ -276,6 +284,65 @@ describeDb("tracking write-back operation claim/report fences", () => {
       operationKinds: ["tcgplayer-ship-without-tracking"],
     });
     expect(claim).toMatchObject({ operationKind: "tcgplayer-ship-without-tracking", payload: shipPayload });
+  });
+
+  it("hands a letter's message only to an extension that says it can send one, and the letter to every other", async () => {
+    const publicUrl = "https://track.easypost.com/track/v1/trk_1";
+    const letter = { ...shipPayload, version: 2 as const, publicUrl, shippedMessage: `Track: ${publicUrl}` };
+    const enqueue = (attemptKey: string, recordId: string) =>
+      enqueueTrackingWriteBack(pool, {
+        tenantId: "tnt_tracking",
+        sellerAccountId: "acc_tracking",
+        payload: { ...letter, attemptKey, recordId, externalOrderReference: `TCG-${recordId}` },
+        at: "2026-12-17T00:00:00.000Z",
+      });
+    const reserve = (suffix: string, letterMessages: boolean) =>
+      reserveTrackingWriteBack(pool, {
+        connectionId: letter.connectionId,
+        providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+        claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+        reservationId: `reservation_${suffix}`,
+        reservedAt: "2026-12-17T00:00:01.000Z",
+        leaseExpiresAt: "2026-12-17T00:01:01.000Z",
+        attemptId: `attempt_id_${suffix}`,
+        operationKinds: ["tcgplayer-ship-without-tracking"],
+        letterMessages,
+      });
+    const settle = async (suffix: string, outcome: ClaimedShipWithoutTrackingOutcome["outcome"]) => {
+      const [member] = await lockReservedTrackingWriteBacks(pool, `reservation_${suffix}`);
+      return settleTrackingWriteBack(
+        pool,
+        member!,
+        {
+          operationKind: "tcgplayer-ship-without-tracking",
+          operationId: member!.operationId,
+          attemptId: member!.attemptId!,
+          claimGeneration: member!.claimGeneration,
+          recordId: member!.recordId,
+          payloadDigest: member!.payloadDigest,
+          outcome,
+        },
+        "2026-12-17T00:00:02.000Z",
+      );
+    };
+
+    await enqueue("attempt_new", "new");
+    const current = await reserve("new", true);
+    expect(current!.payload).toMatchObject({ version: 2, publicUrl, shippedMessage: letter.shippedMessage });
+    expect(await settle("new", { kind: "applied", message: "sent" })).toBe("terminal");
+
+    await enqueue("attempt_old", "old");
+    const older = await reserve("old", false);
+    // Byte for byte what an installed extension built before this accepts.
+    const first = { ...shipPayload, attemptKey: "attempt_old", recordId: "old", externalOrderReference: "TCG-old" };
+    expect(older!.payload).toEqual(first);
+    expect(older!.payloadDigest).toBe(payloadDigest(first));
+    expect(older!.operationId).toBe(deriveTrackingWriteBackOperationId(letterKey("attempt_old")));
+    // Given back and claimed after an update, it is still the letter the extension already kept.
+    expect(await settle("old", { kind: "not-attempted", reason: "not-ready" })).toBe("released");
+    const again = await reserve("again", true);
+    expect(again).toMatchObject({ operationId: older!.operationId, payloadDigest: older!.payloadDigest });
+    expect(await settle("again", { kind: "applied", message: "disabled" })).toBe("terminal");
   });
 
   it("keeps a finished write-back finished when its projection group is rebuilt", async () => {

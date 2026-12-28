@@ -121,7 +121,7 @@ export class DuplicateKeyOrMalformedJsonError extends Error {
   }
 }
 
-export function parseJsonNoDuplicateKeys(text) {
+function parseJsonNoDuplicateKeys(text) {
   let i = 0;
   const n = text.length;
 
@@ -314,7 +314,7 @@ function isLeapYear(year) {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
-export function parseStrictRfc3339(value) {
+function parseStrictRfc3339(value) {
   if (typeof value !== "string") return null;
   const match = RFC3339_PATTERN.exec(value);
   if (!match) return null;

@@ -8,7 +8,7 @@ use crate::{Stop, bind};
 use chase_sets_projection_runner::js;
 use chase_sets_reported_content_facts::{Unread, instant};
 pub use chase_sets_reported_content_facts::{
-    account_id, action_recorded, action_status, strict_ulid,
+    account_id, action_recorded, action_status, strict_ulid, support_request_id,
 };
 use serde_json::{Map, Value};
 

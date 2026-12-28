@@ -14,6 +14,7 @@ import {
 } from "@chase-sets/event-core";
 import {
   parseStrictTypedUlid,
+  parseSupportRequestId,
   type AccountId,
   type EnforcementActionId,
   type ReportedContentActionId,
@@ -447,7 +448,7 @@ function parseAccountEnforcementReference(value: unknown): AccountEnforcementRef
   assert(typeof value.supportRequestId === "string", "Account enforcement support request id is invalid.");
   return {
     kind: "support-request",
-    supportRequestId: parseStrictTypedUlid(value.supportRequestId, "sup"),
+    supportRequestId: parseSupportRequestId(value.supportRequestId),
   };
 }
 

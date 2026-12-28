@@ -7,6 +7,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { isPassingConflict } from "./bulk-review-retry";
 import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
+import { isSetReferenceSourceObservationNormalized } from "../domain/domain";
 import {
   getSourceObservationDetail,
   listSourceObservationIdsForReapply,
@@ -74,6 +75,7 @@ import {
   requireBulkJobReapplyProfileMode,
   requireCatalogPromotionProfileVersion,
   requireCatalogReapplyActiveProfileVersion,
+  requireReferenceDataPromotionProfileVersion,
   snapshotCatalogReapplyProfileVersion,
 } from "./source-observation-promotion-execution";
 import {
@@ -346,8 +348,11 @@ export function createSourceObservationBulkReviewJobRuntime({
       const cacheKey = `${providerKey}:${observation.normalized.kind}`;
       let snapshot = profilesByProvider.get(cacheKey);
       if (!snapshot) {
+        const { normalized } = observation;
         snapshot = snapshotCatalogReapplyProfileVersion(
-          await requireCatalogPromotionProfileVersion(profileVersions, providerKey, observation.normalized),
+          isSetReferenceSourceObservationNormalized(normalized)
+            ? await requireReferenceDataPromotionProfileVersion(profileVersions, providerKey, normalized)
+            : await requireCatalogPromotionProfileVersion(profileVersions, providerKey, normalized),
         );
         profilesByProvider.set(cacheKey, snapshot);
       }
