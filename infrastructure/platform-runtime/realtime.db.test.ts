@@ -471,7 +471,202 @@ describe("realtime stream limiter Postgres integration", () => {
 
     await Promise.all([...held, replacement].map((lease) => lease?.release()));
   });
+
+  // A process of the previous release reads the stored counters, during a rollout and after a rollback.
+  const storedCounters = async () => {
+    const stored = await pools.streams.query<{ counter_key: string; active_count: number }>(
+      "SELECT counter_key, active_count FROM platform_realtime_stream_counters",
+    );
+    return Object.fromEntries(stored.rows.map((row) => [row.counter_key, row.active_count]));
+  };
+
+  it("lets the previous release admit a stream as soon as this one releases one at the limit", async () => {
+    const limiter = createLimiter();
+    const leases = await Promise.all(Array.from({ length: 6 }, () => limiter.acquire(limits)));
+    expect(await acquireAsPreviousRelease(pools.streams, limits)).toBeNull();
+
+    await leases[0]?.release();
+    expect(await storedCounters()).toEqual({ global: 5, "connection:account:acc_1": 5 });
+    const previous = await acquireAsPreviousRelease(pools.streams, { ...limits, maxActiveStreams: 6 });
+    expect(previous).not.toBeNull();
+    expect(await limiter.acquire(limits)).toBeNull();
+
+    await previous?.release();
+    await Promise.all(leases.map((lease) => lease?.release()));
+    expect(await storedCounters()).toEqual({ global: 0, "connection:account:acc_1": 0 });
+  });
+
+  it("keeps the stored counters right when it removes another account's expired streams", async () => {
+    const limiter = createLimiter();
+    const other = { ...limits, connectionKey: "account:acc_2" };
+    await Promise.all(Array.from({ length: 6 }, () => limiter.acquire(other)));
+    const open = await limiter.acquire(limits);
+    const expire = () =>
+      pools.streams.query(
+        "UPDATE platform_realtime_stream_leases SET expires_at = now() - interval '1 second' WHERE connection_key = $1",
+        [other.connectionKey],
+      );
+    await expire();
+
+    // An expired lease still counts for the previous release until something deletes it.
+    await open?.release();
+    expect(await storedCounters()).toMatchObject({ global: 6, "connection:account:acc_2": 6 });
+    const previous = await acquireAsPreviousRelease(pools.streams, limits);
+    expect(await storedCounters()).toMatchObject({ global: 1, "connection:account:acc_2": 0 });
+
+    await Promise.all(Array.from({ length: 6 }, () => limiter.acquire(other)));
+    await expire();
+    const next = await limiter.acquire(limits);
+    expect(await storedCounters()).toEqual({
+      global: 2,
+      "connection:account:acc_1": 2,
+      "connection:account:acc_2": 0,
+    });
+    await Promise.all([previous?.release(), next?.release()]);
+  });
+
+  it("opens and closes streams beside the previous release without a deadlock or a wrong counter", async () => {
+    const limiter = createLimiter();
+    const roomy = { maxActiveStreams: 1_000, maxActiveStreamsPerConnectionKey: 1_000 };
+    const cycles = async (worker: number, acquire: typeof limiter.acquire) => {
+      for (let cycle = 0; cycle < 40; cycle += 1) {
+        const lease = await acquire({ ...roomy, connectionKey: `account:acc_${(worker + cycle) % 2}` });
+        expect(lease).not.toBeNull();
+        await lease?.release();
+      }
+    };
+
+    // Only one of the previous release: two of them can deadlock and lose a decrement between themselves.
+    await Promise.all([
+      cycles(0, (request) => acquireAsPreviousRelease(pools.streams, request)),
+      ...Array.from({ length: 5 }, (_, worker) => cycles(worker, limiter.acquire)),
+    ]);
+
+    expect(await storedCounters()).toEqual({
+      global: 0,
+      "connection:account:acc_0": 0,
+      "connection:account:acc_1": 0,
+    });
+  }, 30_000);
+
+  it("frees a stream's place even when the counters cannot be stored", async () => {
+    const limiter = createLimiter();
+    const lease = await limiter.acquire(limits);
+    await pools.streams.query("ALTER TABLE platform_realtime_stream_counters RENAME TO counters_away");
+    try {
+      await expect(lease?.release()).rejects.toThrow("platform_realtime_stream_counters");
+    } finally {
+      await pools.streams.query("ALTER TABLE counters_away RENAME TO platform_realtime_stream_counters");
+    }
+    const next = await limiter.acquire({ ...limits, maxActiveStreams: 1 });
+    expect(next?.activeConnectionCount).toBe(1);
+    await next?.release();
+  });
 });
+
+/** The statements of the release before the leases became the count, as it sent them. */
+async function acquireAsPreviousRelease(
+  pool: PgTransactionalPool,
+  request: Readonly<{ connectionKey: string; maxActiveStreams: number; maxActiveStreamsPerConnectionKey: number }>,
+) {
+  const leaseId = `previous:${Math.random().toString(36).slice(2)}`;
+  const keys = ["global", `connection:${request.connectionKey}`] as const;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `WITH expired AS (
+         DELETE FROM platform_realtime_stream_leases
+         WHERE expires_at <= now()
+         RETURNING connection_key
+       ),
+       expired_total AS (
+         SELECT COUNT(*)::integer AS active_count
+         FROM expired
+       ),
+       expired_by_key AS (
+         SELECT 'connection:' || connection_key AS counter_key,
+                COUNT(*)::integer AS active_count
+         FROM expired
+         GROUP BY connection_key
+       ),
+       decrement_global AS (
+         UPDATE platform_realtime_stream_counters AS counter
+         SET active_count = GREATEST(0, counter.active_count - expired_total.active_count),
+             updated_at = now()
+         FROM expired_total
+         WHERE counter.counter_key = 'global'
+           AND expired_total.active_count > 0
+       )
+       UPDATE platform_realtime_stream_counters AS counter
+       SET active_count = GREATEST(0, counter.active_count - expired_by_key.active_count),
+           updated_at = now()
+       FROM expired_by_key
+       WHERE counter.counter_key = expired_by_key.counter_key`,
+    );
+    await client.query(
+      `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+       VALUES ($1, 0, now()), ($2, 0, now())
+       ON CONFLICT (counter_key) DO NOTHING`,
+      keys,
+    );
+    const counts = await client.query<{ counter_key: string; active_count: number }>(
+      `SELECT counter_key, active_count
+       FROM platform_realtime_stream_counters
+       WHERE counter_key = ANY($1::text[])
+       ORDER BY counter_key
+       FOR UPDATE`,
+      [keys],
+    );
+    const count = (key: string) => counts.rows.find((row) => row.counter_key === key)?.active_count ?? 0;
+    if (count(keys[0]) >= request.maxActiveStreams || count(keys[1]) >= request.maxActiveStreamsPerConnectionKey) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    await client.query(
+      `INSERT INTO platform_realtime_stream_leases (lease_id, connection_key, expires_at, acquired_at)
+       VALUES ($1, $2, now() + interval '30 seconds', now())`,
+      [leaseId, request.connectionKey],
+    );
+    await client.query(
+      `UPDATE platform_realtime_stream_counters
+       SET active_count = active_count + 1,
+           updated_at = now()
+       WHERE counter_key = ANY($1::text[])`,
+      [keys],
+    );
+    await client.query("COMMIT");
+    return {
+      activeConnectionCount: count(keys[0]) + 1,
+      release: async () => {
+        await pool.query(
+          `WITH removed AS (
+             DELETE FROM platform_realtime_stream_leases
+             WHERE lease_id = $1
+             RETURNING connection_key
+           ),
+           decrement_keys AS (
+             SELECT 'global'::text AS counter_key
+             FROM removed
+             UNION ALL
+             SELECT 'connection:' || connection_key
+             FROM removed
+           )
+           UPDATE platform_realtime_stream_counters AS counter
+           SET active_count = GREATEST(0, counter.active_count - 1),
+               updated_at = now()
+           WHERE counter.counter_key IN (SELECT counter_key FROM decrement_keys)`,
+          [leaseId],
+        );
+      },
+    };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 function patchInput(
   input: Readonly<{
