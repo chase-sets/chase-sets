@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
@@ -12,6 +13,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { buildInventoryApi, type InventoryApiEnv } from "../api";
 import { module as inventoryModule } from "../index";
+import { withInventoryMutationAttempt } from "../support/runtime-support/mutation-attempt";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -145,11 +147,17 @@ describeDb("reading an account's inventory", () => {
     );
     const csvText = await services.importBatches.getNativeCsvExport({ accountId: "acc_seller" as never });
     warn.mockRestore();
-    const batch = await services.importBatches.createBatch(
+    const context = { tenantId: "tnt_seller", audit: { performedByUserId: "usr_seller", forAccountId: "acc_seller" } };
+    const job = await services.importBatches.enqueueCreateBatchJob(
       { accountId: "acc_seller" as never, sourceKey: "native-csv", csvText },
-      { tenantId: "tnt_seller", audit: { performedByUserId: "usr_seller", forAccountId: "acc_seller" } } as never,
+      withInventoryMutationAttempt(context as never, randomUUID()),
     );
-    expect(batch.rows.map((row) => [row.status, row.validation_errors])).toEqual([
+    for (let row = 0; row < 3; row += 1) {
+      const claim = { claimOwnerId: "account-reads-synthetic", claimTtlMs: 30_000 };
+      expect(await services.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    }
+    const batch = await services.importBatches.getBatch(job.payload.batchId!, "acc_seller");
+    expect(batch?.rows.map((row) => [row.status, row.validation_errors])).toEqual([
       ["accepted", []],
       ["rejected", ["Selected options cannot include unknown dimensions."]],
       ["rejected", ["Selected options must use an allowed option for Condition."]],
