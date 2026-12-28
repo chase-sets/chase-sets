@@ -286,7 +286,7 @@ describeDb("waits for handled events only", () => {
     });
   });
 
-  it("ends a slow scan at its time limit, keeps the checkpoint rule and leaves the connection as it was", async () => {
+  it("ends a slow scan at its time limit, keeps the checkpoint rule and leaves no limit behind", async () => {
     const [note] = await append("shop.note-second", [NOTE]);
     const query = single.shop.query.bind(single.shop);
     // Left alone, it would answer, and the query would not count as failed.
@@ -307,10 +307,13 @@ describeDb("waits for handled events only", () => {
     expect(rows).toEqual(usual);
   });
 
-  it("keeps the checkpoint rule when the checkpoints stay locked, and leaves the connection as it was", async () => {
+  it("keeps the checkpoint rule when the checkpoints stay locked, and leaves no limit behind", async () => {
     const [note] = await append("shop.note-second", [NOTE]);
     const session = "SELECT pg_backend_pid() AS pid, current_setting('statement_timeout') AS statement_timeout";
     const { rows: before } = await single.shop.query(session);
+    await expect(read("shop.items", note!)).resolves.toMatchObject({ handledEventWaits: { skipped: 1 } });
+    // The one connection of the pool has carried both limits by now.
+    expect((await single.shop.query(session)).rows).toEqual(before);
     const query = single.shop.query.bind(single.shop);
     const holder = await pools.shop.connect();
     // The wait has read the checkpoint by then, and asks for its health next. The lock is let go only
@@ -329,8 +332,9 @@ describeDb("waits for handled events only", () => {
           handledEventWaits: { skipped: 0, keptCheckpointRule: 1, queryFailed: true },
         },
       });
-      const { rows: after } = await query(session);
-      expect(after).toEqual(before);
+      // The pool replaces a connection whose query failed.
+      const { rows: after } = await query<{ statement_timeout: string }>(session);
+      expect(after[0]!.statement_timeout).toBe(before[0]!.statement_timeout);
     } finally {
       locked.mockRestore();
       await holder.query("ROLLBACK");
