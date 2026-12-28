@@ -62,5 +62,3 @@ export const discoveryRealtimeTopicPolicyManifest = {
     },
   ],
 } satisfies RealtimeTopicPolicyManifest;
-
-export const discoveryRealtimeRegistration = discoveryRealtimeManifest;

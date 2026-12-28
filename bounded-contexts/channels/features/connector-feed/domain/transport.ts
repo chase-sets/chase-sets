@@ -42,6 +42,7 @@ export type ConnectorClaim = Readonly<{
   marketEvidence?: "required" | "granted";
   buyerMessages?: "required" | "granted";
   capabilities?: readonly ConnectorClaimCapability[];
+  /** Sent by installed extensions built before the canary was retired. Accepted, and it asks for nothing. */
   readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
   maxOperations?: number;

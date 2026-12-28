@@ -438,6 +438,53 @@ describe("safe Listing errors", () => {
     },
   );
 
+  it.each([
+    "/account/listings?limit=ten",
+    "/account/listings?offset=1.5",
+    "/account/listings?offset=1e19",
+    "/account/listing-inventory?limit=ten",
+    "/account/listings/fee-lock-report?limit=2.5",
+    "/account/listings/lst_1/evidence-coverage?now=tomorrow",
+    "/account/listings/lst_1/evidence-coverage?now=2026-12-01",
+  ])("refuses %s before it reads anything", async (path) => {
+    const call = vi.fn();
+    const response = await buildApp({
+      listSellerListings: call,
+      getSellerListingStatusCounts: call,
+      listSellerInventoryItemSupply: call,
+      listSellerListingFeeLockReport: call,
+      getListingEvidenceCoverage: call,
+    }).request(path);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "invalid_query", message: t("marketplace.features.listings.api.route.error.queryInvalid") },
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("still reads a page, a limit out of range and a moment with its time zone", async () => {
+    const listSellerListings = vi.fn(async () => ({ items: [], total: 0 }));
+    const getListingEvidenceCoverage = vi.fn(async () => ({}) as never);
+    const app = buildApp({
+      listSellerListings,
+      getSellerListingStatusCounts: vi.fn(async () => ({}) as never),
+      getListingEvidenceCoverage,
+    });
+    expect((await app.request("/account/listings?limit=9999&offset=50")).status).toBe(200);
+    expect((await app.request("/account/listings")).status).toBe(200);
+    expect(listSellerListings.mock.calls).toMatchObject([[{ limit: 9999, offset: 50 }], [{ limit: 50, offset: 0 }]]);
+    for (const now of ["2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00-06:00"])
+      expect(
+        (await app.request(`/account/listings/lst_1/evidence-coverage?now=${encodeURIComponent(now)}`)).status,
+      ).toBe(200);
+    expect((await app.request("/account/listings/lst_1/evidence-coverage")).status).toBe(200);
+    expect(getListingEvidenceCoverage.mock.calls).toMatchObject([
+      [{ now: "2026-12-01T00:00:00.000Z" }],
+      [{ now: "2026-12-01T00:00:00-06:00" }],
+      [{ now: undefined }],
+    ]);
+  });
+
   it("asks for a full photo line to be tried again on every endpoint that works on photos", async () => {
     const busy = vi.fn().mockRejectedValue(new ListingPhotosBusyError());
     const app = buildApp({

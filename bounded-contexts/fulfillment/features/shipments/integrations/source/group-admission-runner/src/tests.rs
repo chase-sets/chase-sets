@@ -11,6 +11,7 @@ const SOURCE: &str = include_str!("../../shipment-group-admission-source.ts");
 const RUNTIME: &str = include_str!("../../../../api/runtime.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const ORDER_GROUPS: &str = include_str!("../../../../../../../../contracts/order-groups/index.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../../contracts/primitives/typed-ids.ts");
 const SUBSCRIPTIONS: &str =
     include_str!("../../../../../../../../infrastructure/bounded-context-runtime/subscriptions.ts");
 
@@ -283,7 +284,19 @@ fn the_rules_are_the_incumbent_text() {
             "    case \"DispatchShipment\":",
             0x439c_33ef_2e25_8bcc,
         ),
-        (ORDER_GROUPS, "", "", 0x4e2a_7595_33fc_1cb2),
+        (ORDER_GROUPS, "", "", 0xab2a_3f50_79b3_d2e4),
+        (
+            TYPED_IDS,
+            "export function parseShipmentId(",
+            "\n}\n",
+            0xc16c_b059_7b21_15e7,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseOrderId(",
+            "\n}\n",
+            0x6c2f_997d_0943_5d93,
+        ),
         (
             SUBSCRIPTIONS,
             "  const sourceHistoryReader =",

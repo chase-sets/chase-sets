@@ -91,7 +91,20 @@
     "choose_dimension": "Choose a dimension",
     "choose_field": "Choose a field",
     "record": "{name} ({key})",
-    "record_draft": "{name} ({key}), draft"
+    "record_draft": "{name} ({key}), draft",
+    "applies": "When it applies",
+    "applies_always": "Always applies",
+    "applies_only": "Applies only when {clauses}",
+    "applies_is": "{dimension} is {options}",
+    "applies_or": "{first} or {last}",
+    "applies_and": "{first} and {last}",
+    "applies_all": "Applies only when one of the checked options is chosen in each of these dimensions.",
+    "applies_add": "Depends on dimension",
+    "applies_remove": "Remove {dimension}",
+    "applies_save": "Save narrower rule",
+    "applies_narrower": "This option will apply to fewer combinations.",
+    "applies_narrower_effect": "People can no longer add, list or buy the combinations this removes, and existing listings of them are hidden once their measures are gone. Nothing is saved yet.",
+    "option_changed": "Someone else changed this option after you opened it, so nothing was saved. The form now shows its current values. Make your change again."
   },
   "access": {
     "view": "View",
@@ -122,6 +135,15 @@
     "to_ship_tell_seller": "Tell the seller before you close it.",
     "to_ship_none": "We found no orders waiting to ship.",
     "to_ship_unknown": "We couldn't count the orders this account still has to ship. Check with the seller before you close it.",
+    "close_reason": "Why are you closing it?",
+    "close_choose": "Choose a reason",
+    "close_policy": "They broke our policies",
+    "close_fulfillment": "They didn't ship orders",
+    "close_payment_risk": "Payment risk",
+    "close_identity": "We couldn't verify who they are",
+    "close_seller": "The seller asked us to",
+    "close_another": "Another reason",
+    "close_wallet": "If the wallet still has or owes money, only the first four reasons close the account. The money then shows in Money Health for you to settle.",
     "shipping": "Shipping",
     "shipping_about": "A seller can confirm a sale from their Sell List only when shipping is on for the label choice they saved.",
     "shipping_waiting": "This seller has saved their shipping setup and can't confirm a sale until shipping is on for it.",
@@ -179,6 +201,18 @@
   },
   "payout": {
     "check_again": "Check again"
+  },
+  "closed_wallets": {
+    "title": "Closed accounts with money to settle",
+    "about": "Nobody can sign in to a closed account. Settle what is left with its owner, then record it as an adjustment in the wallet.",
+    "none": "No closed account has money left",
+    "none_about": "A closed account whose wallet has or owes money appears here.",
+    "unread": "We couldn't read which closed accounts still have money. Reload to try again.",
+    "account": "Account",
+    "sales": "From sales",
+    "pending": "Not available yet",
+    "added": "Added by card",
+    "since": "Unchanged since"
   },
   "chart": {
     "empty_title": "No data yet",

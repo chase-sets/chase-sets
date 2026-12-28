@@ -3,10 +3,11 @@ use super::{Asked, IDS_TS, Reply, asking, nothing_found, replies};
 use crate::{
     condition::Condition,
     draft::{self, Found, offers, publish, save},
-    judge::{Facts, New, Scope, judge},
+    judge::{Facts, New, Scope, Stopped, judge},
     matching::{Assignment, Link},
 };
 use chase_sets_channels_desired_state_runner::compose::{Connection, Listing, Quantity, Settings};
+use chase_sets_channels_ebay_setup_check_runner::problems::{LOCATION, Problem, Reason};
 use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
 use chase_sets_channels_outbound_operations_runner::offer::Refusal;
 use serde_json::{Value, json};
@@ -45,6 +46,7 @@ fn scope() -> Scope {
                 location: chosen("warehouse-1"),
             }],
         },
+        problems: Vec::new(),
         scan: nothing_found(),
     }
 }
@@ -233,7 +235,45 @@ fn a_card_is_listed_under_the_game_catalog_files_it_under() {
 }
 
 fn refused(what: &str, scope: &Scope, change: impl FnOnce(&mut Facts)) {
-    assert_eq!(judge(scope, &facts(change)), None, "{what}");
+    let judged = judge(scope, &facts(change));
+    assert_eq!(judged, Err(Stopped::Other), "{what}");
+}
+
+#[test]
+fn a_card_waits_only_for_what_is_wrong_with_its_own_setup() {
+    let with = |problems: &[(&'static str, &str, Reason)]| Scope {
+        problems: problems
+            .iter()
+            .map(|(item, key, reason)| Problem {
+                item,
+                key: (*key).into(),
+                reason: *reason,
+            })
+            .collect(),
+        ..scope()
+    };
+    let same = || facts(|_| {});
+    for problem in [
+        ("fulfillment", "fulfillment-1", Reason::Missing),
+        ("payment", "payment-1", Reason::Unusable),
+        (LOCATION, "warehouse-1", Reason::Missing),
+        (LOCATION, "warehouse-1", Reason::Unusable),
+    ] {
+        let judged = judge(&with(&[problem]), &same());
+        assert_eq!(judged, Err(Stopped::Setup), "{problem:?}");
+    }
+    let elsewhere = (LOCATION, "warehouse-2", Reason::Missing);
+    assert_eq!(judge(&with(&[elsewhere]), &same()), Ok(card()));
+    let both = with(&[elsewhere, (LOCATION, "warehouse-1", Reason::Missing)]);
+    assert_eq!(judge(&both, &same()), Err(Stopped::Setup));
+
+    // Another reason comes first: such a card does not wait for the setup.
+    let broken = with(&[("return", "return-1", Reason::Missing)]);
+    refused("no price", &broken, |it| it.listing.price = None);
+    refused("no storage", &broken, |it| it.storage = None);
+    refused("sold out", &broken, |it| {
+        it.listing.quantity = Quantity::Units(0)
+    });
 }
 
 #[test]
