@@ -1,7 +1,6 @@
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { ChannelHealthError, type ConnectionHealthServices } from "../../connection-health/domain/contracts";
-import { healthDigest } from "../../connection-health/domain/identity";
 import { ChannelCredentialError } from "../../credentials/domain/contracts";
 import { EbayConnectionError } from "../domain/oauth";
 import { EbaySetupError } from "../domain/setup-material";
@@ -9,20 +8,27 @@ import {
   channelSellerSetupEligibilityCodec,
   sellerSetupWorkId,
   type ChannelSellerSetupEligibility,
-  type EbaySellerSetupReconciliationAdmission,
-  type SellerSetupResult,
 } from "../domain/setup-reconciliation";
+import { readSetupProblems } from "../read-model/setup-problems";
 import { readSetupSelection } from "../read-model/setup-selection";
 import {
   createSellerSetupSchedule,
   lockCurrentSetup,
   lockSellerSetupPolicy,
+  type DueSetup,
   type SetupClaim,
 } from "../read-model/setup-reconciliation-schedule";
 import type { SetupTarget } from "../read-model/setup-reconciliation-connection";
 import type { EbayConnectionServices } from "./runtime";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
-import { observeSelectedSetup } from "./setup-observation";
+import { setupHealthAnswer } from "./setup-health";
+import { observeSelectedSetup, type SetupObservation } from "./setup-observation";
+
+/** Due Connections read at a time while a pass looks for one it can check. */
+const dueAtOnce = 10;
+/** Due Connections a pass tries to claim. The next pass goes on behind them. */
+const triedPerPass = 50;
+const unanswered: SetupObservation = { result: "unknown", problems: [] };
 
 export function createEbaySellerSetupReconciliation(
   deps: Readonly<{
@@ -30,28 +36,16 @@ export function createEbaySellerSetupReconciliation(
     eventStore: PostgresEventStore;
     ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
     health: Pick<ConnectionHealthServices, "readConnectionHealth" | "submitObservation">;
-    admission?: EbaySellerSetupReconciliationAdmission;
     read?: SetupRead;
     now?: () => Date;
   }>,
 ) {
   const now = deps.now ?? (() => new Date());
   const schedule = createSellerSetupSchedule(deps.db, now);
-  const admission = deps.admission;
-  function admitted(target: SetupTarget) {
-    return (
-      admission !== undefined &&
-      admission.environment === deps.ebayConnection.environment &&
-      admission.connectionId === target.connectionId &&
-      admission.accountId === target.accountId
-    );
-  }
-  async function claim(target: SetupTarget) {
-    return admitted(target) ? schedule.claim(target) : null;
-  }
+  // Where the last pass stopped when none of the Connections it tried could be claimed.
+  let resumeAfter: DueSetup | null = null;
   async function process(work: SetupClaim): Promise<boolean> {
-    if (!admitted(work.target)) return false;
-    let result: SellerSetupResult | null = "unknown";
+    let result: SetupObservation | null = unanswered;
     if (!work.recovered) {
       try {
         result = await deps.ebayConnection.withSellerSetupCredential(work.target, async (db, envelope, material) => {
@@ -64,7 +58,7 @@ export function createEbaySellerSetupReconciliation(
             baseline.connectionId !== work.target.connectionId ||
             baseline.setupGeneration !== work.setupGeneration
           )
-            return "unknown";
+            return unanswered;
           const policyAt = await lockSellerSetupPolicy(db);
           let stale = false;
           const grant = { environment: envelope.environment, accessToken: material.accessToken };
@@ -102,11 +96,11 @@ export function createEbaySellerSetupReconciliation(
           )
         )
           throw error;
-        result = "unknown";
+        result = unanswered;
       }
     }
     if (result === null) return false;
-    const observed: SellerSetupResult = result;
+    const observed: SetupObservation = result;
     return withPgTransaction(deps.db, async (db) => {
       const connection = await lockCurrentSetup(db, work.target, work.setupGeneration);
       if (!connection) return false;
@@ -115,14 +109,20 @@ export function createEbaySellerSetupReconciliation(
       if (completedAt >= work.leaseUntil) return false;
       const window = policyAt(completedAt);
       if (window.revision !== work.policyRevision) return false;
+      // eBay not answering changes nothing about what it last said.
+      const problems =
+        observed.result === "unknown"
+          ? await readSetupProblems(db, work.target, work.setupGeneration)
+          : observed.problems;
       const fact: ChannelSellerSetupEligibility = {
         schemaVersion: "ChannelSellerSetupEligibility/v1",
         connectionId: work.target.connectionId,
         setupGeneration: work.setupGeneration,
         scheduleGeneration: work.scheduleGeneration,
-        result: observed,
-        eligible: observed === "current",
+        result: observed.result,
+        eligible: observed.result === "current",
         observedAt: parseIsoUtcTimestamp(completedAt.toISOString()),
+        ...(problems.length ? { problems } : {}),
       };
       if (!(await schedule.settle(db, work, fact, completedAt, window))) return false;
       await deps.eventStore.appendToStreamInTransaction(db, {
@@ -141,25 +141,27 @@ export function createEbaySellerSetupReconciliation(
         wakeSourceContextName: "channels",
       });
       const { health, policyAvailable } = await deps.health.readConnectionHealth(work.target, db);
+      const sourceWorkId = sellerSetupWorkId(
+        work.target.connectionId,
+        work.setupGeneration,
+        work.policyRevision,
+        work.scheduleGeneration,
+      );
+      const answer = setupHealthAnswer(health, work.target.connectionId, observed.result, sourceWorkId);
+      if (!answer) return true;
       try {
         await deps.health.submitObservation(
           {
             schemaVersion: "ChannelHealthObservation/v1",
             sourceKind: "seller-setup",
-            sourceWorkId: sellerSetupWorkId(
-              work.target.connectionId,
-              work.setupGeneration,
-              work.policyRevision,
-              work.scheduleGeneration,
-            ),
+            sourceWorkId,
             sourceAttempt: work.attempt,
             resultOrdinal: 1,
             policyRevision: health.policyRevision,
             evaluationGeneration: health.evaluationGeneration,
             connectionId: work.target.connectionId,
             reasonCode: "seller-setup",
-            fingerprint: healthDigest(["ebay-seller-setup", work.target.connectionId]),
-            outcome: fact.eligible ? "success" : "failure",
+            ...answer,
             occurredAt: fact.observedAt,
           },
           connection.context,
@@ -181,14 +183,39 @@ export function createEbaySellerSetupReconciliation(
   }
 
   return {
-    claim,
+    claim: schedule.claim,
     process,
     readEligibility: schedule.readEligibility,
+    /**
+     * Checks the Connection that has waited longest. One pass checks one, because a check may wait
+     * 10 seconds for eBay and the worker's other scheduled jobs wait behind it.
+     */
     async sweep() {
-      // This host port admits at most one Connection, never an account-wide/provider-wide scan.
-      if (!admission) return 0;
-      const work = await claim({ accountId: admission.accountId, connectionId: admission.connectionId });
-      return work && (await process(work)) ? 1 : 0;
+      const { environment } = deps.ebayConnection;
+      if (!environment) return 0;
+      const at = now();
+      let failure: unknown;
+      let after = resumeAfter;
+      resumeAfter = null;
+      // However many cannot be claimed, they must not keep a later one from its check.
+      for (let tried = 0; tried < triedPerPass; tried += dueAtOnce) {
+        const waiting = await schedule.due(environment, at, dueAtOnce, after);
+        for (const { accountId, connectionId } of waiting) {
+          let work: SetupClaim | null;
+          try {
+            work = await schedule.claim({ accountId, connectionId });
+          } catch (error) {
+            failure ??= error;
+            continue;
+          }
+          if (work) return (await process(work)) ? 1 : 0;
+        }
+        after = waiting.length === dueAtOnce ? waiting.at(-1)! : null;
+        if (!after) break;
+      }
+      resumeAfter = after;
+      if (failure) throw failure;
+      return 0;
     },
   };
 }
