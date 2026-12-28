@@ -6194,17 +6194,18 @@ describe("payment runtime", () => {
       refund_id: "rfd_synthetic_unreported",
       payment_id: "pay_synthetic_refund",
       amount: "10.00",
+      currency_code: "usd",
       processor_payment_reference: "pi_synthetic_refund",
       completed_at: new Date(Date.now() - age).toISOString(),
     });
     const hours = 60 * 60 * 1000;
-    const atProcessor = (amount: string, processorStatus: string) => ({
+    const atProcessor = (amount: string, processorStatus: string, currencyCode: string | null = "usd") => ({
       refunds: [
         {
           refundId: "rfd_synthetic_unreported",
           processorRefundReference: "re_synthetic",
           amount,
-          currencyCode: "usd",
+          currencyCode,
           processorStatus,
         },
       ],
@@ -6316,6 +6317,31 @@ describe("payment runtime", () => {
           reason: expect.stringMatching(/more than a day ago and is not recorded as issued/),
         }),
       ]);
+    });
+
+    it.each([
+      ["another currency", "10.00", "eur"],
+      ["no currency it can read", "10.00", null],
+      ["another currency and amount", "4.00", "eur"],
+    ])("does not take a completed refund in %s as this one", async (_case, amount, currencyCode) => {
+      const answer = async () => atProcessor(amount, "succeeded", currencyCode);
+
+      // The answer is not clear, so the refund is asked about again before anyone is told.
+      const early = await pass(2 * hours, answer);
+      expect(early.result).toMatchObject({ attention: 0, attention_items: [] });
+      expect(early.checked.map((values) => values[0])).toEqual(["payments:refund:rfd_synthetic_unreported"]);
+
+      const late = await pass(25 * hours, answer);
+      expect(late.result.attention_items).toEqual([
+        {
+          kind: "provider-operation",
+          payment_id: "pay_synthetic_refund",
+          operation_key: "payments:refund:rfd_synthetic_unreported",
+          reason:
+            "Refund rfd_synthetic_unreported was handed to the payment processor more than a day ago and is not recorded as issued. The processor does not list it in the currency recorded here; look it up there.",
+        },
+      ]);
+      expect(late.processorGateway.createRefund).not.toHaveBeenCalled();
     });
 
     it("says how many it did not check in the pass", async () => {

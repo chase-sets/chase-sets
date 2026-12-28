@@ -1204,11 +1204,16 @@ describe("resuming a parked refund", () => {
   };
   const resumeReason = "Checked with the processor: no refund is held for this request.";
   const nothingAtProcessor = { refunds: [] } as const;
-  const atProcessor = (refundId: string | null, processorRefundReference: string, amount: string) => ({
+  const atProcessor = (
+    refundId: string | null,
+    processorRefundReference: string,
+    amount: string,
+    currencyCode: string | null = "usd",
+  ) => ({
     refundId,
     processorRefundReference,
     amount,
-    currencyCode: "usd",
+    currencyCode,
     processorStatus: "succeeded",
   });
 
@@ -1392,6 +1397,21 @@ describe("resuming a parked refund", () => {
 
   it.each([
     ["cannot say what it holds", null, "refund_processor_state_unknown"],
+    [
+      "holds this refund in another currency",
+      { refunds: [atProcessor("rfd_blocked", "re_other", "10.00", "eur")] },
+      "refund_processor_state_unknown",
+    ],
+    [
+      "does not say in which currency it holds this refund",
+      { refunds: [atProcessor("rfd_blocked", "re_other", "10.00", null)] },
+      "refund_processor_state_unknown",
+    ],
+    [
+      "holds another refund on the payment in another currency",
+      { refunds: [atProcessor(null, "re_by_hand", "3.00", "eur")] },
+      "refund_processor_state_unknown",
+    ],
     [
       "holds this refund for another amount",
       { refunds: [atProcessor("rfd_blocked", "re_other", "4.00")] },
@@ -1640,6 +1660,15 @@ describe("resuming a parked refund", () => {
     await expect(
       services.resumeParkedRefund({ refundId: "rfd_reported_late", reason: resumeReason }, operator),
     ).resolves.toMatchObject({ outcome: "refused", code: "refund_processor_state_unknown" });
+    for (const currencyCode of ["eur", null]) {
+      retrievePaymentRefunds.mockResolvedValue({
+        refunds: [atProcessor("rfd_reported_late", "re_late", "10.00", currencyCode)],
+      });
+      await expect(
+        services.resumeParkedRefund({ refundId: "rfd_reported_late", reason: resumeReason }, operator),
+      ).resolves.toMatchObject({ outcome: "refused", code: "refund_processor_state_unknown" });
+      expect(operations.get("payments:refund:rfd_reported_late")).toMatchObject({ status: "failed" });
+    }
     retrievePaymentRefunds.mockResolvedValue({ refunds: [atProcessor("rfd_reported_late", "re_late", "10.00")] });
 
     await expect(
@@ -1654,7 +1683,7 @@ describe("resuming a parked refund", () => {
       provider_object_reference: "re_late",
     });
     expect(effects[0]).toMatchObject({ status: "refund-requested" });
-    expect(retrievePaymentRefunds).toHaveBeenCalledTimes(2);
+    expect(retrievePaymentRefunds).toHaveBeenCalledTimes(4);
     expect(createRefund).not.toHaveBeenCalled();
   });
 });
