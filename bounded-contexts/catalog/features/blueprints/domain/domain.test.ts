@@ -397,6 +397,25 @@ describe("Blueprint aggregate", () => {
 
       expect(archiveEvents[0].type).toBe("catalog.blueprint.archived");
     });
+
+    it("archives a draft", () => {
+      const events = decide(decideBlueprint, createdState(), { type: "ArchiveBlueprint" as const });
+
+      expect(events).toEqual([{ type: "catalog.blueprint.archived", data: {} }]);
+    });
+
+    it("rejects archiving an active or an archived blueprint", () => {
+      const archived = givenEvents(createdState(), evolveBlueprint, [
+        { type: "catalog.blueprint.archived", data: {} },
+      ] as BlueprintEvent[]);
+
+      for (const state of [activeState(), archived]) {
+        expectDomainError(
+          () => decide(decideBlueprint, state, { type: "ArchiveBlueprint" as const }),
+          "Only draft or deprecated blueprints can be archived.",
+        );
+      }
+    });
   });
 
   describe("evolveBlueprint", () => {

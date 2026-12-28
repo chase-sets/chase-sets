@@ -6,6 +6,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   EVENT_STORE_MAX_PAYLOAD_BYTES,
+  isPgRetryableTransientError,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -548,6 +549,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
 // The admitted round renews its product lease every third of this TTL while it runs.
 const PRODUCT_ROUND_LEASE_TTL_MS = 30_000;
 const PRODUCT_ROUND_LEASE_POLL_MS = 250;
+const ROUND_RECORD_ATTEMPTS = 3;
 
 async function executeProductRound(
   afterAdmission: () => Promise<void>,
@@ -1038,56 +1040,84 @@ async function executeAdmittedProductRound(
     );
   const direction = netChange > 0n ? "up" : netChange < 0n ? "down" : null;
   const recordsDirection = !frozenUntil && (facts.length > 0 || (round.listings.length === 0 && productState !== null));
-  // The direction record commits more than one statement, so it counts as an effect before it starts.
+  // The round counts for the spiral breaker, gives its unused changes back and is recorded in one transaction: a
+  // round that stops before it commits has done none of these, and one that runs again does each of them once.
+  let unrecorded: readonly (typeof facts)[number][] = facts;
+  let written = null as Awaited<ReturnType<typeof recordProductRoundDirection>>;
+  const recordRound = async (client: PgQueryable, trip: typeof written) => {
+    written = trip;
+    const unusedBySeller = new Map<string, number>();
+    for (const { fact, unusedChanges } of unrecorded) {
+      const { sellerAccountId } = fact.data;
+      unusedBySeller.set(sellerAccountId, (unusedBySeller.get(sellerAccountId) ?? 0) + unusedChanges);
+    }
+    // Sellers in the order that reserving takes them.
+    for (const [accountId, unused] of [...unusedBySeller].sort(([left], [right]) => left.localeCompare(right))) {
+      if (unused > 0) await refundDailyChanges(client, accountId, budgetDay, unused);
+    }
+    for (const { streamId, fact } of unrecorded) {
+      const retainedFact: RepricingPolicyEvaluatedEvent = trip
+        ? {
+            ...fact,
+            data: {
+              ...fact.data,
+              spiralBreaker: { tripped: true, frozenUntil: trip.frozenUntil },
+              listings: fact.data.listings.map((trace) => ({
+                ...trace,
+                flags: [...trace.flags, "spiral-breaker"],
+                frozenUntil: trip.frozenUntil,
+              })),
+            },
+          }
+        : fact;
+      // Prices are already changed here, so a policy with too many listings for one event is recorded in several.
+      const parts = evaluationParts(retainedFact.data, EVENT_STORE_MAX_PAYLOAD_BYTES);
+      await deps.eventStore.appendToStreamInTransaction(client, {
+        streamId,
+        expectedVersion: "no_stream",
+        events: parts.map((data) => factCodec.encode({ ...retainedFact, data })),
+        context: REPRICING_SYSTEM_CONTEXT,
+      });
+    }
+  };
+  // A product's first round adds its row before it is counted, so this counts as an effect before it starts.
   if (recordsDirection) input.markEffectPossible?.();
-  const trip = recordsDirection
-    ? await recordProductRoundDirection(
-        deps.db,
-        job.payload,
-        direction,
-        policy,
-        new Date().toISOString(),
-        deps.pricingPredicateConsumerPool,
-      )
-    : null;
-  for (const { streamId, fact, unusedChanges } of facts) {
-    const retainedFact: RepricingPolicyEvaluatedEvent = trip
-      ? {
-          ...fact,
-          data: {
-            ...fact.data,
-            spiralBreaker: { tripped: true, frozenUntil: trip.frozenUntil },
-            listings: fact.data.listings.map((trace) => ({
-              ...trace,
-              flags: [...trace.flags, "spiral-breaker"],
-              frozenUntil: trip.frozenUntil,
-            })),
-          },
-        }
-      : fact;
-    // Prices are already changed here, so a policy with too many listings for one event is recorded in several.
-    const parts = evaluationParts(retainedFact.data, EVENT_STORE_MAX_PAYLOAD_BYTES);
+  let countsRound = recordsDirection;
+  let trip: typeof written = null;
+  for (let attempt = 1; countsRound || unrecorded.length > 0; attempt += 1) {
+    // Outside the transaction, which must not wait on a second connection. The transaction commits through the
+    // round's fenced pool, so a round that loses its lease after this records nothing.
     await input.confirmLease?.();
     try {
-      // The append commits through the round's fenced pool, so a round that lost its lease after confirming
-      // appends nothing. Confirmation stays outside the transaction: it must not wait on a second connection.
-      // Unused changes go back with the fact: a round that stops before this commit has given nothing back.
-      await withPgTransaction(deps.db, async (client) => {
-        if (unusedChanges > 0) {
-          await refundDailyChanges(client, fact.data.sellerAccountId, budgetDay, unusedChanges);
-        }
-        await deps.eventStore.appendToStreamInTransaction(client, {
-          streamId,
-          expectedVersion: "no_stream",
-          events: parts.map((data) => factCodec.encode({ ...retainedFact, data })),
-          context: REPRICING_SYSTEM_CONTEXT,
-        });
-      });
-      input.markEffectPossible?.();
-    } catch (error) {
-      if (!isConcurrencyConflict(error)) {
-        throw error;
+      if (countsRound) {
+        trip = await recordProductRoundDirection(
+          deps.db,
+          job.payload,
+          direction,
+          policy,
+          new Date().toISOString(),
+          deps.pricingPredicateConsumerPool,
+          recordRound,
+        );
+      } else {
+        await withPgTransaction(deps.db, (client) => recordRound(client, null));
       }
+      input.markEffectPossible?.();
+      break;
+    } catch (error) {
+      const passing = isConcurrencyConflict(error) || isPgRetryableTransientError(error);
+      if (!passing || attempt === ROUND_RECORD_ATTEMPTS) throw error;
+      // An evaluation that is there now was recorded by another run, or by this attempt if only its answer was lost.
+      // Either counted the round too. Without one nothing was kept, and the prices already changed need their record.
+      const left: (typeof facts)[number][] = [];
+      for (const entry of unrecorded) if (!(await hasEvaluationStream(deps.db, entry.streamId))) left.push(entry);
+      if (left.length < unrecorded.length) {
+        countsRound = false;
+        // Only this attempt's own commit can have frozen the product until exactly the time it wrote.
+        const state = await readProductRoundState(deps.db, job.payload);
+        if (written && activeProductFreeze(state, new Date().toISOString()) === written.frozenUntil) trip = written;
+      }
+      unrecorded = left;
     }
   }
 

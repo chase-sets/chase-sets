@@ -162,7 +162,7 @@ pub use notification_page::{AlertsSection, FeedSection, NotificationPage, Prefer
 pub use offer_matches_page::{OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
 pub use order_page::{OrderList, OrderPage};
 pub use order_review_page::OrderReviewPage;
-pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending};
+pub use packing_page::{PackingLineId, PackingPage, PackingParts};
 pub use packing_slips_page::PackingSlipsPage;
 pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
@@ -194,7 +194,7 @@ pub use seller_listings_page::{SellerListingsPage, seller_listings_live_parts};
 pub use sessions_page::{SessionPage, SessionsPage};
 pub use set_page::SetPage;
 pub use ship_to_page::ShipToPage;
-pub use shipment_page::{ShipmentList, ShipmentPage};
+pub use shipment_page::{SalePending, ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage, VerifyEmailPage};
 pub use sku_review_page::SkuReviewPage;
@@ -365,9 +365,10 @@ pub const ADDRESSES: &[Component] = &[
     AddressPage,
 ];
 
-/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret. A key's
-/// dialogs open with `command="show-modal"`, which needs no script.
-pub const SECURITY: &[Component] = &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton];
+/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret and the passkey
+/// step's script. A key's dialogs open with `command="show-modal"`, which needs no script.
+pub const SECURITY: &[Component] =
+    &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton, platform::auth::passkey::COMPONENT];
 
 /// The account's team (`/account/team`): its people and invitations, a card each, and the folds their
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.

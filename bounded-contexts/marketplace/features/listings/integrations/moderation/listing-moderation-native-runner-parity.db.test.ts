@@ -498,7 +498,12 @@ it.skipIf(!config)(
           audit: { performedByUserId: "usr_operator", forAccountId: "acc_platform" },
           ...extra,
         }) as EventStoreContext;
-      const lst = (label: string) => typed("lst", label);
+      // Most listings have a minted id. H is one the Create Listing page named, and J one a Sell List named.
+      const named: Record<string, string> = {
+        H: "lst_f46cffe263134fbdaa36159b52f24c09",
+        J: "lst_slc_chk_01_sll-2",
+      };
+      const lst = (label: string) => named[label] ?? typed("lst", label);
       const content = (label: string) => "platform-operations.reported-content-listing-" + lst(label);
       const listing = (label: string) => "marketplace.listing-" + lst(label);
       let actions = 0;
@@ -777,7 +782,7 @@ it.skipIf(!config)(
         // A host given Marketplace as a wake context notifies as the incumbent does.
         await listed("H");
         await listed("J");
-        await directed("H");
+        await directed("H", { operatorUserId: "usr_platform_admin" });
         await directed("J", {}, { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } });
         await directed("J");
         await drainWakes();
@@ -834,8 +839,8 @@ it.skipIf(!config)(
         note("r-pending", await probe());
         expect(await events(native)).toEqual(waiting);
         expect((await quarantineDetail(native)).poison).toEqual([]);
-        expect((await predicates(native)).invalidations.at(-1)).toMatchObject({
-          owner_stream_id: predicate("R"),
+        const ofR = (row: unknown) => (row as { owner_stream_id: string }).owner_stream_id === predicate("R");
+        expect((await predicates(native)).invalidations.find(ofR)).toMatchObject({
           status: "ABORT-REQUESTED",
           affected_reservation_ids: ["res_r"],
         });
@@ -912,11 +917,14 @@ it.skipIf(!config)(
         ]);
         await listed("7Q", { schemaVersion: 2 });
         await listed("8Q", { evidence: [{ photoId: "one", assetSet: {} }] });
+        await listed("9Q");
         await listed("KK");
         await directed("1Q");
         await directed("1Q");
         await directed("2Q", { severity: "high" });
-        for (const label of ["3Q", "4Q", "5Q", "6Q", "7Q", "8Q", "KK"]) await directed(label);
+        for (const label of ["3Q", "4Q", "5Q", "6Q", "7Q", "8Q"]) await directed(label);
+        await directed("9Q", { listingId: "lst_not valid" });
+        await directed("KK");
         note("d", await probe());
         await ts();
         await parity();
@@ -1000,8 +1008,8 @@ it.skipIf(!config)(
         "g-after=applied 19 0",
         "t-stalled=page refused",
         "t-corrected=applied 20 1",
-        "d=applied 30 10",
-        'd-blocked=[["1Q",1],["2Q",0],["3Q",0],["4Q",0],["5Q",0],["6Q",0],["7Q",0],["8Q",0]]',
+        "d=applied 31 11",
+        'd-blocked=[["1Q",1],["2Q",0],["3Q",0],["4Q",0],["5Q",0],["6Q",0],["7Q",0],["8Q",0],["9Q",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
         "d-retry-none=already resolved",

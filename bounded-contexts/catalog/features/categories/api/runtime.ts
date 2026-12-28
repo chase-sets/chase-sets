@@ -2,6 +2,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
+import { withDraftArchiveCheck } from "../../../support/authoring-support/draft-archive";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { withCatalogAdminRealtimeInvalidation } from "../../../support/projection-support/realtime-invalidation";
 import { afterCatalogSourceProjections } from "../../../support/projection-support/source-projection-gate";
@@ -39,12 +40,18 @@ export type CategoryServices = Readonly<{
 }>;
 
 export function createCategoryRuntime(deps: CatalogRuntimeDeps): CategoryServices {
-  const { commandHandler } = createAggregateCommandHandler({
+  const aggregateRuntime = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<CategoryEvent>(),
     initialState: () => initialCategoryState,
     evolve: evolveCategory,
     decide: decideCategory,
+  });
+  const commandHandler = withDraftArchiveCheck({
+    ...aggregateRuntime,
+    db: deps.db,
+    kind: "category",
+    archive: "ArchiveCategory",
   });
 
   const projectors = [
@@ -87,7 +94,7 @@ export function createCategoryRuntime(deps: CatalogRuntimeDeps): CategoryService
         readyStatus: "deprecated",
         command: { type: "ArchiveCategory" },
         streamId: (id) => `catalog.category-${id}`,
-        blockedReason: (status) => `Only deprecated Categories can be archived. Current status: ${status}.`,
+        blockedReason: (status) => `Only deprecated Categories can be archived in bulk. Current status: ${status}.`,
       },
     ],
     commandHandler,

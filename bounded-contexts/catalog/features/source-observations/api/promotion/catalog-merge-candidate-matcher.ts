@@ -19,6 +19,7 @@ import type {
 } from "../../domain/domain";
 import type { SourceObservationListRow } from "../../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../../provider-scope-mapping/read-model/queries";
+import { releaseDateSource } from "../providers/release-date-source";
 
 export type CatalogMergeCandidateMatchResult = Readonly<{
   candidateId: string;
@@ -169,6 +170,26 @@ export function extractMergeCandidateFieldValue(
 
 export function mergeCandidateFieldValuesEqual(left: JsonValue, right: JsonValue): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/**
+ * The entries whose values must agree. A set's release date or year gives way to a different one
+ * that is the card's own; every other value competes.
+ */
+export function competingMergeCandidateFieldEntries<
+  T extends Readonly<{
+    providerKey: string;
+    row: Pick<SourceObservationListRow, "normalized">;
+    value: JsonValue;
+  }>,
+>(factKey: string, entries: readonly T[]): readonly T[] {
+  if (factKey !== "releaseDate" && factKey !== "releaseYear") return entries;
+  const sourceOf = (entry: T) => releaseDateSource(entry.providerKey, entry.row.normalized.kind);
+  const own = entries.filter((entry) => sourceOf(entry) === "own");
+  if (own.length === 0) return entries;
+  return entries.filter(
+    (entry) => sourceOf(entry) !== "set" || own.some(({ value }) => mergeCandidateFieldValuesEqual(value, entry.value)),
+  );
 }
 
 export function buildCatalogMergeCandidatesFromObservations(
@@ -410,19 +431,16 @@ function projectCandidateFields(
   for (const spec of CANDIDATE_FIELD_SPECS) {
     const entries = group.flatMap((entry) => {
       const extracted = extractMergeCandidateFieldValue(spec.factKey, entry.row, identity);
-      return !extracted ? [] : [{ entry, value: extracted.value }];
+      return !extracted ? [] : [{ entry, row: entry.row, providerKey: entry.row.provider_key, value: extracted.value }];
     });
-    if (entries.length === 0) {
-      continue;
-    }
-
-    const first = entries[0];
+    const competing = competingMergeCandidateFieldEntries(spec.factKey, entries);
+    const first = competing[0];
     if (!first) {
       continue;
     }
     facts[spec.factKey] = first.value;
     provenance.push(provenanceEntry(spec.fieldPath, first.value, first.entry, entries.length === 1 ? "exact" : "high"));
-    const distinctValues = uniqueJsonValues(entries.map((entry) => entry.value));
+    const distinctValues = uniqueJsonValues(competing.map((entry) => entry.value));
     if (distinctValues.length > 1) {
       conflicts.push(
         conflict({
@@ -431,14 +449,17 @@ function projectCandidateFields(
             field: spec.factKey,
           }),
           fieldPath: spec.fieldPath,
-          observationIds: entries.map((entry) => entry.entry.row.observation_id),
+          observationIds: competing.map((entry) => entry.entry.row.observation_id),
           existingValue: distinctValues.slice(1),
           proposedValue: first.value,
         }),
       );
-      for (const entry of entries.slice(1)) {
-        provenance.push(provenanceEntry(spec.fieldPath, entry.value, entry.entry, "candidate"));
-      }
+    }
+    const alternatives = entries.filter(
+      (entry) => entry !== first && (distinctValues.length > 1 || !competing.includes(entry)),
+    );
+    for (const entry of alternatives) {
+      provenance.push(provenanceEntry(spec.fieldPath, entry.value, entry.entry, "candidate"));
     }
   }
 

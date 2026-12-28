@@ -464,6 +464,11 @@
       "purpose": "Stores and verifies the private photos a facility records with a Return Intake, so fulfillment holds only their references."
     },
     {
+      "portName": "returnIntakeEvidenceCanonicalizer",
+      "providedBy": "platform-api",
+      "purpose": "Draws each Return Intake photo again from its pixels, upright and without camera or location metadata, before it is stored; without it every photo is refused as storage-unavailable."
+    },
+    {
       "portName": "notificationOutbox",
       "providedBy": "platform-worker",
       "purpose": "Durable outbound notification outbox consumed only by shipment event projectors."
