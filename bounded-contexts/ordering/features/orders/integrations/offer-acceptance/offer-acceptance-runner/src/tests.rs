@@ -290,7 +290,7 @@ fn the_rules_are_the_incumbent_text() {
             capacity,
             "export async function claimSellerOrderCapacity",
             "\n}\n",
-            0xde61_e57e_73d9_6d9c,
+            0xf282_62e9_dfeb_8d23,
         ),
         (
             runtime,
@@ -314,7 +314,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0x3dec_1946_2e26_4518,
+            0xbd73_aab3_59d9_fe5b,
         ),
         (
             policies,
