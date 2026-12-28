@@ -1800,11 +1800,16 @@ pub struct SyncInput {
     pub scope_record_id: String,
     pub units: Vec<String>,
     pub selected: Vec<String>,
+    /// `true` to import again the units that are already imported.
+    pub import_again: String,
+    /// When the page was drawn, so a form sent twice imports again once.
+    pub previewed_at: String,
 }
 
 impl SyncInput {
     /// The API's `catalog-sync-scope-v2` scope (`catalogSyncScopeFromContext`): the checked units
-    /// selected, every other unit the preview lists excluded.
+    /// selected, every other unit the preview lists excluded. Importing again is named only when
+    /// chosen.
     pub fn body(&self) -> Value {
         let mut selected: Vec<&str> = Vec::new();
         for unit in &self.selected {
@@ -1818,14 +1823,19 @@ impl SyncInput {
                 excluded.push(unit);
             }
         }
-        json!({ "scope": {
+        let mut body = json!({ "scope": {
             "scopeVersion": "catalog-sync-scope-v2",
             "productDomain": self.product_domain,
             "productForm": self.product_form,
             "languageCode": self.language_code,
             "reference": { "kind": self.reference_kind, "scopeRecordId": self.scope_record_id },
             "providerParticipation": { "requiredUnitKeys": [], "selectedUnitKeys": selected, "excludedUnitKeys": excluded },
-        } })
+        } });
+        if self.import_again.trim() == "true" {
+            body["importAgain"] = json!(true);
+            body["previewedAt"] = json!(self.previewed_at);
+        }
+        body
     }
 }
 
@@ -2619,11 +2629,16 @@ mod tests {
             scope_record_id: "sr_1".into(),
             units: vec!["a".into(), "b".into(), "c".into()],
             selected: vec!["a".into(), "a".into()],
+            ..Default::default()
         };
         let body = input.body();
         assert_eq!(body["scope"]["providerParticipation"]["selectedUnitKeys"], json!(["a"]));
         assert_eq!(body["scope"]["providerParticipation"]["excludedUnitKeys"], json!(["b", "c"]));
         assert_eq!(body["scope"]["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_1" }));
+        assert!(body.get("importAgain").is_none(), "an ordinary sync skips what is already imported");
+        assert!(body.get("previewedAt").is_none(), "{body}");
+        let body = SyncInput { import_again: "true".into(), previewed_at: "2026-12-28T10:00:00Z".into(), ..input }.body();
+        assert_eq!((&body["importAgain"], &body["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
     }
 
     #[test]

@@ -313,6 +313,28 @@ describe("Scope Sync Batch worker", () => {
     );
   });
 
+  it("tells the sync run since when a batch that imports again counts an import as new", async () => {
+    const again = claim({ importAgainSince: "2026-12-28T10:00:00.000Z" });
+    const enqueueCatalogSyncRun = vi.fn().mockResolvedValue(run("running"));
+    const worker = createScopeSyncBatchWorker({
+      repository: {
+        claimNext: vi.fn().mockResolvedValueOnce(again),
+        recordRunning: vi.fn(),
+        recordTerminal: vi.fn(),
+      },
+      enqueueCatalogSyncRun,
+      getCatalogSyncRun: vi.fn(),
+    });
+
+    await worker.processNext({ claimOwnerId: "worker-1", claimTtlMs: 30_000 });
+    expect(enqueueCatalogSyncRun).toHaveBeenCalledExactlyOnceWith({
+      scope: again.plan.scope,
+      context,
+      importAgainSince: "2026-12-28T10:00:00.000Z",
+      creditLimitApplied: true,
+    });
+  });
+
   it("processes no more than the configured scopes per worker turn", async () => {
     const boundedClaim = claim({
       budget: { ...claim().budget, maxScopesPerTurn: 2 },
