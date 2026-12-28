@@ -174,7 +174,7 @@ type RepricingEngineRuntimeDeps = Readonly<{
   eventStore: EventStore & Pick<PostgresEventStore, "appendToStreamInTransaction">;
   db: PgTransactionalPool;
   pricingPredicateConsumerPool?: PgTransactionalPool | undefined;
-  economics: Pick<EconomicsServices, "resolve">;
+  economics: Pick<EconomicsServices, "resolve" | "resolveFromRecordedTerms">;
   sellerMarketNames?: OwnMarketNamesReader | undefined;
 }>;
 

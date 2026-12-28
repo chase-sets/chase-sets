@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import type { CheckoutApiEnv } from "../../../api";
 import type { CheckoutSupportLookupServices } from "./runtime";
@@ -29,7 +30,7 @@ function requireSupportLookupAccess(c: { get(key: "actor"): CheckoutApiEnv["Vari
     };
   }
 
-  if (actor.roleKey !== "platform-admin" || !actor.permissions.includes("support.manage")) {
+  if (!actsAsPlatformAdmin(actor) || !actor.permissions.includes("support.manage")) {
     return {
       response: jsonError(
         403,

@@ -42,16 +42,7 @@ fn label(value: &str) -> &str {
 /// The option values a product summary names (`productOptionsFromSummary`): "Form: Raw |
 /// Condition: near-mint" is Raw and Near Mint.
 pub(crate) fn options(summary: Option<&str>) -> Vec<&str> {
-    summary
-        .unwrap_or("")
-        .split(['|', '/', ',', '\u{2022}'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|part| match part.split_once(':') {
-            Some((_, value)) if !value.trim().is_empty() => label(value.trim()),
-            _ => label(part),
-        })
-        .collect()
+    named_options(summary).into_iter().map(|(_, value)| value).collect()
 }
 
 /// Those options in one line of text, or none when the summary names none.
@@ -60,9 +51,22 @@ pub(crate) fn options_text(summary: Option<&str>) -> Option<String> {
     (!options.is_empty()).then(|| options.join(" \u{b7} "))
 }
 
+/// Those options with what each is, when the summary says it: "Form: Raw" is Raw, a Form.
+pub(crate) fn named_options(summary: Option<&str>) -> Vec<(Option<&str>, &str)> {
+    let parts = summary.unwrap_or("").split(['|', '/', ',', '\u{2022}']).map(str::trim).filter(|s| !s.is_empty());
+    parts
+        .map(|part| match part.split_once(':') {
+            Some((name, value)) if !value.trim().is_empty() => {
+                (Some(name.trim()).filter(|name| !name.is_empty()), label(value.trim()))
+            }
+            _ => (None, label(part)),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{label, options, options_text};
+    use super::{label, named_options, options, options_text};
 
     #[test]
     fn a_summary_reads_as_labels_whichever_way_it_was_stored() {
@@ -72,6 +76,8 @@ mod tests {
         assert!(options(None).is_empty() && options(Some(" | ")).is_empty());
         assert_eq!(options_text(Some("Form: graded | Grade: mint-9.5")).as_deref(), Some("Graded \u{b7} Mint 9.5"));
         assert_eq!(options_text(Some(" ")), None);
+        let named = named_options(Some("Form: raw | Condition: near-mint | 24 packs"));
+        assert_eq!(named, [(Some("Form"), "Raw"), (Some("Condition"), "Near Mint"), (None, "24 packs")]);
     }
 
     /// Catalog's own list, so a code it adds or renames is not shown raw.

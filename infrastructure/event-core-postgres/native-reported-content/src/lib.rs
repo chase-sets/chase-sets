@@ -106,6 +106,21 @@ pub fn account_id(value: &str) -> bool {
     named(value, "acc_")
 }
 
+/// `parseSupportRequestId`: any id Platform Operations can hold. That is a ULID, 26
+/// lowercase hex characters for a request that a released stock reservation opened,
+/// or a seed's name.
+pub fn support_request_id(value: &str) -> bool {
+    strict_ulid(value, "sup")
+        || value.strip_prefix("sup_").is_some_and(|body| {
+            let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            let seeded = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+            (body.len() == 26 && body.bytes().all(hex))
+                || body
+                    .strip_prefix("seed_")
+                    .is_some_and(|name| (1..=128).contains(&name.len()) && name.bytes().all(seeded))
+        })
+}
+
 fn named(value: &str, prefix: &str) -> bool {
     value.strip_prefix(prefix).is_some_and(|body| {
         (1..=128).contains(&body.len())
@@ -449,6 +464,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_support_request_id_is_any_that_platform_operations_can_hold() {
+        let seeded = |name: &str| format!("sup_seed_{name}");
+        for read in [
+            "sup_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            "sup_7ZZZZZZZZZZZZZZZZZZZZZZZZZ".to_owned(),
+            format!("sup_{}", "0123456789abcdef0123456789"),
+            format!("sup_{}", "f".repeat(26)),
+            seeded("a"),
+            seeded("_case_1"),
+            seeded(&"z".repeat(128)),
+        ] {
+            assert!(support_request_id(&read), "{read}");
+        }
+        for refused in [
+            String::new(),
+            "sup_".to_owned(),
+            "sup_1".to_owned(),
+            "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            "sup_8ZZZZZZZZZZZZZZZZZZZZZZZZZ".to_owned(),
+            format!("sup_{}", "f".repeat(25)),
+            format!("sup_{}", "f".repeat(27)),
+            format!("sup_{}g", "f".repeat(25)),
+            format!("sup_{}F", "f".repeat(25)),
+            format!("sup_{}\n", "f".repeat(26)),
+            format!(" sup_{}", "f".repeat(26)),
+            seeded(""),
+            seeded("Case"),
+            seeded("a-b"),
+            seeded("a\n"),
+            seeded("\u{e9}"),
+            seeded(&"z".repeat(129)),
+        ] {
+            assert!(!support_request_id(&refused), "{refused}");
+        }
+    }
+
     /// The contract text this port follows, by FNV-1a hash.
     #[test]
     fn the_reader_is_the_contracts() {
@@ -492,6 +544,12 @@ mod tests {
                 "export function parseAccountId",
                 "\n}\n",
                 0x5e94_bbaf_df80_4b51,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseSupportRequestId",
+                "\n}\n",
+                0xb8f4_3e48_aa69_7ba7,
             ),
         ] {
             let start = text.find(from).unwrap();

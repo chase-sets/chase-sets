@@ -8,7 +8,7 @@
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use chase_sets_reported_content_runner::{
     Stop as Refused,
-    facts::{self, closed, strict_ulid, version_one},
+    facts::{self, closed, strict_ulid, support_request_id, version_one},
 };
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -159,7 +159,7 @@ fn reference(value: Option<&Value>) -> Result<(), Stop> {
             let text = |key: &str| reference.get(key).and_then(Value::as_str);
             refuse(
                 text("kind") != Some("support-request")
-                    || !text("supportRequestId").is_some_and(|id| strict_ulid(id, "sup")),
+                    || !text("supportRequestId").is_some_and(support_request_id),
             )
         }
         _ => Err(Stop::Poison),

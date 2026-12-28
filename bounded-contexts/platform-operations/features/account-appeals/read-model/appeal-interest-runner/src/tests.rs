@@ -192,9 +192,14 @@ fn a_malformed_account_enforcement_quarantines_the_stream() {
             );
         }
         // The version is read as a JavaScript number, and a full reference is accepted.
-        let reference = json!({ "kind": "support-request", "supportRequestId": SUP });
         assert!(matches!(record("version", Some(json!(1.0))), Ok(Some(_))));
-        assert!(matches!(record("reference", Some(reference)), Ok(Some(_))));
+        for request in [SUP, "sup_0123456789abcdef0123456789", "sup_seed_case_1"] {
+            let reference = json!({ "kind": "support-request", "supportRequestId": request });
+            assert!(
+                matches!(record("reference", Some(reference)), Ok(Some(_))),
+                "{request}"
+            );
+        }
         for payload in [
             json!({ "enforcement": null }),
             json!({ "enforcement": [] }),
@@ -331,7 +336,7 @@ fn the_statements_and_readers_are_the_incumbents() {
             handlers,
             "const IDENTITY_SOURCES = [",
             None,
-            (11443, 0x1324_26d9_1160_4d69),
+            (11628, 0x4f59_6e8f_0d25_fe58),
         ),
         (
             include_str!(
@@ -354,6 +359,12 @@ fn the_statements_and_readers_are_the_incumbents() {
             "export function parseTypedId",
             Some("export type EventId"),
             (1007, 0x245c_6d08_cc98_70df),
+        ),
+        (
+            include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
+            "export function parseSupportRequestId",
+            Some("\n}\n"),
+            (216, 0xb8f4_3e48_aa69_7ba7),
         ),
     ];
     for (source, from, to, expected) in sections {

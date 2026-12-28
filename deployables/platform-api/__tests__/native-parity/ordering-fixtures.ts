@@ -151,6 +151,7 @@ const line = (of: number, n: number, change: Row = {}) => ({
   inventory_item_id: id("inv", of),
   catalog_catalog_item_id: id("cit", n),
   product_id: `product_${n}`,
+  card_variant: n === 0 ? "Reverse Foil" : null,
   item_title: "Charizard",
   item_subtitle: "Base Set",
   selected_options: options,
