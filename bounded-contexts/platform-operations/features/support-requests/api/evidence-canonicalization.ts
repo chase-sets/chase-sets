@@ -381,6 +381,7 @@ function isGainMapNote(body: Uint8Array, marker: number, start: number, end: num
   const xmp = Buffer.from(body.buffer, body.byteOffset + start, end - start);
   return GAIN_MAP_XMP.some(([namespace, property]) => xmp.includes(namespace) && xmp.includes(property));
 }
+
 // Walks the segments before the first scan, giving `visit` where each one's data starts and ends. Undefined when a
 // segment does not fit the input. A header that states several frame sizes, or none, has no frame to rely on.
 function readJpegHeader(
@@ -410,6 +411,7 @@ function readJpegHeader(
 function isStartOfFrame(marker: number): boolean {
   return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 }
+
 // The MP header is a TIFF header whose offsets count from its byte-order mark. Its index IFD, through its next-IFD word,
 // must fit the segment after the TIFF header and state NumberOfImages once, as one LONG. Its MPEntry is UNDEFINED bytes
 // holding exactly one 16-byte record per image inside the segment, clear of the TIFF header and of the index IFD.
