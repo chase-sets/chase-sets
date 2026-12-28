@@ -788,7 +788,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function createListingWithSource(",
             "  async function addListingPhotos(",
-            0x321e_a22d_504f_f762,
+            0xd160_19c6_c56c_04d8,
         ),
         (
             RUNTIME_TS,

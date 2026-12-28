@@ -151,6 +151,10 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
     "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
+  "marketplace.features.listings.api.route.error.photosBusy":
+    "Too many photos are being processed right now. Try again in a minute.",
+  "marketplace.features.listings.api.route.error.photosTooSlow":
+    "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "marketplace.features.listings.api.listingBatch.target.recorded":
     "The batch already recorded this target as {outcome}.",
   "marketplace.features.listings.api.listingBatch.target.unknown": "The target's outcome is unknown; retry the batch.",
