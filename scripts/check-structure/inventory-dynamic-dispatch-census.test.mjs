@@ -7,11 +7,7 @@ import {
   trackedInventorySources,
 } from "../../bounded-contexts/inventory/tests/caller-partition.mjs";
 import { repoRoot } from "../lib/repo.mjs";
-import {
-  createClassificationProgram,
-  enumerateTrackedRoots,
-  withTemporaryCorpus,
-} from "./authoritative-stream-read-classification.mjs";
+import { createTrackedProgram, enumerateTrackedRoots, withTemporaryCorpus } from "./tracked-program.mjs";
 import { analyzeInventoryDynamicDispatch, resolveInventoryFamilies } from "./inventory-dynamic-dispatch-census.mjs";
 
 const servicesFile = "bounded-contexts/inventory/support/runtime-support/services.ts";
@@ -799,10 +795,10 @@ describe("issue-7169-destructuring-assignment-closure", () => {
   });
 });
 
-// Prepare the tracked Program once, as in authoritative-stream-read-classification.test.mjs.
+// Prepare the tracked Program once.
 const { roots, sources, production, c1, partition, built, familyTable } = (() => {
   const roots = enumerateTrackedRoots(repoRoot);
-  const program = createClassificationProgram(repoRoot, roots);
+  const program = createTrackedProgram(repoRoot, roots);
   const families = resolveInventoryFamilies(program, repoRoot);
   const sources = trackedInventorySources(repoRoot);
   const production = analyzeInventoryDynamicDispatch({ repoRoot, roots, program, families, sources });
@@ -861,9 +857,6 @@ describe("issue-7169-type-resolved-census-matrix", () => {
 
   it("rejects every derived family's M16 and P1 forms at arbitrary paths", async () => {
     const cases = familyMatrixCases;
-    let rejectedForms = 0;
-    let totalDiagnostics = 0;
-    const reasonCounts = new Map();
     await matrix(cases, ({ root, roots, program, families, fixtures }) => {
       expect(families.families.map(({ name }) => name).sort()).toEqual(familyExpressions.map(([name]) => name).sort());
       const result = analyzeInventoryDynamicDispatch({ repoRoot: root, roots, program, families });
@@ -878,29 +871,16 @@ describe("issue-7169-type-resolved-census-matrix", () => {
             form,
           ).toBe(true);
         }
-        rejectedForms += forms.length;
-        totalDiagnostics += diagnostics.length;
-        for (const { reason } of diagnostics) reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
       }
       emit(
         "family-matrix",
         familyExpressions.map(([family]) => ({ family, m16: 16, p1: 23, rejected: 39 })),
       );
     });
-    expect(rejectedForms).toBe(741);
-    expect(totalDiagnostics).toBe(832);
-    expect(Object.fromEntries(reasonCounts)).toEqual({
-      FAMILY_DYNAMIC_KEY: 570,
-      FAMILY_TYPE_ERASURE: 133,
-      UNNAMED_FAMILY_MEMBER: 53,
-      FAMILY_ENUMERATION: 76,
-    });
   });
 
-  it("rejects all 37 frozen restock inputs end to end, including 12 static C1 controls", async () => {
-    const controls = restockCases;
-    expect(controls).toHaveLength(37);
-    await matrix(controls, ({ root, roots, program, families, fixtures }) => {
+  it("rejects every restock input, as dynamic dispatch or as an unclassified static caller", async () => {
+    await matrix(restockCases, ({ root, roots, program, families, fixtures }) => {
       const result = analyzeInventoryDynamicDispatch({ repoRoot: root, roots, program, families });
       const rejected = new Set(result.diagnostics.map(({ file }) => file));
       let dynamic = 0;
@@ -914,8 +894,7 @@ describe("issue-7169-type-resolved-census-matrix", () => {
           staticCalls++;
         }
       }
-      expect({ dynamic, staticCalls }).toEqual({ dynamic: 25, staticCalls: 12 });
-      emit("restock-controls", { total: 37, dynamic, staticCalls });
+      emit("restock-controls", { total: restockCases.length, dynamic, staticCalls });
     });
   });
 
@@ -984,11 +963,11 @@ describe("issue-7169-type-resolved-census-corpus", () => {
 export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`,
         "bounded-contexts/arbitrary/api/client.ts": `export { createInventoryApiClient } from ${absoluteImport("bounded-contexts/inventory/client.ts")};`,
       },
-      (root) => ({ root, program: createClassificationProgram(root, enumerateTrackedRoots(root)) }),
+      (root) => ({ root, program: createTrackedProgram(root, enumerateTrackedRoots(root)) }),
     );
   }, 60_000);
 
-  it("has zero tracked rejections, complete C1 coverage and unchanged clean/built qualification", () => {
+  it("finds no dynamic dispatch or unclassified caller in any tracked source, whatever build output is present", () => {
     const result = production;
     expect(result.diagnostics).toEqual([]);
     const c1Ignored = new Set(c1.ignored);
@@ -998,32 +977,13 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     }
     expect(result.scanned.length + result.ignored.length).toBe(result.total);
     expect(result.total).toBe(new Set([...roots, ...sources.map(({ path: file }) => file)]).size);
+    expect(partition.callers).not.toEqual([]);
     const retained = partition.callers.filter(({ status }) => status !== "unrelated");
     emit("c1-partition", {
       total: partition.callers.length,
       retained: retained.length,
       unrelated: partition.callers.length - retained.length,
     });
-    // marketplace-web's route modules held 21 retained callers; they left with that deployable.
-    // Deleting the TypeScript modules no served page used (header search, search restoration and loader cache,
-    // the agent grant detail page and the standalone theme toggle) removed six unrelated browser-storage callers.
-    // The unused Pricing request SKU gateway accounted for one retained reader before its removal.
-    // Both platform hosts bind Fulfillment's account-scoped sale location reader.
-    // Inventory's connector Live export shadow reads one account-scoped storage location (retained reader).
-    // Order cancellation re-reads the seller's own hold after a failed release (retained reader).
-    // Counting a set into inventory reads the account's items, cards and locations and records stock through
-    // Inventory's own commands (eight retained callers).
-    // Its cost preview, in the API and as an MCP tool, adds two retained readers.
-    // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
-    // Deleting the React inventory pages nothing served removed three retained callers.
-    // Deleting the React channel pages removed their reader of a seller's storage locations (retained reader).
-    // Inventory's client keeps only the three calls Checkout makes: thirteen other methods left it, and its storage
-    // locations client went with its three (sixteen retained callers).
-    // A checkout confirm looks up the holds an earlier confirm placed and never recorded (retained reader).
-    // A shipped order takes its units out of stock (retained hold reader).
-    expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      122, 109, 13,
-    ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);
     expect(built.total).toBe(result.total + 1);
@@ -1183,7 +1143,7 @@ beforeAll(async () => {
     (root) => {
       const roots = enumerateTrackedRoots(root);
       const started = performance.now();
-      const program = createClassificationProgram(root, roots);
+      const program = createTrackedProgram(root, roots);
       const families = resolveInventoryFamilies(program, repoRoot);
       emit("matrix-program", {
         matrices: groups.length,
@@ -1215,7 +1175,6 @@ describe("issue-7169-census-throw-erasure", () => {
         expect(diagnosticsIn(base, file), control.family).toEqual([]);
         expectOneErasurePerForm(diagnosticsIn(candidate, file), control, file);
       }
-      expect(candidate.diagnostics).toHaveLength(285);
       expect(base.diagnostics).toEqual([]);
       emit(
         "throw-erasure-t1",

@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { enumerateGuardImportCandidates, loadModuleResolutionContext } from "./check-structure/module-resolution.mjs";
 import { deriveGuardCandidateProvenance } from "./check-structure/guard-candidate-provenance.mjs";
 import { classifySqlExecutionSurface, listNonTestTypeScriptModules } from "./check-structure/sql-execution-surface.mjs";
-import { enumerateTrackedRoots } from "./check-structure/authoritative-stream-read-classification.mjs";
+import { enumerateTrackedRoots } from "./check-structure/tracked-program.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { buildReviewedSurfaceInventory } from "./release-qualification-scope-inventory.mjs";
 import { evaluateReleaseQualificationApplicability } from "./release-qualification-scope-applicability.mjs";

@@ -1,0 +1,93 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import ts from "@chase-sets/typescript-compiler-api";
+
+const streamReads = new Set(["readStream", "readStreamInTransaction"]);
+const testSupportFile = /(?:[.-]test-support|-test-harness|\.test-data)\.tsx?$/;
+
+/**
+ * An event store returns at most one page per read and picks the page size itself when the request has no `limit`, so
+ * a read without one looks like the whole history but is not. Production code states its limit, or hands on the request
+ * it was given. Whole histories go through `readCompleteStream`.
+ */
+export function findStreamReadLimitViolations({ relativeFile, content, repoRoot }) {
+  if (testSupportFile.test(relativeFile) || !content.includes("readStream")) return [];
+
+  const source = ts.createSourceFile(
+    relativeFile,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+    relativeFile.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const violations = [];
+  const report = (position, message) =>
+    violations.push({ line: source.getLineAndCharacterOfPosition(position).line + 1, message });
+
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && streamReads.has(calledName(node.expression))) {
+      for (const request of requestLiterals(node.arguments.at(-1))) {
+        const problem = requestProblem(request);
+        if (problem) report(node.getStart(source), problem);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+
+  for (const pointer of content.matchAll(/@stream-read-contract\s+(\S+)/g)) {
+    const problem = contractTestProblem({ repoRoot, relativeFile, test: pointer[1] });
+    if (problem) report(pointer.index, problem);
+  }
+  return violations;
+}
+
+function calledName(callee) {
+  if (ts.isIdentifier(callee)) return callee.text;
+  if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
+  if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) {
+    return callee.argumentExpression.text;
+  }
+  return undefined;
+}
+
+/** The object literals an argument can evaluate to. Any other expression is a request built elsewhere and handed on. */
+function requestLiterals(argument) {
+  if (!argument) return [];
+  if (ts.isObjectLiteralExpression(argument)) return [argument];
+  if (ts.isConditionalExpression(argument)) {
+    return [...requestLiterals(argument.whenTrue), ...requestLiterals(argument.whenFalse)];
+  }
+  if (ts.isParenthesizedExpression(argument) || ts.isAsExpression(argument) || ts.isSatisfiesExpression(argument)) {
+    return requestLiterals(argument.expression);
+  }
+  return [];
+}
+
+function requestProblem(request) {
+  const hasLimit = request.properties.some((property) => property.name && propertyName(property.name) === "limit");
+  const handsOnRequest = request.properties.some(
+    (property) => ts.isSpreadAssignment(property) && ts.isIdentifier(property.expression),
+  );
+  if (handsOnRequest && hasLimit) {
+    return "stream read replaces the limit of the request it hands on, so its caller takes a short page for the end of the history; pass the request unchanged";
+  }
+  if (!handsOnRequest && !hasLimit) {
+    return "stream read has no limit and returns only the first page; use readCompleteStream for a whole history or state the limit";
+  }
+  return undefined;
+}
+
+function propertyName(name) {
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+}
+
+function contractTestProblem({ repoRoot, relativeFile, test }) {
+  if (!/\.test\.tsx?$/.test(test) || !existsSync(path.join(repoRoot, test))) {
+    return `stream read contract test does not exist: ${test}`;
+  }
+  if (!readFileSync(path.join(repoRoot, test), "utf8").includes(relativeFile)) {
+    return `stream read contract test does not name this file: ${test}`;
+  }
+  return undefined;
+}
