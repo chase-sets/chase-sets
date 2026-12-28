@@ -408,21 +408,28 @@ describeDb("seller-private market evidence", () => {
       ["req_1_other_seller", 2],
       ["req_2", 2],
     ]);
-    // A read whose listings TCGplayer did not give leaves the last known asks in place.
-    const refused = admitted("acc_seller_a", "req_3", "2026-10-06T10:00:00.000Z", [], []);
-    const [product] = refused.products;
-    await project({
-      ...refused,
-      products: [{ ...product!, listings: { status: "unavailable", coverage: "unknown", rows: [] } }],
-    });
-    expect(await asksOf()).toContainEqual(["req_2", 2]);
+    // A read that did not see the listings, or whose answer contradicts itself, leaves the last known asks in place.
+    for (const [requestId, status, coverage] of [
+      ["req_3_refused", "unavailable", "unknown"],
+      ["req_3_broken", "observed", "unknown"],
+      ["req_3_inconsistent", "observed", "inconsistent"],
+    ] as const) {
+      const partial = admitted("acc_seller_a", requestId, "2026-10-06T10:00:00.000Z", [], ["5.00"]);
+      const [product] = partial.products;
+      const rows = status === "observed" ? product!.listings.rows : [];
+      await project({ ...partial, products: [{ ...product!, listings: { status, coverage, rows } }] });
+      expect(await asksOf()).toContainEqual(["req_1", 2]);
+      expect(await asksOf()).toContainEqual(["req_2", 2]);
+    }
     await read("req_4", "2026-10-06T11:00:00.000Z");
     expect(await asksOf()).toEqual([
       ["req_1", 0],
       ["req_1_other_card", 1],
       ["req_1_other_seller", 2],
       ["req_2", 0],
-      ["req_3", 0],
+      ["req_3_broken", 1],
+      ["req_3_inconsistent", 1],
+      ["req_3_refused", 0],
       ["req_4", 2],
     ]);
     const evidence = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });

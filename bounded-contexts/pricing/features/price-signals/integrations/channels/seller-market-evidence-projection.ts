@@ -27,7 +27,8 @@ export type SellerMarketEvidenceSubjectResolver = Readonly<{
  *
  * Only a card's newest asks are ever read, by a pricing round as of the time it began. So a
  * read that saw the asks deletes those of the seller's reads of that card from more than a
- * day before it. Captures and sales stay for the whole window.
+ * day before it. A read whose listings failed part way or contradict themselves deletes none.
+ * Captures and sales stay for the whole window.
  */
 export function buildPricingSellerMarketEvidenceProjectionHandlers(
   db: PgQueryable,
@@ -144,7 +145,8 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
               asks.map((ask) => ask.deliveredAmount),
             ],
           );
-        if (product.listings.status === "observed")
+        const { status, coverage } = product.listings;
+        if (status === "observed" && coverage !== "unknown" && coverage !== "inconsistent")
           await db.query(
             `DELETE FROM pricing_seller_market_asks AS ask USING pricing_seller_market_captures AS older
              WHERE older.seller_account_id=$1 AND older.catalog_item_id=$2 AND older.currency_code=$3
