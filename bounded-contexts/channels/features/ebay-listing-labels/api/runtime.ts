@@ -122,7 +122,7 @@ const withoutFile = "CREATED";
 const working = ["QUEUED", "IN_PROCESS"];
 const answered = ["COMPLETED", "COMPLETED_WITH_ERROR", "PARTIALLY_PROCESSED"];
 
-class CensusRefused extends Error {
+export class CensusRefused extends Error {
   constructor(readonly reason: LabelRunFailure) {
     super(reason);
   }
@@ -540,7 +540,7 @@ export type EbayListingLabelServices = ReturnType<typeof createEbayListingLabels
  * Names each listing eBay calls single as its pages come by. The listing check does not keep that, and a listing with
  * only one variation otherwise looks like one without any.
  */
-function naming(post: EbayPost, single: (listingId: string) => void): EbayPost {
+export function naming(post: EbayPost, single: (listingId: string) => void): EbayPost {
   return async (...request) => {
     const answer = await post(...request);
     for (const listingId of singleListings(answer.body)) single(listingId);
@@ -560,7 +560,7 @@ function warn(claim: LabelRunClaim, { step, kind, status, errorIds }: EbayFeedEr
 }
 
 /** What the seller is told about an error, or null for one that is not about eBay or their access to it. */
-function failure(error: unknown): LabelRunFailure | null {
+export function failure(error: unknown): LabelRunFailure | null {
   if (error instanceof CensusRefused) return error.reason;
   if (isDamagedCredential(error)) return "access";
   if (error instanceof EbaySetupError) {
