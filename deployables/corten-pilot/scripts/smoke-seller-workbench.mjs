@@ -1038,7 +1038,7 @@ async function afterSale(width, theme) {
   );
   const page = await context.newPage();
   const review = "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7";
-  for (const [name, session, path, checked] of [
+  for (const [name, session, path, checked, words] of [
     ["sale-review", "trader", review, true],
     ["sale-confirmed", "trader", "/checkout/sell/session/chk_done/confirmation", true],
     ["sale-confirmed-listed", "trader", "/checkout/sell/session/chk_listed/confirmation", true],
@@ -1050,9 +1050,9 @@ async function afterSale(width, theme) {
     ["sell-list-limit", "trader_full", "/account/sell-list", true],
     ["offer-matches-limit", "trader_full", "/account/offers/matches", true],
     ["offer-match-limit", "trader_full", "/account/offers/matches/off_ready", true],
-    ["item-cheapest-full", "shopper", "/items/cheapest-full", true],
-    ["item-all-full", "shopper", "/items/all-full", true],
-    ["repricing-reasons", "pricer", "/account/desk/repricing/pol_7", true],
+    ["item-cheapest-full", "shopper", "/items/cheapest-full", true, "Best available listing"],
+    ["item-all-full", "shopper", "/items/all-full", true, "Buy this product"],
+    ["repricing-reasons", "pricer", "/account/desk/repricing/pol_7", true, "Price kept: no starting price"],
     // Channels has the change and its read does not yet, so the page reads itself again until it does.
     ["sync-saved", "channeler", "/account/channels/publication/conn_active?version=4&until=99999999999"],
     ["turnaround", "seller", "/account/desk/turnaround"],
@@ -1064,6 +1064,10 @@ async function afterSale(width, theme) {
     await visit(page, path);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     if (checked) await audit(page, page.locator("main"), theme);
+    if (words) {
+      const said = page.getByText(words, { exact: true }).locator("visible=true").first();
+      await said.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    }
     await capture(page, name, theme);
   }
   await context.close();
