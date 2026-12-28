@@ -6,8 +6,8 @@ separate branch and worktree per change, with one writer. Split work only
 when it makes implementation, review or rollout safer.
 
 Use issues for scope, blockers and decisions, not as a dispatch protocol.
-The old planning and delivery skills describe the retired controller, not
-the default process. No lease, dispatch brief, readiness receipt, quality
+The old planning and delivery controller is retired; its skills and checkers
+are in Git history. No lease, dispatch brief, readiness receipt, quality
 packet, capacity target or board update is needed. Keep PRs short: what
 changed, how it was checked, and any remaining risks or rollout steps.
 
