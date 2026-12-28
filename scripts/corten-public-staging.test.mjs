@@ -72,7 +72,7 @@ describe("Corten public staging, first slice", () => {
       // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
       // Then for the marketplace's links to the public site: production names where that site is.
       // Then for opening Pokemon and Yu-Gi-Oh! single card imports in production (#9430).
-      "values.production.yaml": "fdf03fd55becef4057f584778a1be384f7fbf3872d0ff40f0050b0334e88d019",
+      "values.production.yaml": "28a0c2f1d358db4808fd40309aabc80f20a521699dfe854784d4d8add0c162bf",
     })) {
       expect(
         createHash("sha256")

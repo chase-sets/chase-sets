@@ -23,6 +23,11 @@ describe("Catalog integration rollout controls", () => {
     ["yugioh", "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE"],
     ["lorcana", "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE"],
   ] as const;
+  // No sample of sealed Yu-Gi-Oh! products has been audited, so production keeps that unit stopped.
+  const unauditedYugiohSealedUnit = "ygojson:yugioh:sealed-product:reference-data";
+  const stoppedInProduction = (version: CatalogProviderIntegrationProfileVersionRecord) =>
+    catalogProviderProfileVersionProductDomain(version) === "lorcana" ||
+    catalogProviderProfileVersionIngestionUnitKey(version) === unauditedYugiohSealedUnit;
   const signedProductionEnv = {
     DEPLOYMENT_ENVIRONMENT: "production",
     CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "open",
@@ -778,7 +783,7 @@ describe("Catalog integration rollout controls", () => {
     ).toThrow("Provider API emergency stop is active for the configured provider scope.");
   });
 
-  it("opens the provider-wide controls explicitly and retains the registry-derived Lorcana unit stops", () => {
+  it("opens the provider-wide controls explicitly and stops every Lorcana unit and sealed Yu-Gi-Oh!", () => {
     const shipped = shippedProductionEnvOverrides();
     for (const name of [
       "CATALOG_INTEGRATION_IMPORTS_DISABLED",
@@ -789,14 +794,15 @@ describe("Catalog integration rollout controls", () => {
       expect(shipped[name]).toBe("open");
     }
     for (const name of ["CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED", "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED"]) {
-      const lorcanaUnits = [
+      const stoppedUnits = [
         ...new Set(
           catalogProviderIntegrationProfileVersions
-            .filter((version) => catalogProviderProfileVersionProductDomain(version) === "lorcana")
+            .filter(stoppedInProduction)
             .map(catalogProviderProfileVersionIngestionUnitKey),
         ),
       ].sort();
-      expect(shipped[name]).toBe(lorcanaUnits.join(","));
+      expect(stoppedUnits).toContain(unauditedYugiohSealedUnit);
+      expect(shipped[name]).toBe(stoppedUnits.join(","));
     }
   });
 
@@ -849,7 +855,7 @@ describe("Catalog integration rollout controls", () => {
     const signedPolicy = createCatalogIntegrationRolloutControlPolicyFromEnv({ ...signedProductionEnv, ...shipped });
     for (const version of catalogProviderIntegrationProfileVersions) {
       for (const capability of ["import", "promotion", "reapply"] as const) {
-        const stopped = catalogProviderProfileVersionProductDomain(version) === "lorcana" && capability !== "reapply";
+        const stopped = stoppedInProduction(version) && capability !== "reapply";
         const decision = signedPolicy.decide({
           capability,
           providerKey: version.providerKey,
@@ -886,7 +892,8 @@ describe("Catalog integration rollout controls", () => {
           providerKey: version.providerKey,
           unitKey: catalogProviderProfileVersionIngestionUnitKey(version),
         });
-        expect(decision.allowed).toBe(game !== "lorcana");
+        const stopped = game === "lorcana" || (stoppedInProduction(version) && capability !== "reapply");
+        expect(decision.allowed).toBe(!stopped);
       }
     }
     for (const providerKey of ["tcgdex", "ygoprodeck", "ygojson"])
