@@ -49,7 +49,7 @@ const header = [
   "Photo URL",
 ];
 
-function snapshot(snapshotId: string, exportSequence: string): InventoryConnectorLiveSnapshot {
+function snapshot(snapshotId: string, exportSequence: string, listings = 1): InventoryConnectorLiveSnapshot {
   const values: Record<string, string> = {
     "TCGplayer Id": "7001001",
     "Product Line": "Pokemon",
@@ -66,7 +66,10 @@ function snapshot(snapshotId: string, exportSequence: string): InventoryConnecto
     exportSequence,
     capturedAt: "2026-12-16T12:00:00.000Z",
     contentSha256: "c".repeat(64),
-    rows: [{ rowNumber: 2, values: Object.fromEntries(header.map((column) => [column, values[column] ?? ""])) }],
+    rows: Array.from({ length: listings }, (_, index) => ({
+      rowNumber: index + 2,
+      values: Object.fromEntries(header.map((column) => [column, values[column] ?? ""])),
+    })),
   };
 }
 
@@ -92,6 +95,25 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     for (let pass = 0; pass < 10; pass += 1)
       if ((await inventory.importBatches.processNextImportBatchJob(claim)) === 0) return;
   }
+
+  /** Lets the time pass that a check ended early stays for. */
+  const minutesLater = () =>
+    pools.inventory.query(
+      "UPDATE inventory_import_batch_jobs SET completed_at = completed_at - interval '6 minutes' WHERE status = 'failed'",
+    );
+
+  /** What is left of an export's check: its job, and how many of its rows were stored. */
+  async function checkOf(of: InventoryConnectorLiveSnapshot) {
+    const { batchId, jobId } = connectorShadowIdentity(of);
+    const result = await pools.inventory.query<{ status: string; error: string | null; rows: number }>(
+      `SELECT status, error_message AS error,
+         (SELECT count(*)::integer FROM inventory_import_batch_rows WHERE batch_id = $2) AS rows
+       FROM inventory_import_batch_jobs WHERE job_id = $1`,
+      [jobId, batchId],
+    );
+    return result.rows[0] ?? null;
+  }
+  const replaced = { status: "failed", error: "import_check_replaced_by_newer_export" };
 
   it("checks an export once per snapshot, refuses to apply it, and keeps only the newest per connection", async () => {
     const inventory = createInventoryServices(pools.inventory);
@@ -191,26 +213,36 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(await source.load({ accountId, now: "2026-12-16T13:00:00.000Z" })).toEqual([]);
   });
   /** A pool whose first ingest transaction stops right after its locked marker read, until released. */
-  function pausingAfterMarkerRead() {
+  const pausingAfterMarkerRead = () =>
+    pausingAfter((sql) => sql.includes("FROM inventory_import_connector_shadows") && sql.includes("FOR UPDATE"));
+
+  /** A pool that stops right after its first statement of a kind, in or out of a transaction, until released. */
+  function pausingAfter(kind: (sql: string) => boolean) {
     let reached!: () => void;
     let release!: () => void;
     const atGate = new Promise<void>((resolve) => (reached = resolve));
     const released = new Promise<void>((resolve) => (release = resolve));
     let armed = true;
+    const pause = async (sql: string) => {
+      if (!armed || !kind(sql)) return;
+      armed = false;
+      reached();
+      await released;
+    };
     const pool: PgTransactionalPool = {
       ...pools.inventory,
-      query: ((sql: string, values?: readonly unknown[]) => pools.inventory.query(sql, values)) as PgQueryFunction,
+      query: (async (sql: string, values?: readonly unknown[]) => {
+        const result = await pools.inventory.query(sql, values);
+        await pause(sql);
+        return result;
+      }) as PgQueryFunction,
       connect: async () => {
         const client = await pools.inventory.connect();
         return {
           release: (error) => client.release(error),
           query: async <Row>(sql: string, values?: readonly unknown[]) => {
             const result = await client.query<Row>(sql, values);
-            if (armed && sql.includes("FROM inventory_import_connector_shadows") && sql.includes("FOR UPDATE")) {
-              armed = false;
-              reached();
-              await released;
-            }
+            await pause(sql);
             return result;
           },
         };
@@ -267,7 +299,9 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect((await inventory.importBatches.listBatches({ accountId })).items.map((batch) => batch.batch_id)).toEqual([
       connectorShadowIdentity(snapshot("cisn_newer", "7")).batchId,
     ]);
-    // X is superseded and, once its validation finished, removed with its job.
+    // X is superseded and, once its check is over, removed with its job.
+    await minutesLater();
+    await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_newer", "7"));
     const x = connectorShadowIdentity(older);
     expect(await inventory.importBatches.getBatch(x.batchId, accountId)).toBeNull();
     const jobs = await pools.inventory.query(`SELECT 1 FROM inventory_import_batch_jobs WHERE job_id = $1`, [x.jobId]);
@@ -388,31 +422,110 @@ describeDb("connector Live export shadow batches (issue 12490 criterion 4)", () 
     expect(batch.rows).toEqual([{ committed_count: 0 }]);
   });
 
-  it("removes a superseded shadow that finished validating after the connection's last export", async () => {
+  it("ends the checks a newer export replaces, and removes them once no worker can be on them", async () => {
     const inventory = createInventoryServices(pools.inventory);
-    const older = await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_slow", "3"));
-    // The newer export arrives while the older one is still validating, so its cleanup skips it.
-    const newer = await inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_last", "7"));
-    await drain(inventory);
-    expect(await inventory.importBatches.getBatch(older.batchId, accountId)).toMatchObject({
+    const running = snapshot("cisn_running", "3", 3);
+    const queued = snapshot("cisn_queued", "5", 3);
+    const newest = snapshot("cisn_newest", "7", 3);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(running);
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    expect(await checkOf(running)).toEqual({ status: "running", error: null, rows: 1 });
+
+    await inventory.importBatches.ingestConnectorLiveSnapshot(queued);
+    expect(await checkOf(running)).toEqual({ ...replaced, rows: 1 });
+    await inventory.importBatches.ingestConnectorLiveSnapshot(newest);
+    expect(await checkOf(queued)).toEqual({ ...replaced, rows: 0 });
+
+    // Only the newest one's rows are left to check, and its own count is not touched by the others.
+    for (let row = 0; row < 3; row += 1) expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(0);
+    expect(await checkOf(newest)).toEqual({ status: "completed", error: null, rows: 3 });
+    expect([await checkOf(running), await checkOf(queued)]).toEqual([
+      { ...replaced, rows: 1 },
+      { ...replaced, rows: 0 },
+    ]);
+
+    // Replayed right away, the newest removes neither: a worker may still hold one of their rows.
+    await inventory.importBatches.ingestConnectorLiveSnapshot(newest);
+    expect([await checkOf(running), await checkOf(queued)]).not.toContain(null);
+    await minutesLater();
+    await inventory.importBatches.ingestConnectorLiveSnapshot(newest);
+    expect([await checkOf(running), await checkOf(queued)]).toEqual([null, null]);
+    expect(await batchesWithoutMarker()).toEqual([]);
+    const left = await pools.inventory.query<{ units: number; rows: number; reasons: string[] }>(
+      `SELECT (SELECT count(*)::integer FROM inventory_import_batch_work_units) AS units,
+         (SELECT count(*)::integer FROM inventory_import_batch_rows) AS rows,
+         (SELECT array_agg(reason) FROM inventory_import_source_cleanup) AS reasons`,
+    );
+    expect(left.rows).toEqual([
+      { units: 3, rows: 3, reasons: ["connector-shadow-superseded", "connector-shadow-superseded"] },
+    ]);
+  });
+
+  it("ends checks that were replaced before, and leaves every other import alone", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    const older = snapshot("cisn_before", "3", 2);
+    const newer = snapshot("cisn_after", "7", 2);
+    const elsewhere = { ...snapshot("cisn_elsewhere", "1", 2), connectionId: "conn_other" };
+    for (const one of [older, newer, elsewhere]) await inventory.importBatches.ingestConnectorLiveSnapshot(one);
+    // A release before this one marked the older export replaced and left its check in the queue.
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_jobs SET status = 'queued', error_message = NULL, completed_at = NULL
+       WHERE job_id = $1`,
+      [connectorShadowIdentity(older).jobId],
+    );
+    const own = await inventory.importBatches.enqueueCreateBatchJob(
+      { accountId, parsedRows: [{ rowNumber: 1, values: { catalogItemId: "cat_none", totalQuantity: "2" } }] },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    const maintain = () =>
+      inventory.importBatches.pruneImportBatchJobRetention({
+        completedBefore: "2000-01-01T00:00:00.000Z",
+        stagedInputCreatedBefore: "2000-01-01T00:00:00.000Z",
+      });
+
+    expect((await maintain()).connectorShadows).toBe(0);
+    expect(await checkOf(older)).toEqual({ ...replaced, rows: 0 });
+    expect(await inventory.importBatches.getBatch(connectorShadowIdentity(older).batchId, accountId)).toMatchObject({
       connector_shadow: { superseded: true },
     });
+    for (const open of [newer, elsewhere]) expect(await checkOf(open)).toMatchObject({ status: "queued" });
+    expect(await inventory.importBatches.getImportBatchJob(own.jobId)).toMatchObject({ status: "queued" });
 
-    const pruned = await inventory.importBatches.pruneImportBatchJobRetention({
-      completedBefore: "2000-01-01T00:00:00.000Z",
-      stagedInputCreatedBefore: "2000-01-01T00:00:00.000Z",
-    });
+    await minutesLater();
+    expect((await maintain()).connectorShadows).toBe(1);
+    expect(await checkOf(older)).toBeNull();
+    await drain(inventory);
+    for (const open of [newer, elsewhere])
+      expect(await checkOf(open)).toEqual({ status: "completed", error: null, rows: 2 });
+    expect(await inventory.importBatches.getImportBatchJob(own.jobId)).toMatchObject({ status: "completed" });
+  });
 
-    expect(pruned.connectorShadows).toBe(1);
-    expect(await inventory.importBatches.getBatch(older.batchId, accountId)).toBeNull();
-    expect(await inventory.importBatches.getBatch(newer.batchId, accountId)).toMatchObject({
-      connector_shadow: { superseded: false },
-    });
-    const audit = await pools.inventory.query<{ reason: string }>(
-      `SELECT reason FROM inventory_import_source_cleanup WHERE input_id = $1`,
-      [connectorShadowIdentity(snapshot("cisn_slow", "3")).inputId],
-    );
-    expect(audit.rows).toEqual([{ reason: "connector-shadow-superseded" }]);
+  it.each([
+    // Its row is matched but not stored: nothing more goes into the batch.
+    ["before it stores the row", (sql: string) => sql.includes("SELECT row.row_id, row.status FROM"), 0],
+    // Its transaction holds the job, so the export waits for that one row.
+    ["while it stores the row", (sql: string) => sql.includes("INSERT INTO inventory_import_batch_rows"), 1],
+  ])("ends a check whose worker is on a row, %s", async (_name, at, stored) => {
+    const inventory = createInventoryServices(pools.inventory);
+    const older = snapshot("cisn_worked", "3", 2);
+    await inventory.importBatches.ingestConnectorLiveSnapshot(older);
+    const gate = pausingAfter(at);
+    const working = createInventoryServices(gate.pool).importBatches.processNextImportBatchJob(claim);
+    await gate.atGate;
+    const ingest = inventory.importBatches.ingestConnectorLiveSnapshot(snapshot("cisn_replacing", "7"));
+    const ingested = watch(ingest);
+    if (stored === 0) await ingest;
+    else await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(ingested()).toBe(stored === 0);
+    gate.release();
+
+    expect(await working).toBe(1);
+    expect(await ingest).toMatchObject({ outcome: "queued" });
+    expect(await checkOf(older)).toEqual({ ...replaced, rows: stored });
+    await drain(inventory);
+    expect(await checkOf(older)).toEqual({ ...replaced, rows: stored });
+    expect(await checkOf(snapshot("cisn_replacing", "7"))).toEqual({ status: "completed", error: null, rows: 1 });
   });
 
   /** A pool whose ingest transactions refuse to wait on any row lock: a wait fails instead of passing slowly. */

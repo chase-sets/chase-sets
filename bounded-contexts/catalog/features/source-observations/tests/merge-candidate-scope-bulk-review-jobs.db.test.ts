@@ -77,6 +77,7 @@ import { OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE } from "../api/sour
 import { catalogMergeCandidateStreamId } from "../api/source-observation-stream-identity";
 import { getSourceObservationDetail, listCatalogMergeCandidates } from "../read-model/queries";
 import { furySliver, magicCandidate, magicObservation, registeredMagicProfile } from "./magic-provider-role-fixture";
+import { usePromotionPictures } from "./promotion-picture-fixture";
 import { useSeededCatalogDatabase } from "./seeded-catalog-database";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -996,7 +997,7 @@ function pad(index: number): string {
 }
 
 const applicationScopeId = "scope_application";
-type CrashPoint = "a" | "b" | "c" | "d" | "e";
+type CrashPoint = "a" | "b" | "bound" | "c" | "d" | "e";
 const crashPoints: readonly CrashPoint[] = ["a", "b", "c", "d", "e"];
 const lostLease = () => new Error("Lost lease (synthetic crash)");
 const bulkReviewJobTables = {
@@ -1010,6 +1011,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
   let pool: PgTransactionalPool;
   let services: CatalogServices;
   let store: ReturnType<typeof createPostgresEventStore>;
+  const pictures = usePromotionPictures();
 
   useSeededCatalogDatabase(
     (prepare) =>
@@ -1245,6 +1247,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     input: Readonly<{
       crash?: CrashPoint;
       rollout?: Parameters<typeof createCatalogIntegrationRolloutControlPolicyFromEnv>[0];
+      assetStorage?: CatalogRuntimeDeps["assetStorage"];
     }>,
   ): Runtime {
     const has = (append: { events: readonly { eventType: string }[] }, eventType: string) =>
@@ -1274,6 +1277,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
         return {
           ...session,
           async applyCommands(commands, commandContext) {
+            if (input.crash === "bound") throw lostLease();
             if (input.crash !== "c") return session.applyCommands(commands, commandContext);
             // Earlier releases committed each command on its own, so their worker could die between two.
             await session.applyCommands(commands.slice(0, 1), commandContext);
@@ -1287,6 +1291,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       eventStore,
       checkpointStore: createPostgresProjectionStore({ db: pool }),
       promotionTargetExclusion,
+      assetStorage: input.assetStorage,
     } as CatalogRuntimeDeps;
     return createSourceObservationRuntime(
       deps,
@@ -1598,6 +1603,34 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect(refused?.reason).toMatch(/^promotion-application-target-history-conflict/);
     expect((await readItem(expectedTarget)).history.length).toBe(before);
     expect(await candidateEvents(candidateId)).toMatchObject({ planned: 1, applied: 0 });
+  });
+
+  it("keeps a candidate's bound plan when its member is promoted on its own before the candidate resumes", async () => {
+    await pictures.serve("#884422");
+    await record("obs_member_alone", "85", { imageBaseUrl: "https://assets.tcgdex.net/en/sv/sv01/085" });
+    const candidateId = await candidateFrom(["obs_member_alone"]);
+    const target = catalogMergeCandidateTargetId(candidateId);
+    const job = await submit();
+    const namesOfNow = pictures.otherNames();
+    await expect(processOne(runtimeWith({ crash: "bound", assetStorage: pictures.storage }))).resolves.toBe(0);
+    namesOfNow();
+    const stored = [...pictures.files];
+
+    await expect(
+      createCatalogServices(pool, { catalogAssetStorage: pictures.storage }).sourceObservations.promoteObservation({
+        observationId: "obs_member_alone",
+        context,
+      }),
+    ).rejects.toThrow("promotion-target-resume-conflict");
+    expect((await readItem(target)).history).toEqual([]);
+
+    await drainWorker(services.sourceObservations);
+    expect((await requireJob(services.sourceObservations, job.jobId)).result?.outcomes[0]).toMatchObject({
+      status: "promoted",
+      appliedCatalogItemId: target,
+    });
+    const [picture] = (await readItem(target)).state.productAssetSets;
+    expect([picture!.source, ...picture!.variants].map(({ storageKey }) => storageKey)).toEqual(stored);
   });
 
   it("AC3: revoking the pinned profile between interruption and resume refuses and keeps the checkpoint", async () => {

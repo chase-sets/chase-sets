@@ -9,6 +9,12 @@
 //! script remembers an attempt before it is sent, and a page that finds one it does not settle asks
 //! the API about it (`check`); while the API cannot say, the page's writes are off.
 //!
+//! Each page after a write reads the shipment after it, so it never offers the step just made. A
+//! write the API answers without a receipt (the same attempt again) is looked up for the shipment's
+//! latest event, and the read waits for that (`last`). While the read is behind, the page reads
+//! itself again as long as its receipt is good; after that it says the change is saved but not
+//! shown yet, with a link that asks again.
+//!
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/sales/shipments/{id}/packing` | the packing page, read after the write whose receipt it carries |
@@ -27,7 +33,7 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Caller as Api, Packing as _, PackingAttempt, ShipmentDetail, ShipmentLine, Shipments as _, Side},
+    api::{ApiError, Caller as Api, Packing as _, ShipmentDetail, ShipmentLine, Shipments as _, Side},
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
     clock::Clock,
@@ -135,6 +141,68 @@ impl Outcome {
     }
 }
 
+/// What a shipment's page is drawn after (the packing page's, the shipment's and the command
+/// center's).
+pub(crate) struct Last {
+    pub outcome: Outcome,
+    /// The receipt its read waits for.
+    pub after_write: Option<String>,
+    /// Whether it reads itself again while the read is behind. One that does not says the change is
+    /// not shown yet, with a link.
+    pub again: bool,
+}
+
+impl Last {
+    /// The answer to a refused write: `after_write` is the shipment's latest change, if it was asked for.
+    pub fn refused(attempt: &str, message: String, after_write: Option<String>) -> Self {
+        Last { outcome: Outcome::Refused { attempt: attempt.to_owned(), message }, after_write, again: false }
+    }
+
+    pub fn receipt(&self) -> Option<Receipt> {
+        Receipt::from_param(self.after_write.as_deref())
+    }
+}
+
+/// What the page at an address is drawn after, on shipment `id`: the attempt it asks about
+/// (`check`), or the write that led to it (`done`). A write whose receipt is missing or too old to
+/// wait for is looked up for the shipment's latest change.
+pub(crate) async fn last(
+    caller: &Api<'_>,
+    id: &str,
+    after_write: Option<String>,
+    done: Option<String>,
+    check: Option<String>,
+) -> Last {
+    let asked = check.is_some();
+    let Some(attempt) = check.or(done) else {
+        return Last { outcome: Outcome::Ready, after_write, again: true };
+    };
+    let valid = crate::recovery::valid_attempt(&attempt);
+    if !asked && (!valid || Receipt::from_param(after_write.as_deref()).is_some()) {
+        return Last { outcome: Outcome::Applied(attempt), after_write, again: true };
+    }
+    let uncertain = |attempt| Last { outcome: Outcome::Uncertain(attempt), after_write: None, again: false };
+    if !valid {
+        return uncertain(attempt);
+    }
+    match caller.packing_attempt(id, &attempt).await {
+        Ok(found) => {
+            let after_write = found.receipt().map(|r| r.param());
+            if !asked || found.applied() {
+                Last { outcome: Outcome::Applied(attempt), after_write, again: false }
+            } else if found.refused() {
+                Last::refused(&attempt, String::new(), after_write)
+            } else {
+                uncertain(attempt)
+            }
+        }
+        Err(error) => {
+            tracing::warn!("the packing attempt check failed: {error}");
+            uncertain(attempt)
+        }
+    }
+}
+
 /// A line's own word after a write (`PackingLine`'s status).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -149,6 +217,8 @@ pub enum LineState {
 #[derive(Serialize, ToJson)]
 pub struct PackingScreen {
     pub shipment: Option<ShipmentDetail>,
+    /// The page has waited long enough for the shipment, and does not read itself again.
+    pub late: bool,
     pub after_write: Option<String>,
     pub outcome: Outcome,
     pub scan: Option<(Scanned, String)>,
@@ -167,34 +237,14 @@ pub(crate) async fn page(
 ) -> HtmlResult {
     let (id, place) = (route.id, route.place);
     let caller = config.platform.caller(&headers, config.proto, None);
-    let outcome = match (&place.check, &place.done) {
-        (Some(attempt), _) => check(&caller, &id, attempt).await,
-        (None, Some(done)) => Outcome::Applied(done.clone()),
-        (None, None) => Outcome::Ready,
-    };
+    let last = last(&caller, &id, place.after_write, place.done.clone(), place.check).await;
     let scan = place.scan.zip(place.line.clone());
     let line = match &scan {
         Some((Scanned::Matched, line)) => Some((line.clone(), LineState::Matched)),
         _ => None,
     };
     let line = line.or_else(|| place.done.as_ref().zip(place.line.clone()).map(|(_, line)| (line, LineState::Saved)));
-    render(&req, &viewer, &config, &headers, &id, place.after_write.clone(), outcome, scan, line, StatusCode::OK).await
-}
-
-/// What the API says came of `attempt` on shipment `id`, for the page (the command center's too).
-pub(crate) async fn check(caller: &Api<'_>, id: &str, attempt: &str) -> Outcome {
-    if !crate::recovery::valid_attempt(attempt) {
-        return Outcome::Uncertain(attempt.to_owned());
-    }
-    match caller.packing_attempt(id, attempt).await {
-        Ok(found) if found.applied() => Outcome::Applied(attempt.to_owned()),
-        Ok(found) if found.refused() => Outcome::Refused { attempt: attempt.to_owned(), message: String::new() },
-        Ok(_) => Outcome::Uncertain(attempt.to_owned()),
-        Err(error) => {
-            tracing::warn!("the packing attempt check failed: {error}");
-            Outcome::Uncertain(attempt.to_owned())
-        }
-    }
+    render(&req, &viewer, &config, &headers, &id, last, scan, line, StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -204,14 +254,13 @@ async fn render(
     config: &Shared,
     headers: &HeaderMap,
     id: &str,
-    after_write: Option<String>,
-    outcome: Outcome,
+    last: Last,
     scan: Option<(Scanned, String)>,
     line: Option<(String, LineState)>,
     status: StatusCode,
 ) -> HtmlResult {
     let clock = Clock::of(req);
-    let receipt = Receipt::from_param(after_write.as_deref());
+    let receipt = last.receipt();
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let shipment = match caller.shipment(Side::Seller, id).await {
         Ok(shipment) => Some(shipment),
@@ -223,10 +272,11 @@ async fn render(
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let pending = shipment.is_none();
-    let screen = PackingScreen { shipment, after_write, outcome, scan, line };
+    let Last { outcome, after_write, again } = last;
+    let screen = PackingScreen { shipment, late: pending && !again, after_write, outcome, scan, line };
     let t: ShipmentsMsg = req.t();
     let head = html! {
-        if pending {
+        if pending && again {
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
@@ -243,8 +293,12 @@ async fn render(
 pub(crate) enum Failed {
     /// The API applied this attempt before (the same form, sent again).
     AppliedBefore,
-    /// Refused, with the API's words: nothing was applied.
-    Refused(String),
+    /// Refused, with the API's words: nothing was applied. `after_write` is the shipment's latest
+    /// change, which the page that says so reads after.
+    Refused {
+        message: String,
+        after_write: Option<String>,
+    },
     SignIn,
     /// Refused, but the API cannot say whether this attempt was applied before (mutation-recovery
     /// failed): the page that asks about it, which says it could not confirm the write, with every
@@ -263,7 +317,7 @@ pub(crate) async fn failed(caller: &Api<'_>, id: &str, attempt: &str, error: Api
     };
     match caller.packing_attempt(id, attempt).await {
         Ok(found) if found.applied() => Failed::AppliedBefore,
-        Ok(PackingAttempt { .. }) => Failed::Refused(message),
+        Ok(found) => Failed::Refused { message, after_write: found.receipt().map(|r| r.param()) },
         Err(lookup) => {
             tracing::warn!("the packing attempt check after a refusal ({message}) failed: {lookup}");
             Failed::Uncertain
@@ -271,7 +325,8 @@ pub(crate) async fn failed(caller: &Api<'_>, id: &str, attempt: &str, error: Api
     }
 }
 
-/// The packing page asking the API about `attempt` (`check`), after a write it cannot confirm.
+/// The packing page asking the API about `attempt` (`check`), after a write it cannot confirm or
+/// cannot show in place.
 fn uncertain(req: &Req, id: &str, attempt: &str) -> HtmlResult {
     req.redirect(&url::Packing { id, place: Place { check: Some(attempt.to_owned()), ..Place::default() } })
 }
@@ -314,9 +369,9 @@ pub(crate) async fn start(
         Ok(receipt) => applied(&req, &id, attempt, receipt, None, None),
         Err(error) => match failed(&caller, &id, attempt, error).await {
             Failed::AppliedBefore => applied(&req, &id, attempt, None, None, None),
-            Failed::Refused(message) => {
-                let outcome = Outcome::Refused { attempt: attempt.to_owned(), message };
-                render(&req, &viewer, &config, &headers, &id, None, outcome, None, None, StatusCode::UNPROCESSABLE_ENTITY).await
+            Failed::Refused { message, after_write } => {
+                let last = Last::refused(attempt, message, after_write);
+                render(&req, &viewer, &config, &headers, &id, last, None, None, StatusCode::UNPROCESSABLE_ENTITY).await
             }
             Failed::Uncertain => uncertain(&req, &id, attempt),
             Failed::SignIn => sign_in(&req),
@@ -341,11 +396,8 @@ pub(crate) async fn line(
     let (id, line) = (route.id, route.line);
     let p: Pilot = req.t();
     let Some(count) = quantity(&input.quantity) else {
-        let outcome = Outcome::Refused {
-            attempt: attempt_text(&input.attempt).to_owned(),
-            message: p.packing_quantity_invalid().to_owned(),
-        };
-        return refused(&req, &viewer, &config, &headers, &id, &line, outcome, None).await;
+        let last = Last::refused(attempt_text(&input.attempt), p.packing_quantity_invalid().to_owned(), None);
+        return refused(&req, &viewer, &config, &headers, &id, &line, last, None).await;
     };
     set(&req, &viewer, &config, &headers, &id, &line, count, attempt_text(&input.attempt), None).await
 }
@@ -369,22 +421,24 @@ async fn set(
         Ok(receipt) => receipt,
         Err(error) => match failed(&caller, id, attempt, error).await {
             Failed::AppliedBefore => None,
-            Failed::Refused(message) => {
-                let outcome = Outcome::Refused { attempt: attempt.to_owned(), message };
-                return refused(req, viewer, config, headers, id, line, outcome, scan).await;
+            Failed::Refused { message, after_write } => {
+                let last = Last::refused(attempt, message, after_write);
+                return refused(req, viewer, config, headers, id, line, last, scan).await;
             }
             Failed::Uncertain => return uncertain(req, id, attempt),
             Failed::SignIn => return sign_in(req),
             Failed::Unknown(error) => return Err(error),
         },
     };
-    if let Some(script) = req.action() {
+    // Without a receipt there is nothing for this read to wait for: the page looks the attempt up.
+    if let Some(script) = req.action().filter(|_| receipt.is_some()) {
         let waiting = config.platform.caller(headers, config.proto, receipt.as_ref());
         // Read after the write; a read that is behind falls back to the page, which waits.
         if let Ok(shipment) = waiting.shipment(Side::Seller, id).await {
             let state = if scan.is_some() { LineState::Matched } else { LineState::Saved };
             let screen = PackingScreen {
                 shipment: Some(shipment),
+                late: false,
                 after_write: receipt.map(|r| r.param()),
                 outcome: Outcome::Applied(attempt.to_owned()),
                 scan: scan.map(|s| (s, line.to_owned())),
@@ -419,10 +473,10 @@ async fn refused(
     headers: &HeaderMap,
     id: &str,
     line: &str,
-    outcome: Outcome,
+    last: Last,
     scan: Option<Scanned>,
 ) -> HtmlResult {
-    let message = match &outcome {
+    let message = match &last.outcome {
         Outcome::Refused { message, .. } => message.clone(),
         _ => String::new(),
     };
@@ -430,16 +484,20 @@ async fn refused(
     let state = Some((line.to_owned(), LineState::Failed(message)));
     let scan = scan.map(|s| (s, line.to_owned()));
     if let Some(script) = req.action() {
-        let caller = config.platform.caller(headers, config.proto, None);
+        let receipt = last.receipt();
+        let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
         match caller.shipment(Side::Seller, id).await {
             Ok(shipment) => {
-                let screen = PackingScreen { shipment: Some(shipment), after_write: None, outcome, scan, line: state };
+                let Last { outcome, after_write, .. } = last;
+                let screen = PackingScreen { shipment: Some(shipment), late: false, after_write, outcome, scan, line: state };
                 return patch(req, script, viewer, id, &screen, status);
             }
+            // The page in the browser is behind the shipment: the one that asks about the attempt says so.
+            Err(error) if receipt.is_some() && error.catching_up() => return uncertain(req, id, last.outcome.settles()),
             Err(error) => return read_failed(req, Some(viewer), error, None),
         }
     }
-    render(req, viewer, config, headers, id, None, outcome, scan, state, status).await
+    render(req, viewer, config, headers, id, last, scan, state, status).await
 }
 
 /// The line a scan names (`findScannedLine`): a reference exactly (the line's, its order line's,
@@ -523,6 +581,7 @@ pub(crate) async fn scan(
     let line_id = line.clone().unwrap_or_default();
     let screen = PackingScreen {
         shipment: Some(shipment),
+        late: false,
         after_write: receipt.map(|r| r.param()),
         outcome: Outcome::Unsent(attempt_text(&input.attempt).to_owned()),
         scan: Some((scanned, line_id.clone())),
@@ -547,30 +606,18 @@ pub(crate) async fn pack(
     let id = route.id;
     let p: Pilot = req.t();
     let attempt = attempt_text(&input.attempt);
-    let refuse = |message: String| Outcome::Refused { attempt: attempt.to_owned(), message };
     let Some(packages) = quantity(&input.package_count).filter(|n| *n >= 1) else {
-        let outcome = refuse(p.packing_package_count_invalid().to_owned());
-        return render(&req, &viewer, &config, &headers, &id, None, outcome, None, None, StatusCode::UNPROCESSABLE_ENTITY).await;
+        let last = Last::refused(attempt, p.packing_package_count_invalid().to_owned(), None);
+        return render(&req, &viewer, &config, &headers, &id, last, None, None, StatusCode::UNPROCESSABLE_ENTITY).await;
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     let receipt = match caller.pack(&id, packages, attempt).await {
         Ok(receipt) => receipt,
         Err(error) => match failed(&caller, &id, attempt, error).await {
             Failed::AppliedBefore => None,
-            Failed::Refused(message) => {
-                return render(
-                    &req,
-                    &viewer,
-                    &config,
-                    &headers,
-                    &id,
-                    None,
-                    refuse(message),
-                    None,
-                    None,
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                )
-                .await;
+            Failed::Refused { message, after_write } => {
+                let last = Last::refused(attempt, message, after_write);
+                return render(&req, &viewer, &config, &headers, &id, last, None, None, StatusCode::UNPROCESSABLE_ENTITY).await;
             }
             Failed::Uncertain => return uncertain(&req, &id, attempt),
             Failed::SignIn => return sign_in(&req),

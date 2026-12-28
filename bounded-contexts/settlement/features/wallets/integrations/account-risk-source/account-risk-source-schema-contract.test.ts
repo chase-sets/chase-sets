@@ -65,7 +65,7 @@ const migrationIds = [
 // their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
 // additive wallet read-model columns with boot expansions and a migration,
 // the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
-// liability sum.
+// liability sum. The shared durable job work units gain an index of each job's open units.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "1fc4bb2c0e4dc96e4e30f5e2d676d4ee5dfdc6241f0fc09e2f800e428e19d9ba",
@@ -102,7 +102,7 @@ const composedSources = {
   "infrastructure/platform-runtime/durable-job-store.ts":
     "51dabbce483a122308ce884ff628ea50c681e48063524b8fa183ddc99cba8b84",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "7c14f1f7f8ed7d94bfb2d5d47eeef5a6c9c5203fd4ce8cf0b5fbacdc1f8df93b",
+    "012a1431d9cbdb9f6463cdda9bbae79284c7362f30186bd1ea4d71ebc212197b",
   "infrastructure/bounded-context-runtime/schema.ts":
     "35cdc05f72a98c8fed1c9a3c852174a9572434c080b0460400dac875d26fc87b",
 } as const;
