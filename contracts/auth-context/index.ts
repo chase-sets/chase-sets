@@ -409,8 +409,6 @@ export const ROLE_PERMISSIONS = {
     "listings.view",
     "offers.view",
     "orders.view",
-    "return-intake.manage",
-    "return-intake.view",
     // No platform-feedback.* -- operator feedback is platform-staff only.
     "pricing.view",
     "reputation.view",
