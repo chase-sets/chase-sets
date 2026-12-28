@@ -1223,7 +1223,7 @@ it.skipIf(!config)(
           bid: { changes: { listingTerms: { listingFormat: "AUCTION", lotSize: null } } },
           lot: { changes: { listingTerms: { listingFormat: "FIXED_PRICE", lotSize: 4 } } },
           abroad: { changes: { marketplace: "EBAY_GB" } },
-          stopped: { changes: { listingOnHoldPolicies: [{ __typename: "Policy" }] } },
+          stopped: { changes: { listingOnHoldPolicies: { __typename: "ListingOnHoldPolicies" } } },
           fewer: { stock: { total: 3 } },
           stranger: { stock: false },
           twin: {},
