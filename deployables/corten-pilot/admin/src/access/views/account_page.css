@@ -101,6 +101,9 @@
   font-weight: 600;
   color: var(--color-text-secondary);
 }
+.field + .muted {
+  margin-top: var(--space-1);
+}
 .field input,
 .field select,
 .inline select {
