@@ -271,6 +271,7 @@ describe("normalizeListingPhoto", () => {
       }
     },
   );
+
   it("refuses a tagged photo with too many pixels and stores nothing", async () => {
     const body = await sharp({ create: { width: 6001, height: 4000, channels: 3, background: "white" } })
       .withMetadata({ orientation: 6 })
@@ -281,6 +282,7 @@ describe("normalizeListingPhoto", () => {
     await expect(photo).rejects.toMatchObject({ code: "unreadable-image" });
     expect(stored).toEqual([]);
   });
+
   it("stores all sizes at the same time and lists them in their own order", async () => {
     let running = 0;
     let mostRunning = 0;
@@ -323,5 +325,29 @@ describe("normalizeListingPhoto", () => {
 
     await expect(photo).rejects.toBe(failure);
     expect(finished).toHaveLength(6);
+  });
+
+  it.each(["removes", "cannot remove"])("answers the failed write when storage %s the other files", async (outcome) => {
+    const stored: string[] = [];
+    const deleted: string[] = [];
+    const failure = new Error("Synthetic storage failure");
+    const photo = normalizeListingPhoto({
+      ...upload,
+      sourceBody: await picture("jpeg"),
+      photoStorage: {
+        ...assetStorage(async (key) => {
+          if (key.includes("/thumbnail-96w")) throw failure;
+          stored.push(key);
+        }),
+        deleteObjects: async (keys) => {
+          if (outcome === "cannot remove") throw new Error("Synthetic deletion failure");
+          deleted.push(...keys);
+        },
+      },
+    });
+
+    await expect(photo).rejects.toBe(failure);
+    expect(stored).toHaveLength(6);
+    expect(deleted.sort()).toEqual(outcome === "removes" ? stored.sort() : []);
   });
 });

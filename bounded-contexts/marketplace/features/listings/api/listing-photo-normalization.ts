@@ -100,7 +100,7 @@ export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): 
     );
   }
 
-  const [source, ...variants] = await allStored([
+  const [source, ...variants] = await allStored(input.photoStorage, [
     storeVariant({
       photoStorage: input.photoStorage,
       storageKey: `${input.storageBaseKey}/source-${sourceHash.slice(0, 12)}-${DISPLAY_NORMALIZATION_VERSION}-${displayHash.slice(0, 12)}.webp`,
@@ -158,11 +158,21 @@ async function readableImage<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-// Waits for every write before failing, so no write is still running once the upload has been refused.
+// Waits for every write before failing, so no write is still running once the upload has been refused. No Listing
+// records the files of a failed upload, so nothing would remove them later: they go now, if storage lets them.
 async function allStored(
+  photoStorage: ListingPhotoStorage,
   writes: readonly [Promise<MarketplaceListingPhotoAssetVariant>, ...Promise<MarketplaceListingPhotoAssetVariant>[]],
 ): Promise<[MarketplaceListingPhotoAssetVariant, ...MarketplaceListingPhotoAssetVariant[]]> {
-  await Promise.allSettled(writes);
+  const settled = await Promise.allSettled(writes);
+  const stored = settled.flatMap((write) => (write.status === "fulfilled" ? [write.value.storageKey] : []));
+  if (stored.length > 0 && stored.length < writes.length) {
+    try {
+      await photoStorage.deleteObjects?.(stored);
+    } catch {
+      // The failed write is what the caller has to hear about.
+    }
+  }
   return Promise.all(writes);
 }
 
