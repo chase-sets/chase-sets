@@ -38,6 +38,7 @@ function draw(img, outline) {
   );
   img.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
 }
+
 /**
  * Mount once in a layout. `error` does not bubble, so one listener hears it on its way down, also for
  * a picture a redraw or a script adds later.
