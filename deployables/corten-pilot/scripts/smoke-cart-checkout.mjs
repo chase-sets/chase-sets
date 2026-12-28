@@ -151,7 +151,8 @@ const scenes = {
     await stayed(page, sent, [`quantity ${PIKACHU} 2`, `quantity ${PIKACHU} 4`]);
   },
 
-  // The first line's answer opens the cart again, which cuts the second line's write off.
+  // The first line's answer opens the cart again, which cuts the second line's write off: the runtime
+  // then loads the cart in full, and that page sends the second quantity again and checks out.
   async "two lines, answered one by one"() {
     const { page, sent, release } = await open();
     await quantity(page, PIKACHU).fill("3");
@@ -256,7 +257,7 @@ const scenes = {
     await expect(quantity(page, PIKACHU)).toBeFocused();
   },
 
-  // Such a browser opens the cart again instead of drawing it here, and the press with it is gone.
+  // Such a browser loads the cart again instead of drawing it here: that page goes on to checkout.
   async "a browser that opens the cart anew after a write"() {
     const { page, sent, release } = await open({
       before: (page) =>
@@ -266,10 +267,21 @@ const scenes = {
     await quantity(page, PIKACHU).fill("3");
     await checkOut(page).tap();
     await release();
-    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "3");
-    await stayed(page, sent, [typed]);
-    await checkOut(page).tap();
     await started(page, sent, [3, 1], [typed]);
+  },
+
+  // What waited belongs to the cart that takes this one's place, not to one opened later.
+  async "another page opened while the write is out"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("3");
+    await checkOut(page).tap();
+    await expect.poll(() => sent.length).toBe(1);
+    await page.goto("/search");
+    await release("abort");
+    await page.goto("/account/cart");
+    await expect(page.locator("template[data-corten-read-now]")).toHaveCount(0);
+    await stayed(page, sent, [typed]);
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "1");
   },
 
   async "nothing on its way"() {

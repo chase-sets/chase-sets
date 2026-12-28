@@ -705,6 +705,8 @@ pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary:
             class={Post}
             method="post"
             action={url::CartCheckout}
+            data-checks-out
+            on:connect={handlers::goesOn(target, ElementId::of(&CartUnconfirmedId))}
             on:submit={handlers::checkOut(event, target, ElementId::of(&CartUnconfirmedId))}
         >
             if let (true, Some(snapshot)) = (quoted, snapshot) {
