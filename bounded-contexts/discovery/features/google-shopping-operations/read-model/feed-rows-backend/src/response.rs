@@ -48,7 +48,8 @@ pub struct ProjectionIssue {
 }
 
 /// The reader supplies Postgres timestamps as JS Date milliseconds, or as the
-/// text a JS Date has of them. These deserializers own the exclusion and diagnostic JSON compatibility rules.
+/// text a JS Date has of them. These deserializers own the exclusion and
+/// diagnostic JSON compatibility rules.
 #[derive(Deserialize)]
 pub struct FeedRowsProjection {
     pub row_id: String,

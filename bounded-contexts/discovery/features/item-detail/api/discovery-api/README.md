@@ -8,25 +8,25 @@ tables, so requests may be split between them. Nothing here writes or asks anoth
 
 | Route                                       | Handler         |
 | ------------------------------------------- | --------------- |
-| `GET /listings/{slug}`                | `market.rs`     |
-| `GET /accounts/{slug}`                | `market.rs`     |
-| `GET /sitemap-entity-counts`          | `market.rs`     |
-| `GET /sitemap-entities/{kind}/{page}` | `market.rs`     |
-| `GET /categories`                     | `categories.rs` |
-| `GET /categories/{slug}`              | `categories.rs` |
-| `GET /sets/{slug}`                    | `search.rs`     |
-| `GET /items/suggest`                  | `search.rs`     |
-| `GET /items/bulk-cart-preview`        | `search.rs`     |
-| `GET /items/card-variants`            | `printings.rs`  |
-| `GET /items/{id}/similar`             | `similar.rs`    |
-| `GET /items/{id}`                     | `items.rs`      |
-| `GET /items/{id}/seller-overlay`      | `items.rs`      |
-| `GET /account/saved-lists/recent`     | `account.rs`    |
-| `GET /account/product-alerts`         | `account.rs`    |
-| `GET /google-shopping/feed-rows` | `shopping.rs` |
-| `GET /google-shopping/maintenance/preview` | `shopping.rs` |
-| `GET /google-shopping/diagnostics/snapshot` | `shopping.rs` |
-| `GET /google-shopping/sync-jobs/{jobId}` | `shopping.rs` |
+| `GET /listings/{slug}`                      | `market.rs`     |
+| `GET /accounts/{slug}`                      | `market.rs`     |
+| `GET /sitemap-entity-counts`                | `market.rs`     |
+| `GET /sitemap-entities/{kind}/{page}`       | `market.rs`     |
+| `GET /categories`                           | `categories.rs` |
+| `GET /categories/{slug}`                    | `categories.rs` |
+| `GET /sets/{slug}`                          | `search.rs`     |
+| `GET /items/suggest`                        | `search.rs`     |
+| `GET /items/bulk-cart-preview`              | `search.rs`     |
+| `GET /items/card-variants`                  | `printings.rs`  |
+| `GET /items/{id}/similar`                   | `similar.rs`    |
+| `GET /items/{id}`                           | `items.rs`      |
+| `GET /items/{id}/seller-overlay`            | `items.rs`      |
+| `GET /account/saved-lists/recent`           | `account.rs`    |
+| `GET /account/product-alerts`               | `account.rs`    |
+| `GET /google-shopping/feed-rows`            | `shopping.rs`   |
+| `GET /google-shopping/maintenance/preview`  | `shopping.rs`   |
+| `GET /google-shopping/diagnostics/snapshot` | `shopping.rs`   |
+| `GET /google-shopping/sync-jobs/{jobId}`    | `shopping.rs`   |
 
 The read models are crates of their own, beside the TypeScript they follow. This one runs their
 statements and gives them their rows. The host relays every other request under `/api/marketplace`:
@@ -90,8 +90,8 @@ gives each statement what those views stand for, and a test holds it to the view
    500, and only a found answer may be kept.
 8. What a search would put in a cart is told without reading prices, so a price nobody can read does
    not fail it. A condition nobody can read is 500.
-9. Items like another and printings are `public, max-age=60, stale-while-revalidate=300` when they are
-   200. Every other answer has the host's own `Cache-Control`.
+9. A 200 of items like another or of printings is `public, max-age=60, stale-while-revalidate=300`.
+   Every other answer has the host's own `Cache-Control`.
 10. A window of days that ends before the year 1, and a search with a NUL, are 400
     `validation_failed`. The first says "Invalid time value", as the TypeScript API does of a window
     past every date.

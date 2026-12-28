@@ -1,7 +1,6 @@
 //! The item, set, listing, seller and category reads of the marketplace, what helps to search it, the
 //! two lists an account keeps there and what operators read of Google Shopping, for the platform API's
-//! native host. README.md lists them and
-//! the database access they need.
+//! native host. README.md lists them and the database access they need.
 
 mod account;
 mod categories;
