@@ -411,6 +411,8 @@ groups! {
         streams: chase_sets_settlement_payout_runner::STREAM_PREFIXES;
     "payout-email" => chase_sets_settlement_payout_email_runner,
         streams: chase_sets_settlement_payout_email_runner::STREAM_PREFIXES;
+    "wallets" => chase_sets_settlement_wallet_runner,
+        streams: chase_sets_settlement_wallet_runner::STREAM_PREFIXES;
     "auth-account" => chase_sets_auth_identity_account_runner,
         streams: &[];
     "auth-capability" => chase_sets_auth_identity_account_capability_runner,

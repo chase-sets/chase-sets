@@ -3027,6 +3027,7 @@ dependencies = [
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-facts-runner",
  "chase-sets-settlement-support-hold-runner",
+ "chase-sets-settlement-wallet-runner",
  "chase-sets-settlement-wallet-sweeps-runner",
  "chase-sets-stripe",
  "chase-sets-support-affected-line-amount-runner",
@@ -3595,6 +3596,21 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-runner",
+ "chrono",
  "serde_json",
  "tokio",
  "tokio-postgres",

@@ -83,7 +83,14 @@
     "image_urls_one": "{count} image URL",
     "image_urls_other": "{count} image URLs",
     "references_one": "{count} reference",
-    "references_other": "{count} references"
+    "references_other": "{count} references",
+    "choose_blueprint": "Choose a blueprint",
+    "choose_category": "Choose a category",
+    "choose_component": "Choose a component",
+    "choose_dimension": "Choose a dimension",
+    "choose_field": "Choose a field",
+    "record": "{name} ({key})",
+    "record_draft": "{name} ({key}), draft"
   },
   "access": {
     "view": "View",

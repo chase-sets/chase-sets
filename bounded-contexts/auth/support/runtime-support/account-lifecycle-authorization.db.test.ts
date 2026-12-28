@@ -87,6 +87,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   let pool: PgTransactionalPool;
   let services: AuthServices;
   let pools: Readonly<Record<"auth", PgTransactionalPool>> | undefined;
+  let providerEmail = EMAIL;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["auth"], "auth_account_lifecycle");
@@ -96,6 +97,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   });
   beforeEach(async () => {
     vi.clearAllMocks();
+    providerEmail = EMAIL;
     await resetMultiContextTestSchemas({ auth: pool });
     await bootstrapContextDatabase(authModule, pool);
     services = boot();
@@ -381,7 +383,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
     },
   );
 
-  it.each(["register", "magic-link", "phone-code", "passkey"] as const)(
+  it.each(["register", "magic-link", "phone-code", "passkey", "social"] as const)(
     "%s registration exposes its created Account before the first Session without a worker",
     async (journey) => {
       const app = buildApp(services);
@@ -416,6 +418,11 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
           "/phone-code/consume",
           post({ tokenId: "cmd_synthetic_phone", phone: "+15555550123", code: "123456" }),
         );
+      } else if (journey === "social") {
+        providerEmail = email;
+        const started = await app.request("/social/google/start?journey=registration&returnTo=/account");
+        const state = new URL(started.headers.get("Location")!).searchParams.get("state")!;
+        response = await app.request(`/social/google/callback?state=${encodeURIComponent(state)}&code=synthetic-code`);
       } else {
         await insertChallenge(pool, {
           challengeId: "cmd_synthetic_passkey",
@@ -441,9 +448,15 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
           }),
         );
       }
-      expect(response.status).toBe(journey === "register" || journey === "passkey" ? 201 : 200);
-      const body = await response.json();
-      expect(body.authResult ?? body).toMatchObject({ type: "session-started", session: { account_id: accountId } });
+      if (journey === "social") {
+        expect(response.status).toBe(302);
+        expect(response.headers.get("Location")).toBe("/account");
+        expect(response.headers.getSetCookie().join(";")).toContain("chase_sets_session=");
+      } else {
+        expect(response.status).toBe(journey === "register" || journey === "passkey" ? 201 : 200);
+        const body = await response.json();
+        expect(body.authResult ?? body).toMatchObject({ type: "session-started", session: { account_id: accountId } });
+      }
       expect(upstream.createPersonalIdentity).toHaveBeenCalledTimes(1);
       expect(
         (await pool.query("SELECT status FROM auth_identity_accounts WHERE account_id = $1", [accountId])).rows,
@@ -477,7 +490,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
           exchangeCallback: async () => ({
             providerName: "google",
             providerSubject: "synthetic-subject",
-            email: EMAIL,
+            email: providerEmail,
             emailVerified: true,
             hostedDomain: "chasesets.com",
             displayName: "Synthetic",
