@@ -193,7 +193,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINTS,
             "export const decideBlueprint:",
             "",
-            0x38c7_a32a_07e9_ce42,
+            0x34a4_33a1_53d3_e417,
         ),
         (
             BLUEPRINT_ROUTES,

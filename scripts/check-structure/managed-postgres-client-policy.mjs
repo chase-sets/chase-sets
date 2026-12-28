@@ -527,22 +527,22 @@ const checkoutCatalogWriter = {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
       "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+      "602ca28a3a78412662faad10d9be4c5dfe3cec2f316c2b2ac5ef222f3a63b1a0",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
       "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+      "f9f07f3ce21611a6b1681ec317af040d6aa178dff7f3b0d93baec243017f4e19",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+      "71471712b029d5036675ef55e074f5a4b8a3c4449f3f88b1edf167036bec5486",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
       "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
   },
   consumers: {
     "examples/catalog_item_runner_parity.rs": "fe1cfc2a568b11442a57da8534dc3a17c76fe0dac12edd840cb840e1b196c5ce",
     "src/lib.rs": "ddcfb358c0a48e14b1a9db20be6e9eaaa6917ecfcfcb948368a19534001e45f8",
-    "src/postgres.rs": "345b15cebefea2a70e1effb3b22c8d8da582244f49c0fd002eadf080f3115fae",
+    "src/postgres.rs": "fdb18af9651fad36feca9dfbe4826d165ee6238d13aee8a3249b8352a1f7bd30",
     "src/tests.rs": "85af1bc679593d074f975858bfc91a96a75d415826fbc1371d0ca9c602854700",
   },
 };
@@ -556,22 +556,22 @@ const collectionsCatalogWriter = {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
       "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+      "602ca28a3a78412662faad10d9be4c5dfe3cec2f316c2b2ac5ef222f3a63b1a0",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
       "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+      "f9f07f3ce21611a6b1681ec317af040d6aa178dff7f3b0d93baec243017f4e19",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+      "71471712b029d5036675ef55e074f5a4b8a3c4449f3f88b1edf167036bec5486",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
       "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
   },
   consumers: {
     "examples/catalog_product_runner_parity.rs": "23a9d8c0296c4efaf95e0e8aeb26f6f8f4b01c5c0892e34cc691773f1d26065c",
     "src/lib.rs": "5f8d137c86855d3df3eb0359610b0dfd358672a8a94224fcc28916d64d5d6bb5",
-    "src/postgres.rs": "7bb7783e499863017cc4b83121d4ad286daa2b6420c419d0d3c42cd32a3f87d2",
+    "src/postgres.rs": "150a32882d503913821de56c88853f53f396709cb21654379f5227b85c2ac9b7",
     "src/tests.rs": "5eba5b02d4896986d39edba95016c745f65e40cbd470c1f95aa0314f02271535",
   },
 };
@@ -585,22 +585,22 @@ const marketplaceCatalogWriter = {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
       "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+      "602ca28a3a78412662faad10d9be4c5dfe3cec2f316c2b2ac5ef222f3a63b1a0",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
       "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+      "f9f07f3ce21611a6b1681ec317af040d6aa178dff7f3b0d93baec243017f4e19",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+      "71471712b029d5036675ef55e074f5a4b8a3c4449f3f88b1edf167036bec5486",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
       "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
   },
   consumers: {
     "examples/catalog_item_runner_parity.rs": "9535d7743b75d8f40604a2a5279818f199ed59a91adc74f2c148a288dd14f8e0",
     "src/lib.rs": "086a5c5854d7c1f4956e37e759a311490cffc838db01e6847db5e48d55360d98",
-    "src/postgres.rs": "acae37612e9e5ff25502e803d99cf8de2acd823410599d114ae5c4e5b6078d28",
+    "src/postgres.rs": "222874e1f4e5240f9b2fceb57ef8603527682c8bb7c8799c0e7341d4b5b437a3",
     "src/sql.rs": "9c9fe5e055608cc05785483f645f2eeabd2a47b28cf75dc0e16e63fd9172e26e",
     "src/tests.rs": "41978a31486a73294cfbf8a408798510592a6c09cfac946826fa1dad04f896cb",
   },

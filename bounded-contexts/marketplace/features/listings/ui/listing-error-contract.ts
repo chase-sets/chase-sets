@@ -77,6 +77,11 @@ export const listingErrorContract = {
     code: "listing_certification_number_invalid",
     copy: "marketplace.features.listings.api.route.error.certificationNumberInvalid",
   },
+  "quantity-exceeds-stock": {
+    status: 400,
+    code: "listing_quantity_exceeds_stock",
+    copy: "marketplace.features.listings.api.route.error.quantityExceedsStock",
+  },
   "command-rejected": {
     status: 400,
     code: "listing_command_rejected",

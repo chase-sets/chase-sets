@@ -225,6 +225,7 @@ const odd: Readonly<Record<string, CreateRequest>> = {
       { ...good, catalogItemId, "option:Condition": "Near Mint" },
       { ...good, catalogItemId, "option:dim_condition": "opt_nm", "option:Condition": "Lightly Played" },
     ]),
+    { ...good, catalogItemId: "cat_guarded", "option:Condition": "Near Mint", "option:Finish": "foil" },
   ),
   references: own(
     ...generated(2, 60, [
@@ -957,8 +958,8 @@ const RECEIPTS: string[] = [
   "d-says=completed completed 60/60 attempt 0 Import validation completed. | 60 rejected unresolved",
   "d-terms=ran 150 150 80 0 | processed 150",
   "d-says=completed completed 150/150 attempt 0 Import validation completed. | 34 rejected unresolved; 36 rejected native; 80 accepted native",
-  "d-schemas=ran 63 63 4 0 | processed 63",
-  "d-says=completed completed 63/63 attempt 0 Import validation completed. | 4 accepted native; 59 rejected unresolved",
+  "d-schemas=ran 67 67 5 0 | processed 67",
+  "d-says=completed completed 67/67 attempt 0 Import validation completed. | 5 accepted native; 62 rejected unresolved",
   "d-references=ran 60 60 12 0 | processed 60",
   "d-says=completed completed 60/60 attempt 0 Import validation completed. | 12 accepted resolved; 39 rejected unresolved; 9 rejected resolved",
   "d-tcgplayer=ran 60 60 28 0 | processed 60",
@@ -1123,6 +1124,7 @@ const REFUSALS: string[] = [
   "Selected options must use an allowed option for Finish.",
   "Selected options must use an allowed option for Form.",
   "Selected options must use an allowed option for Wear.",
+  "Selected options must use an option for Condition that applies to the other options.",
   "Selected options schema is invalid.",
   "Seller SKU '...' has multiple mappings for this account: ...",
   "Seller SKU '...' is not mapped for this account.",

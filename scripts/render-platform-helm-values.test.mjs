@@ -865,6 +865,7 @@ describe("render platform Helm values", () => {
         secretKey: name,
       })),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
+      { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -909,9 +910,12 @@ describe("render platform Helm values", () => {
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
-    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything.
+    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
+    // rests caught-up groups on the host's idle check.
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+      expect(env.filter(({ name }) => name === "WORKER_NATIVE_JOBS" || name === "WORKER_NATIVE_IDLE_CHECK")).toEqual(
+        [],
+      );
     expect(doksStagingNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -955,6 +959,9 @@ describe("render platform Helm values", () => {
       [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
+    // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
+    for (const name of required.map((binding) => binding.replace("BOOTSTRAP_", "")))
+      expect(env.find((entry) => entry.name === name)).toEqual({ name, secret: true, secretKey: name });
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {

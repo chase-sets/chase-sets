@@ -714,6 +714,7 @@ mod tests {
             label: Some(label.into()),
             display_order: 0,
             numeric_value: None,
+            applies_when: vec![],
         };
         let dimension = |id: &str, name: &str, options: Vec<DimensionOption>, graded: bool| Dimension {
             dimension_id: id.into(),

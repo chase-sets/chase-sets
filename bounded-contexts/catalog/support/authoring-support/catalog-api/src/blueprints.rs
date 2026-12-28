@@ -237,6 +237,10 @@ impl Command {
                     now.is_ordered_by(&now.canonical_dimension_order),
                     "Published blueprints require a canonical order for every dimension.",
                 )?;
+                must(
+                    now.dimension_rules.iter().all(DimensionRule::allows_any),
+                    "Published blueprints require at least one allowed option for every dimension.",
+                )?;
                 (PUBLISHED, nothing())
             }
             Self::Deprecate => {
@@ -481,7 +485,11 @@ mod tests {
         let first = [form.clone(), grade(&["chc_8"]), finish.clone()];
         does(&mut now, set(&first)).unwrap();
         does(&mut now, ordered(&["dim_c", "dim_a", "dim_b"])).unwrap();
-        does(&mut now, Command::Publish).unwrap();
+        let refused = does(&mut now, Command::Publish).unwrap_err();
+        let told = "Published blueprints require at least one allowed option for every dimension.";
+        assert_eq!(refused, told);
+        // One published before that was asked keeps its open rule.
+        let mut now = Blueprint::after(now, PUBLISHED, &json!({}));
         let more = grade(&["chc_9", "chc_8"]);
         for other in [
             &first[..],

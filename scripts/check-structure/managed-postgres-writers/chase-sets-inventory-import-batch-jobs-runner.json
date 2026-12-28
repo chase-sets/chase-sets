@@ -19,7 +19,7 @@
     "src/postgres/records.rs": "d53dbfa87ca112063ce51248403c41ba9b76bbdbdebd9e6f48ea8d5b51ddd4e2",
     "src/postgres/source.rs": "45e95baa3c4a0d67b906838253335b720a57daa9469fde6e39ad54e6da7d35dc",
     "src/postgres/stock.rs": "894f9c15bd2c7dacf6446631c7c568758a213486d39a44cc8d97cc01b76b750c",
-    "src/selection.rs": "aded73a3f746a478fd4b26122ae73e5149536cb18319c4da74a5d3b7c84683ec",
+    "src/selection.rs": "ac710e94bc6219eefa28f5c830cfb760429c42f4d60e2ff219ce9a573e6cec84",
     "src/snapshot.rs": "ed72f6cef5f577799d12c9b0e71cfecbf46a838e5989cf795c408975ebacd185",
     "src/tests.rs": "e55d54a3cc24d9d3505923e313e363d908e797aa8e9fe5f4916dec8d008573e8",
     "src/tests/commits.rs": "eb373047cffa9512eff880cf3f54c01c6fefb24be31c2717788cad0a1a611b86",
