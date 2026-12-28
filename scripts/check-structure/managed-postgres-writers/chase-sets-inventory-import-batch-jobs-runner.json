@@ -19,10 +19,10 @@
     "src/postgres/records.rs": "d53dbfa87ca112063ce51248403c41ba9b76bbdbdebd9e6f48ea8d5b51ddd4e2",
     "src/postgres/source.rs": "45e95baa3c4a0d67b906838253335b720a57daa9469fde6e39ad54e6da7d35dc",
     "src/postgres/stock.rs": "894f9c15bd2c7dacf6446631c7c568758a213486d39a44cc8d97cc01b76b750c",
-    "src/selection.rs": "aded73a3f746a478fd4b26122ae73e5149536cb18319c4da74a5d3b7c84683ec",
+    "src/selection.rs": "ac710e94bc6219eefa28f5c830cfb760429c42f4d60e2ff219ce9a573e6cec84",
     "src/snapshot.rs": "ed72f6cef5f577799d12c9b0e71cfecbf46a838e5989cf795c408975ebacd185",
-    "src/tests.rs": "4a4b5c068232a9679188bd623c5cfb058311b2b553cc5844f93ebb6d2be86a7c",
-    "src/tests/commits.rs": "eb373047cffa9512eff880cf3f54c01c6fefb24be31c2717788cad0a1a611b86",
+    "src/tests.rs": "50ebd690f18fd5be82f92af7be77f8dc1dd909895611444e12352189035a4bb3",
+    "src/tests/commits.rs": "f92133bca7f6b0628880545a8e718227db344f3d36a2f53819605c5febb89b7a",
     "src/tests/plans.rs": "dd3b6b87b680582ba67f7192cf0a1740971b5a41c3f1e7ae6dce704864b6a2ef",
     "src/tests/rows.rs": "ced384e50f9712de5dd9709e7014aff220e470e05493bec136204523eb2fd114",
     "src/validation.rs": "4f15b11f580531a0ffded245c15ebb28f50f2695e91434f10d4a49cf9f2a9e58"

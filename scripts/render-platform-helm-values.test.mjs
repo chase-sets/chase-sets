@@ -459,17 +459,20 @@ describe("render platform Helm values", () => {
 
   it("derives the production cutover posture from the authoritative Terraform parity map", async () => {
     const production = buildPlatformHelmProductionValues({ repoRoot });
-    const lorcanaUnitKeys = (await registryLorcanaUnitKeys()).join(",");
+    // Sealed Yu-Gi-Oh! products have no audited sample yet, so that unit stays stopped beside Lorcana's.
+    const stoppedUnitKeys = [...(await registryLorcanaUnitKeys()), "ygojson:yugioh:sealed-product:reference-data"].join(
+      ",",
+    );
 
     expect(production.global.envOverrides).toEqual({
       CHASE_SETS_CHECKOUT_CLOSED: "true",
       CATALOG_INTEGRATION_ACTIVATION_MODE: "open",
       CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "open",
-      CATALOG_INTEGRATION_IMPORTS_DISABLED: "tcgdex,ygoprodeck,ygojson",
-      CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED: lorcanaUnitKeys,
-      CATALOG_INTEGRATION_PROMOTION_DISABLED: "tcgdex,ygoprodeck,ygojson",
-      CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: lorcanaUnitKeys,
-      CATALOG_INTEGRATION_REAPPLY_DISABLED: "tcgdex,ygoprodeck,ygojson",
+      CATALOG_INTEGRATION_IMPORTS_DISABLED: "open",
+      CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED: stoppedUnitKeys,
+      CATALOG_INTEGRATION_PROMOTION_DISABLED: "open",
+      CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: stoppedUnitKeys,
+      CATALOG_INTEGRATION_REAPPLY_DISABLED: "open",
       CHASE_SETS_PUBLIC_INDEXING: "true",
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
       PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "public-presence",

@@ -329,7 +329,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
   it("classifies named SQL execution anchors, including retained Catalog verification", () => {
     const anchors = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37, "db"],
-      ["infrastructure/event-core-postgres/catalog-mirror.ts", 236, "db"],
+      ["infrastructure/event-core-postgres/catalog-mirror.ts", 242, "db"],
       ["infrastructure/event-core-postgres/types.ts", 92, "client"],
       [
         "bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts",
@@ -385,7 +385,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
   it("proves every already contract-annotated receiver, including P18", () => {
     const cases = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37],
-      ["infrastructure/event-core-postgres/catalog-mirror.ts", 236],
+      ["infrastructure/event-core-postgres/catalog-mirror.ts", 242],
       ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35],
       [fixtureFile, 29],

@@ -513,13 +513,13 @@ async function expectComponentDetail(page: Page) {
 
   await page.getByRole("button", { name: "Add Field Rule" }).click();
   await expect(page.getByRole("heading", { name: "Add Field Rule" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Field ID" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Field", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { name: "Add Field Rule" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Add Dimension Rule" }).click();
   await expect(page.getByRole("heading", { name: "Add Dimension Rule" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Dimension ID" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Dimension", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { name: "Add Dimension Rule" })).toHaveCount(0);
 }
