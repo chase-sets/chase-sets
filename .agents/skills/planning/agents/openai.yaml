@@ -1,4 +1,0 @@
-interface:
-  display_name: "Legacy Planning"
-  short_description: "Inspect archived planning briefs without taking action"
-  default_prompt: "Use $planning to interpret an archived planning brief read-only. Do not dispatch, publish, or change state."
