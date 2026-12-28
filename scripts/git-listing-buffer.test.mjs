@@ -33,6 +33,13 @@ function childProcessModule(name) {
 }
 
 function sourceRows(sf, relativePath) {
+  const tokenNodes = new Set();
+  walk(sf, (node) => {
+    const text = literalValue(node);
+    if (text === "ls-files" || text === "ls-tree") tokenNodes.add(node);
+  });
+  // Every row starts from one of these literals, so a file without any needs no call analysis.
+  if (tokenNodes.size === 0) return [];
   const imported = new Map();
   const declarations = new Map();
   const functionNodes = new Set();
@@ -160,11 +167,6 @@ function sourceRows(sf, relativePath) {
     }
     return undefined;
   };
-  const tokenNodes = new Set();
-  walk(sf, (node) => {
-    const text = literalValue(node);
-    if (text === "ls-files" || text === "ls-tree") tokenNodes.add(node);
-  });
   const accounted = new Set();
   const tokenValue = (value, scope, depth = 0) => {
     const r = resolve(value, scope, depth);
@@ -485,7 +487,7 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
       .split("\0")
       .filter((f) => f.startsWith("scripts/") && extensions.test(f));
   const unreadable = [];
-  const files = tracked.flatMap((relativePath) => {
+  const rows = tracked.flatMap((relativePath) => {
     const file = path.join(root, relativePath);
     let source;
     try {
@@ -499,21 +501,9 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
       unreadable.push({ file: relativePath, line: 1, kind: "direct", status: "ambiguous", reason: "parse" });
       return [];
     }
-    return [file];
+    return sourceRows(sf, relativePath);
   });
-  const program = ts.createProgram({
-    rootNames: files,
-    options: { allowJs: true, noResolve: true, noLib: true, noEmit: true, types: [] },
-  });
-  program.getTypeChecker();
-  return [
-    ...unreadable,
-    ...tracked.flatMap((relativePath) => {
-      const file = path.join(root, relativePath);
-      const sourceFile = program.getSourceFile(file);
-      return sourceFile ? sourceRows(sourceFile, relativePath) : [];
-    }),
-  ];
+  return [...unreadable, ...rows];
 }
 
 // Workspace tests list the repository too, and Node's default limit fails them the same way. Only a file that names a
