@@ -778,27 +778,6 @@ async function waitForNextFreshnessCheck(
   await delay(input.timeoutMs);
 }
 
-/** One subscription the read waits for. Its lag is measured from what the read needs, not from the source head. */
-function describePending(
-  group: ReadConsistencyProjectionGroup,
-  runner: ReadConsistencySubscriptionRunner,
-  status: Awaited<ReturnType<ReadConsistencySubscriptionRunner["refreshStatus"]>>,
-  requiredGlobalPosition: string,
-) {
-  const reached = BigInt(status.lastGlobalPosition) >= BigInt(requiredGlobalPosition);
-  return {
-    targetContextName: group.targetContextName,
-    projectionName: group.projectionName,
-    sourceContextName: runner.sourceContextName,
-    checkpointKey: runner.checkpointKey ?? null,
-    requiredGlobalPosition,
-    lastGlobalPosition: status.lastGlobalPosition,
-    state:
-      status.state === "behind" || status.state === "caught-up" ? (reached ? "caught-up" : "behind") : status.state,
-    lastError: status.lastError ?? null,
-  };
-}
-
 async function findPendingProjectionFreshness(
   input: Readonly<{
     projectionGroups: readonly ReadConsistencyProjectionGroup[];
@@ -975,6 +954,27 @@ async function findPendingProjectionFreshness(
   }
 
   return { pending, failed, candidates };
+}
+
+/** One subscription the read waits for. Its lag is measured from what the read needs, not from the source head. */
+function describePending(
+  group: ReadConsistencyProjectionGroup,
+  runner: ReadConsistencySubscriptionRunner,
+  status: Awaited<ReturnType<ReadConsistencySubscriptionRunner["refreshStatus"]>>,
+  requiredGlobalPosition: string,
+) {
+  const reached = BigInt(status.lastGlobalPosition) >= BigInt(requiredGlobalPosition);
+  return {
+    targetContextName: group.targetContextName,
+    projectionName: group.projectionName,
+    sourceContextName: runner.sourceContextName,
+    checkpointKey: runner.checkpointKey ?? null,
+    requiredGlobalPosition,
+    lastGlobalPosition: status.lastGlobalPosition,
+    state:
+      status.state === "behind" || status.state === "caught-up" ? (reached ? "caught-up" : "behind") : status.state,
+    lastError: status.lastError ?? null,
+  };
 }
 
 export function attachReadConsistencyMiddleware(
