@@ -218,7 +218,7 @@ export function buildCatalogMergeCandidatesFromObservations(
   }
 
   return {
-    candidates: connectedGroups(eligible)
+    candidates: connectedGroups(setAsideSharedReferences(eligible))
       .map((group) => candidateFromGroup(group, input.addedAt))
       .sort((left, right) => left.candidateId.localeCompare(right.candidateId)),
     exclusions,
@@ -230,8 +230,31 @@ type MatchableObservation = Readonly<{
   identity: CatalogMergeCandidateIdentity;
   identityFingerprint: string;
   externalCatalogItemReferences: readonly CatalogMergeCandidateExternalCatalogItemReference[];
+  /** Ids a provider gives to different cards. They only warn; matching and proposals leave them out. */
+  sharedCatalogItemReferences: readonly CatalogMergeCandidateExternalCatalogItemReference[];
   externalProductReferences: readonly CatalogMergeCandidateExternalProductReference[];
 }>;
+
+function setAsideSharedReferences(observations: readonly MatchableObservation[]): readonly MatchableObservation[] {
+  const carriersByReference = new Map<string, Map<string, SourceObservationNormalized[]>>();
+  for (const { row, externalCatalogItemReferences } of observations) {
+    const providerKey = row.provider_key.trim().toLowerCase();
+    for (const reference of externalCatalogItemReferences) {
+      const byProvider = carriersByReference.get(catalogItemReferenceKey(reference)) ?? new Map();
+      byProvider.set(providerKey, [...(byProvider.get(providerKey) ?? []), row.normalized]);
+      carriersByReference.set(catalogItemReferenceKey(reference), byProvider);
+    }
+  }
+  const isShared = (reference: CatalogMergeCandidateExternalCatalogItemReference) =>
+    [...carriersByReference.get(catalogItemReferenceKey(reference))!.values()].some(describesDifferentCards);
+  return observations.map((observation) => ({
+    ...observation,
+    externalCatalogItemReferences: observation.externalCatalogItemReferences.filter(
+      (reference) => !isShared(reference),
+    ),
+    sharedCatalogItemReferences: observation.externalCatalogItemReferences.filter(isShared),
+  }));
+}
 
 function toMatchableObservation(
   row: SourceObservationListRow,
@@ -268,6 +291,7 @@ function toMatchableObservation(
       externalCatalogItemReferences: normalizeExternalCatalogItemReferences(
         row.normalized.externalCatalogItemReferences,
       ),
+      sharedCatalogItemReferences: [],
       externalProductReferences: normalizeExternalProductReferences([
         ...(row.normalized.externalProductReferences ?? []),
         ...((row.normalized.kind === "provider-product" ? row.normalized.skuReferences : []) ?? []),
@@ -338,7 +362,7 @@ function candidateFromGroup(group: readonly MatchableObservation[], addedAt: str
     proposedExternalCatalogItemReferences: externalCatalogItemReferences,
     proposedExternalProductReferences: externalProductReferences,
     conflicts: [...identityConflicts, ...fieldProjection.conflicts, ...referenceConflicts, ...matchConflicts],
-    warnings: fieldProjection.warnings,
+    warnings: [...fieldProjection.warnings, ...sharedReferenceWarnings(group)],
     fieldProvenance: fieldProjection.provenance,
     promotionIntent: matchedCatalogItemIds.length === 1 ? "update-catalog-item" : "create-catalog-item",
   };
@@ -358,9 +382,7 @@ function connectedGroups(observations: readonly MatchableObservation[]): readonl
 
   connectByKey(observations, parent, (observation) => [`identity:${observation.identityFingerprint}`]);
   connectByKey(observations, parent, (observation) =>
-    observation.externalCatalogItemReferences.map(
-      (reference) => `external:${reference.providerKey}:${reference.externalKey.toLowerCase()}`,
-    ),
+    observation.externalCatalogItemReferences.map((reference) => `external:${catalogItemReferenceKey(reference)}`),
   );
 
   const groups = new Map<string, MatchableObservation[]>();
@@ -635,7 +657,7 @@ function repeatedExternalCatalogReferences(
   const byReference = new Map<string, MatchableObservation[]>();
   for (const entry of group) {
     for (const reference of entry.externalCatalogItemReferences) {
-      const key = `${reference.providerKey}:${reference.externalKey.toLowerCase()}`;
+      const key = catalogItemReferenceKey(reference);
       byReference.set(key, [...(byReference.get(key) ?? []), entry]);
     }
   }
@@ -658,6 +680,32 @@ function repeatedExternalCatalogReferences(
       }),
     ];
   });
+}
+
+function sharedReferenceWarnings(group: readonly MatchableObservation[]): readonly CatalogMergeCandidateWarning[] {
+  const references = uniqueBy(
+    group.flatMap((entry) => entry.sharedCatalogItemReferences),
+    catalogItemReferenceKey,
+  );
+  return references.map((reference) => ({
+    code: "shared-external-catalog-item-reference",
+    message: t(
+      "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference",
+      { providerKey: reference.providerKey, externalKey: reference.externalKey },
+    ),
+    fieldPath: "externalCatalogItemReferences",
+    observationIds: group
+      .filter((entry) =>
+        entry.sharedCatalogItemReferences.some(
+          (shared) => catalogItemReferenceKey(shared) === catalogItemReferenceKey(reference),
+        ),
+      )
+      .map((entry) => entry.row.observation_id),
+  }));
+}
+
+function catalogItemReferenceKey(reference: CatalogMergeCandidateExternalCatalogItemReference): string {
+  return `${reference.providerKey}:${reference.externalKey.toLowerCase()}`;
 }
 
 function normalizeExternalCatalogItemReferences(
@@ -785,6 +833,17 @@ export function identifiesSameProduct(
   };
   const approvedFingerprint = fingerprint(approved);
   return approvedFingerprint !== null && approvedFingerprint === fingerprint(current);
+}
+
+/**
+ * Whether one provider's records describe more than one card. Only a collector number, language or
+ * variant that two records both state can tell them apart; a set or name can be a respelling.
+ */
+export function describesDifferentCards(records: readonly SourceObservationNormalized[]): boolean {
+  const identities = records.flatMap((normalized) => candidateIdentityFor(normalized, "") ?? []);
+  return (["collectorNumber", "languageCode", "variantKey"] as const).some(
+    (fact) => new Set(identities.flatMap((identity) => canonicalText(identity[fact]) ?? [])).size > 1,
+  );
 }
 
 /** The stream ID a matcher-generated candidate takes for its identity fingerprint. */

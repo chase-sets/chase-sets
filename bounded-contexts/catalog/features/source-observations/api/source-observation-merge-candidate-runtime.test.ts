@@ -982,7 +982,7 @@ describe("source observation merge candidate reconciliation regressions", () => 
         ...observationRow("obs_a_unit_b", "b"),
         normalized: normalizedObservation({
           ...a.normalized,
-          cardNumber: "54a",
+          cardNumber: "",
           externalCatalogItemReferences: references,
         }),
       };
@@ -1015,6 +1015,33 @@ describe("source observation merge candidate reconciliation regressions", () => 
       expectNoDuplicateMembers(harness);
     },
   );
+
+  it("takes a shared id off the first card's candidate once a second card arrives with it", async () => {
+    const references = [{ providerKey: "tcgplayer", externalKey: "product:88131" }];
+    const [first, second] = ["28", "29"].map((cardNumber) => ({
+      ...observationRow(`obs_card_${cardNumber}`, cardNumber),
+      normalized: normalizedObservation({
+        ...pokemonFacts(observationRow("unused", "unused")),
+        cardNumber,
+        externalCatalogItemReferences: references,
+      }),
+    }));
+    const harness = createPersistenceHarness([first!, second!]);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const alone = await runtime.persistCatalogMergeCandidatesFromObservations([first!], context);
+    expect(alone.candidates[0]?.snapshot.proposedExternalCatalogItemReferences).toEqual(references);
+    harness.project();
+
+    await runtime.persistCatalogMergeCandidatesFromObservations([second!], context);
+
+    const states = harness.states();
+    expect(states.map((state) => state.status)).toEqual(["ready", "ready"]);
+    expect(states.map((state) => state.snapshot?.proposedExternalCatalogItemReferences)).toEqual([[], []]);
+    expectNoDuplicateMembers(harness);
+  });
 
   it.each([false, true])(
     "AC4d concurrent refresh is version-guarded with projection discovered=%s",

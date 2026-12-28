@@ -5,6 +5,7 @@ import type { SourceObservationListRow } from "../../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../../provider-scope-mapping/read-model/queries";
 import {
   buildCatalogMergeCandidatesFromObservations,
+  describesDifferentCards,
   providerSetOptionCoordinates,
 } from "./catalog-merge-candidate-matcher";
 import { TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "../provider-adapters/tcgplayer";
@@ -96,6 +97,65 @@ describe("Catalog Merge Candidate matcher", () => {
         expect.objectContaining({ code: "merge-identity-mismatch" }),
         expect.objectContaining({ code: "repeated-external-catalog-item-reference" }),
       ]),
+    );
+  });
+
+  it.each([
+    ["collector number", { cardNumber: "55" }],
+    ["language", { languageCode: "de" }],
+    ["variant", { cardVariantKey: "parallel-set-reverse-foil" }],
+  ] as const)("keeps two cards apart when one provider gives both the same id and their %s differs", (_fact, other) => {
+    const shared = { providerKey: "tcgplayer", externalKey: "product:100054" };
+    const own = { providerKey: "cardmarket", externalKey: "700054" };
+    const everyLanguage = mappingRow({ provider_key: "tcgdex", set_id: "sv2", language_coordinates: null });
+    const observations = [
+      observationRow("obs_first", "tcgdex", "sv2-054", { externalCatalogItemReferences: [shared, own] }),
+      observationRow("obs_second", "tcgdex", "sv2-other", {
+        ...other,
+        ...("languageCode" in other ? { mergeIdentity: undefined } : {}),
+        externalCatalogItemReferences: [{ ...shared, externalKey: "PRODUCT:100054" }],
+      }),
+    ];
+    const { candidates } = match(observations, [everyLanguage]);
+
+    expect(candidates).toHaveLength(2);
+    const byMember = new Map(candidates.map(({ snapshot }) => [snapshot.membership[0]!.observationId, snapshot]));
+    expect(byMember.get("obs_first")?.proposedExternalCatalogItemReferences).toEqual([own]);
+    expect(byMember.get("obs_second")?.proposedExternalCatalogItemReferences).toEqual([]);
+    for (const [observationId, snapshot] of byMember) {
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.warnings).toEqual([
+        expect.objectContaining({
+          code: "shared-external-catalog-item-reference",
+          message: expect.stringMatching(/tcgplayer id product:100054/i),
+          observationIds: [observationId],
+        }),
+      ]);
+    }
+  });
+
+  it("still matches another provider's record to its own card when the id they share is on two cards", () => {
+    const externalCatalogItemReferences = [{ providerKey: "tcgplayer", externalKey: "product:100054" }];
+    const candidates = match([
+      observationRow("obs_054", "tcgdex", "sv2-054", { externalCatalogItemReferences }),
+      observationRow("obs_055", "tcgdex", "sv2-055", { cardNumber: "55", externalCatalogItemReferences }),
+      observationRow("obs_tcgplayer_054", "tcgplayer", "product:100054", { externalCatalogItemReferences }),
+    ]).candidates;
+
+    expect(
+      candidates.map(({ snapshot }) => snapshot.membership.map(({ observationId }) => observationId)).sort(),
+    ).toEqual([["obs_054", "obs_tcgplayer_054"], ["obs_055"]]);
+    expect(candidates.flatMap(({ snapshot }) => snapshot.conflicts)).toEqual([]);
+  });
+
+  it("does not take a missing collector number for another card", () => {
+    const [stated, unstated] = ["54", null].map((cardNumber) => {
+      const { normalized } = observationRow("obs", "tcgdex", "sv2");
+      return { ...normalized, cardNumber, mergeIdentity: undefined } as unknown as SourceObservationNormalized;
+    });
+    expect(describesDifferentCards([stated!, unstated!])).toBe(false);
+    expect(describesDifferentCards([stated!, { ...stated!, cardNumber: "55" } as SourceObservationNormalized])).toBe(
+      true,
     );
   });
 
