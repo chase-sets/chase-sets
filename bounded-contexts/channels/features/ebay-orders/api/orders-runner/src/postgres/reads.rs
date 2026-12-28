@@ -45,7 +45,9 @@ pub(crate) const FAIL: &str = "UPDATE channels_ebay_order_reads SET lease_id=NUL
      due_at=now()+make_interval(secs=>$5),read_through=$6 WHERE connection_id=$1 AND lease_id=$2::text::uuid";
 pub(crate) const LINKS: &str = "SELECT external_listing_id AS listing_id,variation,counted_from,sales_from FROM channels_ebay_sale_links
        WHERE connection_id=$1";
-pub(crate) const STORED: &str = "SELECT order_id,line_item_id,state,detail,variation,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked
+pub(crate) const STORED: &str = "SELECT order_id,line_item_id,state,detail,variation,quantity,unit_price_amount,cancelled,checked_at IS NOT NULL AS checked,
+           EXISTS (SELECT 1 FROM channel_fulfillment_orders told WHERE told.connection_id=$1
+             AND told.order_reference=order_id AND told.status='refunded') AS given_up
          FROM channels_ebay_order_lines WHERE connection_id=$1 AND order_id=ANY($2::text[])";
 pub(crate) const DROP: &str = "DELETE FROM channels_ebay_order_lines WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3";
 pub(crate) const STORE: &str = "INSERT INTO channels_ebay_order_lines
@@ -53,7 +55,7 @@ pub(crate) const STORE: &str = "INSERT INTO channels_ebay_order_lines
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
          quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
-         cancelled=EXCLUDED.cancelled,checked_at=NULL";
+         cancelled=EXCLUDED.cancelled,checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END";
 pub(crate) const TOTALS: &str = "UPDATE channels_ebay_order_lines line SET order_totals=read.value
      FROM jsonb_each($2::text::jsonb) read WHERE line.connection_id=$1 AND line.order_id=read.key
        AND line.order_totals IS DISTINCT FROM read.value";
@@ -77,7 +79,7 @@ pub(crate) const TARGET: &str = "SELECT connection.account_id AS connection_acco
      WHERE connection.connection_id=$1";
 /// A change noticed while the sale was being recorded still needs the seller afterwards.
 pub(crate) const MOVE: &str = "UPDATE channels_ebay_order_lines
-     SET state=$4,detail=coalesce($5::text,CASE WHEN detail='quantity-changed' THEN detail END),
+     SET state=$4,detail=coalesce($5::text,CASE WHEN detail IN ('quantity-changed','refunded') THEN detail END),
        committed_sale=coalesce($6::text::jsonb,committed_sale)
      WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3 AND checked_at IS NULL RETURNING order_id";
 /// The stock change a recorded sale caused gets a moment to arrive before the listing is
@@ -325,7 +327,9 @@ async fn save(handler: &Handler<'_>, job: &Job, orders: &[Read]) -> Result<(), S
     let mut changed = Vec::new();
     for line in lines {
         let known = stored.get(&(line.order.clone(), line.item.clone()));
-        match plan(line, &managed[&line.listing], known) {
+        let given_up = known.is_some_and(|(_, given_up)| *given_up);
+        let known = known.map(|(known, _)| known);
+        match plan(line, &managed[&line.listing], known, given_up) {
             Plan::Keep => continue,
             Plan::Drop => {
                 handler
@@ -349,6 +353,7 @@ async fn save(handler: &Handler<'_>, job: &Job, orders: &[Read]) -> Result<(), S
                             &kept.state.as_str(),
                             &kept.detail,
                             &kept.cancelled,
+                            &kept.checked,
                         ],
                     )
                     .await?
@@ -389,12 +394,13 @@ async fn links(
     Ok(managed)
 }
 
-/// What is kept of these orders' lines, by order and line.
+/// What is kept of these orders' lines, by order and line, and whether shipping was told
+/// that the order was refunded.
 async fn stored(
     handler: &Handler<'_>,
     connection: &str,
     orders: &HashSet<&str>,
-) -> Result<HashMap<(String, String), Stored>, Error> {
+) -> Result<HashMap<(String, String), (Stored, bool)>, Error> {
     let orders: Vec<_> = orders.iter().collect();
     let rows = handler.rows(STORED, &[&connection, &orders]).await?;
     let line = |row| {
@@ -407,7 +413,8 @@ async fn stored(
             cancelled: column(row, 7)?,
             checked: column(row, 8)?,
         };
-        Ok(((column(row, 0)?, column(row, 1)?), stored))
+        let given_up = column(row, 9)?;
+        Ok(((column(row, 0)?, column(row, 1)?), (stored, given_up)))
     };
     rows.iter().map(line).collect()
 }

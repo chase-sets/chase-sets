@@ -534,6 +534,7 @@ function nativeApiSettings(contexts) {
     "DATABASE_POOL_MAX",
     "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
     ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
   ];

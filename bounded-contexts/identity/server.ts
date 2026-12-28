@@ -1,7 +1,3 @@
-import {
-  createActorEventStoreContext as createGenericActorEventStoreContext,
-  type ResolvedActor,
-} from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
 export {
   readIdentityMountedAgentAuthorizations,
@@ -15,7 +11,6 @@ export {
 } from "./support/runtime-support/services";
 export { isDisplayNameRejectionCode } from "./features/accounts/domain/display-name-safeguard";
 export { createIdentityListingActivationAuthority } from "./features/accounts/api/listing-activation-authority";
-export type { ListingActivationAuthorityInput } from "./features/accounts/api/listing-activation-authority";
 export { createIdentityOwnerEpochs } from "./features/accounts/api/owner-epochs";
 export type { IdentitySourceTopology } from "./features/accounts/api/owner-epochs";
 export {
@@ -31,15 +26,12 @@ import {
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { IdentityApiError } from "./support/request-support/api-error";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
-export { createIdentityManualPayoutReviewBadgeReader } from "./features/accounts/api/runtime";
 export { createCommittedManualPayoutReviewBadgeReader } from "./support/runtime-support/payout-review-badge";
 export {
   createIdentityOperatorAuthority,
   type IdentityOperatorAuthority,
   type OperatorGrantCreator,
 } from "./features/memberships/api/operator-authority";
-export { createIdentityPaymentsTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
-export type { PaymentsTermsAcceptanceStatus } from "./features/consents/read-model/terms-acceptance";
 
 export type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 export type { CurrentActorDisplay } from "./support/shell-support/current-actor-display";
@@ -50,7 +42,6 @@ export {
 } from "./support/runtime-support/production-bootstrap";
 export {
   ADMIN_QA_ACTOR_FIXTURES,
-  ADMIN_QA_ACTOR_FIXTURE_CAPABILITIES,
   provisionAdminQaActorFixtures,
   type AdminQaActorFixtureCapability,
   type AdminQaActorFixtureDefinition,
@@ -62,21 +53,9 @@ export {
   type LinkedPlatformAuthorizationRow,
   type LinkedPlatformAuthorizationStore,
 } from "./support/ucp-support/linked-platform-authorizations";
-export {
-  createIdentityTermsAcceptanceResolver,
-  type TermsAcceptanceStatus,
-} from "./features/consents/api/terms-acceptance-resolver";
-export {
-  identityTermsOfServicePolicy,
-  type TermsOfServicePolicyValue,
-} from "./features/consents/domain/terms-of-service-policy";
+export { createIdentityTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
 export {
   isRegistrationConsentRejectionCode,
-  REGISTRATION_CONSENT_AFFIRMATION_REQUIRED_CODE,
-  REGISTRATION_CONSENT_BUNDLE_KEY,
-  REGISTRATION_CONSENT_EXPIRED_CODE,
-  REGISTRATION_CONSENT_NOT_SERVER_MINTED_CODE,
-  REGISTRATION_CONSENT_REJECTION_CODES,
   type RegistrationConsentRejectionCode,
   type RegistrationConsentRequirement,
   type RegistrationConsentSubmission,
@@ -165,14 +144,10 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
   };
 }
 
-export function createActorEventStoreContext(actor: ResolvedActor) {
-  return createGenericActorEventStoreContext(actor);
-}
 export { identitySeedIds } from "@chase-sets/identity-seed";
 export {
   createAgentGrantRevocations,
   createActiveAgentGrantFence,
-  newRevocationAttemptId,
   readAgentGrantRevocationStatus,
   type AgentGrantRevocations,
   type AgentGrantRevocationStatus,

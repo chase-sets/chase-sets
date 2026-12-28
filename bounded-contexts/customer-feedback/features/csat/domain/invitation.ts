@@ -243,18 +243,3 @@ export type CustomerFeedbackInvitationEvent =
   | CsatResponsePrivacyHoldPlacedEvent
   | CsatResponsePrivacyHoldReleasedEvent
   | CsatResponseRedactedEvent;
-
-export const customerFeedbackInvitationEventTypes = [
-  "customer-feedback.invitation.eligible",
-  "customer-feedback.invitation.issued",
-  "customer-feedback.invitation.presented",
-  "customer-feedback.survey.submitted",
-  "customer-feedback.invitation.dismissed",
-  "customer-feedback.invitation.expired",
-  "customer-feedback.invitation.suppressed",
-  "customer-feedback.invitation.revoked",
-  "customer-feedback.response.privacy-hold-placed",
-  "customer-feedback.response.privacy-hold-released",
-  "customer-feedback.response.redacted",
-] as const;
-export type CustomerFeedbackInvitationEventType = (typeof customerFeedbackInvitationEventTypes)[number];

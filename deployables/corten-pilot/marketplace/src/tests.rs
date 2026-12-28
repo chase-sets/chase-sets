@@ -33423,7 +33423,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
         let mut sales = ebay_sales(id);
-        sales["toCheck"]["count"] = json!(4);
+        sales["toCheck"]["count"] = json!(5);
         sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
         return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
     }
@@ -33669,11 +33669,12 @@ fn ebay_sales(id: &str) -> Value {
         _ => return Value::Null,
     };
     let to_check = if id == "ebay_sold" {
-        json!({ "count": 5, "orders": [
+        json!({ "count": 6, "orders": [
             order("501", json!("Umbreon · Neo Discovery 13/75"), json!("inv_1"), json!(2), "in-check", Value::Null),
             order("502", json!("Espeon · Neo Discovery 1/75"), Value::Null, json!(1), "unmapped", json!("storage-location-not-bound")),
             order("503", Value::Null, Value::Null, Value::Null, "unmapped", json!("sku-mapping-missing")),
             order("504", json!("Lugia · Neo Genesis 9/111"), json!("inv_2"), json!(1), "cancelled", Value::Null),
+            order("505", json!("Celebi · Neo Revelation 3/64"), json!("inv_3"), json!(1), "refunded", json!("refunded")),
         ] })
     } else {
         json!({ "count": 0, "orders": [] })
@@ -35345,7 +35346,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
     for expected in [
         "eBay sales When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
         "Orders checked up to",
-        "Orders to check: 5 These are the latest 4. More appear as you finish them.",
+        "Orders to check: 6 These are the latest 5. More appear as you finish them.",
         "Order 11-501",
         "Quantity: 2",
         "This sold while your listings were being checked",
@@ -35353,6 +35354,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         "eBay listing Order 11-503",
         "tell which item in your stock this was",
         "This order was canceled after the sale was counted.",
+        "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -35362,9 +35364,9 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#),
         "{html}"
     );
-    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 5, "{html}");
     assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
-    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 5, "{html}");
     assert_eq!((words.matches("Take it out of stock").count(), words.matches("Already counted").count()), (1, 1), "{words}");
     // One who may only see orders reads them without the answers.
     let (_, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_watcher"))).await;
@@ -35414,7 +35416,7 @@ async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers.contains_key("corten-patch") && html.contains(r#"id="ebay-sales""#), "{html}");
     let words = text(&html);
-    assert!(words.contains("Orders to check: 4") && !words.contains("11-501") && words.contains("11-502"), "{words}");
+    assert!(words.contains("Orders to check: 5") && !words.contains("11-501") && words.contains("11-502"), "{words}");
 
     // A refusal says so with the orders as they are, in place and on the page.
     for (order, expected) in [("gone", StatusCode::UNPROCESSABLE_ENTITY), ("broken", StatusCode::BAD_GATEWAY)] {
@@ -35423,7 +35425,7 @@ async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
             let (status, _, html) = pilot.send(post(path, "sales_switcher", &form, script)).await;
             assert_eq!(status, expected, "{order}: {html}");
             let words = text(&html);
-            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 5"), "{order}: {words}");
+            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 6"), "{order}: {words}");
         }
     }
     // Who may answer: channels.manage and orders.manage, before Channels is asked.
