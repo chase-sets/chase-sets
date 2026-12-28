@@ -12,7 +12,7 @@ import type { SupportOperationsRequestDetailRow, SupportOperationsRequestListRow
 import type { SupportRequesterRole } from "../domain/common";
 import type { SupportRequestServices } from "./runtime";
 import type { SupportRemedyOffer } from "../domain/remedy-offer";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 import { createSupportAttachmentReferenceLifecycle, createSupportRequestRuntime } from "./runtime";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
@@ -498,7 +498,7 @@ describe("Support evidence submissions use one reference boundary", () => {
         const before = fixture.allEvents.filter(
           (event) => !event.streamId.startsWith("support.evidence-access-"),
         ).length;
-        const actor = evidenceActor("owner", ["support.manage"], operations, "acc_buyer");
+        const actor = operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
         const response = await attachmentApp(fixture.runtime, actor).request(
           `/support-requests/${operations ? "ops/" : ""}sup_case/evidence`,
           {
@@ -641,7 +641,7 @@ describe("Support evidence submissions use one reference boundary", () => {
         const attachments = freshBatch ? await batch(fixture) : [fixture.reference];
         const response = await attachmentApp(
           fixture.runtime,
-          evidenceActor("owner", ["support.manage"], operations, "acc_buyer"),
+          operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
         ).request(`/support-requests/${operations ? "ops/" : ""}sup_case/evidence`, {
           method: "POST",
           body: JSON.stringify({
@@ -747,6 +747,8 @@ function buildApp(
   services: SupportRequestServices,
   permissions: readonly string[] = [
     "support.manage",
+    "support.platform.view",
+    "support.platform.manage",
     "support.remedies.propose",
     "support.remedies.approve",
     "support.remedies.override-return",
@@ -919,21 +921,29 @@ describe("support attachment capability x role x participation", () => {
       for (const granted of [false, true]) {
         for (const participation of ["participant", "unrelated", "missing"] as const) {
           for (const action of ["upload", "download", "audit-read"] as const) {
+            // Only platform-admin holds the platform support permissions, so an
+            // any-case assignment on any other role widens nothing.
+            const staff = role === "platform-admin";
+            const anyCase = granted && staff;
             const mutant = !permitted
               ? "base-permission-bypass"
-              : participation === "missing"
-                ? "missing-case-bypass"
-                : action === "audit-read" && !granted && participation === "participant"
-                  ? "audit-participant-bypass"
-                  : participation === "unrelated" && !granted
-                    ? "participation-bypass"
-                    : "grant-or-participant-refusal";
+              : action === "audit-read" && !staff
+                ? "account-role-as-staff"
+                : participation === "missing"
+                  ? "missing-case-bypass"
+                  : action === "audit-read" && !anyCase && participation === "participant"
+                    ? "audit-participant-bypass"
+                    : participation === "unrelated" && granted && !staff
+                      ? "assignment-without-staff"
+                      : participation === "unrelated" && !granted
+                        ? "participation-bypass"
+                        : "grant-or-participant-refusal";
             it(`${action}: ${role}, base=${permitted}, grant=${granted}, ${participation}; kills ${mutant} mutant`, async () => {
               const fixture = await attachmentRouteFixture(participation !== "missing");
-              const permission = action === "upload" ? "support.manage" : "support.view";
+              const verb = action === "upload" ? "manage" : "view";
               const actor = evidenceActor(
                 role,
-                permitted ? [permission] : [],
+                permitted ? [`support.${verb}`, ...(staff ? [`support.platform.${verb}`] : [])] : [],
                 granted,
                 participation === "participant" ? "acc_buyer" : "acc_unrelated",
               );
@@ -964,21 +974,22 @@ describe("support attachment capability x role x participation", () => {
                   : request;
               const parse = vi.spyOn(intakeRequest, "formData");
               const response = await app.request(intakeRequest);
-              const status = !permitted
-                ? 403
-                : participation === "missing"
-                  ? 404
-                  : action === "audit-read"
-                    ? granted
-                      ? 200
-                      : participation === "participant"
-                        ? 403
-                        : 404
-                    : granted || participation === "participant"
-                      ? action === "upload"
-                        ? 201
-                        : 200
-                      : 404;
+              const status =
+                !permitted || (action === "audit-read" && !staff)
+                  ? 403
+                  : participation === "missing"
+                    ? 404
+                    : action === "audit-read"
+                      ? anyCase
+                        ? 200
+                        : participation === "participant"
+                          ? 403
+                          : 404
+                      : anyCase || participation === "participant"
+                        ? action === "upload"
+                          ? 201
+                          : 200
+                        : 404;
               expect(response.status).toBe(status);
               if (status >= 400) {
                 expect(parse).not.toHaveBeenCalled();
@@ -1078,7 +1089,7 @@ describe("support attachment capability x role x participation", () => {
     "nonempty %s operations submission preserves domain validation as 400 after one allowed attempt",
     async (operations) => {
       const fixture = await attachmentRouteFixture();
-      const actor = evidenceActor("owner", ["support.manage"], operations);
+      const actor = operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
       const response = await attachmentApp(fixture.runtime, actor).request(
         `/support-requests/${operations ? "ops/" : ""}sup_case/evidence`,
         {
@@ -1113,7 +1124,7 @@ describe("support attachment capability x role x participation", () => {
       });
       const response = await attachmentApp(
         fixture.runtime,
-        evidenceActor("owner", ["support.manage"], operations),
+        operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
       ).request(`/support-requests/${operations ? "ops/" : ""}sup_case/evidence`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1145,7 +1156,7 @@ describe("support attachment capability x role x participation", () => {
             const fixture = await attachmentRouteFixture();
             const actor = evidenceActor(
               "platform-admin",
-              permitted ? ["support.manage"] : [],
+              permitted ? [operations ? "support.platform.manage" : "support.manage"] : [],
               granted,
               participant ? "acc_buyer" : "acc_unrelated",
             );
@@ -1174,7 +1185,9 @@ describe("support attachment capability x role x participation", () => {
       const fixture = await attachmentRouteFixture();
       const response = await attachmentApp(
         fixture.runtime,
-        evidenceActor("owner", ["support.manage"], false, operations ? "acc_unrelated" : "acc_buyer"),
+        operations
+          ? staffEvidenceActor(false, "acc_unrelated")
+          : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
       ).request(`/support-requests/${operations ? "ops/" : ""}sup_case/evidence`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1200,7 +1213,7 @@ describe("support attachment capability x role x participation", () => {
 
   it("grant revoke on next resolution returns to participant rules, never role fallback", async () => {
     const fixture = await attachmentRouteFixture();
-    const granted = evidenceActor("platform-admin", ["support.view"], true, "acc_unrelated");
+    const granted = staffEvidenceActor(true, "acc_unrelated");
     expect(
       (await attachmentApp(fixture.runtime, granted).request("/support-requests/sup_case/attachments/sea_photo"))
         .status,
@@ -1253,7 +1266,7 @@ describe("support attachment capability x role x participation", () => {
         expect(attempts[0].payload).toMatchObject({ decision: "allowed", action: "download" });
         throw new Error("PLANTED_PROVIDER_SECRET");
       });
-      const response = await attachmentApp(fixture.runtime, evidenceActor("viewer", ["support.view"], true)).request(
+      const response = await attachmentApp(fixture.runtime, staffEvidenceActor()).request(
         "/support-requests/sup_case/attachments/sea_photo",
       );
       expect(response.status).toBe(503);
@@ -1271,7 +1284,7 @@ describe("support attachment capability x role x participation", () => {
 
   it("audit read records one nonrecursive attempt and cursor pages do not silently truncate", async () => {
     const fixture = await attachmentRouteFixture();
-    const app = attachmentApp(fixture.runtime, evidenceActor("viewer", ["support.view"], true));
+    const app = attachmentApp(fixture.runtime, staffEvidenceActor());
     for (let index = 0; index < 51; index++)
       expect((await app.request("/support-requests/sup_case/attachments/sea_photo")).status).toBe(200);
     const first = await app.request("/support-requests/ops/sup_case/attachments/access-audit");
@@ -1587,7 +1600,7 @@ describe("support request routes", () => {
         getSupportOperationsRequest: vi.fn(async () => detail as never),
         getAccountSupportRequest: vi.fn(async () => participantDetail as never),
       });
-      const permissions = accountId === "acc_operator" ? ["support.manage"] : ["support.view"];
+      const permissions = accountId === "acc_operator" ? ["support.platform.view"] : ["support.view"];
       const response = await buildApp(services, permissions, accountId).request(
         accountId === "acc_operator" ? "/support-requests/ops/sup_1" : "/support-requests/sup_1",
       );
@@ -2110,7 +2123,7 @@ describe("support request routes", () => {
 
   it("answers the operations detail read with the remedy offer for the reading operator", async () => {
     const services = createServices();
-    const response = await buildApp(services, ["support.manage", "support.remedies.propose"]).request(
+    const response = await buildApp(services, ["support.platform.view", "support.remedies.propose"]).request(
       "/support-requests/ops/sup_1",
     );
 
@@ -2120,15 +2133,17 @@ describe("support request routes", () => {
       expect.objectContaining({ support_request_id: "sup_1" }),
       expect.objectContaining({
         accountId: "acc_operator",
-        permissions: ["support.manage", "support.remedies.propose"],
+        permissions: ["support.platform.view", "support.remedies.propose"],
       }),
     );
   });
 
-  it("keeps operations detail reads behind support manage permission", async () => {
-    const response = await buildApp(createServices(), ["support.view"]).request("/support-requests/ops/sup_1");
+  it("keeps operations detail reads behind the platform support permission", async () => {
+    const services = createServices();
+    const response = await buildApp(services, ["support.view", "support.manage"]).request("/support-requests/ops/sup_1");
 
     expect(response.status).toBe(403);
+    expect(services.getSupportOperationsRequest).not.toHaveBeenCalled();
   });
 
   it("uploads private evidence through the authenticated case-scoped boundary", async () => {
@@ -2744,9 +2759,9 @@ describe("human Support evidence cleanup requests (AC-E5)", () => {
     for (const method of Object.values(fixture.storage)) expect(method).not.toHaveBeenCalled();
   };
 
-  it("any-case with support.manage records CleanupRequired once and never deletes", async () => {
+  it("any-case with support.platform.manage records CleanupRequired once and never deletes", async () => {
     const fixture = await cleanupFixture();
-    const operator = evidenceActor("platform-admin", ["support.manage"], true, "acc_operator");
+    const operator = staffEvidenceActor();
     const first = await post(fixture, operator);
     expect(first.status).toBe(202);
     expect(await first.json()).toEqual({ operationId, status: "cleanup-required" });
@@ -2766,13 +2781,10 @@ describe("human Support evidence cleanup requests (AC-E5)", () => {
   it.each([
     ["participant buyer", evidenceActor("owner", ["support.manage"], false, "acc_buyer"), 403],
     ["participant seller", evidenceActor("owner", ["support.manage"], false, "acc_seller"), 403],
-    ["unrelated", evidenceActor("platform-admin", ["support.manage"], false, "acc_unrelated"), 404],
-    [
-      "revoked",
-      { ...evidenceActor("platform-admin", ["support.manage"], true, "acc_unrelated"), capabilityAssignments: [] },
-      404,
-    ],
+    ["unrelated", staffEvidenceActor(false, "acc_unrelated"), 404],
+    ["revoked", { ...staffEvidenceActor(true, "acc_unrelated"), capabilityAssignments: [] }, 404],
     ["any-case without support.manage", evidenceActor("viewer", ["support.view"], true, "acc_unrelated"), 403],
+    ["any-case on an account role", evidenceActor("owner", ["support.manage"], true, "acc_unrelated"), 403],
     ["anonymous", null, 401],
   ] as const)("%s denies with zero storage calls and no cleanup fact", async (_label, actor, status) => {
     const fixture = await cleanupFixture();
@@ -2784,7 +2796,7 @@ describe("human Support evidence cleanup requests (AC-E5)", () => {
   });
 
   it("refuses referenced, unknown and malformed operations without storage calls", async () => {
-    const operator = evidenceActor("platform-admin", ["support.manage"], true, "acc_operator");
+    const operator = staffEvidenceActor();
     const referenced = await cleanupFixture(true);
     const conflict = await post(referenced, operator);
     expect(conflict.status).toBe(409);

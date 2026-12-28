@@ -42,7 +42,8 @@ function buildApp(services: PlatformOperationsServices, permissions: readonly st
 describe("operations attention API", () => {
   it.each([
     ["projection-operations.view", ["projection-poison-event", "projection-blocked-stream", "wake-stalled-job"]],
-    ["support.manage", ["support-request-deadline"]],
+    ["support.platform.manage", ["support-request-deadline"]],
+    ["support.manage", []],
     ["platform-feedback.view", ["platform-feedback-unreviewed"]],
   ] as const)("returns only sources visible to %s", async (permission, ids) => {
     const services = createServices();
@@ -97,13 +98,13 @@ describe("operations attention API", () => {
     }));
     const listSupportOperationsQueue = vi.fn(async () => ({ items, total: 100 }));
     const services = createServices({ supportRequests: { listSupportOperationsQueue } } as never);
-    const response = await buildApp(services, ["support.manage"]).request("/operations-attention");
+    const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
     expect((await response.json()).sources).toEqual([
       { id: "support-request-deadline", status: "available", itemCount: 100, total: 100 },
     ]);
 
     listSupportOperationsQueue.mockResolvedValueOnce({ items, total: 101 });
-    const truncated = await buildApp(services, ["support.manage"]).request("/operations-attention");
+    const truncated = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
     expect((await truncated.json()).sources).toEqual([
       { id: "support-request-deadline", status: "available", itemCount: 100, total: "unknown" },
     ]);

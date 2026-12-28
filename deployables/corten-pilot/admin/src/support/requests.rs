@@ -5,7 +5,7 @@
 //! recommended action, the checklist, notes, offers, the audit trail with its photos, the full
 //! case context and the other actions. Read from and written to
 //! `/api/marketplace/support-requests/ops` as the signed-in staff member; every route needs
-//! `support.manage`, as the API's do.
+//! `support.platform.manage`, as the API's do.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -33,7 +33,7 @@ use super::views;
 use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
-    auth::{Staff, SupportManage, Viewer},
+    auth::{Staff, SupportPlatformManage, Viewer},
     text::Sup,
 };
 
@@ -42,7 +42,7 @@ const BASE: &str = "/api/marketplace/support-requests";
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 250;
 
-#[corten::routes(state = crate::app::Shared, area = crate::support::requests::url::Requests, caller = crate::auth::Staff<crate::auth::SupportManage>)]
+#[corten::routes(state = crate::app::Shared, area = crate::support::requests::url::Requests, caller = crate::auth::Staff<crate::auth::SupportPlatformManage>)]
 pub mod url {
     use corten::{Fields, Route};
     use serde::Deserialize;
@@ -819,7 +819,7 @@ fn marketplace() -> Option<String> {
 
 async fn queue(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Requests>,
@@ -958,7 +958,7 @@ async fn draw(
 /// Escalate overdue: the API escalates up to 100 overdue requests, and the queue says how many.
 async fn escalate_overdue(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Requests>,
@@ -990,7 +990,7 @@ async fn escalate_overdue(
 }
 
 /// admin-web's request page is its sheet over the queue.
-async fn request(req: Req, Caller(_): Caller<Staff<SupportManage>>, Params(route): Params<url::Request<'_>>) -> HtmlResult {
+async fn request(req: Req, Caller(_): Caller<Staff<SupportPlatformManage>>, Params(route): Params<url::Request<'_>>) -> HtmlResult {
     let filters = Filters::read(&route.queue);
     let notice = url::Notice { request_id: Some(route.id.to_string()), ..url::Notice::default() };
     req.redirect(&url::Requests { queue: filters.at(None, None), notice })
@@ -1161,7 +1161,7 @@ impl ActionForm {
 
 async fn act(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Request<'_>>,
@@ -1213,7 +1213,7 @@ async fn act(
 /// An evidence photo, as the API sends it to staff.
 async fn attachment(
     _req: Req,
-    Caller(_): Caller<Staff<SupportManage>>,
+    Caller(_): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Attachment<'_>>,

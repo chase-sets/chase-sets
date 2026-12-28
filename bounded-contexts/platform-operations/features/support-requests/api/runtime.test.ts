@@ -13,7 +13,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createSupportRequestRuntime } from "./runtime";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 import {
   actorContext,
   operationsResponseFixture,
@@ -489,7 +489,7 @@ describe("support request runtime", () => {
       runtime.getAttachment({
         supportRequestId: "sup_case",
         attachmentId: "sea_photo",
-        actor: evidenceActor("platform-admin", ["support.view"], false, "acc_operator"),
+        actor: staffEvidenceActor(false),
       }),
     ).rejects.toMatchObject({ status: 404 });
     expect(storage.readPrivate).toHaveBeenCalledTimes(1);
@@ -1734,7 +1734,7 @@ describe("support request runtime", () => {
           submittedByRole: "buyer",
           evidenceType: "photo",
           summary: "As-received front and back photos.",
-          actor: { ...evidenceActor("owner", ["support.manage"], true), tenantId: "tnt_test", userId: "usr_test" },
+          actor: { ...staffEvidenceActor(), tenantId: "tnt_test", userId: "usr_test" },
           attachments: attachmentManifestReferences(manifest),
           attachmentOperationId: operationId,
           scope: "operations",
