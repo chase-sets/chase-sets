@@ -585,6 +585,41 @@ async function printings(page, js, theme) {
     await expect(like.getByText("Standard Set Foil", { exact: true })).toBeVisible();
     await show(like);
     if (js) await capture(page, "printing-similar-" + width, theme);
+
+    // Where money is spent: the bulk add, a listing, its seller's page and checkout start.
+    const start = new URLSearchParams({
+      source: "buy-now",
+      listingId: "printed-4",
+      itemTitle: "Pikachu",
+      itemSubtitle: "Scarlet & Violet 151 #25",
+      quantity: "1",
+      priceAmount: "749.00",
+      priceCurrencyCode: "USD",
+      sellerName: "Chase Sets",
+      cardVariant: longest,
+    });
+    for (const [place, path] of [
+      ["bulk", "/search/cart?q=printings"],
+      ["listing", "/listings/printed-4"],
+      ["seller", "/accounts/printings"],
+      ["checkout-start", "/checkout/buy/readiness?" + start],
+    ]) {
+      await visit(page, path);
+      // The bulk add is a sheet over results that say it too.
+      const region = page.locator(place === "bulk" ? "#bulk-cart" : "main");
+      const said = region.getByText(longest, { exact: true });
+      await expect(said).toHaveCount(1);
+      await expect(said).toBeVisible();
+      const fits = await said.evaluate((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const [text, box] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+        return text.right <= box.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
+      });
+      assert(fits, "the longest printing is whole on " + place + " at " + width);
+      if (place !== "listing") await show(said);
+      if (js) await capture(page, "printing-" + place + "-" + width, theme);
+    }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   if (!js) return;

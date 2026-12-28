@@ -271,7 +271,7 @@ pub(crate) async fn buy(
             None => quantity,
         };
         let fulfillment = views::fulfillment(t, listing.ship_from_code.as_deref());
-        let entry = guest_checkout(&source, l, &availability, &fulfillment);
+        let entry = guest_checkout(&source, l, listing.card_variant.as_deref(), &availability, &fulfillment);
         return crate::checkout_start::buy_as_guest(&req, session, &config, &headers, &uri, &entry, attempt).await;
     }
     match caller.buy_now(attempt, &source).await {
