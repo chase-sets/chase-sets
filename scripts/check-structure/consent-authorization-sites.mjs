@@ -18,8 +18,6 @@ import { repoRoot } from "../lib/repo.mjs";
 export const consentAuthorizationRegistryPath = "scripts/check-structure/consent-authorization-site-registry.json";
 export const consentAuthorizationRegistrySchemaPath =
   "scripts/check-structure/consent-authorization-site-registry.schema.json";
-export const consentAuthorizationCaseEnumerationPath =
-  "scripts/check-structure/consent-authorization-case-enumeration.json";
 export const consentAuthorizationCensusCoveragePath =
   "scripts/check-structure/consent-authorization-census-coverage.json";
 export const consentAuthorizationCensusCoverageSchemaPath =
@@ -85,9 +83,8 @@ const dispositionsByLongestExtension = consentAuthorizationExtensionDispositions
 );
 
 /**
- * Governing clause of MUT-AC10-EXTENSION-DISPOSITION-OPEN. The committed
- * disposition must cover the compiler's enumeration exactly; a member on either
- * side alone is an unresolved grammar, not a narrower corpus.
+ * The committed disposition must cover the compiler's enumeration exactly; a
+ * member on either side alone is an unresolved grammar, not a narrower corpus.
  */
 export function assertConsentAuthorizationExtensionDisposition(enumerated = Object.values(ts.Extension)) {
   const dispositioned = consentAuthorizationExtensionDispositions.map(({ extension }) => extension);
@@ -157,10 +154,8 @@ function sha256(value) {
 
 /**
  * The clause each reported violation code is decided at. The guard publishes
- * the clause alongside the code so that a first failing clause is read off an
- * executed run rather than asserted about it: a mutation receipt that claims a
- * governing clause must be able to point at the clause the guard actually
- * reached first.
+ * the clause alongside the code so that the clause a run failed at is read off
+ * that run rather than asserted about it.
  */
 export const consentAuthorizationClauseByCode = Object.freeze({
   "consent-authorization-registry-invalid": "registry.committed-rows",
@@ -176,12 +171,6 @@ export const consentAuthorizationClauseByCode = Object.freeze({
   "consent-authorization-reference-unclassified": "reference.classification",
   "consent-authorization-noncanonical-module-access": "reference.canonical-module-binding",
   "consent-authorization-partition-drift": "reconciliation.partition-digest",
-  "consent-authorization-mutation-enumeration-drift": "mutation.enumeration",
-  "consent-authorization-mutation-count-drift": "mutation.enumeration",
-  "consent-authorization-mutation-incomplete": "mutation.enumeration",
-  "consent-authorization-mutation-provenance-missing": "mutation.receipt-provenance",
-  "consent-authorization-mutation-provenance-mismatch": "mutation.receipt-provenance",
-  "consent-authorization-mutation-receipt-digest-mismatch": "mutation.receipt-binding",
 });
 
 // Owner-context authority failures are named by the derivation module, which
@@ -209,10 +198,6 @@ export function loadConsentAuthorizationRegistry(options = {}) {
 
 export function loadConsentAuthorizationRegistrySchema(options = {}) {
   return readJson(options.repoRoot ?? repoRoot, options.schemaPath ?? consentAuthorizationRegistrySchemaPath);
-}
-
-export function loadConsentAuthorizationCaseEnumeration(options = {}) {
-  return readJson(options.repoRoot ?? repoRoot, options.enumerationPath ?? consentAuthorizationCaseEnumerationPath);
 }
 
 export function loadConsentAuthorizationCensusCoverage(options = {}) {
@@ -282,10 +267,9 @@ export function deriveConsentAuthorizationProvenanceOutcome(deriveProvenance) {
 }
 
 /**
- * Governing clause of MUT-PROV-ACCEPT-UNRESOLVED. Only a successfully derived
- * provenance record may pass; every candidate-provenance failure is surfaced
- * under the name that module assigned it and exits nonzero, and there is no
- * fallback record.
+ * Only a successfully derived provenance record may pass; every
+ * candidate-provenance failure is surfaced under the name that module assigned
+ * it and exits nonzero, and there is no fallback record.
  */
 export function requireResolvedProvenance(outcome) {
   if (!outcome.ok) {
@@ -303,8 +287,7 @@ export function requireResolvedProvenance(outcome) {
  * The owner-context derivation module owns the compiler grammar. Its committed
  * total key partition decides which keys are semantic compiler identity and
  * which are environmental provenance, and only the semantic keys are compared
- * -- which is exactly what keeps a lockfile-only change green. Governing
- * variable of MUT-ARTIFACT-COMPARE-ENVIRONMENTAL.
+ * -- which is exactly what keeps a lockfile-only change green.
  */
 export function consentAuthorizationOwnerContextComparedKeys(partition) {
   return partition.semantic;
@@ -403,11 +386,9 @@ function parseBatchPayload(raw, entries) {
 }
 
 /**
- * Governing clause of MUT-AC10-CORPUS-FILESYSTEM-WALK and
- * MUT-CORPUS-BIND-ANALYZED-TREE. The tracked surface is an object query against
- * the exact candidate-head commit, so a built worktree and a clean worktree
- * yield the identical partition, and generated modules that the index never
- * carried can never enter.
+ * The tracked surface is an object query against the exact candidate-head
+ * commit, so a built worktree and a clean worktree yield the identical
+ * partition, and generated modules that the index never carried can never enter.
  */
 export function enumerateConsentAuthorizationCorpus({
   repoRoot: rootDir = repoRoot,
@@ -1041,12 +1022,10 @@ function isConstantBindingRecord(binding) {
 }
 
 /**
- * Governing clause of MUT-AC4-CONSTANT-KEY-UNRESOLVED and
- * MUT-AC4-TEMPLATE-KEY-UNRESOLVED. Folds the key forms whose value is fixed by
- * the module's own text -- string and template literals, `const` bindings over
- * them, template substitution, and `+` concatenation -- and returns null for
- * every key that is not, so a resolved key is a fact and an unresolved key is
- * an admitted unknown.
+ * Folds the key forms whose value is fixed by the module's own text -- string
+ * and template literals, `const` bindings over them, template substitution, and
+ * `+` concatenation -- and returns null for every key that is not, so a resolved
+ * key is a fact and an unresolved key is an admitted unknown.
  */
 export function resolveConsentAuthorizationConstantKey(node, bindings, seen = new Set()) {
   if (!node) return null;
@@ -1268,11 +1247,11 @@ function admittedUnknown(relativeFile, sourceFile, node, axis, arm, form = null)
 }
 
 /**
- * Governing clause of MUT-AC4-NAMESPACE-BINDING-UNTRACKED. Every form that
- * reaches the canonical module without being one canonical named import binds
- * or republishes the whole module surface, and the census cannot see a
- * constructor reached through it. Each form is recorded where it is written,
- * and the local names it binds are returned so their uses can be classified.
+ * Every form that reaches the canonical module without being one canonical
+ * named import binds or republishes the whole module surface, and the census
+ * cannot see a constructor reached through it. Each form is recorded where it is
+ * written, and the local names it binds are returned so their uses can be
+ * classified.
  */
 function collectCanonicalModuleBinding(
   relativeFile,
@@ -1696,9 +1675,8 @@ function collectBranchedExpressionKinds(sourceFile, functionName, parameterName)
 }
 
 /**
- * Reads the axes out of the running module's own source, so a mutation-case
- * scratch copy derives from the copy that is executing rather than from the
- * committed file it was rewritten out of.
+ * Reads the axes out of the running module's own source, so a copy of this
+ * module derives from the copy that is executing.
  */
 export function deriveConsentAuthorizationCoverageAxes({ analyzerSource } = {}) {
   const source = analyzerSource ?? readFileSync(fileURLToPath(import.meta.url), "utf8");
@@ -2250,139 +2228,6 @@ export function digestConsentAuthorizationPartition({ declarations, imports, con
     })),
   };
   return sha256(JSON.stringify(stable));
-}
-
-/* ------------------------------------------------------------------------ */
-/* Mutation aggregate                                                        */
-/* ------------------------------------------------------------------------ */
-
-/**
- * The provenance fields every mutation receipt and the aggregate record. They
- * are recorded, never a frozen expectation -- but a recorded value that is not
- * the value the live analysis produced is a stale receipt, and a stale receipt
- * proves nothing about the head it claims.
- */
-export const consentAuthorizationReceiptProvenanceFields = Object.freeze([
-  "environment",
-  "candidateHeadRole",
-  "candidateHead",
-  "analyzedTree",
-  "baseTipAtAnalysis",
-]);
-
-/**
- * The provenance a receipt executed at this head must carry, derived from one
- * live analysis result rather than restated anywhere.
- */
-export function deriveConsentAuthorizationReceiptProvenance(result) {
-  return {
-    environment: result?.environment ?? null,
-    candidateHeadRole: result?.candidateHeadRole ?? null,
-    candidateHead: result?.candidateHead ?? null,
-    analyzedTree: result?.provenance?.roles?.analyzedTree?.sha ?? null,
-    baseTipAtAnalysis: result?.provenance?.roles?.baseTipAtAnalysis?.sha ?? null,
-  };
-}
-
-/**
- * Governing clause of the receipt-provenance authority. A well-formed value of
- * the right shape is not evidence: every recorded field is compared against the
- * live expectation, so a syntactically valid forty-character sha from another
- * commit, another environment, or another candidate-head role is rejected under
- * a stable named failure instead of passing the schema.
- */
-export function collectMutationProvenanceViolations(scope, observed, expected) {
-  const violations = [];
-  for (const field of consentAuthorizationReceiptProvenanceFields) {
-    const value = observed?.[field];
-    if (typeof value !== "string" || value.length === 0) {
-      violations.push(
-        finding("consent-authorization-mutation-provenance-missing", `${scope}: ${field} is absent or not a string`, {
-          scope,
-          field,
-          expected: expected?.[field] ?? null,
-          observed: value ?? null,
-        }),
-      );
-      continue;
-    }
-    if (value !== expected?.[field]) {
-      violations.push(
-        finding(
-          "consent-authorization-mutation-provenance-mismatch",
-          `${scope}: ${field} does not equal the live analysis provenance`,
-          { scope, field, expected: expected?.[field] ?? null, observed: value },
-        ),
-      );
-    }
-  }
-  return violations;
-}
-
-export function collectMutationAggregateViolations(aggregate, enumeration, options = {}) {
-  const violations = [];
-  const executed = aggregate.receipts.map(({ caseId }) => caseId);
-  const committed = [...enumeration.cases];
-  if (JSON.stringify(executed.toSorted()) !== JSON.stringify(committed.toSorted())) {
-    violations.push(
-      finding("consent-authorization-mutation-enumeration-drift", "executed receipts do not equal the committed list", {
-        missing: committed.filter((caseId) => !executed.includes(caseId)),
-        unexpected: executed.filter((caseId) => !committed.includes(caseId)),
-      }),
-    );
-  }
-  if (aggregate.counts.total !== committed.length) {
-    violations.push(
-      finding("consent-authorization-mutation-count-drift", "executed total does not equal the committed total", {
-        expected: committed.length,
-        observed: aggregate.counts.total,
-      }),
-    );
-  }
-  for (const key of ["candidateGreen", "mutantRed", "active", "preserved"]) {
-    if (aggregate.counts[key] !== aggregate.counts.total) {
-      violations.push(
-        finding("consent-authorization-mutation-incomplete", `${key} does not cover every executed case`, {
-          key,
-          expected: aggregate.counts.total,
-          observed: aggregate.counts[key],
-        }),
-      );
-    }
-  }
-
-  // Provenance authority. The aggregate and every receipt it binds are checked
-  // against one live expectation, and each receipt is checked against the
-  // aggregate as well, so no receipt can be fresh in the aggregate and stale in
-  // itself or the other way round.
-  const { expectedProvenance = null, receipts = null } = options;
-  if (expectedProvenance) {
-    violations.push(...collectMutationProvenanceViolations("aggregate", aggregate.provenance, expectedProvenance));
-  }
-  if (Array.isArray(receipts)) {
-    const bound = new Map(aggregate.receipts.map((entry) => [entry.caseId, entry]));
-    for (const receipt of receipts) {
-      const scope = `receipt:${receipt?.caseId ?? "unnamed"}`;
-      if (expectedProvenance) {
-        violations.push(...collectMutationProvenanceViolations(scope, receipt?.provenance, expectedProvenance));
-      }
-      violations.push(
-        ...collectMutationProvenanceViolations(`${scope}/aggregate`, receipt?.provenance, aggregate.provenance),
-      );
-      const entry = bound.get(receipt?.caseId);
-      const digest = sha256(JSON.stringify(receipt));
-      if (!entry || entry.sha256 !== digest) {
-        violations.push(
-          finding(
-            "consent-authorization-mutation-receipt-digest-mismatch",
-            `${scope}: the aggregate does not bind this receipt's exact bytes`,
-            { scope, expected: entry?.sha256 ?? null, observed: digest },
-          ),
-        );
-      }
-    }
-  }
-  return violations;
 }
 
 /* ------------------------------------------------------------------------ */
