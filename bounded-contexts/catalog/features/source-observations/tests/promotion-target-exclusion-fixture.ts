@@ -19,6 +19,7 @@ import {
   requireSourceObservationMappingContract,
 } from "../api/source-observation-promotion-execution";
 import { resolvePromotionReferenceHierarchy } from "../api/source-observation-promotion-reference-hierarchy";
+import type { CatalogProviderPromotionPicturePlan } from "../api/promotion/provider-promotion-command-planner";
 import { sourceObservationTargetId, type PromotionTargetKey } from "../api/promotion/promotion-target-identity";
 import {
   createPostgresPromotionTargetExclusion,
@@ -81,8 +82,13 @@ export function usePromotionTargetExclusionFixture(
     return mapped.observation;
   }
 
-  async function retainedPlan(id: string, reference?: string) {
-    const observation = await record(id, reference);
+  async function retainedPlan(
+    id: string,
+    reference?: string,
+    overrides?: Partial<typeof fixture>,
+    picturePlan?: CatalogProviderPromotionPicturePlan,
+  ) {
+    const observation = await record(id, reference, overrides);
     const normalized = requireCatalogItemPromotionObservation(observation.normalized, observation.providerKey);
     const profile = await requireCatalogPromotionProfileVersion(
       services.providerIntegrationProfiles,
@@ -114,6 +120,7 @@ export function usePromotionTargetExclusionFixture(
       providerProfileVersion: profile,
       catalogMapping: await loadCatalogItemPromotionProfile(deps, profile.profile),
       promoteAsDraft: false,
+      picturePlan,
     });
     if (planned.status !== "planned") throw new Error(JSON.stringify(planned.diagnostics));
     return { targetId, plan: planned.plan, observation, normalized, profile, deps };

@@ -1,6 +1,11 @@
 //! A card's printing or edition ("Nonfoil", "Parallel Set - Reverse Foil"), which tells apart cards
 //! that share a title and a set line. The words are the card's own game's, as Catalog stores them.
-use crate::api::Item;
+use std::{collections::BTreeMap, time::Duration};
+
+use crate::{
+    api::{CartLine, Item, ListingRow, OfferMatch, Search as _, SellListRow, SellerListing, SessionLine, SubmittedOffer},
+    app::Config,
+};
 
 /// The item's field that holds it (`fields.cardVariant` in Catalog's seed).
 const FIELD: &str = "fld_seed_card_variant";
@@ -49,6 +54,83 @@ pub fn named(title: &str, printing: Option<&str>) -> String {
 pub fn identity(title: &str, subtitle: Option<&str>, printing: Option<&str>) -> String {
     let subtitle = subtitle.map(str::trim).filter(|subtitle| !subtitle.is_empty());
     std::iter::once(title).chain(subtitle).chain(unsaid(printing, subtitle)).collect::<Vec<_>>().join(", ")
+}
+
+/// How long a page waits for its rows' printings (`Config::printings_wait`).
+pub const WAIT: Duration = Duration::from_millis(300);
+/// The items Discovery's read takes at once (`MAX_CARD_VARIANT_ITEMS`).
+const AT_ONCE: usize = 250;
+
+/// A row that names its catalog item, from a context that keeps no printing of it.
+pub trait Row {
+    fn item(&self) -> &str;
+    fn printing(&mut self) -> &mut Option<String>;
+}
+
+macro_rules! rows {
+    ($($row:ty: $item:ident),+ $(,)?) => {
+        $(impl Row for $row {
+            fn item(&self) -> &str {
+                &self.$item
+            }
+            fn printing(&mut self) -> &mut Option<String> {
+                &mut self.card_variant
+            }
+        })+
+    };
+}
+
+rows! {
+    CartLine: catalog_catalog_item_id,
+    SessionLine: catalog_item_id,
+    SellListRow: catalog_catalog_item_id,
+    SubmittedOffer: catalog_catalog_item_id,
+    OfferMatch: catalog_catalog_item_id,
+    ListingRow: catalog_catalog_item_id,
+    SellerListing: catalog_catalog_item_id,
+}
+
+/// The printings of a page's items, by item. They are public, so they are read for no one in
+/// particular, in one request, and only to be shown: a page whose read of them fails or is slow is
+/// drawn without them.
+#[derive(Default)]
+pub struct Printings(BTreeMap<String, String>);
+
+impl Printings {
+    pub async fn of<'a, R: Row + 'a>(config: &Config, rows: impl IntoIterator<Item = &'a R>) -> Self {
+        let mut items: Vec<&str> = Vec::new();
+        for item in rows.into_iter().map(Row::item).filter(|item| !item.is_empty()) {
+            if items.len() < AT_ONCE && !items.contains(&item) {
+                items.push(item);
+            }
+        }
+        if items.is_empty() {
+            return Self::default();
+        }
+        match tokio::time::timeout(config.printings_wait, config.anonymous().card_variants(&items)).await {
+            Ok(Ok(printings)) => Self(printings),
+            Ok(Err(error)) => {
+                tracing::warn!("the printings could not be read: {error}");
+                Self::default()
+            }
+            Err(_) => {
+                tracing::warn!("the printings took too long to read");
+                Self::default()
+            }
+        }
+    }
+
+    /// Gives each row its printing.
+    pub fn fill<R: Row>(&self, rows: &mut [R]) {
+        for row in rows {
+            *row.printing() = self.0.get(row.item()).cloned();
+        }
+    }
+}
+
+/// Reads the printings of `rows` and gives each its own, where nothing else is read meanwhile.
+pub async fn fill<R: Row>(config: &Config, rows: &mut [R]) {
+    Printings::of(config, &*rows).await.fill(rows);
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ export const inventoryEnglishTranslations = {
     "An import has to be finished within 24 hours. You can still see what happened to each row here. Choose the file again to start a new import; checking a file never changes your stock.",
   "inventory.import.rows.previous": "Previous 100 rows",
   "inventory.import.rows.next": "Next 100 rows",
+  "inventory.page.invalid": "Ask for a page in whole numbers.",
   "inventory.recovery.editing": "Inventory changes are ready.",
   "inventory.recovery.submitting": "Saving your change.",
   "inventory.recovery.confirming": "Checking whether your change was saved. We won't send it again.",

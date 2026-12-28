@@ -350,9 +350,22 @@ describe("Customer Feedback admin API", () => {
     expect(readPort.listAdminQueue).toHaveBeenCalled();
   });
 
+  it("names CSAT to staff who may not view it", async () => {
+    const { app, readPort } = appFor(["customer-feedback.privacy.export-sensitive-feedback"]);
+    const denied = await app.request("/");
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({
+      error: { code: "authorization_forbidden", message: "You don't have access to CSAT operations." },
+    });
+    expect(readPort.readAdminAnalytics).not.toHaveBeenCalled();
+  });
+
   it("keeps export behind the separate capability and neutralizes formula cells", async () => {
     const denied = await appFor(["platform-feedback.view"]).app.request("/export?reason=case-review");
     expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({
+      error: { code: "authorization_forbidden", message: "You don't have permission to export customer feedback." },
+    });
 
     const { app, readPort } = appFor(["customer-feedback.privacy.export-sensitive-feedback"]);
     const response = await app.request("/export?reason=case-review");

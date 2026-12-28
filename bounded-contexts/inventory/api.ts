@@ -71,7 +71,7 @@ export function buildInventoryApi(services: InventoryServices) {
       !actor.permissions.includes(requiredPermission) &&
       !(requiredPermission === "orders.manage" && actor.permissions.includes("guest-checkout.manage")) &&
       !(
-        c.req.method === "GET" &&
+        (c.req.method === "GET" || c.req.method === "HEAD") &&
         c.req.path.includes("/mutation-attempts/") &&
         (actor.permissions.includes("orders.manage") || actor.permissions.includes("guest-checkout.manage"))
       )
