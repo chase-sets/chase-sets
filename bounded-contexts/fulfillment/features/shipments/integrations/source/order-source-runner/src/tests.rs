@@ -243,7 +243,7 @@ fn the_rules_are_the_incumbent_text() {
             COMMON,
             "export function assert(",
             "export function normalizeShippingMethod(",
-            0x7980_3463_b1f6_bd04,
+            0x1ccd_0c80_0b3a_ef5a,
         ),
         (
             ATTEMPT,

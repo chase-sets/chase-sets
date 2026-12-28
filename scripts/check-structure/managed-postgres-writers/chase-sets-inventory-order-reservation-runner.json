@@ -8,6 +8,6 @@
     "src/postgres.rs": "c8d5864936730fa6f904fcd1a9290c8beadecd17c7af45fe0f29aca5b06df6ef",
     "src/receipt.rs": "91d7b6fcf52655a7e06f913366139ed0837eccaef21302e9e94519cf1f42a45d",
     "src/stock.rs": "5db438f0306b2be9fe457c36da7cbfd666254caca70b11189ab3ebf5b3aa51e4",
-    "src/tests.rs": "9fb6b4c30886e82ecc4cb82161b31bf6f9f2b1b95e5bf66aad06e385727fbecb"
+    "src/tests.rs": "e184567711b61923d2707073598e2be2a9a9a0b87c1c821d7e31b6ffb671a40b"
   }
 }
