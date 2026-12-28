@@ -79,6 +79,23 @@ describe("selecting every record a list filter matches", () => {
     expect(page.values.slice(0, -2)).toEqual(ids.values);
   });
 
+  it.each(cases.slice(0, 2))("leaves archived %s out unless they are asked for", async (_name, idColumn, ...rest) => {
+    const [listIds, listPage] = rest;
+    const { db, statements } = matchingRows(idColumn);
+
+    await listPage(db, {});
+    await listIds(db, {});
+    expect(statements).toHaveLength(3);
+    for (const { text } of statements.splice(0)) expect(text).toContain("WHERE status <> 'archived'");
+
+    await listPage(db, { status: "archived" });
+    await listIds(db, { status: "archived" });
+    for (const { text, values } of statements) {
+      expect(text).not.toContain("<> 'archived'");
+      expect(values[0]).toBe("archived");
+    }
+  });
+
   it("previews and changes every match", async () => {
     const { db } = matchingRows("category_id");
     const changed: string[] = [];

@@ -35,14 +35,16 @@ pub struct Action {
     pub event: &'static str,
     /// What the preview says of a record in another status, before it names that.
     pub(crate) blocked: &'static str,
-    /// What the command says of one.
+    /// What the command says of one. It archives some drafts too, but a job never gets that far
+    /// with one: a draft was in no other status when the preview read it.
     pub(crate) refused: &'static str,
 }
 
 macro_rules! subject {
     (
         $jobs:literal, $list:expr, $record:literal, ($first:literal, $firsted:literal),
-        $title:literal, $many:literal, $one:literal, [$($quiet:literal),* $(,)?]
+        $title:literal, $many:literal, $one:literal, ($ends:literal, $bulk:literal),
+        [$($quiet:literal),* $(,)?]
     ) => {
         Subject {
             job: concat!("catalog.authoring.", $jobs, ".lifecycle"),
@@ -70,8 +72,8 @@ macro_rules! subject {
                     from: "deprecated",
                     to: "archived",
                     event: concat!("catalog.", $record, ".archived"),
-                    blocked: concat!("Only deprecated ", $title, " can be archived."),
-                    refused: concat!("Only deprecated ", $many, " can be archived."),
+                    blocked: concat!("Only deprecated ", $title, " can be archived", $bulk, "."),
+                    refused: concat!("Only ", $ends, " ", $many, " can be archived."),
                 },
             ],
             uncreated: concat!($one, " must be created first."),
@@ -90,6 +92,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Dimensions",
         "dimensions",
         "Dimension",
+        ("deprecated", ""),
         [
             "revised",
             "option-added",
@@ -107,6 +110,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Fields",
         "fields",
         "Field",
+        ("deprecated", ""),
         ["configured"]
     ),
     subject!(
@@ -117,6 +121,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Components",
         "components",
         "Component",
+        ("deprecated", ""),
         [
             "revised",
             "field-rule-added",
@@ -134,6 +139,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Blueprints",
         "blueprints",
         "Blueprint",
+        ("draft or deprecated", " in bulk"),
         [
             "revised",
             "component-attached",
@@ -151,6 +157,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Categories",
         "categories",
         "Category",
+        ("draft or deprecated", " in bulk"),
         ["revised"]
     ),
     subject!(
@@ -161,6 +168,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Reference Types",
         "reference types",
         "Reference type",
+        ("deprecated", ""),
         ["revised"]
     ),
     subject!(
@@ -171,6 +179,7 @@ pub static SUBJECTS: [Subject; 8] = [
         "Reference Records",
         "reference records",
         "Reference record",
+        ("deprecated", ""),
         ["revised", "aliases-resolved"]
     ),
     Subject {
@@ -182,8 +191,8 @@ pub static SUBJECTS: [Subject; 8] = [
             from: "active",
             to: "archived",
             event: "catalog.catalog-item.archived",
-            blocked: "Only active Catalog Items can be archived.",
-            refused: "Only active items can be archived.",
+            blocked: "Only active Catalog Items can be archived in bulk.",
+            refused: "Only draft or active items can be archived.",
         }],
         uncreated: item::UNCREATED,
         created: "catalog.catalog-item.created",

@@ -17,7 +17,7 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import { module as platformOperationsModule } from "../../../index";
 import { createSupportRequestRuntime } from "./runtime";
 import { buildSupportApi, type SupportApiEnv } from "./http";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 import { createEvidenceAccessAudit, EVIDENCE_ACCESS_EVENT, parseEvidenceAccessAttempt } from "./evidence-access-audit";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -25,7 +25,7 @@ if (!databaseBaseUrl && process.env.CI)
   throw new Error("TEST_DATABASE_URL is required for Support evidence access audit tests in CI.");
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const contextNames = ["platform-operations"] as const;
-const actor = evidenceActor("viewer", ["support.view", "support.manage"], true);
+const actor = staffEvidenceActor(true, "acc_buyer");
 const context: EventStoreContext = {
   tenantId: actor.tenantId as never,
   audit: { performedByUserId: actor.userId as never, forAccountId: actor.accountId as never },
@@ -141,7 +141,7 @@ describeDb("durable evidence access authorization, not delivery", () => {
           ? null
           : principal === "base-permission"
             ? evidenceActor("platform-admin", [], true)
-            : evidenceActor("platform-admin", ["support.manage", "support.view"], false, "acc_unrelated");
+            : staffEvidenceActor(false, "acc_unrelated");
       const { app, storage } = fixture(resolved);
       const request = new Request(`http://localhost/support-requests/${caseId}/attachments`, {
         method: "POST",

@@ -26,6 +26,7 @@ pub static TABLE: Table = Table {
     id: "field_id",
     plural: "Fields",
     begin: ("activate", "activated"),
+    drafts_end: false,
     order: "key ASC",
     searched: &["key", "name"],
     equal: &[("value_type", "valueType")],

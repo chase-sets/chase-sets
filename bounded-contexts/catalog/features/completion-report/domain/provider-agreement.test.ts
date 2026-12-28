@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizedObservation } from "../../../support/test-support/source-observation-fixtures";
 import type { CatalogMergeCandidateIdentity } from "../../source-observations/domain/catalog-merge-candidate";
+import type { SourceObservationNormalized } from "../../source-observations/domain/domain";
 import { classifyProviderAgreement } from "./provider-agreement";
 
 describe("classifyProviderAgreement", () => {
@@ -69,5 +70,41 @@ describe("classifyProviderAgreement", () => {
         field.agreed + field["single-source"] + field.mismatch + field.absent + field["intra-provider-conflict"],
       ).toBe(4);
     }
+  });
+
+  it("does not count a card's own release date and its set's as a mismatch", () => {
+    const identity: CatalogMergeCandidateIdentity = {
+      scopeRecordId: "scope_one",
+      collectorNumber: "157",
+      languageCode: "en",
+      productForm: "magic-card-print",
+      variantKey: null,
+      barcode: null,
+    };
+    const candidate = (dates: Readonly<Record<string, string>>) => ({
+      productDomain: "magic",
+      members: Object.entries(dates).map(([providerKey, releaseDate]) => ({
+        providerKey,
+        row: {
+          normalized: {
+            ...normalizedObservation({}),
+            kind: "magic-card-print",
+            releaseDate,
+          } as unknown as SourceObservationNormalized,
+        },
+        identity,
+      })),
+    });
+    const { releaseDate } = classifyProviderAgreement(
+      ["magic"],
+      [
+        candidate({ mtgjson: "2025-06-13", scryfall: "2025-12-05" }),
+        candidate({ mtgjson: "2025-06-13", scryfall: "2025-06-13" }),
+        candidate({ mtgjson: "2025-06-13", unlisted: "2025-12-05" }),
+      ],
+    ).magic!.fields;
+
+    expect(releaseDate).toMatchObject({ "single-source": 1, agreed: 1, mismatch: 1 });
+    expect(releaseDate.mismatchPairs).toEqual({ "mtgjson|unlisted": 1 });
   });
 });
