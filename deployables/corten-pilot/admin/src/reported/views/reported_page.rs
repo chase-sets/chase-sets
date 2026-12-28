@@ -377,6 +377,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                     <Fact label={t.reported_auto_unlisted_at()} value={&when(t, item.auto_unlisted_at.as_deref())} />
                 </dl>
                 <form class={Moderate} method="post" action={&here}>
+                    <input type="hidden" name={f.action_id} value={&screen.action_id}>
                     if item.acknowledgeable() {
                         <div class={Actions}>
                             <button type="submit" class={primary()} name={f.action} value={ACKNOWLEDGE}>
@@ -680,6 +681,7 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                     <RiskFact label={t.risk_last_triggered()} value={&risk_when(t, alert.last_triggered_at.as_deref())} />
                 </dl>
                 <form class={Moderate} method="post" action={&here}>
+                    <input type="hidden" name={f.action_id} value={&screen.action_id}>
                     <label class={Field}>
                         <span>{t.risk_action_note()}</span>
                         <span class={Muted}>{t.risk_action_note_limit(risk::NOTE_MAX)}</span>

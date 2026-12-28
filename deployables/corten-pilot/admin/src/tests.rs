@@ -8299,7 +8299,12 @@ async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() 
         writes.map(|c| c.headers.get("idempotency-key").map(|id| id.to_str().unwrap().to_owned())).collect()
     };
     for (at, prefix, action, refused) in [
-        ("/support/reported-content/listing/lst_1", "rca", "unlist", ("/support/reported-content/review/rev_1", "withdraw-review")),
+        (
+            "/support/reported-content/listing/lst_1",
+            "rca",
+            "unlist",
+            ("/support/reported-content/review/rev_1", "withdraw-review"),
+        ),
         (
             "/support/risk-alerts/ral_1",
             "raa",
