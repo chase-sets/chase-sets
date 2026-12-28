@@ -16365,6 +16365,17 @@ fn supply_item(id: &str, title: &str, measured: bool) -> Value {
     })
 }
 
+/// `inv_card`: a raw, near mint Charizard, which needs no photos.
+fn supply_card() -> Value {
+    let mut card = supply_item("inv_card", "Charizard", true);
+    card["catalog_catalog_item_id"] = json!("cat_card");
+    card["item_subtitle"] = json!("Base Set");
+    card["selected_options"] =
+        json!([{ "dimensionId": "dim_form", "optionId": "chc_raw" }, { "dimensionId": "dim_condition", "optionId": "chc_nm" }]);
+    card["product_summary"] = json!("Form: raw | Condition: near-mint");
+    card
+}
+
 /// A multipart body's fields as (name, filename, value), parted at the boundary its type names.
 fn multipart_fields(headers: &HeaderMap, body: &str) -> Option<Vec<(String, Option<String>, String)>> {
     let kind = headers.get(header::CONTENT_TYPE)?.to_str().ok()?;
@@ -16401,7 +16412,11 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             let items = match query.split('&').find_map(|p| p.strip_prefix("inventoryItemId=")) {
                 Some(id @ ("inv_late" | "inv_missing")) => vec![supply_item(id, "Late box", true)],
                 Some(_) => vec![],
-                None => vec![supply_item("inv_etb", "Elite Trainer Box", true), supply_item("inv_bare", "Bare box", false)],
+                None => vec![
+                    supply_item("inv_etb", "Elite Trainer Box", true),
+                    supply_item("inv_bare", "Bare box", false),
+                    supply_card(),
+                ],
             };
             Some(Json(json!({ "items": items })).into_response())
         }
@@ -16420,6 +16435,13 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         ("POST", READINESS_PREVIEW) if sent["inventoryItemId"] == "inv_unread" => {
             Some(StatusCode::SERVICE_UNAVAILABLE.into_response())
         }
+        ("POST", READINESS_PREVIEW) if sent["inventoryItemId"] == "inv_card" => Some(
+            Json(json!({
+                "ready": true, "requirements": { "requiredSlots": [] }, "nextActions": [],
+                "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
+            }))
+            .into_response(),
+        ),
         ("POST", READINESS_PREVIEW) => {
             let complete = sent["inventoryItemId"] == "inv_etb";
             let slot = |id: &str, view: &str| json!({ "slotId": id, "viewKind": view, "satisfied": complete, "unmetCode": if complete { Value::Null } else { json!("slot-missing") } });
@@ -16810,6 +16832,222 @@ async fn a_new_listing_is_priced_in_dollars_without_asking() {
         .await;
     assert!(text(&html).contains("Price in US dollars") && !html.contains("priceCurrencyCode"), "{html}");
     assert!(!html.contains(r#"value="45.00""#), "another currency's price is not a price in dollars: {html}");
+}
+
+/// Create listing at `query`, as the page or, with the script, as the form's parts.
+async fn new_listing(pilot: &Pilot, query: &str, script: bool) -> String {
+    let mut req = get(&format!("{LISTING_NEW}?{query}"), Some("lister"));
+    if script {
+        req.headers_mut().insert("corten", "action".parse().unwrap());
+    }
+    let (status, _, html) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    html
+}
+
+/// A control's opening tag, found by an attribute only it has.
+fn tag_with<'a>(html: &'a str, attribute: &str) -> &'a str {
+    let at = html.find(attribute).unwrap_or_else(|| panic!("no {attribute}: {html}"));
+    &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()]
+}
+
+/// A product option's select, or none.
+fn option_select<'a>(html: &'a str, dimension: &str) -> Option<&'a str> {
+    html.split("<select")
+        .skip(1)
+        .map(|s| s.split("</select>").next().unwrap())
+        .find(|s| s.contains(&format!("option.{dimension}\"")))
+}
+
+const CHOSEN_NOTHING: &str = r#"<option value="" selected>"#;
+
+#[tokio::test]
+async fn a_listing_from_stock_shows_that_stock_and_no_options_to_choose() {
+    let pilot = Pilot::new().await;
+    for script in [false, true] {
+        // Another item was on the page when the stock was chosen: the stock is what the create lists.
+        let elsewhere = "inventoryItemId=inv_card&catalogItemId=cat_slab&option.dim_form=slab&redraw=stock";
+        for asked in ["inventoryItemId=inv_card", elsewhere] {
+            let html = new_listing(&pilot, asked, script).await;
+            let page = text(&html);
+            assert!(page.contains("Charizard Base Set Form Raw Condition Near Mint"), "{asked}: {page}");
+            assert!(page.contains("Selling from your stock"), "{asked}: {page}");
+            assert!(!page.contains("Ponyta") && !html.contains(r#"<select name="option."#), "{asked}: {html}");
+            assert!(!html.contains(r#"name="q""#), "the stock is the item, so there is none to look for: {html}");
+            assert!(!tag_with(&html, r#"value="create-listing""#).contains(" disabled"), "{html}");
+        }
+        // Leaving the stock goes back to the item that was there.
+        let html = new_listing(&pilot, elsewhere, script).await;
+        assert!(html.contains(r#"<input type="hidden" name="catalogItemId" value="cat_slab">"#), "{html}");
+        assert!(html.contains(r#"<input type="hidden" name="option.dim_form" value="slab">"#), "{html}");
+        let back = "inventoryItemId=&catalogItemId=cat_slab&option.dim_form=slab&redraw=stock";
+        let html = new_listing(&pilot, back, script).await;
+        assert!(text(&html).contains("Ponyta Base Set #60") && !text(&html).contains("Selling from your stock"), "{html}");
+        assert!(option_select(&html, "dim_form").unwrap().contains(r#"value="slab" selected"#), "{html}");
+        // Another item, asked for or chosen, is not the stock any more.
+        let html = new_listing(&pilot, "inventoryItemId=inv_card&change=1", script).await;
+        assert!(html.contains(r#"name="q""#) && !text(&html).contains("Selling from your stock"), "{html}");
+        let html = new_listing(&pilot, "inventoryItemId=inv_card&choose=cat_slab", script).await;
+        assert!(text(&html).contains("Ponyta") && !text(&html).contains("Selling from your stock"), "{html}");
+        assert!(!html.contains(r#"value="inv_card" selected"#), "{html}");
+    }
+    // Refused, the form still shows the stock.
+    let mut fields = inventory_create(ATTEMPT, "create-listing", "inv_card", "1.00");
+    fields.extend([("stockShown", "inv_card"), ("catalogItemId", "cat_slab"), ("option.dim_form", "slab")]);
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains("below the marketplace minimum") && page.contains("Form Raw Condition Near Mint"), "{page}");
+    assert!(!html.contains(r#"<select name="option."#), "{html}");
+    // And saved, the listing is the stock's.
+    let fields: Vec<_> =
+        fields.into_iter().map(|(name, value)| (name, if name == "priceAmount" { "45.00" } else { value })).collect();
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(created(&pilot, LISTED)["inventoryItemId"], "inv_card");
+}
+
+/// Without the script the stock select can change under an item the page still shows: neither the
+/// stock nor that item is listed until the page has shown what will be.
+#[tokio::test]
+async fn stock_chosen_or_left_after_the_page_was_drawn_is_shown_before_it_is_listed() {
+    let pilot = Pilot::new().await;
+    let says = "You changed which stock to sell from. Check the item, then try again.";
+    let card = [("catalogItemId", "cat_card"), ("option.dim_form", "chc_raw"), ("option.dim_condition", "chc_lp")];
+    for (shown, sent, item) in [
+        (Some(""), "inv_etb", "Elite Trainer Box Sealed"),
+        // A page drawn before the form said what it showed.
+        (None, "inv_etb", "Elite Trainer Box Sealed"),
+        (Some("inv_etb"), "", "Charizard Base Set"),
+    ] {
+        for intent in ["create-listing", "create-and-publish-listing"] {
+            let mut fields = inventory_create(ATTEMPT, intent, sent, "45.00");
+            fields.extend(card);
+            fields.extend(shown.map(|shown| ("stockShown", shown)));
+            let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+            let page = text(&html);
+            assert!(page.contains(says) && page.contains(item), "{shown:?} {sent}: {page}");
+            assert!(html.contains(&format!(r#"name="stockShown" value="{sent}""#)), "{html}");
+            assert!(html.contains(r#"value="45.00""#), "what was typed is kept: {html}");
+        }
+    }
+    assert_eq!(create_calls(&pilot), 0);
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == ENSURE), "no stock is made either");
+}
+
+#[tokio::test]
+async fn a_required_option_is_the_sellers_to_choose_and_a_missing_one_is_named() {
+    let pilot = Pilot::new().await;
+    let html = new_listing(&pilot, "choose=cat_slab&priceAmount=45.00", false).await;
+    assert!(option_select(&html, "dim_form").unwrap().contains(CHOSEN_NOTHING), "{html}");
+    assert!(option_select(&html, "dim_company").is_none() && option_select(&html, "dim_grade").is_none(), "{html}");
+    // Saving says what is missing; it is not a button that does nothing.
+    assert!(!tag_with(&html, r#"value="create-listing""#).contains(" disabled"), "{html}");
+    assert!(!html.contains(r#"aria-invalid="true""#), "nothing is wrong before it is sent: {html}");
+    // What the price pays does not wait for the options.
+    assert!(!tag_with(&html, r#"name="preview""#).contains(" disabled"), "{html}");
+    let html = new_listing(&pilot, "catalogItemId=cat_slab&priceAmount=45.00&preview=1", false).await;
+    assert!(text(&html).contains("At $45.00 you get $40.50"), "{html}");
+    assert!(!html.contains(r#"aria-invalid="true""#), "{html}");
+
+    // Given options are kept, whoever gave them, and only the rest are asked for.
+    let given = r#"[{"dimensionId":"dim_form","optionId":"slab"},{"dimensionId":"dim_grade","optionId":"mint"}]"#;
+    let html = new_listing(&pilot, &format!("catalogItemId=cat_slab&selectedOptions={}", crate::api::segment(given)), true).await;
+    assert!(option_select(&html, "dim_form").unwrap().contains(r#"value="slab" selected"#), "{html}");
+    assert!(option_select(&html, "dim_grade").unwrap().contains(r#"value="mint" selected"#), "{html}");
+    assert!(option_select(&html, "dim_company").unwrap().contains(CHOSEN_NOTHING), "{html}");
+    // The only choice there is stays chosen, and changing the form is not the catalog's change.
+    let html =
+        new_listing(&pilot, "catalogItemId=cat_card&option.dim_form=chc_graded&option.dim_condition=chc_nm&redraw=1", true).await;
+    assert!(option_select(&html, "dim_grade").unwrap().contains(r#"value="chc_grade_10" selected"#), "{html}");
+    assert!(!text(&html).contains("The options for this product changed"), "{html}");
+
+    let fields = [
+        ("attempt", ATTEMPT),
+        ("intent", "create-listing"),
+        ("stockShown", ""),
+        ("inventoryItemId", ""),
+        ("catalogItemId", "cat_slab"),
+        ("option.dim_form", "slab"),
+        ("option.dim_grade", "mint"),
+        ("priceAmount", "45.00"),
+    ];
+    for intent in ["create-listing", "create-and-publish-listing"] {
+        let fields = fields.map(|(name, value)| (name, if name == "intent" { intent } else { value }));
+        let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let page = text(&html);
+        assert!(page.contains("Choose every product option to list this item."), "{page}");
+        assert!(page.contains("Choose the Grading Company.") && !page.contains("Choose the Grade."), "{page}");
+        let company = option_select(&html, "dim_company").unwrap();
+        assert!(company.contains(r#"aria-invalid="true" aria-describedby="missing-option-dim_company""#), "{company}");
+        assert!(html.contains(r#"id="missing-option-dim_company""#), "{html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "{html}");
+        assert!(option_select(&html, "dim_grade").unwrap().contains(r#"value="mint" selected"#), "the rest is kept: {html}");
+    }
+    assert_eq!(create_calls(&pilot), 0);
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == ENSURE), "nothing is made of a guess");
+}
+
+/// Add stock and an import row's fix use the same choices.
+#[tokio::test]
+async fn stock_is_added_and_an_import_row_fixed_only_as_what_the_seller_chose() {
+    let pilot = Pilot::new().await;
+    let row = format!("{IMPORTS_SCREEN}/imb_1?resolveRowId=row_2&storageLocationId=loc_main&");
+    let apply = "/rows/row_2/resolve\" disabled";
+    for (page, form, off) in [
+        ("/account/inventory?".to_owned(), r#"data-surface-role="inventory-create""#, r#"type="submit" disabled"#),
+        (row, r#"id="fix-dialog""#, apply),
+    ] {
+        let read = async |asked: &str| {
+            let (status, _, html) = pilot.send(get(&format!("{page}{asked}"), Some("seller"))).await;
+            assert_eq!(status, StatusCode::OK, "{html}");
+            html.split_once(form).expect("the form").1.to_owned()
+        };
+        let html = read("choose=cat_slab").await;
+        assert!(option_select(&html, "dim_form").unwrap().contains(CHOSEN_NOTHING), "{html}");
+        assert!(text(&html).contains("Still to choose: Form") && html.contains(off), "{html}");
+        let html = read("catalogItemId=cat_slab&option.dim_form=slab&redraw=1").await;
+        assert!(text(&html).contains("Still to choose: Grading Company, Grade") && html.contains(off), "{html}");
+        let html = read("catalogItemId=cat_slab&option.dim_form=raw&redraw=1").await;
+        assert!(!text(&html).contains("Still to choose") && !html.contains(off), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn photos_a_listing_does_not_need_are_optional_not_unwelcome() {
+    let pilot = Pilot::new().await;
+    let says = "Photos are optional You can add some to show buyers the exact item.";
+    let html = new_listing(&pilot, "inventoryItemId=inv_card", false).await;
+    assert!(text(&html).contains(says) && !text(&html).contains("No photos needed"), "{html}");
+    // The listing's own page, while photos can be added and none is needed.
+    for (id, optional) in [("lst_bare", true), ("lst_bare_active", false), ("lst_draft", false), ("lst_counted", false)] {
+        let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert_eq!(text(&html).contains(says), optional, "{id}: {html}");
+    }
+}
+
+/// A buyer who chose Sell to make an offer finds nothing to accept, and the way to the offer.
+#[tokio::test]
+async fn the_sell_side_with_nothing_to_accept_leads_a_buyer_to_make_an_offer() {
+    let pilot = Pilot::new().await;
+    let options = "dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm";
+    let (_, _, html) = pilot.send(get(&format!("/items/unlisted?market=sell&{options}"), None)).await;
+    assert!(text(&html).contains("There are no offers to accept right now. Want to buy it? Make an offer"), "{html}");
+    let to = format!("/items/unlisted?{}#make-offer", options.replace('&', "&amp;"));
+    assert_eq!(hrefs(&html, "Make an offer"), [to], "{html}");
+    let (_, _, buy) = pilot.send(get(&format!("/items/unlisted?{options}"), None)).await;
+    assert!(tag_with(&buy, r#"id="make-offer""#).starts_with("<details"), "{buy}");
+    // Not where the Buy side has no offer to make yet, where there are offers, or beside the offer form.
+    for page in [
+        "/items/unlisted?market=sell",
+        SELL_PAGE,
+        "/items/unlisted?book=offers&dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm",
+    ] {
+        let (_, _, html) = pilot.send(get(page, None)).await;
+        assert!(!text(&html).contains("Want to buy it?"), "{page}: {html}");
+    }
 }
 
 #[tokio::test]
