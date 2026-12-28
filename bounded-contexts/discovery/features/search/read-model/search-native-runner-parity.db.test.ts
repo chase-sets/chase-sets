@@ -147,6 +147,26 @@ it.skipIf(!config)(
         await parity(changed);
         expect(await fence("search-native", changed)).toBeGreaterThan(incumbentToken);
 
+        // An option revision that does not name the clauses keeps them; an empty list clears them.
+        const clauses = [{ dimensionId: "form", optionIds: ["slab"] }, { dimensionId: "lang" }];
+        for (const [revision, stored] of [
+          [{ appliesWhen: clauses }, clauses],
+          [{ appliesWhen: null }, clauses],
+          [{}, clauses],
+          [{ appliesWhen: [] }, []],
+        ] as const) {
+          const option = { optionId: "mint", label: "Mint", numericValue: 9.5, ...revision };
+          const at = Number(
+            (await append("catalog.dimension-grade", "dimension.option-revised", option)).globalPosition,
+          );
+          expect(await probe(at, 1)).toBe("matched");
+          await ts();
+          await parity(at);
+          expect(
+            (await native.query("SELECT applies_when FROM discovery_search_catalog_dimension_options")).rows,
+          ).toEqual([{ applies_when: stored }]);
+        }
+
         // Explicitly install a rebuilding marker with work waiting. The native
         // pass must neither drive the reset nor consume the pending fact.
         const before = await rows(native),

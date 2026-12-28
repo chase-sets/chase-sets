@@ -2,7 +2,7 @@ use crate::{
     ADAPTER, Export, INVALID, Identity, JOB_KIND, MODE, REUSED, SOURCE, UNIT_KIND, context,
     notification, queued, snapshot,
 };
-use chase_sets_inventory_import_retention_runner::postgres::SHADOWS;
+use chase_sets_inventory_import_retention_runner::postgres::{REPLACED, SHADOWS};
 use chase_sets_projection_runner::{
     js,
     postgres::{Error, Handler, append::now, row::iso_millis, steps::Steps},
@@ -100,8 +100,8 @@ pub enum Outcome {
 
 /// `ingestConnectorLiveSnapshot`: queues the check of one export and marks the
 /// connection's older ones as replaced, in one transaction under the
-/// connection's lock. The same export again changes nothing, so an end that is
-/// not confirmed is safe to repeat. One whose rows are not all staged by `until` of
+/// connection's lock. A second one ends the checks still open of those. The same
+/// export again changes nothing, so an end that is not confirmed is safe to repeat. One whose rows are not all staged by `until` of
 /// the pass is `Error::Database`, with nothing written.
 pub async fn check(
     steps: &mut Steps<'_>,
@@ -114,11 +114,19 @@ pub async fn check(
         return Err(Error::Handler);
     }
     let until = Instant::now() + until.saturating_sub(steps.elapsed());
-    steps
+    let outcome = steps
         .on(INVENTORY, async |handler: &mut Handler<'_>| {
             ingest(handler, export, until).await
         })
-        .await
+        .await?;
+    // It waits for the row a worker is storing, which may wait for a marker the first holds.
+    steps
+        .on(INVENTORY, async |handler: &mut Handler<'_>| {
+            let of: [&(dyn ToSql + Sync); 2] = [&Some(export.account), &Some(export.connection)];
+            execute(handler, REPLACED, &of).await
+        })
+        .await?;
+    Ok(outcome)
 }
 
 async fn ingest(

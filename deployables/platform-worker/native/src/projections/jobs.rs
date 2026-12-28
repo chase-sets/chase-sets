@@ -193,11 +193,18 @@ pub const PAID: &[&str] = &[
 pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
 pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 
-/// The job that settles wallet fundings. The worker says with it whether Settlement
-/// holds added funds (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
+/// The job that settles wallet fundings, and the group that turns them into added
+/// funds. The worker says with either whether Settlement holds added funds
+/// (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
 pub const FUNDING: &str = "payments.wallet-funding-reconciliation";
 pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";
-pub use wallet_fundings::prepaid_balance;
+pub const FUNDING_GROUP: &str = "funding-source";
+
+/// Says it to both, once. Whether this was the first time.
+pub fn prepaid_balance(on: bool) -> bool {
+    wallet_fundings::prepaid_balance(on)
+        && chase_sets_settlement_wallet_funding_source_runner::postgres::prepaid_balance(on)
+}
 
 /// The jobs that ask EasyPost. The worker names its account with them (`EASYPOST_KEY`,
 /// `EASYPOST_MODE` and, for another address than EasyPost's own, `EASYPOST_BASE`),

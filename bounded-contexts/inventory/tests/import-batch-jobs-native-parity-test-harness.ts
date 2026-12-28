@@ -582,6 +582,13 @@ async function importJobs(admin: PgTransactionalPool, config: Configuration, sta
     const table = "inventory_import_connector_shadows";
     await admin.query(`DELETE FROM ${schemas.native}.${table}`);
     await admin.query(`INSERT INTO ${schemas.native}.${table} SELECT * FROM ${schemas.inc}.${table}`);
+    // The checks of the exports it replaced ended with it.
+    await admin.query(`UPDATE ${schemas.native}.inventory_import_batch_jobs AS job
+      SET status=ended.status,error_message=ended.error_message,claim_owner_id=NULL,claimed_until=NULL,
+        completed_at=ended.completed_at,updated_at=ended.updated_at
+      FROM ${schemas.inc}.inventory_import_batch_jobs AS ended
+      WHERE ended.job_id=job.job_id AND job.status IN ('queued','running')
+        AND ended.error_message='import_check_replaced_by_newer_export'`);
     const [job] = await all(inc, "SELECT job_id FROM inventory_import_batch_jobs WHERE payload->>'batchId'=$1", [
       batchId,
     ]);
