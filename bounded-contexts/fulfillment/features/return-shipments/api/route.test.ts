@@ -87,7 +87,11 @@ describe("return intake API authorization", () => {
       const response = await appWithActor(service, resolveRolePermissions(role), role).request(
         `/operations/return-intake${path}`,
         method === "POST"
-          ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ facilityId: "fac_east" }) }
+          ? {
+              method,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ facilityId: "fac_east" }),
+            }
           : { method },
       );
       expect(response.status).toBe(403);
