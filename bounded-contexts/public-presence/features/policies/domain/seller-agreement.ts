@@ -203,8 +203,8 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/help/domain/articles/getting-paid.en.md",
-          "infrastructure/stripe-payments/index.ts:2068-2088",
-          "infrastructure/stripe-connect/index.ts:1100-1156",
+          "infrastructure/stripe-payments/index.ts:1979-1999",
+          "infrastructure/stripe-connect/index.ts:997-1053",
           "bounded-contexts/public-presence/features/help/domain/articles/order-protection.en.md",
           "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout requests blocked while readiness is not ready)",
           'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1571 ("blocks payout requests until payout readiness is ready")',

@@ -347,6 +347,8 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       listingPhotoImageWork: imageWork.listingPhoto,
       listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
+      // One queue for both, so their photos together stay within the process's memory.
+      returnIntakeEvidenceCanonicalizer: supportEvidenceCanonicalizer,
       supportEvidenceAttachmentStorage,
       supportEvidenceCanonicalizer,
       ...createTaxQuoteHostPort(config),
