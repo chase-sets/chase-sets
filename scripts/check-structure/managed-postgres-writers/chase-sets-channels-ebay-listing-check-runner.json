@@ -13,6 +13,7 @@
     "src/moves.rs": "ecf74c5d73f15fb66aa21a2f20d85f4e495f283d472822df3eb3329ab2b5da1f",
     "src/offers.rs": "bb703127745766e66213d1cb9f27186cd3fc4232a8350cd0b6d6734e79b041cb",
     "src/postgres.rs": "213f6cd3be9b6228a4aeb5a620c360241b059020e459a8e67c96f17a90411938",
+    "src/postgres/budget.rs": "b764aca7a860f4aed18be22e54ac674dffdbb31d6d64f0ca2e33b47cf58edb68",
     "src/postgres/check.rs": "88d0c88e0ea1a6159e1a5a3e1545d7fe53f7160d728818f0474e56b5e1a4bc41",
     "src/postgres/listings.rs": "d0b45a205de5503c2bfff4517decd80a63d08a4e474a47f7112c0cf3f102e823",
     "src/postgres/sales.rs": "1d0f72552f6c93b8fee3ed462309ec29a76385cec640d91545cef25f813d69de",
