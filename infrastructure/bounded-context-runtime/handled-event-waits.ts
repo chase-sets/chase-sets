@@ -242,9 +242,7 @@ async function readEvents(pool: PgTransactionalPool, after: bigint, through: big
  * binds no parameters, so `sql` may hold integers and a `CODE_NAME` and nothing else that varies.
  */
 async function queryWithinLimit<Row>(pool: PgTransactionalPool, sql: string): Promise<readonly Row[]> {
-  const results: unknown = await pool.query(
-    `SET LOCAL statement_timeout = ${HANDLED_EVENT_QUERY_TIMEOUT_MS}; ${sql}`,
-  );
+  const results: unknown = await pool.query(`SET LOCAL statement_timeout = ${HANDLED_EVENT_QUERY_TIMEOUT_MS}; ${sql}`);
   const rows = Array.isArray(results) && results.length === 2 ? (results[1]?.rows as unknown) : undefined;
   if (!Array.isArray(rows)) throw new Error("The database did not answer a query about handled events.");
   return rows;

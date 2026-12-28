@@ -735,8 +735,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         let read = rule(Method::GET, Waits::All);
         assert_eq!(
-            wait(&MOUNT, &read, &headers, &hosted, patience)
-                .await,
+            wait(&MOUNT, &read, &headers, &hosted, patience).await,
             NOTHING
         );
         headers.insert(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
@@ -745,8 +744,7 @@ mod tests {
             rule(Method::GET, Waits::None),
         ] {
             assert_eq!(
-                wait(&MOUNT, &passes, &headers, &hosted, patience)
-                    .await,
+                wait(&MOUNT, &passes, &headers, &hosted, patience).await,
                 NOTHING
             );
         }
@@ -756,8 +754,7 @@ mod tests {
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         assert_eq!(
-            wait(&MOUNT, &read, &headers, &hosted, patience)
-                .await,
+            wait(&MOUNT, &read, &headers, &hosted, patience).await,
             NOTHING
         );
     }

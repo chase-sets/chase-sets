@@ -49,10 +49,11 @@ async function runGroups(databases: Databases, { projectionGroups }: TypeScriptA
     for (const { targetContextName, projectionName, projectionRevision } of projectionGroups) {
       if (targetContextName !== context) continue;
       const db = databases.on(side, context);
-      await db.query(
-        "INSERT INTO event_projection_group_revisions VALUES ($1, $2, $3, now()) ON CONFLICT DO NOTHING",
-        [context, projectionName, projectionRevision],
-      );
+      await db.query("INSERT INTO event_projection_group_revisions VALUES ($1, $2, $3, now()) ON CONFLICT DO NOTHING", [
+        context,
+        projectionName,
+        projectionRevision,
+      ]);
       await db.query(
         `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
           VALUES ($1, $2, 'active', now()) ON CONFLICT DO NOTHING`,

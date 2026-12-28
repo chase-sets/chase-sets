@@ -279,7 +279,10 @@ export async function handledEvents(bench: Bench) {
 
 /** What the native host logs about the wait of the one read `ask` sends. */
 async function waitLogged({ native }: Bench, ask: () => Promise<unknown>): Promise<string> {
-  const said = () => native().log().match(/Read-after-write freshness evaluated\..*queryFailed=(?:true|false)/gu) ?? [];
+  const said = () =>
+    native()
+      .log()
+      .match(/Read-after-write freshness evaluated\..*queryFailed=(?:true|false)/gu) ?? [];
   const before = said().length;
   await ask();
   // The log comes through a pipe of its own, perhaps after the answer.

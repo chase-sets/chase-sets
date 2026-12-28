@@ -209,7 +209,8 @@ async fn healthy(
         .collect();
     let mut db = db.session().await?;
     let rows = db.batch(&healthy_checkpoints(&wanted.join(", "))).await?;
-    let checkpoint = |row: &SimpleQueryRow| Some((row.get(0)?.to_owned(), row.get(1)?.parse().ok()?));
+    let checkpoint =
+        |row: &SimpleQueryRow| Some((row.get(0)?.to_owned(), row.get(1)?.parse().ok()?));
     let checkpoints: Option<_> = rows.iter().map(checkpoint).collect();
     checkpoints.ok_or(DbError::Column)
 }
@@ -296,8 +297,7 @@ fn head() -> String {
     )
 }
 
-const SEQUENCE: &str =
-    "pg_get_serial_sequence('event_store_events', 'global_position')::regclass";
+const SEQUENCE: &str = "pg_get_serial_sequence('event_store_events', 'global_position')::regclass";
 
 /// `readEvents`: whatever their type, so that only the index on `global_position` serves it and the
 /// range alone bounds the work.
@@ -384,7 +384,13 @@ mod tests {
         }
         for (context, checkpoints) in HANDLED.as_object().unwrap() {
             assert!(is_code_name(context));
-            assert!(checkpoints.as_object().unwrap().keys().all(|key| is_code_name(key)));
+            assert!(
+                checkpoints
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|key| is_code_name(key))
+            );
         }
     }
 
@@ -392,7 +398,8 @@ mod tests {
     fn the_head_is_the_typescript_s_for_a_login_that_may_read_it() {
         let right = format!(" WHERE has_sequence_privilege({SEQUENCE}, 'USAGE, SELECT')");
         assert_eq!(head().matches(&right).count(), 1);
-        let incumbent = include_str!("../../../event-core-postgres/event-store.ts").replace('\r', "");
+        let incumbent =
+            include_str!("../../../event-core-postgres/event-store.ts").replace('\r', "");
         let (_, from) = incumbent.split_once("return `WITH append_fence").unwrap();
         let (sql, _) = from.split_once('`').unwrap();
         let sql = format!("SET LOCAL statement_timeout = 250; WITH append_fence{sql}")
