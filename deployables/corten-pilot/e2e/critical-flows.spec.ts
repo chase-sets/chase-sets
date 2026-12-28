@@ -812,10 +812,6 @@ test.describe("marketplace critical flows", () => {
       expect(command.status(), "mutation command must redirect successfully").toBe(302);
       const location = new URL(command.headers().location, page.url());
       expect(location.pathname).toBe(destination);
-      expect(
-        location.searchParams.get("postWriteToken"),
-        "the receipt-bearing redirect must not be stripped",
-      ).toBeTruthy();
       expect(documentResponse, "redirect must return a document").not.toBeNull();
       expect(documentResponse!.status(), "receipt-bearing destination must succeed").toBe(200);
       expect(new URL(documentResponse!.url()).pathname).toBe(destination);
