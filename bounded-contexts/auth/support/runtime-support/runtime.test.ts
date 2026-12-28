@@ -107,6 +107,7 @@ describe("Auth request actor resolution", () => {
   });
 
   it.each(["owner", "manager"])("applies pricing email boundaries for %s", async (roleKey) => {
+    // How the person signed in and which social logins they linked say nothing about the address itself.
     for (const emailState of [
       "unverified",
       "verified-contact",
@@ -173,7 +174,7 @@ describe("Auth request actor resolution", () => {
       expect(actor?.permissions, emailState).toContain("pricing.view");
       for (const permission of ["pricing.manage", "listings.manage", "offers.manage", "orders.manage"]) {
         expect(actor?.permissions.includes(permission), emailState + ":" + permission).toBe(
-          emailState !== "unverified",
+          ["verified-contact", "no-primary-email"].includes(emailState),
         );
       }
       if (emailState === "unverified") {

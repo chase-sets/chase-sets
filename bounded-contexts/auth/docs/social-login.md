@@ -19,7 +19,8 @@ Providers are composed into Auth through provider-neutral ports. Deployables sup
 6. If the verified email matches an existing user, Identity links the provider identity to that user and Auth starts the normal session journey.
 7. If no matching user exists, Auth asks Identity to create a personal user/account/membership and then links the provider identity.
 8. If email verification cannot be proven, Auth requires the user to authenticate the existing account before a dedicated continuation links the provider subject directly to that authenticated user.
-9. If the user has more than one active membership, Auth uses the existing account-selection continuation.
+9. An email counts as proven only when the provider says it is verified, whether the login was linked just now or earlier. Signing in with a provider that does not say so, or having linked one, proves nothing, and the commerce permissions that need a verified email stay withheld.
+10. If the user has more than one active membership, Auth uses the existing account-selection continuation.
 
 ## Stored Facts
 

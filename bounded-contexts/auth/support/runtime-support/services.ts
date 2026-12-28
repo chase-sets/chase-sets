@@ -363,51 +363,34 @@ export type AuthSessionMembership = Awaited<ReturnType<typeof listActiveAuthMemb
 
 const emailVerificationRestrictedPermissions: ReadonlySet<string> = new Set(EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS);
 
-function hasVerifiedEmailForCommerce(
-  user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null,
-  authenticationMethod: string | null,
-) {
-  if (!user?.primary_email) {
-    return true;
-  }
-
-  const primaryEmail = normalizeAuthEmail(user.primary_email);
-  const contactMethods = Array.isArray(user.contact_methods) ? user.contact_methods : [];
-  const primaryEmailMethod = contactMethods.find(
+/** The User's own Contact Method for an email, or none. */
+export function findEmailContactMethod(user: Readonly<{ contact_methods?: unknown }>, email: string) {
+  const wanted = normalizeAuthEmail(email);
+  const contactMethods: readonly unknown[] = Array.isArray(user.contact_methods) ? user.contact_methods : [];
+  return contactMethods.find(
     (method): method is { type: string; value: string; verifiedAt: string | null } =>
       Boolean(method) &&
       typeof method === "object" &&
       (method as { type?: unknown }).type === "email" &&
       typeof (method as { value?: unknown }).value === "string" &&
-      normalizeAuthEmail((method as { value: string }).value) === primaryEmail,
+      normalizeAuthEmail((method as { value: string }).value) === wanted,
   );
-  if (primaryEmailMethod?.verifiedAt) {
-    return true;
-  }
+}
 
-  const socialLinks = Array.isArray(user.social_login_links) ? user.social_login_links : [];
-  if (
-    socialLinks.some(
-      (link) =>
-        link &&
-        typeof link === "object" &&
-        typeof (link as { email?: unknown }).email === "string" &&
-        normalizeAuthEmail((link as { email: string }).email) === primaryEmail,
-    )
-  ) {
-    return true;
-  }
-
-  return authenticationMethod === "google" || authenticationMethod === "facebook";
+/**
+ * Whether the User's primary email is verified. Only the Contact Method's own verification counts: signing in through
+ * a social provider, or having linked one, proves the address only when the provider says so, and Auth then verifies it.
+ */
+function hasVerifiedEmailForCommerce(user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null) {
+  return !user?.primary_email || Boolean(findEmailContactMethod(user, user.primary_email)?.verifiedAt);
 }
 
 /** The permissions an unverified primary email keeps, and those it withholds with the reason. */
 function restrictPermissionsForUnverifiedEmail(
   permissions: readonly string[],
   user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null,
-  authenticationMethod: string | null,
 ): Readonly<{ permissions: readonly string[]; withheld: readonly ResolvedActorWithheldPermission[] }> {
-  if (hasVerifiedEmailForCommerce(user, authenticationMethod)) {
+  if (hasVerifiedEmailForCommerce(user)) {
     return { permissions, withheld: [] };
   }
 
@@ -919,10 +902,9 @@ async function resolveActorForSession(
   const { permissions, withheld } = restrictPermissionsForUnverifiedEmail(
     resolveRolePermissions(membership.role_key),
     user,
-    session.authentication_method,
   );
   // Grants never widen the unverified-email restriction: such an actor carries none.
-  const capabilityAssignments = hasVerifiedEmailForCommerce(user, session.authentication_method)
+  const capabilityAssignments = hasVerifiedEmailForCommerce(user)
     ? ((await services.identity.listGrantedAccountCapabilities?.(AUTH_BOOTSTRAP_TENANT_ID, session.account_id)) ?? [])
     : [];
 

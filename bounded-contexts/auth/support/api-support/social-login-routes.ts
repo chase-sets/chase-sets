@@ -17,6 +17,7 @@ import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import {
   AdminWorkspaceEligibilityError,
+  findEmailContactMethod,
   listEligibleAdminWorkspaceMemberships,
   startAdminWorkspaceAuth,
   startInteractiveAuth,
@@ -323,8 +324,8 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return redirectToFallback("provider_already_linked");
     }
 
-    let user: Pick<NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>, "user_id" | "status"> | null =
-      null;
+    type SocialUser = NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>;
+    let user: (Pick<SocialUser, "user_id" | "status"> & Partial<Pick<SocialUser, "contact_methods">>) | null = null;
     let created: Readonly<{ accountId: string; membershipId: string; displayName: string }> | null = null;
     const identityWrites: unknown[] = [];
     let emailForNewLink: string | undefined;
@@ -434,6 +435,21 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
         }
       } catch (error) {
         return fallback(socialLoginLinkFailureCode(error));
+      }
+    } else if (profile.email && profile.emailVerified) {
+      // Already linked: the provider's word still proves the address when it is one of the person's own.
+      const method = findEmailContactMethod(user, profile.email);
+      if (method && !method.verifiedAt) {
+        try {
+          identityWrites.push(
+            await identityMutations.verifyEmailContactMethod({
+              userId: user.user_id,
+              email: services.identity.normalizeEmail(profile.email),
+            }),
+          );
+        } catch {
+          return fallback("provider_failed");
+        }
       }
     }
 

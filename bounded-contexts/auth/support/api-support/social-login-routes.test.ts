@@ -102,6 +102,7 @@ function createServices(
     providerFails?: boolean;
     existingUser?: { user_id: string; status: string } | null;
     ownership?: SocialLoginSubjectResolution;
+    contactMethods?: readonly { type: string; value: string; verifiedAt: string | null }[];
     memberships?: readonly {
       membershipId: string;
       accountId: string;
@@ -179,6 +180,7 @@ function createServices(
       getUser: vi.fn(async (userId: string) => ({
         user_id: userId,
         status: "active",
+        ...(options.contactMethods ? { contact_methods: options.contactMethods } : {}),
       })),
       listActiveMembershipsForUser: vi.fn(async () =>
         (
@@ -526,6 +528,46 @@ describe("social login routes", () => {
     expect(response.headers.getSetCookie().join(";")).toContain("chase_sets_session=session_token");
     expect(services.identity.getUserByEmail).not.toHaveBeenCalled();
     expect(mockIdentityMutations.linkSocialLogin).not.toHaveBeenCalled();
+    expect(mockIdentityMutations.verifyEmailContactMethod).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the provider says it is verified", { emailVerified: true, verifiedAt: null }, true],
+    ["the provider does not say so", { emailVerified: false, verifiedAt: null }, false],
+    ["it is proven already", { emailVerified: true, verifiedAt: "2026-05-14T00:00:00.000Z" }, false],
+  ])("marks a linked person's email as proven at sign-in: %s", async (_, state, marks) => {
+    const services = createServices({
+      ownership: { status: "owned", userId: "usr_linked" },
+      profile: { email: "Buyer@Example.com", emailVerified: state.emailVerified },
+      contactMethods: [{ type: "email", value: "buyer@example.com", verifiedAt: state.verifiedAt }],
+    });
+    mockIdentityMutations.verifyEmailContactMethod.mockResolvedValue({ userId: "usr_linked", snapshots: [] });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+    const app = buildApp(services);
+
+    await app.request("/social/google/start?returnTo=/account");
+    const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
+
+    expect(response.headers.get("Location")).toBe("/account");
+    expect(mockIdentityMutations.linkSocialLogin).not.toHaveBeenCalled();
+    expect(mockIdentityMutations.verifyEmailContactMethod.mock.calls).toEqual(
+      marks ? [[{ userId: "usr_linked", email: "buyer@example.com" }]] : [],
+    );
+  });
+
+  it("leaves a linked person's other addresses alone when the provider's email is not one of theirs", async () => {
+    const services = createServices({
+      ownership: { status: "owned", userId: "usr_linked" },
+      profile: { email: "other@example.com", emailVerified: true },
+      contactMethods: [{ type: "email", value: "buyer@example.com", verifiedAt: null }],
+    });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+    const app = buildApp(services);
+
+    await app.request("/social/google/start?returnTo=/account");
+    const response = await app.request("/social/google/callback?state=social_token&code=provider-code");
+
+    expect(response.headers.get("Location")).toBe("/account");
     expect(mockIdentityMutations.verifyEmailContactMethod).not.toHaveBeenCalled();
   });
 
