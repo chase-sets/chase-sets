@@ -259,8 +259,15 @@ fn an_answer_is_read_without_what_xml_may_have_between() {
     let file = br#"<x:ReviseFixedPriceItemResponse a="1" b='2' ><x:Ack >Success</x:Ack ></x:ReviseFixedPriceItemResponse>"#;
     // A space after the name of an end is allowed, as it is after that of a start.
     assert_eq!(answers(file, &["1"]).unwrap()["1"], Answer::Accepted);
-    // The 300 units kept can end within a character, which then becomes U+FFFD.
-    let cut = told(&("a".repeat(299) + "&#128512;"));
-    let expected = "a".repeat(299) + "\u{fffd}";
-    assert_eq!(cut, Some(Answer::Refused(Some(expected))));
+    // Of the 300 units kept, half a character at the end is left out.
+    let (a, card) = (|count| "a".repeat(count), "\u{1f0cf}");
+    for (words, said) in [
+        (a(298) + card + "b", a(298) + card),
+        (a(299) + card + "b", a(299)),
+        (a(299) + "&#x1f0cf;b", a(299)),
+        (card.repeat(200), card.repeat(150)),
+        (a(301), a(300)),
+    ] {
+        assert_eq!(told(&words), Some(Answer::Refused(Some(said))), "{words}");
+    }
 }

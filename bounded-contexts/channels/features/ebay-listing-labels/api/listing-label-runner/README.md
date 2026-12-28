@@ -30,7 +30,7 @@ every page it keeps. Every change of a run asks that this pass still holds it.
    confirmation, stores that the labels are on their way, and uploads the file.
 3. For a file eBay has, it asks for the task's status and then for the result file, and records
    eBay's answer for each label. A message is kept up to 300 UTF-16 units, and half a
-   character at its end becomes a replacement character.
+   character at its end is left out.
 4. A look reads the seller's listings back and records which labels they show.
 
 `due` counts the run or the look taken up, `ran` those that no database failure stopped, and
@@ -69,9 +69,6 @@ every page it keeps. Every change of a run asks that this pass still holds it.
   transaction.
 - What a list read is kept with another digest of the seller's inventory, so a list that one
   runtime began and the other goes on with is read from the beginning.
-- Where what was kept of a list cannot be parsed, the run is tried again every 20 seconds and
-  ends as `incomplete` at the fourth try. The incumbent waits 180 seconds each time and ends it
-  the same way at the fifth.
 - A confirmed run with a stored choice of a type the pass cannot read ends as `incomplete`
   before anything is sent for it, and the seller can ask for a new list. The incumbent reads
   each member of a choice only where it uses it.
@@ -93,7 +90,7 @@ and events written, the schedule and the commit wakes. It covers which listings 
 changes made after the seller confirmed, holds, eBay's failures at every step, its result files,
 damaged rows and the looks at the listings. For the native job alone it ends the process around
 the upload, takes its lease and its run away, cuts its sessions, locks its rows for longer than a
-statement waits, spoils the progress it kept and keeps eBay silent. It also hands a list from one
+statement waits and keeps eBay silent. It also hands a list from one
 runtime to the other halfway, and runs both at once over the same databases.
 
 The Channels role needs:

@@ -114,7 +114,7 @@ fn why(response: &Element) -> Option<String> {
 }
 
 /// eBay's words for the seller, without the markup they can carry. They are kept up to
-/// `SAID` UTF-16 units, and half a character at the end becomes U+FFFD.
+/// `SAID` UTF-16 units, and half a character at the end is left out.
 fn plain(text: &str) -> Option<String> {
     let text = xml::decode(text);
     let mut words = String::with_capacity(text.len());
@@ -131,7 +131,10 @@ fn plain(text: &str) -> Option<String> {
     let blank = |c: char| js::is_whitespace(c) || c < ' ' || c == '\u{7f}';
     let words: Vec<&str> = words.split(blank).filter(|word| !word.is_empty()).collect();
     let units: Vec<u16> = words.join(" ").encode_utf16().take(SAID).collect();
-    (!units.is_empty()).then(|| String::from_utf16_lossy(&units))
+    (!units.is_empty()).then(|| {
+        // PostgreSQL refuses half a character in JSON.
+        char::decode_utf16(units).filter_map(Result::ok).collect()
+    })
 }
 
 /// eBay sends the file as it is, gzipped or zipped.

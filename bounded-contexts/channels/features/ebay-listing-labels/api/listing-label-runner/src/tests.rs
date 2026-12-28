@@ -18,7 +18,7 @@ const RULES: [(&str, &str, &str); 4] = [
     (
         "api/runtime.ts",
         RUNTIME_TS,
-        "459c60c968e7cb0b897bc85b5a8f0cade4d26280be1876b13976864afc16a563",
+        "d023a65fe89d3cb8133041b444ea365af583c646dab1458b71d4e18b655fc465",
     ),
     (
         "api/feed.ts",
@@ -28,7 +28,7 @@ const RULES: [(&str, &str, &str); 4] = [
     (
         "domain/feed-file.ts",
         FILE_TS,
-        "f0817103e52ee70fe6ddb4357c4fc291c880f4f4706eb5bb9c8140482efe3242",
+        "d0d0586d299fd410e53a01be3f7387e0e15fcb0fba6524483ab04ce1b9c8aa4c",
     ),
     (
         "domain/listing-labels.ts",

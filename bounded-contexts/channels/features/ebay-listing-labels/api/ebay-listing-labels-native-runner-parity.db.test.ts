@@ -1635,7 +1635,7 @@ it.skipIf(!config)(
             answersTo(answerTo("5"), answerTo(one), answerTo(two).replaceAll("Success", "Custom")),
           "e-one-word": (one, two) =>
             answersTo(
-              answerTo(one, "x".repeat(400)),
+              answerTo(one, "x".repeat(299) + "\u{1f0cf} and more"),
               answerTo(two, "").replace(/<LongMessage>.*?<\/LongMessage>/u, ""),
             ),
           "e-warned": (one, two) =>
@@ -1814,17 +1814,22 @@ it.skipIf(!config)(
         await damaged(inc, "i-sent", "list=jsonb_set(list,'{choices,0,quantity}','\"many\"')");
         await later(10, "i-sent");
         await pass("i-sent", "i-sent");
-        // What was kept of a list and cannot be parsed ends the run after a few tries.
+        // What was kept of a list or before labels were sent and cannot be parsed ends the run after a few tries.
         await selling("i-spoiled", { card: {} });
         ebay.refuses("search i-spoiled", down);
         await lists("i-spoiled", "i-spoiled");
         ebay.refuses("search i-spoiled");
-        await damaged(native, "i-spoiled", "checkpoint='{'");
-        for (const tried of [2, 3, 4]) {
-          await passed(native, 20, "i-spoiled");
-          await alone("i-spoiled-" + tried, "i-spoiled");
+        await brings("i-torn", "confirmed");
+        ebay.refuses("search i-torn", down);
+        await pass("i-torn", "i-torn");
+        ebay.refuses("search i-torn");
+        for (const seller of ["i-spoiled", "i-torn"]) {
+          await damaged(inc, seller, "checkpoint=left(checkpoint,1)");
+          for (const tried of [2, 3, 4]) {
+            await later(20, seller);
+            await pass(seller + "-" + tried, seller);
+          }
         }
-        await copy();
         console.info("i: damaged rows");
 
         // A worker that dies, or loses its lease or a session, leaves nothing half done, and no file goes out twice.
