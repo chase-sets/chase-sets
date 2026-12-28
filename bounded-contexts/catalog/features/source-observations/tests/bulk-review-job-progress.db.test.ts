@@ -13,6 +13,12 @@ import { module as catalogModule } from "../../../index";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { seedContext as context } from "../../../support/seed-support/context";
 import type { CatalogIntegrationRolloutControlPolicy } from "../api/governance/catalog-integration-rollout-controls";
+import {
+  buildApp,
+  context as routeContext,
+  mutableProfileStore,
+  viewOnlyActor,
+} from "../api/route-modules/route-test-harness";
 import { createSourceObservationBulkReviewJobRuntime } from "../api/source-observation-bulk-review-job-runtime";
 import {
   summarizePromotionOutcomes,
@@ -29,6 +35,7 @@ import {
   type SourceObservationBulkWorkUnitPayload,
   type SourceObservationBulkWorkUnitResult,
 } from "../api/source-observation-runtime-contracts";
+import { surfacePath, surfaceServices } from "./primary-workbench-surface-fixtures";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -44,6 +51,13 @@ const deferred = (observationId: string): BulkSourceObservationPromotionOutcome 
   observationId,
   status: "deferred",
   catalogItemId: null,
+  reason: null,
+});
+
+const promoted = (observationId: string): BulkSourceObservationPromotionOutcome => ({
+  observationId,
+  status: "promoted",
+  catalogItemId: `cat_${observationId}`,
   reason: null,
 });
 
@@ -119,6 +133,8 @@ describeDb("the progress of a bulk review of source observations (db)", () => {
       promotionReapply: {
         deferObservationIds: async ({ observationIds }: { observationIds: readonly string[] }) =>
           summarizePromotionOutcomes(1, [await defer(observationIds[0]!)]),
+        promoteObservationIds: async ({ observationIds }: { observationIds: readonly string[] }) =>
+          summarizePromotionOutcomes(1, [promoted(observationIds[0]!)]),
         reapplyObservationIds: async ({ observationIds }: { observationIds: readonly string[] }) =>
           summarizeReapplyOutcomes(1, [
             { observationId: observationIds[0]!, status: "reapplied", catalogItemId: null, reason: null },
@@ -133,12 +149,16 @@ describeDb("the progress of a bulk review of source observations (db)", () => {
       workflowMaxActiveClaims: 2,
       jobMaxActiveClaims: 2,
     });
-  const enqueue = (observationIds: readonly string[], action: "defer" | "reapply" = "defer") =>
+  const enqueue = (
+    observationIds: readonly string[],
+    action: "defer" | "reapply" | "promote" = "defer",
+    by = context,
+  ) =>
     servicesDoing().enqueueBulkReviewJob({
       action,
       observationIds,
       reapplyProfileMode: action === "reapply" ? "original-source-profile" : null,
-      context,
+      context: by,
     });
   const read = async (jobId: string) => (await servicesDoing().getBulkReviewJob(jobId, context))!;
   const outcomeIds = (job: SourceObservationBulkJob) => job.result?.outcomes.map((outcome) => outcome.observationId);
@@ -367,4 +387,68 @@ describeDb("the progress of a bulk review of source observations (db)", () => {
     expect(completed).toMatchObject({ status: "completed", result: { requested: 4, deferred: 4 } });
     expect(outcomeIds(completed)).toEqual(["obs_carried", ...ids(3)]);
   });
+
+  // A job stores two events per observation, so 50 observations are more than 100 events.
+  it.each([49, 50])(
+    "shows what became of a promotion of %i observations on the outcome route and the workbench",
+    async (count) => {
+      const job = await enqueue(ids(count), "promote", routeContext);
+      const { getBulkReviewJob, getBulkReviewPromotionOutcome } = servicesDoing();
+      const app = buildApp(
+        surfaceServices({ getBulkReviewJob, getBulkReviewPromotionOutcome }),
+        mutableProfileStore(),
+        viewOnlyActor,
+      );
+      const outcome = async () => {
+        const response = await app.request(`/source-observations/bulk-jobs/${job.jobId}/outcome`);
+        return { status: response.status, body: await response.json() };
+      };
+      const workbench = async () => {
+        const response = await app.request(
+          surfacePath("daily", `/catalog/integrations?jobId=${job.jobId}&section=promotion-result`),
+        );
+        expect(response.status).toBe(200);
+        return (await response.json()).readModel.promotionResult;
+      };
+
+      for (const _ of range(count - 1)) expect(await run("owner_a")).toBe(1);
+      expect(await outcome()).toEqual({ status: 202, body: { outcome: null } });
+      expect(await workbench()).toBeNull();
+
+      expect(await run("owner_a")).toBe(1);
+      const last = (
+        await pool.query<{ sequence: number; created_at: Date }>(
+          `SELECT sequence, created_at FROM catalog_source_observation_bulk_review_job_events
+           WHERE job_id = $1 AND snapshot->>'status' = 'completed'`,
+          [job.jobId],
+        )
+      ).rows;
+      expect(last).toHaveLength(1);
+      const sequence = Number(last[0]!.sequence);
+      expect(await outcome()).toEqual({
+        status: 200,
+        body: {
+          outcome: {
+            outcomeId: `${job.jobId}:${sequence}`,
+            jobId: job.jobId,
+            eventSequence: sequence,
+            terminalState: "completed",
+            requested: count,
+            promoted: count,
+            skipped: 0,
+            failed: 0,
+            outcomes: ids(count).map(promoted),
+            errorMessage: null,
+            recordedAt: last[0]!.created_at.toISOString(),
+          },
+        },
+      });
+      expect(await workbench()).toMatchObject({
+        resultId: `${job.jobId}:${sequence}`,
+        status: "completed",
+        requestedCount: count,
+        promotedCount: count,
+      });
+    },
+  );
 });
