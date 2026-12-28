@@ -248,6 +248,15 @@ export async function relayed(bench: Bench) {
     ["a method the dashboard does not have", 404, at("", operator, post)],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
+  // A file has a refusal of its own, whichever runtime answers beside it.
+  for (const [name, ask, message, how] of [
+    ["the dashboard", board(bench, "", "owner"), "You don't have access to CSAT operations.", {}],
+    ["a file", at("/export", "owner"), "You don't have permission to export customer feedback.", relay],
+  ] as const) {
+    const title = `refused to a seller: ${name}`;
+    const { native } = await compare.same(title, 403, ask, how);
+    expected(bench, title, native, () => native.json<{ error: Line }>().error.message, message);
+  }
 
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/customer-feedback/attention" });
   await compare.same("handed back", 200, at(`${toWatch}?caseId=${caseId(cases.fresh)}`, operator), {

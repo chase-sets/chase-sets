@@ -56,7 +56,7 @@ fn the_typescript_is_the_one_this_follows() {
             DASHBOARD_ROUTES,
             "function accessFor(",
             FUNCTION,
-            0xaf27_d4fc_4af4_97a5,
+            0x2be1_0492_57a5_0c45,
         ),
         (
             DASHBOARD_ROUTES,
@@ -362,7 +362,7 @@ fn a_caller_reads_the_same_words() {
         let mut found = words.into_iter().filter_map(|line| line.strip_prefix(&key));
         found.next().unwrap().strip_suffix("\",").unwrap()
     };
-    let forbidden = word(DASHBOARD_WORDS, "experience.api.forbidden");
+    let forbidden = word(DASHBOARD_WORDS, "experience.api.csat.forbidden");
     assert_eq!(told(BASE), [None, Some(forbidden)]);
     let attention = ["authentication.required", "forbidden"].map(|key| {
         Some(word(

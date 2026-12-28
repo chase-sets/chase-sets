@@ -45,7 +45,7 @@ pub static CONTEXT: Context = Context {
                 Access::Permission("platform-feedback.view"),
                 Refusals {
                     signed_out: None,
-                    forbidden: Some("You do not have access to platform feedback."),
+                    forbidden: Some("You don't have access to CSAT operations."),
                 },
             ),
             read(
