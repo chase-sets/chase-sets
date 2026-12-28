@@ -423,6 +423,23 @@ impl Identify<Shared> for SecurityOwner {
     }
 }
 
+/// Anyone signed in to an account, whatever their role: the page after a first proof of an email or
+/// phone is about the person, and Auth takes their password from their own session. Anyone not signed
+/// in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct SignedIn(pub Viewer);
+
+impl Identify<Shared> for SignedIn {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if !viewer.guest() => Ok(SignedIn(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
 /// A member on its account's team (`/account/team`): reading needs `memberships.view`, every write
 /// `memberships.manage`, as Identity's loader and action require (the API checks both again). Anyone
 /// not signed in is sent to the sign-in, back to the page.

@@ -288,7 +288,7 @@ fn refusal(t: SignInMsg, intent: &str, error: &ApiError) -> (StatusCode, &'stati
         Refusal::DisposableEmail => t.gate_disposable_email_domains_are_not_allowed(),
         Refusal::ConsentUnavailable => t.social_registration_consent_unavailable(),
         Refusal::RateLimited => t.host_rate_limited(),
-        Refusal::Failed => t.host_request_failed(),
+        Refusal::PasswordUnconfirmed | Refusal::Failed => t.host_request_failed(),
     };
     (refused.status(), message)
 }

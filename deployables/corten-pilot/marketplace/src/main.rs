@@ -23,6 +23,7 @@ mod cart;
 mod cart_attempt;
 mod category_names;
 mod channels;
+mod check_details;
 mod checkout;
 mod checkout_entry;
 mod checkout_start;

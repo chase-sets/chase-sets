@@ -32,6 +32,7 @@
 //! | `GET /account/sessions?<filters>`, `../{id}?<place>`, `POST ../{id}/revoke`, `../{id}/switch` | the user's sessions (see `sessions`) |
 //! | `GET /account/agents`, `../{id}?<place>`, `POST ../{id}/revoke`, `../mandate`, `../webhook`, `../webhook/disable`, `GET /account/agents/consent`, `POST ..`, `GET`, `POST /ucp/oauth/authorize` | the account's connected agents, their writes and an agent's consent (see `agents`) |
 //! | `GET /account/security?<place>`, `POST ..` | the user's password, passkeys, names and API keys, and their writes (see `security`) |
+//! | `GET /account/check-details?<back>`, `POST ..` | after a first proof of an email or phone: the password to confirm or replace, and the details from before (see `check_details`) |
 //! | `GET /account/team?<place>`, `POST ..` | the account's members and invitations, and their writes (see `team`) |
 //! | `GET /account/consents?<place>`, `POST ..` | the user's consent history, and withdrawing a consent (see `consents`) |
 //! | `GET /account/reviews`, `/received?<place>`, `/written?<place>`, `POST ..` | the account's review summary and lists, and reporting a review (see `reviews`) |
@@ -238,6 +239,7 @@ pub mod url {
         ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelManualSync,
         ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
+    pub use check_details::CheckDetails;
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
     pub use consents::Consents;
@@ -954,6 +956,19 @@ pub mod url {
         pub struct Security {
             #[route(query)]
             pub place: crate::security::Place,
+        }
+    }
+
+    /// Where a sign-in lands that proved the first email or phone of an account set up earlier (see
+    /// `check_details`). Every handler takes a `SignedIn`, since every role may land here.
+    #[corten::routes(state = crate::app::Shared, area = CheckDetails, caller = crate::auth::SignedIn)]
+    pub mod check_details {
+        /// The page, and its two password forms.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/check-details", get = crate::check_details::page, post = crate::check_details::write)]
+        pub struct CheckDetails {
+            #[route(query)]
+            pub back: crate::sign_in::Back,
         }
     }
 
@@ -2329,6 +2344,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::product_alerts::area(area, shared.clone()).components(views::NOTIFICATIONS))
         .area(|area| url::addresses::area(area, shared.clone()).components(views::ADDRESSES))
         .area(|area| url::security::area(area, shared.clone()).components(views::SECURITY))
+        .area(|area| url::check_details::area(area, shared.clone()))
         .area(|area| url::team::area(area, shared.clone()).components(views::TEAM))
         .area(|area| url::consents::area(area, shared.clone()).components(views::CONSENTS))
         .area(|area| url::reviews::area(area, shared.clone()).components(views::REVIEWS))

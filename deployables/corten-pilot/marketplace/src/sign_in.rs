@@ -316,6 +316,7 @@ pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, 
     let message = match refused {
         Refusal::Unavailable => p.sign_in_error_unavailable(),
         Refusal::InvalidEmailOrPassword => p.sign_in_error_password(),
+        Refusal::PasswordUnconfirmed => p.sign_in_error_password_unconfirmed(),
         Refusal::InvalidPhoneCode => p.sign_in_error_code(),
         Refusal::InvalidSelection => p.sign_in_error_choice(),
         Refusal::InvitationRequired => p.sign_in_error_invitation(),
@@ -333,9 +334,12 @@ fn secure(config: &Config, cookie: SetCookie) -> SetCookie {
 }
 
 /// The browser signed in: the session's cookie and back to `return_to`, or the selection's cookie
-/// and the choice of account, which then goes there.
+/// and the choice of account, which then goes there. A first proof of an email or phone goes by the
+/// page that asks for the password again (`check_details`).
 pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     // A token the API wrote that a cookie cannot carry is the API's mistake: 502, not a panic.
+    let checked = result.first_proof().then(|| url::CheckDetails { back: Back { return_to: Some(return_to.to_owned()) } }.href());
+    let return_to = checked.as_deref().unwrap_or(return_to);
     let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;
     let res = match &result {
         Authenticated::SessionStarted { .. } => {
