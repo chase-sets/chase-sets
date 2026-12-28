@@ -310,7 +310,8 @@ fn caller<'a>(config: &'a Shared, headers: &'a HeaderMap, receipt: Option<&'a Re
 /// content lines, the names they are shown with (admin-web reads the same lists).
 ///
 /// `now` carries no receipt. What the item contains comes from the write's own stream, which is never
-/// behind; with a receipt the API would wait for every one of Catalog's projections first.
+/// behind, and a write here changes none of the names. With a receipt the API would wait for every one
+/// of Catalog's projections before it gave either.
 async fn screen(caller: &Caller<'_>, now: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
     let (item, contents, contained) = join3(
         caller.get::<ItemDetail>(Kind::Items, id),
@@ -322,7 +323,7 @@ async fn screen(caller: &Caller<'_>, now: &Caller<'_>, id: &str) -> Result<ItemS
     let (contents, contents_version) = contents.map_or((None, None), |s| (Some(s.lines), Some(s.version)));
     let containers = contained.ok().map(|l| l.items);
     let any = |lines: &Option<Vec<ContentLine>>| lines.as_ref().is_some_and(|l| !l.is_empty());
-    let labels = if any(&contents) || any(&containers) { labels(caller).await } else { Labels::default() };
+    let labels = if any(&contents) || any(&containers) { labels(now).await } else { Labels::default() };
     Ok(ItemScreen { item, contents, contents_version, containers, labels })
 }
 

@@ -4890,7 +4890,8 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
 }
 
 /// The item and what contains it wait for the write. What it contains is read from the write's own
-/// stream, and a receipt there would hold the page for all of Catalog's projections.
+/// stream and its names are not written here: a receipt on either would hold the page for all of
+/// Catalog's projections.
 #[tokio::test]
 async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
     let pilot = Pilot::new().await;
@@ -4907,7 +4908,10 @@ async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_t
         read.headers.contains_key("chase-sets-read-after-write")
     };
     assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
-    assert!(!waits("/containers/cat_box/authoring"), "{reads:?}");
+    let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
+    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+        assert!(!waits(path), "{path}: {reads:?}");
+    }
 }
 
 #[tokio::test]
