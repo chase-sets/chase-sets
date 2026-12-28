@@ -9,10 +9,10 @@
     "chase-sets-projection-runner"
   ],
   "consumers": {
-    "src/incumbent_tests.rs": "29326f702de1f3f0cb0d9d1cb5ddd771055f106911314f139091a71c3d5ce12d",
+    "src/incumbent_tests.rs": "32d9f59653a53901f7394ca16e6bc897e98b060fbae87d9e70a4cee80b12316d",
     "src/lib.rs": "30412c9f59ed5fba5a23235ac188daf6757f6307a2ae96b09288c9f7b6704b3b",
     "src/orders.rs": "8d1f667c409b38f6e255cf0128e6704a65c31f732ad3a4b96f9647fed4c682af",
-    "src/postage.rs": "fc6d08d5261185d8975735995f1fabe3962f64b309931e683373460d88a3bc73",
+    "src/postage.rs": "dbac8545fd86e109c6d2bae53ed97f9b855552ee5df2756674ce59abaf1b4044",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
     "src/routes.rs": "91bd9b8110c61a263f0a4313cf141407184e1556dfc682245e681d593cdfb6ed"
   }

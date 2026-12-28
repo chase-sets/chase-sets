@@ -211,9 +211,9 @@ export async function postagePolicies(bench: Bench) {
          payload, effective_from, effective_until, recorded_at
        )
        SELECT n, $1, 'ordering.postage-policy.revised', 'usr_history', NULL, 'active', 'postage-now',
-         '{}'::jsonb, '2026-01-01T00:00:00Z', NULL, '2026-12-28T00:00:00Z'
+         '{}'::jsonb, '2026-01-01T00:00:00Z', NULL, $2::text::timestamptz
        FROM generate_series(95, 106) AS n`,
-      [policy(policies.now)],
+      [policy(policies.now), ago(day)],
     );
 
   type Detail = Readonly<{ history: Lines; activeComparison: Lines }>;
@@ -229,7 +229,11 @@ export async function postagePolicies(bench: Bench) {
         bench,
         "postage history keeps numeric serial order",
         answers,
-        () => answers.native.json<Detail>().history.slice(0, 12).map((row) => row.history_id),
+        () =>
+          answers.native
+            .json<Detail>()
+            .history.slice(0, 12)
+            .map((row) => row.history_id),
         Array.from({ length: 12 }, (_, index) => String(106 - index)),
       );
     }
