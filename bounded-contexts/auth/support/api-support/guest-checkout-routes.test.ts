@@ -11,6 +11,7 @@ import type { AuthServices } from "../runtime-support/services";
 import { AUTH_GUEST_CHECKOUT_PERMISSIONS, AUTH_GUEST_CHECKOUT_ROLE_KEY } from "../runtime-support/runtime";
 import { registerGuestCheckoutRoutes } from "./guest-checkout-routes";
 import type { AuthApiEnv } from "./support";
+import { CHASE_SETS_COMMIT_RECEIPT_HEADER, decodeCommitReceipt } from "@chase-sets/http/responses";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "@chase-sets/typescript-compiler-api";
@@ -104,6 +105,26 @@ function createServices(options: { existingUser?: { user_id: string } | null }) 
       getUserByEmail: vi.fn(async () => options.existingUser ?? null),
     },
   } as unknown as Pick<AuthServices, "auth" | "db" | "identity" | "notificationOutbox">;
+}
+
+/** What an Identity write answers with: its own fields and the receipt of what it committed. */
+function identityWrite<T extends object>(fields: T, position: string) {
+  return {
+    ...fields,
+    commandReceipt: {
+      consistency: "eventual",
+      commitPosition: position,
+      commitEventIds: [`evt_${position}`],
+      commitPositions: [{ sourceContextName: "identity", maxGlobalPosition: position, eventIds: [`evt_${position}`] }],
+    },
+  };
+}
+
+/** The Identity writes the web app waits for before it sends the claimed account on. */
+function identityReceipt(response: Response) {
+  return decodeCommitReceipt(response.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER)).find(
+    (source) => source.sourceContextName === "identity",
+  );
 }
 
 function createGuestActor(accountId = "acc_guest") {
@@ -658,8 +679,8 @@ describe("guest checkout auth routes", () => {
   it("starts and claims a guest account without minting or submitting registration consent", async () => {
     const identityClient = {
       createGuestAccount: vi.fn(async () => ({ accountId: "acc_guest_unregistered" })),
-      createUser: vi.fn(async () => ({ userId: "usr_claimed_guest" })),
-      claimGuestAccount: vi.fn(async () => ({ membershipId: "mem_claimed_guest" })),
+      createUser: vi.fn(async () => identityWrite({ userId: "usr_claimed_guest" }, "41")),
+      claimGuestAccount: vi.fn(async () => identityWrite({ membershipId: "mem_claimed_guest" }, "42")),
       resolveRegistrationConsent: vi.fn(),
       createPersonalIdentity: vi.fn(),
     };
@@ -711,6 +732,7 @@ describe("guest checkout auth routes", () => {
       },
     );
     expect(claimed.status).toBe(200);
+    expect(identityReceipt(claimed)).toMatchObject({ maxGlobalPosition: "42", eventIds: ["evt_41", "evt_42"] });
 
     expect(identityClient.createGuestAccount).toHaveBeenCalledWith({
       email: "",
@@ -759,8 +781,8 @@ describe("guest checkout auth routes", () => {
       credentialDeviceType: "singleDevice",
       credentialBackedUp: false,
     });
-    mockRegisterPasskeyCredential.mockResolvedValue({ credentialId: "crd_registered" });
-    mockClaimGuestAccount.mockResolvedValue({ membershipId: "mem_guest" });
+    mockRegisterPasskeyCredential.mockResolvedValue(identityWrite({ credentialId: "crd_registered" }, "51"));
+    mockClaimGuestAccount.mockResolvedValue(identityWrite({ membershipId: "mem_guest" }, "52"));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       registerPasskeyCredential: mockRegisterPasskeyCredential,
       claimGuestAccount: mockClaimGuestAccount,
@@ -786,6 +808,7 @@ describe("guest checkout auth routes", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(identityReceipt(response)).toMatchObject({ maxGlobalPosition: "52", eventIds: ["evt_51", "evt_52"] });
     expect(mockRegisterPasskeyCredential).toHaveBeenCalledWith({
       userId: "usr_passkey",
       credentialId: expect.stringMatching(/^crd_/),
@@ -827,7 +850,7 @@ describe("guest checkout auth routes", () => {
 
       return { rows: [] };
     });
-    mockClaimGuestAccount.mockResolvedValue({ membershipId: "mem_guest" });
+    mockClaimGuestAccount.mockResolvedValue(identityWrite({ membershipId: "mem_guest" }, "62"));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       claimGuestAccount: mockClaimGuestAccount,
     });
@@ -851,6 +874,7 @@ describe("guest checkout auth routes", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(identityReceipt(response)).toMatchObject({ maxGlobalPosition: "62", eventIds: ["evt_62"] });
     await expect(response.json()).resolves.toMatchObject({
       type: "session-started",
       sessionToken: "session_token",
