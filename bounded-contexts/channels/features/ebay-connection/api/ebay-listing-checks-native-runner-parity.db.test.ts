@@ -1900,6 +1900,96 @@ it.skipIf(!config)(
         await pass("h-sold", "h-breaking");
         console.info("h: a broken setup");
 
+        // A graded card that eBay had at the last check is not listed again, whatever was answered about that listing. Its
+        // certificate is entered here only later, so the check itself could not tell that it is the same card.
+        const certified = (side: Side, seller: string, card: string, certificate: string) =>
+          facts(
+            side,
+            `channels_listing_publication_facts
+              SET graded_card=jsonb_set(graded_card,'{certificationNumber}',to_jsonb($2::text)),listing_stream_version=2 WHERE listing_id=$1`,
+            listingIn(seller, card),
+            certificate,
+          );
+        const byTool = (seller: string, card: string, certificate: string, offer?: Row) => {
+          const sku = ["TOOL", seller, card].join("-").toUpperCase();
+          const listing = { listingId: "listing-" + sku, listingStatus: "ACTIVE" };
+          lists(seller, card, {
+            sku,
+            epid: "9" + certificate,
+            item: slabbed(certificate),
+            offer: { ...offer, listing: { ...listing, ...(offer?.listing as Row | undefined) } },
+          });
+        };
+        const slabElsewhere = (listingId: string, title: string, certificate: string, made: Made) => {
+          const descriptor = (id: string, value: string | null, additionalInformation: string | null) => ({
+            conditionDescriptor: { conditionDescriptorId: id },
+            conditionDescriptorValues: value === null ? null : [{ conditionDescriptorValueId: value }],
+            additionalInformation,
+          });
+          const conditionDescriptors = [
+            descriptor("27501", "275010", null),
+            descriptor("27502", "275020", null),
+            descriptor("27503", null, certificate),
+          ];
+          return elsewhere(listingId, title, made, { sellerProduct: { title, itemCondition: { conditionDescriptors } } });
+        };
+        byTool("i", "up", "71000001");
+        byTool("i", "held", "71000002", { listing: { listingOnHold: true } });
+        byTool("i", "over", "71000003", { listing: { listingStatus: "ENDED" } });
+        byTool("i", "off", "71000004", { status: "UNPUBLISHED" });
+        byTool("i", "gone", "71000005", { availableQuantity: 0, listing: { listingStatus: "OUT_OF_STOCK" } });
+        listsElsewhere(
+          "i",
+          slabElsewhere("910", "outside", "71000006", { sku: "OUTSIDE", epid: "9910" }),
+          slabElsewhere("911", "left", "7100 0007", { sku: "LEFT" }),
+          slabElsewhere("912", "spent", "71000008", { sku: "SPENT", epid: "9912", quantity: 0 }),
+        );
+        const slabs = ["up", "held", "over", "off", "gone", "outside", "left", "spent", "fresh"];
+        await selling("i", {
+          ...Object.fromEntries(slabs.map((card, n) => [card, { slab: "7200000" + n }])),
+          raw: {},
+        });
+        await asks("i", { intent: "review", proof: (await screenOf("i")).proof, choices: [], confirmUnknown: true });
+        await pass("i-left", "i");
+        await wants("i");
+        for (const [n, card] of slabs.slice(0, 8).entries())
+          await certified(inc, "i", card, (n ? "7100000" : "# 7100 000") + (n + 1));
+        await copy();
+        await again("i");
+        ebay.says(publishing("i", ["fresh", "gone", "off", "over", "raw", "spent"]));
+        await pass("i-slabs", "i");
+        ebay.says({});
+        // Such a card does not wait for a broken setup either.
+        byTool("i-broken", "up", "71000011");
+        await selling("i-broken", { up: { slab: "72000011" }, fresh: { slab: "72000012" } });
+        await wants("i-broken");
+        await certified(inc, "i-broken", "up", "71000011");
+        await copy();
+        await checked("i-broken", "i-broken", [deleted]);
+        // It turns out to be the same card while its draft is stored.
+        byTool("i-late", "up", "71000021");
+        await selling("i-late", { card: { slab: "72000021" } });
+        await wants("i-late");
+        ebay.says({
+          ["store " + skuIn("i-late", "card")]: [{ first: () => certified(asking, "i-late", "card", "71000021") }],
+        });
+        await pass("i-late", "i-late");
+        ebay.says({});
+        await again("i-late");
+        await pass("i-late-next", "i-late");
+        // A confirmation that failed leaves no list to go by, so nothing is sent before the next check.
+        await selling("i-unread", { card: {} });
+        await wants("i-unread");
+        const { proof: seen } = await screenOf("i-unread");
+        await asks("i-unread", { intent: "review", proof: seen, choices: ["a".repeat(64)] });
+        await pass("i-unconfirmed", "i-unread");
+        await again("i-unread");
+        await pass("i-unread", "i-unread");
+        await scans("i-checked", "i-unread");
+        await again("i-unread");
+        await pass("i-listed", "i-unread");
+        console.info("i: graded cards eBay has already");
+
         // A credential that cannot be opened here ends a check at once. The incumbent would try again.
         await simple("j");
         await asks("j", { intent: "scan" });
@@ -2247,6 +2337,15 @@ const RECEIPTS: readonly string[] = [
   "h-breaking=ran 1 1 0 | interval completed | itmhbreakingcard offers+store+draft | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 0 s",
   "h-broken=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 600 s",
   "h-sold=ran 1 1 0 | interval completed | itmhbreakingcard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1",
+  "i-left=ran 1 1 1 | interval completed | TOOL-I-GONE offers, TOOL-I-HELD offers, TOOL-I-OFF offers, TOOL-I-OVER offers, TOOL-I-UP offers, i items+search | processed 1 | complete 5 of 5 | gone on eBay unsupported, held on eBay unsupported, off on eBay unsupported, over on eBay unsupported, up on eBay unmatched | held | outside missing unmatched, left unmatched unmatched, spent missing quantity | calls 1 of 1 | scan of with none managed",
+  "i-slabs=ran 10 10 6 | interval completed | itmifresh offers+store+draft+publish, itmigone offers+store+draft+publish, itmiheld offers, itmileft offers, itmioff offers+store+draft+publish, itmioutside offers, itmiover offers+store+draft+publish, itmiraw offers+store+draft+publish, itmispent offers+store+draft+publish, itmiup offers | processed 10 | complete 5 of 5 | gone on eBay unsupported, held on eBay unsupported, off on eBay unsupported, over on eBay unsupported, up on eBay unmatched | held | outside missing unmatched, left unmatched unmatched, spent missing quantity | calls 1 of 1 | counts: listing-itmifresh sold 0, listing-itmigone sold 0, listing-itmioff sold 0, listing-itmiover sold 0, listing-itmiraw sold 0, listing-itmispent sold 0 | managed listing-itmifresh, managed listing-itmigone, managed listing-itmioff, managed listing-itmiover, managed listing-itmiraw, managed listing-itmispent, scan of 6 with 6 managed",
+  "i-broken=ran 2 2 0 | interval completed | itmibrokenup offers | processed 2 | complete 1 of 1 | up on eBay unmatched | held | calls 1 of 1 | wanted: fresh tried 0, due in 600 s",
+  "i-late=ran 1 1 0 | interval completed | itmilatecard offers+store+draft | processed 1 | complete 1 of 1 | up on eBay unmatched | held | calls 1 of 1 | wanted: card tried 1, due in 0 s",
+  "i-late-next=ran 1 1 0 | interval completed | itmilatecard offers | processed 1 | complete 1 of 1 | up on eBay unmatched | held | calls 1 of 1",
+  "i-unconfirmed=ran 1 1 0 | interval completed | i-unread items+search | processed 1 | complete 0 of 0 | generation-conflict so not confirmed | calls 1 of 1 | wanted: card tried 0, due later | check.finished",
+  "i-unread=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | generation-conflict so not confirmed | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "i-checked=ran 1 1 1 | interval completed | i-unread items+search | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due later | check.finished",
+  "i-listed=ran 1 1 1 | interval completed | itmiunreadcard offers+store+draft+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmiunreadcard sold 0 | managed listing-itmiunreadcard, scan of 1 with 1 managed",
   "j-unusable=ran 1 1 0 | interval completed | failed 0 of ? | credential-not-current | calls 0 of 0 | check.finished",
   "k-asked=died | interval unfinished | k-asked items | checking 0 of ? tried 1, due in 90 s | calls 0 of 33",
   "k-asked-mended=ran 1 1 1 | interval completed | itmkaskedfive offers, itmkaskedfour offers, itmkaskedone offers, itmkaskedsix offers, itmkaskedthree offers, itmkaskedtwo offers, k-asked items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",

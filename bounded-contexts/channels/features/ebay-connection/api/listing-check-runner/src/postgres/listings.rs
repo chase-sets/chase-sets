@@ -81,6 +81,15 @@ pub(crate) const POSTPONE_ALL: &str =
      WHERE connection_id=$1 AND (lease_id=$2::text::uuid OR due_at<=now())";
 pub(crate) const DROP: &str = "DELETE FROM channels_ebay_new_listings WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3::text::uuid";
 pub(crate) const CHECK: &str = "SELECT state FROM channels_ebay_listing_checks WHERE binding_id=$1";
+/// The graded cards the last finished check saw for sale on eBay, whatever the seller answered
+/// about them. Null when there is no such check to read: none ran, or a confirmation that
+/// failed replaced its rows.
+pub(crate) const LISTED: &str = "SELECT CASE WHEN result ? 'rows' THEN COALESCE((
+       SELECT jsonb_agg(jsonb_build_object('certificate',seen->>'certificate','title',seen->>'title'))
+       FROM jsonb_array_elements((result->'rows')||COALESCE(result#>'{legacy,rows}','[]')) seen
+       WHERE seen->>'certificate' IS NOT NULL AND seen->>'quantity' IS DISTINCT FROM '0' AND NOT seen ? 'ended'
+     ),'[]') END AS listed
+     FROM channels_ebay_listing_checks WHERE binding_id=$1";
 /// eBay stops naming an offer's SKU once it sells out, so the next check looks these up
 /// itself.
 pub(crate) const REMEMBER: &str =
@@ -334,6 +343,22 @@ fn finished<'a>(state: &'a state::State, check: Option<&str>) -> Option<&'a Scan
     stands.then_some(scan)
 }
 
+/// The certificates of [`LISTED`], or None without a check that says.
+async fn listed(handler: &Handler<'_>, binding: &str) -> Result<Option<HashSet<String>>, Error> {
+    let rows = handler.rows(LISTED, &[&binding]).await?;
+    let slabs: Option<Value> = match rows.first() {
+        Some(row) => get(row, "listed")?,
+        None => None,
+    };
+    let Some(slabs) = slabs else {
+        return Ok(None);
+    };
+    let slabs = slabs.as_array().ok_or(Error::State)?.iter();
+    let certificates = slabs.map(|slab| slab["certificate"].as_str().map(str::to_owned));
+    let certificates: Option<_> = certificates.collect();
+    certificates.map(Some).ok_or(Error::State)
+}
+
 /// What these listings should say on eBay right now, or None while eBay may not be changed
 /// (`readWork`). One without facts is in no answer.
 async fn wanted(
@@ -345,6 +370,7 @@ async fn wanted(
     let (connection, account) = (&claim.connection, &claim.account);
     let (state, check, problems) = standing(pass, handler, claim).await?;
     let settings = settings(handler, connection).await?;
+    let listed = listed(handler, &state.scope.binding_id).await?;
     let at = append::now()?;
     let killed = held::kill_switch(handler, &at).await?;
     let holds = held::sources(
@@ -361,7 +387,7 @@ async fn wanted(
         .filter(|scan| !scan.unidentified && scan.legacy.as_deref() == Some("complete"))
         .filter(|_| state.scope.writable && holds.is_empty())
         .cloned();
-    let (Some(scan), Some(settings)) = (scan, settings) else {
+    let (Some(scan), Some(listed), Some(settings)) = (scan, listed, settings) else {
         return Ok(None);
     };
     let scope = judge::Scope {
@@ -375,6 +401,7 @@ async fn wanted(
         setup: state.setup,
         problems,
         scan,
+        listed,
     };
     let buffer = buffer(handler).await?;
     let rows = handler
