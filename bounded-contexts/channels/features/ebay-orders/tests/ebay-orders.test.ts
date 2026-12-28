@@ -542,9 +542,11 @@ describe("orders eBay still waits for", () => {
     expect(ebayOrderReadiness(open(), [{ ...sale, ...changes }])).toBe(readiness);
   });
   it("is not packed with a card that was refunded in full, before its sale is read again", () => {
-    const refunds = [{ refundId: "r-1", amount: { value: "15.00", currency: "USD" } }];
-    const order = open({ orderPaymentStatus: "PARTIALLY_REFUNDED", line: { refunds } });
-    expect(ebayOrderReadiness(order, [sale])).toBe("check-sale");
+    const refund = { refundId: "r-1", amount: { value: "15.00", currency: "USD" } };
+    const readiness = (refunds: unknown[]) =>
+      ebayOrderReadiness(open({ orderPaymentStatus: "PARTIALLY_REFUNDED", line: { refunds } }), [sale]);
+    expect(readiness([{ ...refund, refundDate: "2026-12-21T10:00:00.000Z" }])).toBe("check-sale");
+    expect(readiness([refund])).toBe("ready");
   });
   it("leaves an order to eBay when it holds something not sold from here", () => {
     const extra = { ...open().lines[0]!, lineItemId: "elsewhere" };
