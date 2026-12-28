@@ -1,7 +1,11 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { isReportedContentModerationAction, ReportedContentActionRejectedError } from "./contracts";
+import {
+  isReportedContentModerationAction,
+  ReportedContentActionRejectedError,
+  type ReportedContentActionRejectionCode,
+} from "./contracts";
 import type { ReportedContentServices } from "./runtime";
 
 type ExperienceApiEnv = AuthenticatedApiEnv;
@@ -64,6 +68,35 @@ function parseActionBody(body: unknown) {
     throw new ReportedContentActionRejectedError("unknown-action");
   }
   return { action, note: note?.trim() || null };
+}
+
+/** Why the operator's action was refused and what to do about it. */
+function rejectionMessage(code: ReportedContentActionRejectionCode): string {
+  switch (code) {
+    case "invalid-request":
+      return t("experience.api.reported.content.action.rejected.invalidRequest");
+    case "unknown-target-type":
+      return t("experience.api.reported.content.action.rejected.unknownTargetType");
+    case "invalid-target-id":
+      return t("experience.api.reported.content.action.rejected.invalidTargetId");
+    case "unknown-action":
+      return t("experience.api.reported.content.action.rejected.unknownAction");
+    case "action-not-allowed":
+      return t("experience.api.reported.content.action.rejected.actionNotAllowed");
+    case "note-required":
+      return t("experience.api.reported.content.action.rejected.noteRequired");
+    case "target-not-queued":
+      return t("experience.api.reported.content.action.rejected.targetNotQueued");
+    case "target-disposed":
+      return t("experience.api.reported.content.action.rejected.targetDisposed");
+    case "invalid-listing-removal-directive":
+      return t("experience.api.reported.content.action.rejected.invalidListingRemovalDirective");
+  }
+}
+
+/** The bounded code and its sentence are the whole explanation; request text is never echoed. */
+function rejected({ code }: ReportedContentActionRejectedError) {
+  return { error: { code: "validation_failed", reason: code, message: rejectionMessage(code) } };
 }
 
 export function createReportedContentRoutes(services: ReportedContentServices) {
@@ -142,19 +175,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
       );
       return c.json({ id: result.actionId, recordedAt: result.recordedAt });
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError) {
-        // The bounded code is the whole explanation; request text is never echoed.
-        return c.json(
-          {
-            error: {
-              code: "validation_failed",
-              reason: error.code,
-              message: t("experience.api.reported.content.action.rejected"),
-            },
-          },
-          400,
-        );
-      }
+      if (error instanceof ReportedContentActionRejectedError) return c.json(rejected(error), 400);
       throw error;
     }
   });
@@ -176,8 +197,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
         ),
       );
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError)
-        return c.json({ error: { code: "validation_failed", reason: error.code } }, 400);
+      if (error instanceof ReportedContentActionRejectedError) return c.json(rejected(error), 400);
       throw error;
     }
   });

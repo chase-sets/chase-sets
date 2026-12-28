@@ -898,6 +898,7 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         }
         (Method::GET, "/listing/lst_1") => detail("listing", "lst_1"),
         (Method::GET, "/review/rev_1") => detail("review", "rev_1"),
+        (Method::GET, "/account-profile/acc_seller") => detail("account-profile", "acc_seller"),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": { "code": "validation_failed", "reason": "note-required", "message": "This action needs a note. Write why you are doing it, then choose the action again." } })),
@@ -905,7 +906,7 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
             .into_response(),
         (Method::POST, "/listing/lst_1/actions" | "/review/rev_1/actions") => written(StatusCode::OK, "act_1"),
         (Method::POST, "/listing/lst_1/acknowledge") => written(StatusCode::OK, "ack_1"),
-        // As the API refuses it: a reason and no message.
+        // An API that names a reason and says nothing about it.
         (Method::POST, "/review/rev_1/acknowledge") => {
             (StatusCode::BAD_REQUEST, Json(json!({ "error": { "code": "validation_failed", "reason": "target-disposed" } })))
                 .into_response()
@@ -8020,7 +8021,7 @@ fn copied(part: &str) -> Vec<&str> {
             let id = code.split(r#"id=""#).nth(1)?.split('"').next()?;
             assert_eq!(part.matches(&format!(r#"id="{id}""#)).count(), 1, "{id} is there once");
             let text = code.split('>').nth(1)?.split('<').next()?;
-            code.contains(&format!("&quot;{id}&quot;")).then_some(text)
+            code.contains(&format!(r#"copy($t,"{id}""#)).then_some(text)
         })
         .collect()
 }
@@ -8098,6 +8099,10 @@ async fn a_reported_targets_page_offers_its_target_types_actions_and_its_reports
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
+    // An account profile's id is its owner's too, and each has a button of its own.
+    let (_, _, html) = pilot.send(get("/support/reported-content/account-profile/acc_seller", Some("moderator"))).await;
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Reported account profile</h1>"#), "{html}");
+    assert_eq!(copied(page_body(&html)), ["acc_seller", "acc_seller"], "{html}");
     let (_, _, html) = pilot.send(get("/support/reported-content/review/rev_1", Some("moderator"))).await;
     assert!(html.contains(r#"<h1 class="page-title__page-title">Reported review</h1>"#), "{html}");
     assert!(html.contains(r#"value="withdraw-review""#) && html.contains(r#"value="withdraw-review-reply""#), "{html}");
@@ -8137,7 +8142,8 @@ async fn a_moderation_action_is_sent_and_the_page_is_read_after_it() {
     let (status, headers, html) = pilot.send(post_as("moderator", review, "action=withdraw-review&note=+", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(headers.get(header::LOCATION).is_none());
-    let refused = "Withdraw review was refused. This action needs a note. Write why you are doing it, then choose the action again.";
+    let refused =
+        "Withdraw review was refused. This action needs a note. Write why you are doing it, then choose the action again.";
     assert!(html.contains(refused) && html.contains(r#"role="alert""#), "{html}");
     let writes: Vec<String> = pilot.calls_to(REPORTED).into_iter().filter(|c| c.method == Method::POST).map(|c| c.body).collect();
     assert_eq!(writes.len(), 2, "the unknown action and the forbidden one write nothing: {writes:?}");

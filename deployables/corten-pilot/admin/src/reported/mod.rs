@@ -268,7 +268,7 @@ pub struct ItemScreen {
     pub item: QueueItem,
     /// The marketplace page of a listing target, when the marketplace's origin is configured.
     pub marketplace_href: Option<String>,
-    /// Why the last action was refused.
+    /// Which action was refused last, and why.
     pub refusal: Option<String>,
     /// Whether the page was read without the action it follows, which is not readable yet.
     pub catching_up: bool,
@@ -391,8 +391,12 @@ async fn act(
                 Some(status) if status.is_client_error() => status,
                 _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
             };
-            let p: crate::text::Pilot = req.t();
-            let refusal = Some(error.refusal().unwrap_or(p.access_refused()).to_owned());
+            let (t, p): (Ops, crate::text::Pilot) = (req.t(), req.t());
+            let refusal = t.reported_action_refused(crate::text::ops::ReportedActionRefused {
+                action: views::action_name(t, &form.action),
+                reason: error.refusal().unwrap_or(p.access_refused()),
+            });
+            let refusal = Some(refusal.to_string());
             let status = match status {
                 StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
                 _ => StatusCode::UNPROCESSABLE_ENTITY,
