@@ -424,7 +424,12 @@ describe("realtime stream limiter Postgres integration", () => {
 
   it("holds both limits while streams open and close at the same time, and ends with the counters right", async () => {
     const limiter = createLimiter();
-    const forgetful = createPostgresRealtimeStreamLimiter({ pool: pools.streams, leaseTtlMs: 1 });
+    // The first opens all find these, and each takes the rows of four accounts.
+    await pools.streams.query(
+      `INSERT INTO platform_realtime_stream_leases (lease_id, connection_key, expires_at, acquired_at)
+       SELECT 'expired:' || n, 'account:acc_' || n, now() - interval '1 second', now() - interval '31 seconds'
+       FROM generate_series(0, 3) AS n`,
+    );
     const tight = { maxActiveStreams: 5, maxActiveStreamsPerConnectionKey: 2 };
     const open = new Map<string, number>();
     const count = (connectionKey: string, change: number) => {
@@ -438,11 +443,6 @@ describe("realtime stream limiter Postgres integration", () => {
       Array.from({ length: 8 }, async (_, worker) => {
         for (let cycle = 0; cycle < 40; cycle += 1) {
           const connectionKey = `account:acc_${(worker + cycle) % 4}`;
-          if (cycle % 10 === 9) {
-            // Never released: the other opens remove it once it has expired, for whatever account.
-            await forgetful.acquire({ ...tight, connectionKey });
-            continue;
-          }
           const lease = await limiter.acquire({ ...tight, connectionKey });
           if (lease) {
             admitted += 1;
