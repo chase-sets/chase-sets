@@ -23,6 +23,7 @@ import {
   type DiscoverySearchCursorState,
   type DiscoverySearchParams,
 } from "../read-model/queries";
+import { listCardVariants, type DiscoveryCardVariant } from "../read-model/card-variant";
 import { rebuildDiscoverySearchIndex } from "../read-model/projection";
 import { appendSearchSessionStarted } from "../../../support/request-support/lifecycle-events";
 import type { DiscoverySearchSuggestion } from "../../../support/client-support/contracts";
@@ -67,6 +68,7 @@ export type DiscoveryItemSearchServices = Readonly<{
     options?: Readonly<{ signal?: AbortSignal; correlationId?: string }>,
   ) => Promise<DiscoverySearchInvocationResult>;
   previewBulkAdd: (params?: DiscoverySearchParams) => Promise<DiscoveryBulkCartPreview>;
+  listCardVariants: (catalogItemIds: readonly string[]) => Promise<DiscoveryCardVariant[]>;
   rebuildSearchIndex: (db: PgQueryable) => Promise<void>;
   publishSearchOutcome?: (
     input: Readonly<{ accountId: string; sessionId: string; context: EventStoreContext }>,
@@ -164,6 +166,7 @@ export function createDiscoveryItemSearchRuntime(
     },
     previewBulkAdd: async (params = {}) =>
       previewBulkAddSearchResults(deps.db, params, await retrieval.resolveQueryVocabulary()),
+    listCardVariants: (catalogItemIds) => listCardVariants(deps.db, catalogItemIds),
     rebuildSearchIndex: (db) => rebuildDiscoverySearchIndex(db),
     publishSearchOutcome: async ({ accountId, sessionId, context }) => {
       await appendSearchSessionStarted(deps.eventStore, context, {

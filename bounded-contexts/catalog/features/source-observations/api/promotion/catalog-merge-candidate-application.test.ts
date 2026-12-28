@@ -1713,6 +1713,67 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.plan()).toBeNull();
   });
 
+  describe("a card whose picture is on a host Catalog does not know", () => {
+    const tcgplayerPicture = imageUrls.tcgplayer!;
+    const lorcanaPicture = "https://images.lorcanajson.org/synthetic.webp";
+    const pokemonCard = (imageBaseUrl: string) => {
+      const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl });
+      const { connector } = catalogProviderIntegrationProfileVersions.find(
+        ({ providerKey }) => providerKey === "tcgdex",
+      )!.profile;
+      return { ...card, version: { ...card.version, profile: { ...card.version.profile, connector } } };
+    };
+    const lorcanaCard = (url: string) => member("lorcanajson", "lorcana-card-print", url);
+    const expectNoPicture = (fixture: Awaited<ReturnType<typeof arrange>>) => {
+      expect(fixture.item().productAssetSets).toEqual([]);
+      expect(fixture.item().imageUrls).toEqual([]);
+      expect(fixture.putObject).not.toHaveBeenCalled();
+    };
+
+    it.each([
+      ["Lorcana", () => lorcanaCard(tcgplayerPicture)],
+      ["Lorcana", () => lorcanaCard("https://synthetic.invalid/card.webp")],
+      ["Pokemon", () => pokemonCard("https://tcgplayer-cdn.tcgplayer.com/product")],
+    ])("is promoted without it, and the host is never asked (%s)", async (_game, card) => {
+      const fixture = await arrange([card()]);
+      const outcome = await fixture.apply();
+      expect(outcome).toMatchObject({ status: "promoted", appliedMode: "create" });
+      expect(outcome).not.toHaveProperty("diagnosticCode");
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+      expectNoPicture(fixture);
+    });
+
+    it.each([
+      ["Lorcana", () => lorcanaCard(lorcanaPicture), lorcanaPicture],
+      [
+        "Pokemon",
+        () => pokemonCard("https://assets.tcgdex.net/en/neo/neo3/20"),
+        "https://assets.tcgdex.net/en/neo/neo3/20/high.webp",
+      ],
+    ])("is promoted without it when a known host redirects there (%s)", async (_game, card, address) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrange([card()]);
+      fixture.fetcher.mockResolvedValue(new Response(null, { status: 302, headers: { location: tcgplayerPicture } }));
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(address, { redirect: "manual" });
+      expectNoPicture(fixture);
+      const logged = warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("promotion-picture"));
+      expect(logged).toHaveLength(1);
+      expect(JSON.parse(logged[0]!)).toMatchObject({ errorName: "PictureHostRefusedError" });
+      expect(logged[0]).not.toContain("https://");
+    });
+
+    it("does not make a known picture ambiguous", async () => {
+      const lorcast = member("lorcast", "lorcana-card-print", "https://synthetic.invalid/card.webp");
+      const fixture = await arrange([lorcanaCard(lorcanaPicture), lorcast]);
+      const scan = sharp({ create: { width: 63, height: 88, channels: 3, background: "#f4c700" } });
+      const body = new Uint8Array(await scan.webp().toBuffer());
+      fixture.fetcher.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "image/webp" } }));
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+    });
+  });
+
   it("classifies a failed download without failing Catalog Item promotion", async () => {
     const fixture = await arrange([member("scryfall", "magic-card-print")]);
     fixture.fetcher.mockRejectedValueOnce(new Error("synthetic transport failure"));

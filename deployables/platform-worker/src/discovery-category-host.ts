@@ -1295,6 +1295,7 @@ export function createDiscoveryCategoryDispatch(
         observe,
       ),
       input.admission,
+      "category",
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
@@ -1329,6 +1330,7 @@ export function createDiscoverySearchDispatch(
         observe,
       ),
       input.admission,
+      "search",
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: {
@@ -1368,6 +1370,7 @@ export function createDiscoveryPickerDispatch(
         observe,
       ),
       input.admission,
+      "picker",
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
@@ -1416,6 +1419,7 @@ export function createSharedGroupDispatch(
           observe,
         ),
         input.admission,
+        name,
       ),
       publish: createProjectionReceiptPublisher(input.control),
       host: {
@@ -1437,6 +1441,7 @@ export function createSharedGroupDispatch(
         observe,
       ),
       input.admission,
+      name,
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: {
@@ -1513,7 +1518,7 @@ export function createNativeJobDispatch(
       runOnce: async (context) => {
         if (!(await due(name)) || !(await waiting())) return result(0);
         const signal = context?.signal ?? new AbortController().signal;
-        const pass = await input.admission.pass(signal, async () => {
+        const pass = await input.admission.pass(signal, `job:${name}`, async () => {
           const startedAt = performance.now();
           const reply = await port.run(fingerprint, signal);
           return { reply, runMs: Math.round(performance.now() - startedAt) };
@@ -1610,7 +1615,7 @@ const HOST_ADMISSION_RETRY_MS = 2_000;
  * The longest a pass waits, in arrival order, behind this worker's passes of the
  * host's other projections. One pass ends within the host's 75 s envelope; waiting
  * no longer leaves the waiter's own reads and pass (envelope plus I/O) inside the
- * dispatcher's 165 s limit.
+ * dispatcher's 165 s limit. A wait that ends here without a turn keeps its place.
  */
 export const HOST_TURN_WAIT_MS = 75_000;
 /**
@@ -1635,8 +1640,12 @@ export type HostAdmission = Readonly<{
    * {admitted: false} when another replica holds it, or while this host may still
    * be running an earlier request that got no reply: disconnecting does not
    * cancel a host pass, and the host would queue a second request behind it.
+   *
+   * `asker` names the projection or job. One that was not admitted keeps its place
+   * and is ahead of every later arrival when it asks again, so each asker of this
+   * worker gets a turn before any other gets a second one.
    */
-  pass: <T>(signal: AbortSignal, work: () => Promise<T>) => Promise<HostAdmissionResult<T>>;
+  pass: <T>(signal: AbortSignal, asker: string, work: () => Promise<T>) => Promise<HostAdmissionResult<T>>;
   /**
    * Waits for admission before a supervised restart verifies its bindings: one
    * attempt, then retries until admitted or stopping() is true. The returned
@@ -1683,9 +1692,20 @@ export function createHostAdmission(
   let exitedDuringPass = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
   let unansweredTimer: ReturnType<typeof setTimeout> | undefined;
-  // Settles when this worker's admitted pass ends, so a pass for the host's other
-  // projection takes the next turn instead of backing off behind a backlog.
-  let localPassEnded: { promise: Promise<void>; resolve: () => void } | undefined;
+  // The passes waiting for this worker's admitted one to end, so that one of the host's
+  // other projections takes the next turn instead of backing off behind a backlog.
+  const waiters = new Set<{ place: number; attempt: () => void }>();
+  // When each asker without a turn first asked. After a failover every group rebuilds at
+  // once and most waits end before their turn. Without its place a group that needs a
+  // second returned behind those that take 20 s a step, each time.
+  const places = new Map<string, number>();
+  let arrivals = 0;
+  // Attempts run in the order they are made, so the one that asked first goes first.
+  const passEnded = () => {
+    const woken = [...waiters].sort((a, b) => a.place - b.place);
+    waiters.clear();
+    for (const waiter of woken) waiter.attempt();
+  };
   // Every change to the lease and busy state runs in order.
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(step: () => Promise<T>): Promise<T> => {
@@ -1718,8 +1738,7 @@ export function createHostAdmission(
   };
   const release = async () => {
     busy = "idle";
-    localPassEnded?.resolve();
-    localPassEnded = undefined;
+    passEnded();
     clearTimeout(unansweredTimer);
     clearTimeout(renewTimer);
     const held = lease;
@@ -1728,24 +1747,30 @@ export function createHostAdmission(
   };
 
   return {
-    async pass<T>(signal: AbortSignal, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
+    async pass<T>(signal: AbortSignal, asker: string, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
       type Attempt = boolean | Readonly<{ after: Promise<void> }>;
+      const place = places.get(asker) ?? ++arrivals;
+      places.set(asker, place);
+      let waiter: { place: number; attempt: () => void } | undefined;
       const attempt = () =>
         serial(async (): Promise<Attempt> => {
           if (signal.aborted) return false;
           // Another projection's pass in this worker: wait for it to end.
-          if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
+          if (busy === "pass") {
+            const after = new Promise<void>((resolve) => {
+              waiter = { place, attempt: resolve };
+              waiters.add(waiter);
+            });
+            return { after };
+          }
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
           if (await startWaiting().catch(() => false)) return false;
           if (!(await acquire())) return false;
           busy = "pass";
           exitedDuringPass = false;
-          let resolve!: () => void;
-          const promise = new Promise<void>((done) => {
-            resolve = done;
-          });
-          localPassEnded = { promise, resolve };
+          // It has its turn: the next time it asks, it is the last to arrive.
+          if (places.get(asker) === place) places.delete(asker);
           return true;
         });
       let turn = await attempt();
@@ -1765,14 +1790,16 @@ export function createHostAdmission(
         if (signal.aborted) stopWaiting();
         else signal.addEventListener("abort", stopWaiting, { once: true });
         try {
-          // Each turn that ends admits the first waiter to arrive and the others wait
+          // Each turn that ends admits the waiter that asked first and the others wait
           // for the next one, so every projection of the host gets its turn. A pass that
           // ends unanswered, or another replica's, still reports contention.
           while (typeof turn !== "boolean" && !expired) {
             await Promise.race([turn.after, stopped]);
+            if (waiter) waiters.delete(waiter);
             turn = await attempt();
           }
         } finally {
+          if (waiter) waiters.delete(waiter);
           clearTimeout(timer);
           signal.removeEventListener("abort", stopWaiting);
         }
@@ -1802,8 +1829,7 @@ export function createHostAdmission(
           }
           busy = "unanswered";
           // The waiting pass then reports contention rather than wait out this one.
-          localPassEnded?.resolve();
-          localPassEnded = undefined;
+          passEnded();
           unansweredTimer = setTimeout(() => {
             void serial(async () => {
               if (busy === "unanswered") await release();
@@ -1884,20 +1910,27 @@ export function createHostAdmission(
   };
 }
 
-/** Runs each host pass only once admitted; an unadmitted pass reports contention. */
-export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmission, "pass">): ProjectionPort {
+/**
+ * Runs each host pass only once admitted; an unadmitted pass reports contention.
+ * `group` holds the projection's place in the admission across its passes and steps.
+ */
+export function admittedHostPort(
+  port: ProjectionPort,
+  admission: Pick<HostAdmission, "pass">,
+  group: string,
+): ProjectionPort {
   const { recover, retry } = port;
   return {
     ...port,
     run: async (fingerprint, signal) => {
-      const result = await admission.pass(signal, () => port.run(fingerprint, signal));
+      const result = await admission.pass(signal, group, () => port.run(fingerprint, signal));
       return result.admitted ? result.value : { kind: "contended" };
     },
     // A recovery step opens the same three sessions as a pass.
     ...(recover
       ? {
           recover: async (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => {
-            const result = await admission.pass(signal, () => recover(fingerprint, signal, request));
+            const result = await admission.pass(signal, group, () => recover(fingerprint, signal, request));
             return result.admitted ? result.value : { kind: "contended" as const };
           },
         }
@@ -1906,7 +1939,7 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
     ...(retry
       ? {
           retry: async (fingerprint: string, signal: AbortSignal, streamId: string) => {
-            const result = await admission.pass(signal, () => retry(fingerprint, signal, streamId));
+            const result = await admission.pass(signal, group, () => retry(fingerprint, signal, streamId));
             return result.admitted ? result.value : { kind: "contended" as const };
           },
         }
@@ -1924,19 +1957,20 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
 export function admittedGroupPort(
   port: GroupProjectionPort,
   admission: Pick<HostAdmission, "pass">,
+  group: string,
 ): GroupProjectionPort {
   return {
     ...port,
     run: async (fingerprint, signal) => {
-      const result = await admission.pass(signal, () => port.run(fingerprint, signal));
+      const result = await admission.pass(signal, group, () => port.run(fingerprint, signal));
       return result.admitted ? result.value : { kind: "contended" };
     },
     recover: async (fingerprint, signal, request) => {
-      const result = await admission.pass(signal, () => port.recover(fingerprint, signal, request));
+      const result = await admission.pass(signal, group, () => port.recover(fingerprint, signal, request));
       return result.admitted ? result.value : { kind: "contended" };
     },
     retry: async (fingerprint, signal, member, streamId) => {
-      const result = await admission.pass(signal, () => port.retry(fingerprint, signal, member, streamId));
+      const result = await admission.pass(signal, group, () => port.retry(fingerprint, signal, member, streamId));
       return result.admitted ? result.value : { kind: "contended" };
     },
   };

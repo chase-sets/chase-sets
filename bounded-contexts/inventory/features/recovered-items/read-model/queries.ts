@@ -39,9 +39,20 @@ export async function listRecoveredItems(
      LIMIT $2 OFFSET $3`,
     [status, limit, offset],
   );
+  let total = result.rows[0]?.total_count;
+  // The count comes with the rows, so a page past the last item has none.
+  if (total === undefined && offset > 0) {
+    const counted = await db.query<{ total: number }>(
+      `SELECT COUNT(*)::integer AS total
+       FROM inventory_recovered_items
+       WHERE ($1::text IS NULL OR status = $1)`,
+      [status],
+    );
+    total = counted.rows[0]?.total;
+  }
   return {
     items: result.rows.map(({ total_count: _totalCount, ...row }) => row),
-    total: Number(result.rows[0]?.total_count ?? 0),
+    total: Number(total ?? 0),
   };
 }
 
