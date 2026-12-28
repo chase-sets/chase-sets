@@ -76,9 +76,9 @@ describe("one built connector artifact", { timeout: 60_000 }, () => {
 
   it("reports an import whose answer was lost once, never repeats it, and holds other work until it knows", async () => {
     const day = await paired();
-    day.platform.add(work.liveExport(), work.canary());
+    day.platform.add(work.liveExport());
     await day.drain();
-    expect(settledKinds(day)).toEqual(["ready-to-ship-canary", "tcgplayer-live-export"]);
+    expect(settledKinds(day)).toEqual(["tcgplayer-live-export"]);
 
     day.tcgplayer.inventory.dropFinalize = true;
     day.platform.add(listing());
@@ -115,7 +115,7 @@ describe("one built connector artifact", { timeout: 60_000 }, () => {
     queueOneOfEverything(day);
     await day.drain();
     expect(writes(day)).toEqual([]);
-    expect(settledKinds(day)).toEqual(["ready-to-ship-canary"]);
+    expect(settledKinds(day)).toEqual([]);
     // Both order updates had their turn and went back to waiting.
     const returned = day.platform.state.returned.flatMap(({ kinds }) => kinds);
     expect(returned).toEqual(

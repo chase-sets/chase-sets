@@ -55,6 +55,11 @@ export function createEbayAccountClosure(deps: {
           await forgetEbaySeller(db, row.binding_id);
         }
         await db.query("DELETE FROM channels_ebay_seller_setup WHERE account_id=$1", [accountId]);
+        // What the setup checks found names the seller's eBay policies and locations.
+        await db.query(
+          "UPDATE channels_ebay_setup_cycles SET eligibility=NULL WHERE account_id=$1 AND eligibility IS NOT NULL",
+          [accountId],
+        );
       },
     );
   }

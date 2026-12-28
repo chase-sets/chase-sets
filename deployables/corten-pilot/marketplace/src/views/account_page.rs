@@ -17,6 +17,7 @@ use platform::{
 use super::{
     on_public,
     pager::Pager,
+    printing_line::PrintingLine,
     product_options::options_text,
     review_card::{
         Rated, RatingPanels, ReportReview, ReviewActions, ReviewCard, ReviewHead, ReviewList, ReviewWords, Scored, someone,
@@ -315,6 +316,7 @@ fn Listings<'a>(t: AccountMsg, p: Pilot, screen: &'a AccountScreen) -> impl Rend
 #[component(css = AccountPage)]
 fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl Render {
     let title = listing.item_title.as_deref().unwrap_or(t.page_marketplace_listing());
+    let name = crate::printing::named(title, listing.card_variant.as_deref());
     let stock = t.page_quantity_available(listing.visible_quantity).to_string();
     let stock = match limit(p, listing) {
         Some(limit) => format!("{stock} \u{b7} {limit}"),
@@ -324,6 +326,7 @@ fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl
     html! {
         <li class={(CardPanel { size: CardSize::Md, surface: CardSurface::Raised }, Listing)}>
             <h3 class={SubTitle {}}>{title}</h3>
+            <PrintingLine printing={listing.card_variant.as_deref()} said={Some(title)} lead={false} />
             if let Some(options) = options_text(listing.product_summary.as_deref()) {
                 <p class={Quiet}>{&options}</p>
             }
@@ -336,14 +339,14 @@ fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl
                 <a
                     class={outline()}
                     href={url::PublicListing { slug: &listing.listing_slug, reported: Default::default() }}
-                    aria-label={&format!("{}: {title}", t.page_view_listing())}
+                    aria-label={&format!("{}: {name}", t.page_view_listing())}
                 >
                     {t.page_view_listing()}
                 </a>
                 <a
                     class={outline()}
                     href={url::Item { slug: item, state: Address::default(), after: Default::default() }}
-                    aria-label={&format!("{}: {title}", p.account_view_item())}
+                    aria-label={&format!("{}: {name}", p.account_view_item())}
                 >
                     {p.account_view_item()}
                 </a>

@@ -289,6 +289,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-commercial-terms-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-commercial-terms-public-fee-windows"
 version = "0.1.0"
 dependencies = [
@@ -590,6 +603,7 @@ dependencies = [
  "chase-sets-catalog-api",
  "chase-sets-checkout-api",
  "chase-sets-collections-api",
+ "chase-sets-commercial-terms-api",
  "chase-sets-discovery-api",
  "chase-sets-event-store",
  "chase-sets-inventory-api",

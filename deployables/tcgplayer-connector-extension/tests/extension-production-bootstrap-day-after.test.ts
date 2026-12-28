@@ -84,7 +84,6 @@ describe("extension-production-bootstrap-day-after", () => {
             "update",
             "delist",
           ],
-          readyToShipCanary: true,
         });
       }
     }

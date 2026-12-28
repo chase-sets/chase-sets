@@ -69,6 +69,12 @@ export type IdentityAuthMutationClient = Readonly<{
       credentialId: string;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
+  /** Turns passkey sign-in off for a User whose last passkey Auth removed. */
+  disablePasskeySignIn: (
+    params: Readonly<{
+      userId: string;
+    }>,
+  ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
   enableSmsCode: (
     params: Readonly<{
       userId: string;

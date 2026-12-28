@@ -97,7 +97,6 @@ test("tcgplayer-live-export-loopback-production-path-chromium @tcgplayer-connect
   // The product registry also registers the staged import, so listing work is advertised with the export.
   expect(server.claimBodies).toContainEqual({
     capabilities: ["tcgplayer-live-export", "publish", "update", "delist"],
-    readyToShipCanary: true,
   });
   expect(server.provider).toMatchObject({ exports: 1, signins: 0 });
   expect(server.ingests).toHaveLength(1);
@@ -131,7 +130,7 @@ test("tcgplayer-live-export-capability-omitted-chromium gets no member and no po
     server.claims.push(syntheticLiveExportClaim());
     await wake(f.worker);
     await expect.poll(() => server.withheld(), { timeout: 60_000 }).toBeGreaterThan(0);
-    const expected = bundle === "capability-omitted" ? { readyToShipCanary: true } : { capabilities: ["publish"] };
+    const expected = bundle === "capability-omitted" ? {} : { capabilities: ["publish"] };
     for (const body of server.claimBodies) expect(body).toEqual(expected);
     expect(server.provider.exports).toBe(0);
     expect(server.ingests).toEqual([]);
