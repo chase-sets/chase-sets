@@ -7,7 +7,7 @@
 use chase_sets_channels_connection_runner::{activated, connection_only};
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -142,8 +142,9 @@ const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 pub struct Selection {
     pub connection: String,
     pub generation: i64,
-    /// One policy of each of eBay's three kinds, by its kind.
-    pub policies: BTreeMap<String, Chosen>,
+    /// One policy of each of eBay's three kinds, with its kind, in the order they were
+    /// chosen in.
+    pub policies: Vec<(String, Chosen)>,
     /// The eBay location of each storage location. Two may share one.
     pub locations: Vec<Pair>,
 }
@@ -181,7 +182,8 @@ impl Selection {
             .as_f64()
             .filter(|n| n.fract() == 0.0 && (1.0..=MAX_SAFE).contains(n))?;
         let listed = data.get("policies")?.as_array()?;
-        let mut policies = BTreeMap::new();
+        let mut kinds = BTreeSet::new();
+        let mut policies = Vec::with_capacity(listed.len());
         for policy in listed {
             let policy = policy.as_object()?;
             closed(policy, &["policyType", "policyId", "materialFingerprint"])?;
@@ -189,7 +191,8 @@ impl Selection {
                 .get("policyType")?
                 .as_str()
                 .filter(|v| matches!(*v, "fulfillment" | "payment" | "return"))?;
-            policies.insert(kind.to_owned(), chosen(policy, "policyId")?);
+            kinds.insert(kind);
+            policies.push((kind.to_owned(), chosen(policy, "policyId")?));
         }
         let paired = data.get("locationPairs")?.as_array()?;
         let mut pairs = BTreeSet::new();
@@ -213,7 +216,7 @@ impl Selection {
             });
         }
         let valid = listed.len() == 3
-            && policies.len() == 3
+            && kinds.len() == 3
             && (1..=200).contains(&locations.len())
             && pairs.len() == locations.len();
         valid.then(|| Self {

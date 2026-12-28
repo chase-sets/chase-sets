@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { hasPermission as hasActorPermission } from "@chase-sets/platform-runtime/auth";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
@@ -61,6 +62,14 @@ export function getRequiredActor(c: AuthApiContext) {
   }
 
   return actor;
+}
+
+/** Whether a write says it was sent from a page of ours. One that names no origin does not. */
+export function isFromOwnOrigin(request: Request) {
+  return (
+    request.headers.get("origin") === resolvePublicRequestOrigin(request) &&
+    request.headers.get("sec-fetch-site") !== "cross-site"
+  );
 }
 
 export function createIdentityMutations(c: AuthApiContext) {

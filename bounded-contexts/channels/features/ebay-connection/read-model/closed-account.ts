@@ -32,6 +32,7 @@ export async function ebayAccountCleared(db: PgQueryable, accountId: string) {
     `SELECT EXISTS (SELECT 1 FROM channels_ebay_closed_accounts WHERE account_id=$1)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_oauth_attempts WHERE account_id=$1)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_seller_setup WHERE account_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM channels_ebay_setup_cycles WHERE account_id=$1 AND eligibility IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_checks WHERE account_id=$1)
       AND NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings
         WHERE account_id=$1 AND (current_connection_id IS NOT NULL OR subject_fingerprint IS NOT NULL)) AS cleared`,

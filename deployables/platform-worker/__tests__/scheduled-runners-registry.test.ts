@@ -456,7 +456,7 @@ describe("static worker job registry", () => {
       expectRetiredPricingRegistrationAbsent(createPlatformWorkerJobComposition(input, censusRetention, entries)),
     ).toThrow(/pricing.tcgplayer-market-capture/);
   });
-  it("registers the actual seller setup runner but does no work with OAuth configuration alone", async () => {
+  it("registers the actual seller setup runner wherever eBay OAuth is configured, and asks eBay nothing while no check is due", async () => {
     const input = censusInput("proof");
     const channels = workerContextRegistry.find((entry) => entry.contextName === "channels")!;
     expect(channels.manifest.scheduledJobs).toContainEqual(
@@ -467,11 +467,12 @@ describe("static worker job registry", () => {
     );
     const { module: channelsModule } = await import("@chase-sets/channels");
     const denied = vi.fn(async (): Promise<never> => {
-      throw new Error("must not access database or provider");
+      throw new Error("must not claim work or contact a provider");
     });
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
     vi.stubGlobal("fetch", denied);
     const services = channelsModule.createServices(
-      { query: denied, connect: denied },
+      { query: query as never, connect: denied },
       {
         channelSaleRecorder: denied,
         ebayOAuthConfiguration: {
@@ -489,6 +490,13 @@ describe("static worker job registry", () => {
     const runner = runners.find(({ name }) => name === sellerSetupRunner.name);
     expect(runner).toBeDefined();
     await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("channels_ebay_setup_cycles"), [
+      "sandbox",
+      expect.any(Date),
+      10,
+      null,
+      null,
+    ]);
     expect(denied).not.toHaveBeenCalled();
     expect(input.controlPlane.claimScheduledRunner).not.toHaveBeenCalled();
     const omitted = registry.map((entry) =>

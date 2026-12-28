@@ -21,7 +21,8 @@ again in the same pass. A second time that finds work left ends the pass.
    whatever starts later is refused and whatever started earlier is found below.
 2. For each Connection it ends the access of a paired connector in Auth, has Marketplace
    end what it may still write for the Connection, and then disconnects it in one
-   transaction.
+   transaction. The one that ends the eBay Connections also deletes the seller's eBay setup
+   and clears what its checks found, which names the seller's policies and locations.
 3. It deletes the TCGplayer data in statements of at most 5,000 rows, 200 of them for
    one closure.
 
@@ -69,8 +70,8 @@ still have an open Connection: each of those is closed in the first pass.
 The host binds Identity, Channels, Marketplace, Auth and the control plane. Beside what
 every group's target needs, the Channels role needs:
 
-- SELECT and UPDATE on `channels_ebay_seller_bindings`, `channel_connections`,
-  `channel_connector_pairings`, `channel_fulfillment_orders` and
+- SELECT and UPDATE on `channels_ebay_seller_bindings`, `channels_ebay_setup_cycles`,
+  `channel_connections`, `channel_connector_pairings`, `channel_fulfillment_orders` and
   `channel_outbound_operations`, and UPDATE on `channel_order_history_scans`;
 - SELECT and INSERT on `channels_ebay_closed_accounts`, `channels_ebay_disconnect_records`,
   `event_store_events`, `event_configuration_store_identity`,
