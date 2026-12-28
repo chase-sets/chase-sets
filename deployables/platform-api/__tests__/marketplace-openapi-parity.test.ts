@@ -186,6 +186,7 @@ describe("marketplace OpenAPI parity", () => {
       "404",
       "429",
       "500",
+      "503",
     ]);
   });
 
