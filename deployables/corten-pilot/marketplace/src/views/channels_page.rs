@@ -1811,7 +1811,9 @@ fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_
                         if let Some(slab) = &item.on_ebay {
                             <p>
                                 {match slab.title.as_deref() {
-                                    Some(title) => p.ebay_new_on_ebay(&slab.certificate, title).to_string(),
+                                    Some(title) => {
+                                        p.ebay_new_on_ebay(pilot::EbayNewOnEbay { certificate: &slab.certificate, title }).to_string()
+                                    }
                                     None => p.ebay_new_on_ebay_untitled(&slab.certificate).to_string(),
                                 }}
                             </p>
