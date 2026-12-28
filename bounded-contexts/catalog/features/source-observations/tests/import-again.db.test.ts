@@ -16,7 +16,6 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 
-const scopeRecordId = "ref_time_spiral";
 const context = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: "usr_catalog_operator", forAccountId: "acc_identity_system" },
@@ -30,6 +29,8 @@ const secondSliver = {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
   let store: ReturnType<typeof createPostgresEventStore>;
+  let scopeRecordId: string;
+  let selection: { mode: "ids"; scopeRecordIds: string[] };
   let asked: string[];
   let withSecondCard: boolean;
   const pictures = usePromotionPictures();
@@ -46,13 +47,11 @@ const secondSliver = {
   beforeEach(async () => {
     asked = [];
     withSecondCard = false;
-    await pool.query(
-      `INSERT INTO catalog_scope_records
-         (scope_record_id, product_domain, scope_kind, reference_type_key, reference_record_id,
-          reference_record_key, name, lifecycle_status)
-       VALUES ($1, 'magic', 'set', 'set', $1, 'time-spiral', 'Time Spiral', 'active')`,
-      [scopeRecordId],
+    const seeded = await pool.query<{ scope_record_id: string }>(
+      "SELECT scope_record_id FROM catalog_scope_records WHERE product_domain = 'magic' AND name = 'Time Spiral'",
     );
+    scopeRecordId = seeded.rows[0]!.scope_record_id;
+    selection = { mode: "ids", scopeRecordIds: [scopeRecordId] };
     for (const [unitKey, setId] of [
       ["mtgjson:mtg:set:reference-data", "TSP"],
       ["mtgjson:mtg:single-card:reference-data", "TSP"],
@@ -134,7 +133,6 @@ const secondSliver = {
     return latest! as T;
   }
 
-  const selection = { mode: "ids" as const, scopeRecordIds: [scopeRecordId] };
   const preview = (input: { importAgain?: boolean; maxScopesPerTurn?: number } = {}) =>
     services.scopeSyncBatches.preview({ ...request(input), context });
   const request = ({ importAgain, maxScopesPerTurn = 1 }: { importAgain?: boolean; maxScopesPerTurn?: number }) => ({
