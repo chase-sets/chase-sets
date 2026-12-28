@@ -34,11 +34,11 @@ If confirmation finds a completed batch with the same account, operator, and pla
 
 A set that still has blocked merge candidates (`has-conflicts`) is the exception. Confirming it again starts a new batch, and its Scope Sync Run asks the free providers that Catalog calls itself again, even when they are settled. The candidates are then checked against the current matching rules, and one whose conflict no longer applies becomes ready. Promoted and rejected candidates keep their decision. Providers that spend credits, and requests the browser extension answers, are not repeated for this. A set without blocked candidates stays a no-op.
 
-A provider unit that is skipped says so. The batch reports how many provider units each set has and how many of them were skipped (`providerUnitCount`, `skippedProviderUnitCount`), and its row on the page reads "Skipped" instead of only "completed".
+A provider unit that is skipped says so. The batch reports how many provider units each set has and how many of them were skipped (`providerUnitCount`, `skippedProviderUnitCount`), and its row on the page says when all or some of them were skipped.
 
 ## Importing a set again
 
-An operator can choose to import sets again. The choice is `importAgain: true` on the batch preview and confirm requests (`POST /scope-sync-batches/preview` and `POST /scope-sync-batches`), on the `catalog.preview-scope-sync-batch` and `catalog.confirm-scope-sync-batch` tools, and on `POST /source-observations/catalog-sync-scope/runs` for one set. On the admin pages it is the "Import again" checkbox. It needs the same permission as any other sync. Left out or `false`, nothing changes: a set that is already imported calls no provider.
+An operator can choose to import sets again. The choice is `importAgain: true` on the batch preview and confirm requests (`POST /scope-sync-batches/preview` and `POST /scope-sync-batches/confirm`), on the `catalog.preview-scope-sync-batch` and `catalog.confirm-scope-sync-batch` tools, and on `POST /source-observations/catalog-sync-scope/runs` for one set. On the admin pages it is the "Import again what is already imported" checkbox. It needs the same permission as any other sync. Left out or `false`, nothing changes: a set that is already imported calls no provider.
 
 - The choice is part of the plan fingerprint, so a preview without it cannot confirm a batch with it.
 - Every provider the set selects is asked again, including Scrydex. Scrydex requests spend credits, so the credit limit and the credit evidence apply as they do for a first import.
