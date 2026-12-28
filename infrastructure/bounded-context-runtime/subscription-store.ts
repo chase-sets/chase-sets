@@ -1363,6 +1363,18 @@ export async function readSourceHeadGlobalPosition(pool: PgTransactionalPool): P
   return readGapSafeEventStoreHead(pool);
 }
 
+/**
+ * The last position committed so far, read without the append fence, so it holds up no save and waits
+ * for none. A position below it may still be uncommitted: never store it as a checkpoint or take it
+ * for the end of a replay. It does cover every event the caller already knows to be committed.
+ */
+export async function readLastCommittedGlobalPosition(pool: PgTransactionalPool): Promise<GlobalPosition> {
+  const result = await pool.query<Readonly<{ last: string }>>(
+    "SELECT COALESCE(max(global_position), 0)::text AS last FROM event_store_events",
+  );
+  return result.rows[0]!.last as GlobalPosition;
+}
+
 const SHARED_SOURCE_HEAD_MAX_AGE_MS = 250;
 // A read still running after this long may be stuck on its connection, so nobody joins it.
 const SHARED_SOURCE_HEAD_JOIN_LIMIT_MS = 1_000;

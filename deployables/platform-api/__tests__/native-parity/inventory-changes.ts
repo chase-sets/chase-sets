@@ -157,7 +157,7 @@ const follows = {
 } as const satisfies Readonly<Record<keyof typeof noted, readonly Subscribed[]>>;
 
 /** The reads that wait for some projections alone. Every other one waits for all of them. */
-const some: Readonly<Record<string, readonly string[]>> = {
+export const some: Readonly<Record<string, readonly string[]>> = {
   [single(items.held)]: ["inventory-item-projection", "inventory-hold-projection", "inventory-item-ledger-projection"],
   [places]: ["inventory-storage-location-projection"],
   [restock]: ["inventory-restock-decision-projection", "inventory-item-ledger-projection", "inventory-item-projection"],

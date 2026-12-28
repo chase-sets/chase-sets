@@ -16,7 +16,7 @@ use chase_sets_projection_runner::{
 use serde_json::{Map, Value, json};
 
 /// `pickDiscoveryPublicListingFields`'s fields, in its order.
-const PUBLIC_LISTING_FIELDS: [&str; 36] = [
+const PUBLIC_LISTING_FIELDS: [&str; 37] = [
     "listing_id",
     "listing_slug",
     "product_slug",
@@ -38,6 +38,7 @@ const PUBLIC_LISTING_FIELDS: [&str; 36] = [
     "product_id",
     "item_title",
     "item_subtitle",
+    "card_variant",
     "selected_options",
     "product_summary",
     "graded_card",

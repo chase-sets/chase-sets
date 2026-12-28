@@ -1,5 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_ordering_offer_acceptance_runner::postgres::*;
+use chase_sets_ordering_offer_acceptance_runner::{Group, postgres::*};
 use chase_sets_projection_runner::postgres::append::commit_wakes;
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -62,13 +62,18 @@ async fn probe(data: Value) -> Option<String> {
         })
     };
     let owner = "ordering-offer-acceptance-native";
+    let group = match data.get("group").and_then(Value::as_str) {
+        None => Group::Acceptance,
+        Some("ended") => Group::Ended,
+        Some(_) => return None,
+    };
     if data.get("wakes").and_then(Value::as_bool) == Some(true)
         && !commit_wakes(vec!["ordering".into()])
     {
         return None;
     }
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
-        let receipt = match retry_fenced(endpoints()?, owner, stream).await {
+        let receipt = match retry_fenced(group, endpoints()?, owner, stream).await {
             Ok(None) => "contended",
             Ok(Some(Retried { retry, .. })) => match retry.state {
                 BlockedStreamRetryState::Resolved => "resolved",
@@ -85,7 +90,7 @@ async fn probe(data: Value) -> Option<String> {
         _ => None,
     };
     if let Some(request) = request {
-        let receipt = match recover_fenced(endpoints()?, owner, request).await {
+        let receipt = match recover_fenced(group, endpoints()?, owner, request).await {
             Ok(None) => "contended",
             Ok(Some(Recovered { step, .. })) => match step {
                 Recovery::Current => "current",
@@ -99,7 +104,7 @@ async fn probe(data: Value) -> Option<String> {
         };
         return Some(receipt.into());
     }
-    Some(match run_once(endpoints()?, owner).await {
+    Some(match run_once(group, endpoints()?, owner).await {
         Ok(Receipt::Contended) => "contended".into(),
         Ok(Receipt::Applied {
             checkpoint,

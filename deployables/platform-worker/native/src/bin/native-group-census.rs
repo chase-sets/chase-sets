@@ -126,6 +126,8 @@ const HISTORY: &[(&str, &[&str])] = &[
     // It reads the order pages for an offer it already ordered, so order-page
     // goes first. No supply is stored here: an offer without an order is refused.
     ("offer-accept", &["ordering.seller-capacity-"]),
+    // It orders the offers offer-accept recorded, so that goes first.
+    ("offer-batch-end", &["ordering.seller-capacity-"]),
     ("support-cancel", &["ordering.order-"]),
     ("order-page", &["ordering.seller-capacity-"]),
     ("ship-cancel", &["ordering.seller-capacity-"]),

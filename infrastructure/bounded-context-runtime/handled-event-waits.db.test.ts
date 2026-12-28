@@ -207,8 +207,10 @@ describeDb("waits for handled events only", () => {
       const limited = texts.filter((text) => text.startsWith("SET LOCAL statement_timeout = 250; "));
       expect(limited).toEqual([
         expect.stringContaining("FROM (VALUES ("),
+        expect.stringContaining("pg_advisory_xact_lock("),
         expect.stringContaining("FROM event_store_events WHERE"),
       ]);
+      expect(texts.filter((text) => text.includes("pg_advisory_xact_lock"))).toHaveLength(1);
     } finally {
       asked.mockRestore();
     }
@@ -366,6 +368,57 @@ describeDb("waits for handled events only", () => {
     expect(BigInt(item!)).toBeLessThan(BigInt(note!));
     expect(await during).toBe("behind");
     await expect(read("shop.items", note!)).rejects.toMatchObject(behind(item!));
+  });
+
+  describe("turned off", () => {
+    const byCheckpoint = { handledEventsOnly: false, pollIntervalMs: 5 };
+
+    it("asks the source nothing, so others can save while a read waits and an earlier save is open", async () => {
+      const [note] = await append("shop.note-second", [NOTE]);
+      let commit = () => undefined as void;
+      const released = new Promise<void>((resolve) => (commit = resolve));
+      let reached = () => undefined as void;
+      const appended = new Promise<void>((resolve) => (reached = resolve));
+      const slow = append("shop.note-slow", [NOTE], holdCommit(pools.shop, reached, released));
+      await appended;
+
+      const asked = vi.spyOn(single.shop, "query");
+      try {
+        const waited = read("desk.items", note!, { ...byCheckpoint, timeoutMs: 1_000 }).catch((error) => error);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const other = append("shop.note-third", [NOTE]).then(() => "saved");
+        const outcome = await Promise.race([other, new Promise((resolve) => setTimeout(resolve, 2_000, "held up"))]);
+        commit();
+        await Promise.all([slow, other]);
+        expect(outcome).toBe("saved");
+        expect(await waited).toMatchObject(behind(note!));
+        expect(asked).not.toHaveBeenCalled();
+      } finally {
+        commit();
+        asked.mockRestore();
+      }
+    });
+
+    it("asks the source once where its events end before it wakes the workers, and names nothing later", async () => {
+      const [note] = await append("shop.note-second", [NOTE]);
+      for (const position of [note!, String(BigInt(note!) + 5n)]) {
+        const requestWake = vi.fn(async () => 1);
+        const asked = vi.spyOn(single.shop, "query");
+        try {
+          await expect(
+            read("desk.items", position, { ...byCheckpoint, timeoutMs: 200, workSignalGateway: { requestWake } }),
+          ).rejects.toMatchObject(behind(position));
+          expect(requestWake.mock.calls).toEqual([
+            [expect.objectContaining({ requests: [expect.objectContaining({ requiredPosition: note })] })],
+          ]);
+          expect(asked.mock.calls.map(([text]) => String(text))).toEqual([
+            expect.not.stringContaining("pg_advisory_xact_lock"),
+          ]);
+        } finally {
+          asked.mockRestore();
+        }
+      }
+    });
   });
 
   async function append(streamId: string, eventTypes: readonly string[], pool: PgTransactionalPool = pools.shop) {
