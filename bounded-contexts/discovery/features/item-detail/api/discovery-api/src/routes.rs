@@ -108,6 +108,7 @@ pub static CONTEXT: Context = Context {
         ],
         relayed: &[
             relayed("/api/marketplace/items/bulk-cart-preview"),
+            relayed("/api/marketplace/items/card-variants"),
             relayed("/api/marketplace/items/suggest"),
         ],
         // In the order the TypeScript API waits for them, and tells of them when it gives up.

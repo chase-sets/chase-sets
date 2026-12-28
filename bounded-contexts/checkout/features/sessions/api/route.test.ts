@@ -10,6 +10,11 @@ import { evolveCheckoutSession, initialCheckoutSessionState, type CheckoutSessio
 import { createCheckoutSessionRuntime } from "../api/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import {
+  resolveAgentOAuthScopedPermissions,
+  resolveRolePermissions,
+  type AgentOAuthScope,
+} from "@chase-sets/auth-context";
 import type { CheckoutApiEnv } from "../../../api";
 import type { CheckoutSessionServices } from "./runtime";
 
@@ -183,6 +188,13 @@ function createBuyerActor(overrides: TestActorOverrides = {}): NonNullable<Check
     permissions: ["orders.view", "orders.manage"],
     ...overrides,
   }) as NonNullable<CheckoutApiEnv["Variables"]["actor"]>;
+}
+
+function checkoutAgent(...scopes: readonly AgentOAuthScope[]): TestActorOverrides {
+  return {
+    permissions: resolveAgentOAuthScopedPermissions(scopes, resolveRolePermissions("owner")),
+    agentGrant: { grantId: "agt_1", scopes } as never,
+  } as TestActorOverrides;
 }
 
 /** What Auth says it withheld from a buyer refused for `code`: orders.manage, for an unverified email. */
@@ -1597,6 +1609,68 @@ describe("checkout session routes", () => {
       },
     });
     expect(services.createOfferIntent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a person, whatever their role", { roleKey: "viewer", permissions: [] }, true],
+    [
+      "an agent allowed to check out and to change offers",
+      checkoutAgent("dev.ucp.shopping.checkout:manage", "offers:write"),
+      true,
+    ],
+    ["an agent allowed only to check out", checkoutAgent("dev.ucp.shopping.checkout:manage"), false],
+  ] as const)("starts and confirms an offer as the permission allows, for %s", async (_who, access, allowed) => {
+    const offerSession = createSession({ source_type: "offer-intent" });
+    mockSubmitPurchaseIntentThroughMarketplace.mockResolvedValue({ offerId: "off_chk_1", writeResult: null });
+    const services = createServices({
+      getSession: vi.fn(async () => offerSession),
+      selectShippingOption: vi.fn(async ({ sessionId }) => ({ sessionId, session: offerSession })),
+      setShippingAddress: vi.fn(async ({ sessionId }) => ({ sessionId, session: offerSession })),
+      recordOfferSubmitted: vi.fn(async ({ sessionId }) => ({ sessionId, session: offerSession })),
+    });
+    const app = buildApp(services, createBuyerActor(access as TestActorOverrides));
+    const post = (path: string, body: object) =>
+      app.fetch(
+        new Request(`http://checkout.test/account/checkout-sessions${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    const started = await post("", {
+      entryAttemptKey: ENTRY_ATTEMPT_KEY,
+      source: {
+        type: "offer-intent",
+        catalogItemId: "cat_1",
+        productId: "cat_1::form:raw",
+        selectedOptions: [],
+        offerPriceAmount: "350.00",
+        quantity: 1,
+      },
+    });
+    const confirmed = await post("/chk_1/confirm", {
+      shippingAddress,
+      shippingOption: "standard",
+      marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
+    });
+
+    expect([started.status, confirmed.status]).toEqual(allowed ? [201, 200] : [403, 403]);
+    for (const write of [
+      services.createOfferIntent,
+      services.selectShippingOption,
+      services.setShippingAddress,
+      mockSubmitPurchaseIntentThroughMarketplace,
+      services.recordOfferSubmitted,
+    ]) {
+      expect(write).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    }
+    if (!allowed) {
+      expect(services.resolveEntryAttempt).not.toHaveBeenCalled();
+      for (const refused of [started, confirmed]) {
+        await expect(refused.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+      }
+    }
   });
 
   it("allows signed-in buyers without order-management permissions to start buy-now sessions", async () => {

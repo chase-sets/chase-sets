@@ -74,7 +74,7 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1979-1999",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
           "infrastructure/stripe-connect/index.ts:997-1053",
         ]),
       );
@@ -220,7 +220,7 @@ describe("payments terms artifact", () => {
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
     expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts:2985-3030");
+    expect(refs).toContain("runtime.ts:2990-3035");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {
@@ -373,10 +373,10 @@ describe("payments terms artifact", () => {
     expect(section.reviewManifest.productTruthRefs).toEqual([
       "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
       "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:60-64",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:120-149",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:407-436",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:456-473",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:78-82",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:244-283",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
       "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
@@ -426,8 +426,8 @@ describe("payments terms artifact", () => {
     // The release of a refused refund, and the credit after a failed one, on both sides.
     expect(reviewManifest.productTruthRefs).toEqual(
       expect.arrayContaining([
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:407-436",
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:456-473",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
         "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
       ]),
     );

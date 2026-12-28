@@ -25,7 +25,9 @@ function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["
     return {
       actor: null,
       response: new Response(
-        JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
+        JSON.stringify({
+          error: { code: "authorization_forbidden", message: t("experience.api.offer.economics.forbidden") },
+        }),
         { status: 403, headers: { "Content-Type": "application/json" } },
       ),
     };

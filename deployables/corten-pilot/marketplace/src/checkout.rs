@@ -54,6 +54,7 @@ use crate::{
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
     email_verification::{self, Purpose},
+    printing::{Printings, named},
     text::{CheckoutMsg, Pilot},
     views::{self, Layout},
 };
@@ -988,6 +989,7 @@ impl Screen {
             let subtitle = own.and_then(|own| own.item_subtitle.as_deref()).map(str::trim).filter(|s| !s.is_empty());
             let title = line.item_title.trim();
             let item = subtitle.map_or_else(|| title.to_owned(), |subtitle| format!("{title} \u{b7} {subtitle}"));
+            let item = named(&item, own.and_then(|own| own.card_variant.as_deref()));
             if !title.is_empty() && !items.contains(&item) {
                 items.push(item);
             }
@@ -1140,7 +1142,7 @@ async fn render(
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let waiting = config.platform.caller(headers, config.proto, receipt.as_ref());
     let caller = config.platform.caller(headers, config.proto, None);
-    let session = match waiting.checkout_session(id).await {
+    let mut session = match waiting.checkout_session(id).await {
         Ok(session) => session,
         Err(error) if ended(&error) => return sign_in(req),
         Err(error) if receipt.is_some() && error.catching_up() => {
@@ -1249,7 +1251,12 @@ async fn render(
         let open = !offer && !guest && !expired && session.payment_id.is_none();
         open && crate::add_funds::offered(config, headers, actor).await
     };
-    let (wallet, addresses, instruments, recorded_payment, funds) = tokio::join!(wallet, addresses, instruments, recorded, funds);
+    // Only while there is nothing but the review: an order says what it was placed with.
+    let printings =
+        async { if committed(&session) { Printings::default() } else { Printings::of(config, &session.lines).await } };
+    let (wallet, addresses, instruments, recorded_payment, funds, printings) =
+        tokio::join!(wallet, addresses, instruments, recorded, funds, printings);
+    printings.fill(&mut session.lines);
     // Payments' quote for the preview's total, the wallet's balance applied (`loadPaymentPreview`),
     // or once the orders exist for the quote they were bound to.
     let total = session

@@ -29,15 +29,16 @@ export function inventoryStorageLocationRoutes(services: StorageLocationServices
     if (limit !== undefined && !/^(?:[1-9]|[1-9]\d|1\d\d|2[0-4]\d|250)$/.test(limit)) {
       return c.json({ error: { code: "invalid-request", message: "invalid-request" } }, 400);
     }
+    const asked = { accountId: actor.accountId, includeArchived: c.req.query("includeArchived") === "true" };
     const items = await services.listStorageLocations({
-      accountId: actor.accountId,
-      includeArchived: c.req.query("includeArchived") === "true",
+      ...asked,
       ...(limit === undefined ? {} : { limit: Number(limit) }),
     });
 
     return c.json({
       items,
-      total: items.length,
+      // A full page may have left places out; any other is all of them.
+      total: items.length === Number(limit) ? await services.countStorageLocations(asked) : items.length,
       count: items.length,
     });
   });

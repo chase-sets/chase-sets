@@ -20,7 +20,10 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{on_public, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper};
+use super::{
+    on_public, order_page::display_reference, printing_line::PrintingLine, product_options::options, set_page::month_day,
+    stripe_paper::StripePaper,
+};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
@@ -1355,6 +1358,11 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                             if let Some(subtitle) = &line.item_subtitle {
                                 <p class={StepDescription}>{subtitle}</p>
                             }
+                            <PrintingLine
+                                printing={line.card_variant.as_deref()}
+                                said={line.item_subtitle.as_deref()}
+                                lead={false}
+                            />
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in options(line.product_summary.as_deref()) {

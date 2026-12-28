@@ -38,7 +38,59 @@ type BatchOptions = Readonly<{
   saleQuantity?: number;
   listingPrice?: string;
   listingShipping?: string;
+  /** Replaces members of a product's sales or listings answer. */
+  override?: (productId: number) => Readonly<{ sales?: object; listings?: object }>;
 }>;
+
+/** Sales as TCGplayer lists them, newest first, with a page of them counted as one read. */
+export function evidenceSales(soldAt: readonly (Date | number)[], coverage = "complete") {
+  return {
+    rows: soldAt.map((at, index) => ({
+      condition: "Near Mint",
+      variant: "Normal",
+      language: "English",
+      listingType: "ListingWithoutPhotos",
+      quantity: 1,
+      purchasePrice: `4.${String(index % 100).padStart(2, "0")}`,
+      shippingPrice: "0.99",
+      orderDate: new Date(at).toISOString(),
+    })),
+    coverage,
+    pagesFetched: Math.max(1, Math.ceil(soldAt.length / 25)),
+    returnedCount: soldAt.length,
+    firstReportedTotal: coverage === "complete" ? soldAt.length : 400,
+    lastReportedTotal: coverage === "complete" ? soldAt.length : 400,
+    firstResultCount: Math.min(25, soldAt.length),
+    lastResultCount: Math.min(25, soldAt.length),
+    lastNextPage: coverage === "complete" ? "" : "Yes",
+  };
+}
+export function evidenceAsks(count: number) {
+  return {
+    rows: Array.from({ length: count }, (_, index) => ({
+      sellerOrdinal: index + 1,
+      condition: "Near Mint",
+      printing: "Normal",
+      language: "English",
+      price: "4.50",
+      sellerShippingPrice: "1.25",
+    })),
+    pagesFetched: Math.max(1, Math.ceil(count / 50)),
+    returnedCount: count,
+    reportedTotal: count,
+  };
+}
+/** An answer TCGplayer did not give. */
+export const unavailableAsks = {
+  status: "unavailable",
+  httpStatusClass: "4xx",
+  responseObservedAt: null,
+  rows: [],
+  coverage: "unknown",
+  pagesFetched: 0,
+  returnedCount: 0,
+  reportedTotal: null,
+};
 
 /** A canonical secondary batch answering every product in the request. */
 export function evidenceBatch(request: TcgplayerMarketObservationRequest, options: BatchOptions = {}): string {
@@ -78,6 +130,7 @@ export function evidenceBatch(request: TcgplayerMarketObservationRequest, option
         firstResultCount: 1,
         lastResultCount: 1,
         lastNextPage: "",
+        ...options.override?.(productId).sales,
       },
       listings: {
         status: "observed",
@@ -108,6 +161,7 @@ export function evidenceBatch(request: TcgplayerMarketObservationRequest, option
         pagesFetched: 1,
         returnedCount: 2,
         reportedTotal: 2,
+        ...options.override?.(productId).listings,
       },
       history: {
         status: "not-requested",
