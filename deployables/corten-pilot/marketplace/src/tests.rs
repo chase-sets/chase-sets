@@ -1513,6 +1513,13 @@ fn checkout_session(id: &str) -> Value {
                 "state": "IL", "postalCode": "60201", "country": "US", "email": "collector@chasesets.test",
             });
         }
+        // Its address is given and quoted; nothing is ordered yet.
+        "chk_addressed" => {
+            session["shipping_address"] = json!({
+                "name": "Guest Buyer", "line1": "12 Elm Street", "city": "Evanston", "state": "IL",
+                "postalCode": "60201", "country": "US", "email": "guest@example.test",
+            });
+        }
         // Orders wait for payment and Payments recorded one (`chk_ordered_paid`) or cannot tell.
         "chk_ordered_paid" | "chk_ordered_unsure" => session["order_ids"] = json!(["ord_1"]),
         // The same, but the kept quote is of another revision: no quote, as the loader gives none.
@@ -6085,6 +6092,12 @@ async fn the_shell_has_the_account_menu_the_bottom_bar_and_a_visitors_cart_hidde
     assert!(after.contains(r#"<nav class="market-nav__phone motion__controls""#), "the phone's bar after <main>: {after}");
     assert!(shell.contains(r#"data-badge="checkout.cart-count""#), "the cart's badge: {shell}");
     assert!(!shell.contains("data-hide-empty"), "a member's cart entry is always shown: {shell}");
+    // The shell outlives the page, so header_search.js closes each of its menus by this mark.
+    assert!(shell.contains("<details"), "the shell has menus: {shell}");
+    assert!(
+        shell.split("<details").skip(1).all(|menu| menu.split('>').next().unwrap().contains("data-shell-menu")),
+        "every menu can be closed: {shell}"
+    );
     // Every entry is a page the pilot serves, so every one stays on the pilot.
     assert!(!shell.contains(r#"href="http://localhost:7753/account"#), "no entry leaves for marketplace: {shell}");
     let (_, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper"))).await;
@@ -36500,6 +36513,30 @@ async fn a_guests_stale_quote_reads_the_page_after_the_write_confirm_made() {
     let after = to.split("afterWrite=").nth(1).unwrap().split('&').next().unwrap();
     let after = percent_encoding::percent_decode_str(after).decode_utf8().unwrap();
     assert!(after.contains("evt_guest_choice") && after.contains("77"), "{after}");
+}
+
+/// A guest's delivery and shipping keep their form once they are given, and the progress above it
+/// says they are done: payment is what is left.
+#[tokio::test]
+async fn a_guests_progress_counts_the_address_and_shipping_they_gave() {
+    let pilot = Pilot::new().await;
+    let progress = |html: &str| {
+        let steps = html.split(r#"aria-label="Checkout steps""#).nth(1).unwrap().split("</ol>").next().unwrap();
+        steps
+            .split("<li")
+            .skip(1)
+            .map(|step| (step.contains("(done)"), step.contains(r#"aria-current="step""#)))
+            .collect::<Vec<_>>()
+    };
+    let needed = "Delivery address is required";
+    let (_, _, html) = pilot.send(as_guest_with("gst_bound", Method::GET, CHECKOUT_SCREEN, "")).await;
+    assert_eq!(progress(&html), [(true, false), (false, true), (false, false), (false, false), (false, false)], "{html}");
+    assert!(text(&html).contains(needed), "{html}");
+    let given = "/checkout/buy/session/chk_addressed";
+    let (_, _, html) = pilot.send(as_guest_with("gst_bound", Method::GET, given, "")).await;
+    assert_eq!(progress(&html), [(true, false), (true, false), (true, false), (false, true), (false, false)], "{html}");
+    assert!(html.contains(r#"data-step="delivery""#) && html.contains("12 Elm Street"), "it can still be changed: {html}");
+    assert!(!text(&html).contains(needed), "nothing is missing: {html}");
 }
 
 /// An Auth answer without both contact parts, or no object at all, is not read as unbound: the

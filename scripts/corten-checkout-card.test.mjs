@@ -119,6 +119,19 @@ describe("paying with a new card at checkout", () => {
     expect(view.button.disabled).toBe(false);
   });
 
+  it("says it could not complete, not the script's own words, when Stripe's script breaks", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = checkout();
+    view.elements.submit = undefined;
+    await view.open();
+    await view.press();
+    expect(view.calls).toEqual([]);
+    expect(view.parts.error_text.textContent).toBe("Stripe could not complete it.");
+    expect(view.button.disabled).toBe(false);
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
   it("says the form did not load, not that a payment failed, when Stripe's fields can't be drawn", async () => {
     const view = checkout();
     view.element.mount = () => {

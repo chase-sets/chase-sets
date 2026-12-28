@@ -12,6 +12,8 @@ use tokio::{
     net::TcpListener,
 };
 
+#[cfg(feature = "native-postgres")]
+mod disconnecting;
 mod sending;
 
 const PROVIDER_TS: &str = include_str!("../../provider.ts");
