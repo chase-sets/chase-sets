@@ -50,7 +50,9 @@ describe("commercial terms schedule runtime", () => {
         },
         context,
       ),
-    ).rejects.toThrow("Active schedule cts_existing already covers that account type and effective window.");
+    ).rejects.toThrow(
+      "Another active schedule already covers this account type on some of these dates. Change the dates, or end that schedule first.",
+    );
     expect(allEvents).toHaveLength(0);
   });
 
@@ -107,7 +109,9 @@ describe("commercial terms schedule runtime", () => {
         },
         context,
       ),
-    ).rejects.toThrow("Active schedule cts_existing already covers that account type and effective window.");
+    ).rejects.toThrow(
+      "Another active schedule already covers this account type on some of these dates. Change the dates, or end that schedule first.",
+    );
     expect(queryParams).toContainEqual([
       "commercial-terms.schedule.business",
       "2026-05-01T00:00:00.000Z",
