@@ -162,7 +162,7 @@ pub use notification_page::{AlertsSection, FeedSection, NotificationPage, Prefer
 pub use offer_matches_page::{OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
 pub use order_page::{OrderList, OrderPage};
 pub use order_review_page::OrderReviewPage;
-pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending};
+pub use packing_page::{PackingLineId, PackingPage, PackingParts};
 pub use packing_slips_page::PackingSlipsPage;
 pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
@@ -194,7 +194,7 @@ pub use seller_listings_page::{SellerListingsPage, seller_listings_live_parts};
 pub use sessions_page::{SessionPage, SessionsPage};
 pub use set_page::SetPage;
 pub use ship_to_page::ShipToPage;
-pub use shipment_page::{ShipmentList, ShipmentPage};
+pub use shipment_page::{SalePending, ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage, VerifyEmailPage};
 pub use sku_review_page::SkuReviewPage;

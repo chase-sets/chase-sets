@@ -57,6 +57,7 @@ function scanDb(rows: readonly DraftListingHandoffRow[], lineage: string | null 
       if (sql.includes("DELETE FROM inventory_switch_runs USING expired")) return { rows: [] as Row[], rowCount: 1 };
       if (sql.includes("DELETE FROM inventory_switch_revisions r USING orphan"))
         return { rows: [] as Row[], rowCount: 2 };
+      if (sql.includes("import_check_replaced_by_newer_export")) return { rows: [] as Row[], rowCount: 0 };
       throw new Error(`Unexpected query: ${sql}`);
     },
   };
@@ -305,10 +306,11 @@ describe("issue-7169-ac12 downstream retention (unit)", () => {
       });
       expect(result).toMatchObject({ commitJobsHeld: true, jobs: 0, handoffs: { counts: { orphan: 1 } } });
       expect(result.ledgerRecords).toBe(3);
-      expect(calls.at(-4)?.sql).toContain("DELETE FROM inventory_import_batch_job_inputs");
-      expect(calls.at(-3)?.sql).toContain("DELETE FROM inventory_switch_runs USING expired");
-      expect(calls.at(-2)?.sql).toContain("DELETE FROM inventory_switch_revisions r USING orphan");
-      // Superseded connector shadows go last, through their own audited cleanup.
+      expect(calls.at(-5)?.sql).toContain("DELETE FROM inventory_import_batch_job_inputs");
+      expect(calls.at(-4)?.sql).toContain("DELETE FROM inventory_switch_runs USING expired");
+      expect(calls.at(-3)?.sql).toContain("DELETE FROM inventory_switch_revisions r USING orphan");
+      // Superseded connector shadows go last, through their own audited cleanup, once their open checks ended.
+      expect(calls.at(-2)?.sql).toContain("import_check_replaced_by_newer_export");
       expect(calls.at(-1)?.sql).toContain("FROM inventory_import_connector_shadows AS shadow");
       expect(commitDeletes(calls)).toHaveLength(0);
       expect(calls.find((call) => call.sql.includes("AS import_row"))?.values[0]).toBe("2026-10-24T00:00:00.000Z");
