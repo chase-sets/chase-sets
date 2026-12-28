@@ -552,19 +552,25 @@ pub fn plan(fact: &Fact) -> Result<Plan, Refusal> {
         "catalog.dimension.option-added" | "catalog.dimension.option-revised" => {
             let id = stream(fact, "catalog.dimension-")?;
             let label = option_label(data)?;
-            add(
-                sql::OPTION,
-                vec![
-                    node(get("optionId"))?,
-                    text(id),
-                    node(get("code"))?,
-                    json(Some(&label.map)),
-                    Bind::Text(label.resolved),
-                    or_text(get("displayOrder"), "0")?,
-                    node(get("numericValue"))?,
-                    at(),
-                ],
-            );
+            let mut binds = vec![
+                node(get("optionId"))?,
+                text(id),
+                node(get("code"))?,
+                json(Some(&label.map)),
+                Bind::Text(label.resolved),
+                or_text(get("displayOrder"), "0")?,
+                node(get("numericValue"))?,
+                at(),
+            ];
+            // An event without applicability keeps what is stored.
+            let sql = match present(get("appliesWhen")) {
+                None => sql::OPTION,
+                clauses => {
+                    binds.push(json(clauses));
+                    sql::OPTION_WITH_APPLICABILITY
+                }
+            };
+            add(sql, binds);
             Refresh::Dimension(id.into())
         }
         "catalog.dimension.options-reordered" => {

@@ -396,12 +396,17 @@ async function upsertSearchDimensionOption(
     displayOrder: number;
     numericValue: number | null;
     status: string;
+    appliesWhen: unknown;
     updatedAt: string;
   }>,
 ): Promise<void> {
   await upsertRow(db, {
     table: "discovery_search_catalog_dimension_options",
-    insertColumns: SEARCH_DIMENSION_OPTION_COLUMNS,
+    // An event without applicability keeps what is stored, and a new option without it always applies.
+    insertColumns:
+      input.appliesWhen == null
+        ? SEARCH_DIMENSION_OPTION_COLUMNS
+        : ([...SEARCH_DIMENSION_OPTION_COLUMNS, "applies_when"] as const),
     conflictColumns: ["option_id"],
     values: {
       option_id: input.optionId,
@@ -412,7 +417,9 @@ async function upsertSearchDimensionOption(
       numeric_value: input.numericValue,
       status: input.status,
       updated_at: input.updatedAt,
+      applies_when: input.appliesWhen,
     },
+    casts: { applies_when: "jsonb" },
   });
 }
 
@@ -2035,13 +2042,14 @@ export function buildDiscoverySearchItemProjectionHandlers(db: PgQueryable): Pro
     },
     "catalog.dimension.option-added": async (event, context) => {
       const dimensionId = extractIdFromStreamId(event.streamId, DIMENSION_STREAM_PREFIX);
-      const { optionId, code, label, displayOrder, numericValue, status } = event.data as {
+      const { optionId, code, label, displayOrder, numericValue, status, appliesWhen } = event.data as {
         optionId: string;
         code?: string;
         label: unknown;
         displayOrder?: number;
         numericValue?: number | null;
         status?: string;
+        appliesWhen?: unknown;
       };
       const resolvedLabel = resolveLocalizedText(coerceLocalizedTextMap(label));
 
@@ -2053,6 +2061,7 @@ export function buildDiscoverySearchItemProjectionHandlers(db: PgQueryable): Pro
         displayOrder: displayOrder ?? 0,
         numericValue: numericValue ?? null,
         status: status ?? "active",
+        appliesWhen,
         updatedAt: event.timing.recordedAt,
       });
 
@@ -2060,13 +2069,14 @@ export function buildDiscoverySearchItemProjectionHandlers(db: PgQueryable): Pro
     },
     "catalog.dimension.option-revised": async (event, context) => {
       const dimensionId = extractIdFromStreamId(event.streamId, DIMENSION_STREAM_PREFIX);
-      const { optionId, code, label, displayOrder, numericValue, status } = event.data as {
+      const { optionId, code, label, displayOrder, numericValue, status, appliesWhen } = event.data as {
         optionId: string;
         code?: string;
         label: unknown;
         displayOrder?: number;
         numericValue?: number | null;
         status?: string;
+        appliesWhen?: unknown;
       };
       const resolvedLabel = resolveLocalizedText(coerceLocalizedTextMap(label));
 
@@ -2078,6 +2088,7 @@ export function buildDiscoverySearchItemProjectionHandlers(db: PgQueryable): Pro
         displayOrder: displayOrder ?? 0,
         numericValue: numericValue ?? null,
         status: status ?? "active",
+        appliesWhen,
         updatedAt: event.timing.recordedAt,
       });
 
