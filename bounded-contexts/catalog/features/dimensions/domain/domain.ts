@@ -1,10 +1,6 @@
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { coerceLocalizedTextMap } from "@chase-sets/localization/core";
-import {
-  createEventStoreError,
-  type AggregateDecider,
-  type AggregateEvolver,
-  type DomainEvent,
-} from "../../../../../contracts/event-core";
+import type { AggregateDecider, AggregateEvolver, DomainEvent } from "../../../../../contracts/event-core";
 import {
   EMPTY_EVENT_DATA,
   assert,
