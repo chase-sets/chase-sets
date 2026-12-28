@@ -101,6 +101,8 @@ pub mod url {
         pub invitation: Option<&'a str>,
         #[serde(rename = "apiKey")]
         pub api_key: Option<&'a str>,
+        /// Whether `invitation` was just saved but could not be emailed.
+        pub unsent: Option<bool>,
         #[serde(rename = "afterWrite")]
         pub after_write: Option<String>,
     }

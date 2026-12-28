@@ -11,6 +11,9 @@
 //! and its one-time secret (never in an address). A refusal (4xx) is the page with the API's
 //! words.
 //!
+//! An invitation Identity saved or resent is then emailed by Auth. When Auth could not be asked,
+//! the address says so (`?unsent=`) and the page offers Resend.
+//!
 //! Identity answers the first page of each list with how many there are in all, so an account with
 //! thousands of members stays quick. The record an address names (`?user=`, `?membership=`,
 //! `?invitation=`, `?apiKey=`) is read wherever it falls, and a form's write and refusal come back
@@ -121,7 +124,16 @@ pub fn at<'a>(
     pick: Option<Pick<'a>>,
     after_write: Option<String>,
 ) -> url::AccountHub<'a> {
-    let mut to = url::AccountHub { id: account, tab, user: None, membership: None, invitation: None, api_key: None, after_write };
+    let mut to = url::AccountHub {
+        id: account,
+        tab,
+        user: None,
+        membership: None,
+        invitation: None,
+        api_key: None,
+        unsent: None,
+        after_write,
+    };
     match pick {
         Some(Pick::User(id)) => to.user = Some(id),
         Some(Pick::Membership(id)) => to.membership = Some(id),
@@ -164,7 +176,6 @@ pub struct HubForm {
     pub role_key: String,
     pub membership_id: String,
     pub invitation_id: String,
-    pub expires_at: String,
     pub user_id: String,
     pub given_name: String,
     pub family_name: String,
@@ -176,10 +187,18 @@ pub struct HubForm {
     pub api_key_name: String,
 }
 
-/// A form's call: where it goes, and the tab it comes back to.
+/// A form's call: where it goes, and the tab it comes back to. `Invite` saves an invitation, whose
+/// link is then emailed.
 enum Call {
     Write { method: Method, rest: String, body: Option<Value>, tab: Tab },
+    Invite { invitation: String, rest: String, body: Value },
     Secret { rest: String, body: Value, created: bool },
+}
+
+/// When an invitation sent or resent now stops working, to the millisecond, as Identity takes it.
+fn invitation_expiry() -> Option<String> {
+    let expires = OffsetDateTime::now_utc() + INVITATION_OPEN_FOR;
+    expires.replace_millisecond(expires.millisecond()).ok()?.format(&Rfc3339).ok()
 }
 
 /// The form's call, or `None` for an intent the workspace does not have; `Err` when the viewer
@@ -218,14 +237,13 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
             allow(admin, write(Method::DELETE, format!("/accounts/{acc}/badges/{}", s(&form.badge_key)), None, Tab::Overview))
         }
         "create-invitation" => {
-            let expires = OffsetDateTime::now_utc() + INVITATION_OPEN_FOR;
-            let expires = expires.replace_millisecond(expires.millisecond()).ok()?.format(&Rfc3339).ok()?;
             let role = if form.role_key.is_empty() { "viewer" } else { &form.role_key };
+            let invitation = crate::catalog::form::new_id("ivt");
             let body = json!({
-                "invitationId": crate::catalog::form::new_id("ivt"), "accountId": account, "email": form.email,
-                "roleKey": role, "expiresAt": expires,
+                "invitationId": invitation, "accountId": account, "email": form.email,
+                "roleKey": role, "expiresAt": invitation_expiry()?,
             });
-            allow(memberships, write(Method::POST, "/invitations".into(), Some(body), Tab::Team))
+            allow(memberships, Call::Invite { invitation, rest: "/invitations".into(), body })
         }
         // The form offers only grantable roles; anything else (an untouched non-grantable current
         // role submits none) is refused before Identity is called.
@@ -248,12 +266,11 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
         ),
         "resend-invitation" => allow(
             memberships,
-            write(
-                Method::POST,
-                format!("/invitations/{}/resend", s(&form.invitation_id)),
-                Some(json!({ "expiresAt": form.expires_at })),
-                Tab::Team,
-            ),
+            Call::Invite {
+                invitation: form.invitation_id.clone(),
+                rest: format!("/invitations/{}/resend", s(&form.invitation_id)),
+                body: json!({ "expiresAt": invitation_expiry()? }),
+            },
         ),
         action @ ("cancel-invitation" | "decline-invitation") => {
             let action = action.trim_end_matches("-invitation");
@@ -332,6 +349,8 @@ pub struct HubScreen {
     pub refusal: Option<String>,
     /// Whether the page was read without the write it follows, which is not readable yet.
     pub catching_up: bool,
+    /// The invitation just saved that could not be emailed.
+    pub unsent: Option<String>,
     /// What the account still has to ship, for a viewer who may close it; none when it could not
     /// be counted.
     pub unshipped: Option<Unshipped>,
@@ -352,7 +371,8 @@ pub(crate) async fn page(
         invitation: named(route.invitation.as_deref()),
         api_key: named(route.api_key.as_deref()),
     };
-    let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, focus, ..Shown::default() };
+    let unsent = route.unsent == Some(true);
+    let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, focus, unsent, ..Shown::default() };
     draw(&req, &staff.viewer, &config, &headers, &route.id, shown).await
 }
 
@@ -363,6 +383,8 @@ struct Shown {
     tab: Tab,
     receipt: Option<Receipt>,
     focus: api::Focus,
+    /// Whether the invitation in `focus` was saved but could not be emailed.
+    unsent: bool,
     secret: Option<Secret>,
     refusal: Option<String>,
     status: Option<StatusCode>,
@@ -404,7 +426,9 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         }
         Err(error) => return read_failed(req, error, shown.receipt.is_some()),
     };
-    let screen = HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up, unshipped };
+    let unsent = shown.focus.invitation.filter(|_| shown.unsent);
+    let screen =
+        HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up, unsent, unshipped };
     let t: Acc = req.t();
     let view = html! { <views::AccountPage t={t} p={req.t()} viewer={viewer} screen={&screen} tab={shown.tab} /> };
     req.screen_with_status(
@@ -423,6 +447,7 @@ pub(crate) async fn write(
     Caller(staff): Caller<Staff<AccountsView>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<url::AccountHub<'_>>,
     Form(form): Form<HubForm>,
 ) -> HtmlResult {
@@ -443,6 +468,21 @@ pub(crate) async fn write(
                 return req.redirect(&at(&id, Some(tab.key()), pick, after_write));
             }
             Err(error) => (tab, error),
+        },
+        Call::Invite { invitation, rest, body } => match api::write(&caller, Method::POST, &rest, Some(&body)).await {
+            Ok(receipt) => {
+                let after = config.platform.caller(&headers, config.proto, receipt.as_ref()).client(client);
+                let sent = api::invitation_link(&after, &invitation).await;
+                let after_write = receipt.as_ref().map(Receipt::param);
+                let mut to = at(&id, Some(Tab::Team.key()), pick, after_write);
+                if let Err(error) = sent {
+                    tracing::warn!("an invitation's acceptance link could not be asked for: {error}");
+                    to.invitation = Some(&invitation);
+                    to.unsent = Some(true);
+                }
+                return req.redirect(&to);
+            }
+            Err(error) => (Tab::Team, error),
         },
         Call::Secret { rest, body, created } => match api::with_secret(&caller, &rest, &body, created).await {
             Ok((secret, receipt)) => {

@@ -139,6 +139,9 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
+        if let Some(invitation) = screen.unsent.as_deref().filter(|_| viewer.can("memberships.manage")) {
+            <Unsent t={t} p={p} hub={hub} invitation={invitation} />
+        }
         <div class={Panels}>
             <Tabs>
                 <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
@@ -282,6 +285,34 @@ fn Act<'a>(
             }
             <button type="submit" class={look}>{label}</button>
         </form>
+    }
+}
+
+/// An invitation that was saved but not emailed, with Resend. One no longer pending has nothing to send.
+#[component(css = AccountPage)]
+fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, invitation: &'a str) -> impl Render {
+    let listed = hub.invitations.iter().find(|i| i.invitation_id == invitation);
+    let hidden = [(HubForm::FIELDS.invitation_id.as_str(), invitation)];
+    html! {
+        match listed {
+            Some(i) if i.status == "pending" => {
+                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
+                    <p>{p.access_invitation_unsent(&i.email)}</p>
+                    <Act
+                        id={&hub.account.account_id}
+                        intent="resend-invitation"
+                        hidden={&hidden}
+                        label={t.invitation_detail_resend()}
+                        primary={false}
+                        small={true}
+                    />
+                </div>
+            }
+            Some(_) => {}
+            None => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_unlisted()}</p>
+            }
+        }
     }
 }
 
@@ -623,7 +654,6 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
 fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Invitation, manage: bool) -> impl Render {
     let f = HubForm::FIELDS;
     let target = [(f.invitation_id.as_str(), i.invitation_id.as_str())];
-    let resend = [(f.invitation_id.as_str(), i.invitation_id.as_str()), (f.expires_at.as_str(), i.expires_at.as_str())];
     html! {
         <tr>
             <td>
@@ -644,7 +674,7 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
                         <Act
                             id={id}
                             intent="resend-invitation"
-                            hidden={&resend}
+                            hidden={&target}
                             label={t.invitation_detail_resend()}
                             primary={false}
                             small={true}
