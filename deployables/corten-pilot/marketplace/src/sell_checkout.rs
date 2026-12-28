@@ -179,6 +179,8 @@ pub struct Values {
 }
 
 pub const MANUAL: &str = "__manual";
+/// The field that says which saved address the form's ship-from fields were drawn with.
+pub const DRAWN_ADDRESS: &str = "shipFromDrawnAddressId";
 
 impl Default for Values {
     fn default() -> Self {
@@ -293,12 +295,32 @@ impl Values {
         self.country = if a.country.is_empty() { "US".into() } else { a.country.clone() };
     }
 
-    /// A chosen saved address's fields replace the typed ones (`applySelectedSavedShipFromAddress`).
-    fn with_saved(mut self, addresses: &[SavedAddress]) -> Self {
+    /// A saved address chosen in the form replaces the fields (`applySelectedSavedShipFromAddress`).
+    /// One the form was already drawn with (`drawn`) whose fields were then changed is a new address:
+    /// the seller typed over it.
+    fn with_saved(mut self, addresses: &[SavedAddress], drawn: &str) -> Self {
         if let Some(a) = addresses.iter().find(|a| a.shipping_address_id == self.ship_from_address_id) {
-            self.use_address(a);
+            let mut saved = Values::default();
+            saved.use_address(a);
+            if self.ship_from_address_id == drawn && !self.ships_from(&saved.origin()) {
+                self.ship_from_address_id = MANUAL.into();
+            } else {
+                self.use_address(a);
+            }
         }
         self
+    }
+
+    fn origin(&self) -> ShippingOrigin {
+        ShippingOrigin {
+            name: self.ship_from_name.clone(),
+            line1: self.line1.clone(),
+            line2: Some(self.line2.clone()),
+            city: self.city.clone(),
+            state: self.state.clone(),
+            postal_code: self.postal_code.clone(),
+            country: self.country.clone(),
+        }
     }
 
     pub fn contact_ready(&self) -> bool {
@@ -541,7 +563,7 @@ fn not_ready(t: SellCheckoutMsg, p: Pilot, reasons: &[String]) -> Errors {
 /// The form's fields as posted, which a page waiting for the same form again holds (marketplace's
 /// retained fields): only the ones the form has.
 fn retained(raw: &Raw) -> Vec<(String, String)> {
-    const FIELDS: [&str; 19] = [
+    const FIELDS: [&str; 20] = [
         "sessionId",
         "readinessSnapshotId",
         "readinessSourceRevision",
@@ -549,6 +571,7 @@ fn retained(raw: &Raw) -> Vec<(String, String)> {
         "email",
         "phone",
         "shipFromAddressId",
+        DRAWN_ADDRESS,
         "shipFromName",
         "company",
         "shipFromLine1",
@@ -732,7 +755,7 @@ pub(crate) async fn write(
         Ok(screen) => screen,
         Err(error) => return read_failed(&req, session.and_then(Session::viewer), error, None),
     };
-    screen.values = Values::read(&raw).with_saved(&screen.addresses);
+    screen.values = Values::read(&raw).with_saved(&screen.addresses, &first(&raw, DRAWN_ADDRESS));
     if unknown {
         screen.attempt = Some(Attempt { state: Attempted::Ambiguous, lines: Vec::new(), resend: retained(&raw) });
         return render(&req, session, screen, StatusCode::CONFLICT);

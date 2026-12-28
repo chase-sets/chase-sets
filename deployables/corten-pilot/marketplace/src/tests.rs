@@ -30166,6 +30166,27 @@ async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_n
     assert_eq!(hrefs(&html, "Open shipping setup"), ["/sell/shipping-setup"], "{html}");
 }
 
+/// The form has a saved address chosen and its fields filled. Typing over the fields is a new
+/// address, and choosing another saved address takes that one, whatever the fields still say.
+#[tokio::test]
+async fn a_ship_from_typed_over_a_saved_address_is_sent_as_typed() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&sell_checkout("chk_one", "srs_1"), Some("trader"))).await;
+    assert!(html.contains(r#"name="shipFromDrawnAddressId" value="adr_home""#), "{html}");
+    let ship_from = async |changes: &[(&str, &str)]| {
+        pilot.send(post("/checkout/sell/session/chk_one", "trader", &sell_form(changes), false)).await;
+        last_body(&pilot, "/api/marketplace/account/sell-list/readiness")["shipFrom"].clone()
+    };
+    let drawn = ("shipFromDrawnAddressId", "adr_home");
+    let chosen = ("shipFromAddressId", "adr_home");
+    let typed = ship_from(&[drawn, chosen, ("shipFromLine1", "9 Elm Street")]).await;
+    assert_eq!(typed["line1"], json!("9 Elm Street"), "{typed}");
+    let kept = ship_from(&[drawn, chosen]).await;
+    assert_eq!(kept["line1"], json!("42 Binder Lane"), "{kept}");
+    let picked = ship_from(&[("shipFromDrawnAddressId", "__manual"), chosen, ("shipFromLine1", "9 Elm Street")]).await;
+    assert_eq!(picked["line1"], json!("42 Binder Lane"), "the address chosen, not the fields left from before: {picked}");
+}
+
 #[tokio::test]
 async fn checkouts_refusal_of_a_kept_plan_that_does_not_fit_its_snapshot_is_the_page_again() {
     let pilot = Pilot::new().await;

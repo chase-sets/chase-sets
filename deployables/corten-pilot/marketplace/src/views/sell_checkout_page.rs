@@ -34,7 +34,7 @@ use crate::{
     app::url,
     cart_attempt::State as Attempted,
     clock::Clock,
-    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Place, Recovery, Screen, Shipping, Values},
+    sell_checkout::{Attempt, DRAWN_ADDRESS, Errors, LineResult, MANUAL, Payout, Place, Recovery, Screen, Shipping, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
     views::{on_public, product_options::options_text},
@@ -825,6 +825,7 @@ fn ShipFromFields<'a>(w: Words, v: &'a Values, e: &'a Errors) -> impl Render {
 #[component(css = SellCheckoutPage)]
 fn SavedAddresses<'a>(t: SellCheckoutMsg, addresses: &'a [SavedAddress], chosen: &'a str) -> impl Render {
     html! {
+        <input type="hidden" name={DRAWN_ADDRESS} value={chosen}>
         <label class={Field}>
             <span class={Label}>{t.signed_saved_ship_from()}</span>
             <select name="shipFromAddressId">
