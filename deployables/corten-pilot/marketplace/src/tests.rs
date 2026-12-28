@@ -591,7 +591,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
-            "slab_lister" => {
+            // `slab_shelves` keeps them in more than one place.
+            "slab_lister" | "slab_shelves" => {
                 actor(&["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.view", "listings.manage"])
             }
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
@@ -1368,6 +1369,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             Some("44") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             _ if session == "channel_solo" => {
                 Json(json!({ "items": [location("loc_main", "Main shelf", false)] })).into_response()
+            }
+            _ if session == "slab_shelves" => {
+                let shelves = [("loc_main", "Main shelf"), ("loc_back", "Back room"), ("loc_other", "Shop floor")];
+                Json(json!({ "items": shelves.map(|(id, name)| location(id, name, false)) })).into_response()
             }
             // The archived one is from before a location needed an address.
             _ => {
@@ -33469,6 +33474,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-labels")) {
         return Some(ebay_labels(id, body));
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-stock")) {
+        return Some(ebay_stock(id, body));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -35998,6 +36006,316 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
     // Only a check that found listings without a label asks for more.
     let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
     assert!(asked("ebay_slabs") && !asked("ebay_census"));
+}
+
+/// Graded cards in a connection's eBay listings. `ebay_legacy` does not offer them, `ebay_down` cannot be read, and
+/// `ebay_stock_<stage>` is at that stage. Any other shows a list, until a body asks for something: `read` reads, and
+/// `add` and `finish` add, but for a proof `gone` (something changed) or `lost` (no answer).
+fn ebay_stock(id: &str, body: &str) -> Response {
+    if body.contains("gone") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if id == "ebay_legacy" {
+        return Json(json!({"enabled":false})).into_response();
+    }
+    let mut view = json!({"enabled":true,"needs":null,"stage":null,"reason":null,"list":null,
+        "storageLocationIds":["loc_main"],"unfinished":0,"results":[]});
+    let stage = match id.strip_prefix("ebay_stock_") {
+        Some("none") => return Json(view).into_response(),
+        Some(needs @ ("access" | "check")) => {
+            view["needs"] = json!(needs);
+            return Json(view).into_response();
+        }
+        Some(stage) => stage,
+        None if body.contains(r#""intent":"read""#) => "reading",
+        None => "ready",
+    };
+    view["stage"] = json!(stage);
+    let one_grade = json!([{"optionId":"grade_9","label":"Mint 9"}]);
+    let two_grades = json!([{"optionId":"grade_gem","label":"Gem Mint 10"},{"optionId":"grade_pristine","label":"Pristine 10"}]);
+    let choice = |key: &str, title: Value, grades: &Value| {
+        json!({"key":key,"listingId":format!("id-{key}"),"title":title,
+        "priceUsd":"45.00","certificate":format!("cert-{key}"),"companyId":"company_psa","company":"PSA","grades":grades})
+    };
+    match stage {
+        "failed" => view["reason"] = json!("incomplete"),
+        "seller-daily" | "app-daily" => {
+            view["stage"] = json!("failed");
+            view["reason"] = json!(stage);
+        }
+        "many" => {
+            let choices: Vec<Value> = (1..=27).map(|n| choice(&format!("k{n}"), Value::Null, &one_grade)).collect();
+            view["stage"] = json!("ready");
+            view["storageLocationIds"] = json!(["loc_main", "loc_back"]);
+            view["list"] = json!({"proof":"shown","total":230,"choices":choices,"skipped":[]});
+        }
+        "single" => {
+            view["stage"] = json!("ready");
+            view["list"] =
+                json!({"proof":"shown","total":1,"choices":[choice("ponyta", json!(PONYTA), &one_grade)],"skipped":[]});
+        }
+        "ready" | "partly" => {
+            view["stage"] = json!("ready");
+            view["list"] = json!({"proof":"shown","total":3,"choices":[
+                choice("ponyta", json!(PONYTA), &one_grade),
+                choice("ten", json!("twilight <b>Masquerade</b>"), &two_grades),
+                choice("odd", json!("broken card"), &one_grade)
+            ],"skipped":[
+                {"reason":"not-a-slab","count":120,"titles":["Mew 8/64"]},
+                {"reason":"in-inventory","count":1,"titles":["Abra 43/102"]}
+            ]});
+            if stage == "partly" || body.contains("cat_etb") {
+                view["unfinished"] = json!(2);
+            }
+        }
+        "done" => {
+            let result = |id: &str, reason: Value| {
+                json!({"listingId":id,"title":format!("Card {id}"),"certificate":format!("cert-{id}"),
+                "added":reason.is_null(),"reason":reason,"itemId":if reason.is_null() { json!("inv_1") } else { Value::Null },
+                "draftId":if reason.is_null() { json!("lst_1") } else { Value::Null }})
+            };
+            view["stage"] = json!("ready");
+            view["list"] = json!({"proof":"shown","total":0,"choices":[],"skipped":[]});
+            view["results"] = json!([
+                result("1", Value::Null),
+                result("2", json!("certificate")),
+                result("3", json!("location")),
+                result("4", json!("card")),
+                result("5", json!("unchecked"))
+            ]);
+        }
+        _ => {}
+    }
+    Json(view).into_response()
+}
+
+/// The page's own inputs that start chosen.
+fn stock_chosen(html: &str) -> Vec<&str> {
+    let inputs = html.split("<input ").filter_map(|tag| tag.split('>').next());
+    let own = |tag: &&str| ["listing", "card.", "grade."].iter().any(|name| tag.contains(&format!(r#"name="{name}"#)));
+    inputs.filter(own).filter(|tag| tag.contains(" checked")).collect()
+}
+
+/// What the page asked Channels to do.
+fn stock_writes(pilot: &Pilot) -> Vec<Value> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let writes = calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/listing-stock"));
+    writes.map(|c| serde_json::from_str(&c.body).unwrap()).collect()
+}
+
+#[tokio::test]
+async fn ebay_stock_lists_the_cards_that_can_be_added_and_ticks_none_unasked() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/stock";
+    let (status, _, html) = pilot.send(get(path, Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Nothing changes on eBay, and nothing goes on sale here.",
+        "3 graded cards can be added",
+        PONYTA,
+        "$45.00",
+        "PSA Mint 9",
+        "cert-ponyta",
+        "eBay listing id-ponyta",
+        "twilight &lt;b&gt;Masquerade&lt;/b&gt;",
+        "121 listings can’t be added here",
+        "Its grader, grade and certificate number aren’t all filled in on eBay.",
+        "Its certificate number is already in your inventory.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert_eq!(html.matches(r#"name="listing""#).count(), 3, "{html}");
+    assert_eq!(stock_chosen(&html), Vec::<&str>::new());
+    assert_eq!(hrefs(&html, "Add only this one")[0], format!("{path}?listing=ponyta"));
+
+    // Sent without a tick, it says so and shows the list again.
+    let (status, _, html) = pilot.send(get(&format!("{path}?picked=yes"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Tick at least one listing first.") && html.contains(r#"name="listing""#), "{html}");
+    // With only one listing there is nothing to choose between.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_stock_single/stock", Some("slab_lister"))).await;
+    assert!(stock_chosen(&html).len() == 1 && !html.contains("Add only this one"), "{html}");
+    assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ebay_stock_suggests_cards_for_the_picked_listings_and_chooses_none() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/stock";
+    let (status, _, html) =
+        pilot.send(get(&format!("{path}?picked=yes&listing=ponyta&listing=ten&listing=odd"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Choose the cards for 3 listings",
+        "Base Set #60",
+        "Twilight Masquerade Elite Trainer Box",
+        "Which 10 is it?",
+        "Pristine 10",
+        "We couldn’t search for this card.",
+        "Leave this one out",
+        "Stored at Main shelf",
+        "you can fill in the cost later",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"name="card.ponyta" value="cat_slab""#) && html.contains(r#"name="grade.ten" value="grade_gem""#));
+    assert!(html.contains(r#"name="grade.ponyta" value="grade_9""#) && html.contains(r#"name="proof" value="shown""#), "{html}");
+    // Only "Leave this one out" starts chosen, once for each listing with cards.
+    let chosen = stock_chosen(&html);
+    assert!(chosen.len() == 2 && chosen.iter().all(|tag| tag.contains(r#"value="""#)), "{chosen:?}");
+    assert_eq!(hrefs(&html, "Back to all listings"), [path]);
+
+    // One listing alone takes other words for its card.
+    let (_, _, html) = pilot.send(get(&format!("{path}?listing=odd&q=twilight"), Some("slab_lister"))).await;
+    let words = text(&html);
+    assert!(
+        words.contains("Choose the card for 1 listing") && words.contains("Twilight Masquerade Elite Trainer Box"),
+        "{words}"
+    );
+    assert!(html.contains(r#"type="search""#) && html.contains(r#"value="twilight""#), "{html}");
+    assert!(stock_chosen(&html).is_empty() && !words.contains("Leave this one out"), "{html}");
+
+    // A listing that is no longer there leads back to the list.
+    let (status, _, html) = pilot.send(get(&format!("{path}?listing=sold"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("something changed after you opened this page"), "{html}");
+    assert!(html.contains(r#"name="listing" value="ponyta""#), "{html}");
+
+    // More than fit: the first 25, and only the locations Channels accepts, with none chosen.
+    let many: Vec<String> = (1..=27).map(|n| format!("listing=k{n}")).collect();
+    let uri = format!("/account/channels/ebay/ebay_stock_many/stock?{}", many.join("&"));
+    let (_, _, html) = pilot.send(get(&uri, Some("slab_shelves"))).await;
+    assert!(text(&html).contains("These are the first 25 you ticked."), "{html}");
+    assert_eq!(html.matches(r#"name="listing""#).count(), 25);
+    assert!(html.contains(r#"<option value="" selected>"#), "{html}");
+    assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
+    assert!(html.contains(r#"<option value="loc_back">Back room</option>"#) && !html.contains("Shop floor"), "{html}");
+    assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/stock";
+    let picks = "intent=add&proof=shown&listing=ponyta&listing=ten&grade.ponyta=grade_9";
+    for (more, expected) in [
+        ("&location=loc_main", "Choose the card for at least one listing. Nothing was added."),
+        ("&card.ten=cat_etb&location=loc_main", "Choose which 10 it is"),
+        ("&card.ponyta=cat_slab", "Choose where the cards are stored."),
+    ] {
+        let (status, _, html) = pilot.send(post(path, "slab_lister", &format!("{picks}{more}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Choose the cards for 2 listings"), "{expected}: {words}");
+        // What was chosen stays chosen.
+        let kept = html.split("<input ").any(|tag| tag.contains(r#"value="cat_slab""#) && tag.contains(" checked"));
+        assert_eq!(kept, more.contains("cat_slab"), "{html}");
+    }
+    assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+
+    // One of two: the other stays as it is, and Back sends nothing again.
+    let one = format!("{picks}&card.ponyta=cat_slab&card.ten=&location=loc_main");
+    let (status, headers, _) = pilot.send(post(path, "slab_lister", &one, false)).await;
+    // It lands on what became of each listing, below a list that may be long.
+    let results = format!("{path}#ebay-stock-results");
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, results.as_str()));
+    let both = format!("{picks}&card.ponyta=cat_slab&card.ten=cat_etb&grade.ten=grade_pristine&location=loc_main");
+    pilot.send(post(path, "slab_lister", &both, false)).await;
+    pilot.send(post(path, "slab_lister", "intent=finish", false)).await;
+    pilot.send(post(path, "slab_lister", "intent=read", false)).await;
+    let ponyta = json!({"key":"ponyta","catalogItemId":"cat_slab","gradeId":"grade_9"});
+    let ten = json!({"key":"ten","catalogItemId":"cat_etb","gradeId":"grade_pristine"});
+    assert_eq!(
+        stock_writes(&pilot),
+        [
+            json!({"intent":"add","proof":"shown","storageLocationId":"loc_main","listings":[ponyta]}),
+            json!({"intent":"add","proof":"shown","storageLocationId":"loc_main","listings":[ponyta, ten]}),
+            json!({"intent":"finish"}),
+            json!({"intent":"read"}),
+        ]
+    );
+
+    for (proof, expected) in
+        [("gone", "That did nothing, because something changed"), ("lost", "Some cards may have been added.")]
+    {
+        let body = format!("intent=add&proof={proof}&listing=ponyta&card.ponyta=cat_slab&grade.ponyta=grade_9&location=loc_main");
+        let (status, _, html) = pilot.send(post(path, "slab_lister", &body, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("3 graded cards can be added"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
+    let pilot = Pilot::new().await;
+    for (id, words, button) in [
+        ("ebay_stock_none", "Find graded cards on eBay", true),
+        ("ebay_stock_access", "Chase Sets can’t read your eBay listings yet.", false),
+        ("ebay_stock_check", "Check your eBay listings first.", false),
+        ("ebay_stock_reading", "Reading your eBay listings", false),
+        ("ebay_stock_expired", "more than an hour old", true),
+        ("ebay_stock_failed", "We couldn’t read all of your eBay listings.", true),
+        ("ebay_stock_seller-daily", "as often as we do in one day.", true),
+        ("ebay_stock_app-daily", "today’s eBay request limit.", true),
+        ("ebay_stock_partly", "2 cards aren’t added yet", true),
+        ("ebay_stock_done", "What happened to each listing", true),
+        ("ebay_legacy", "isn’t available yet", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/stock"), Some("slab_lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words), "{id}: {html}");
+        assert_eq!(html.contains(r#"name="intent" value="read""#), button, "{id}: {html}");
+        assert_eq!(html.contains(r#"name="intent" value="finish""#), id == "ebay_stock_partly", "{id}: {html}");
+        if id == "ebay_stock_done" {
+            let words = text(&html);
+            for expected in [
+                "Added with a draft",
+                "Each draft needs photos before you can publish it.",
+                "so the same card can’t sell twice",
+                "Its certificate number is already in your inventory.",
+                "That storage location can’t be used.",
+                "Choose another card.",
+                "Your last eBay check didn’t see it for sale.",
+                "No graded card can be added right now",
+            ] {
+                assert!(words.contains(expected), "{expected}: {words}");
+            }
+            assert_eq!(hrefs(&html, "Open draft listing"), ["/account/listings/lst_1"]);
+            assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_1"]);
+        }
+    }
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/stock", Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read this page’s listings. Try again."), "{html}");
+    // Someone who may not add inventory sees why, and no form.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/conn_active/stock?listing=ponyta", Some("channeler"))).await;
+    assert!(text(&html).contains("You need permission to manage inventory and listings"), "{html}");
+    assert!(!html.contains(r#"name="listing""#) && !html.contains(r#"value="read""#), "{html}");
+}
+
+#[tokio::test]
+async fn ebay_matches_lead_to_adding_graded_cards_only_where_it_is_offered() {
+    let pilot = Pilot::new().await;
+    for (id, session, offered) in [
+        ("ebay_slabs", "slab_lister", true),
+        ("ebay_slabs", "channeler", false),
+        ("ebay_legacy", "slab_lister", false),
+        ("ebay_census", "slab_lister", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let link = format!("/account/channels/ebay/{id}/stock");
+        assert_eq!(hrefs(&html, "Add graded cards from eBay"), if offered { vec![link] } else { vec![] }, "{id} {session}");
+    }
+    // Only a check that found cards the inventory lacks asks for more.
+    let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-stock")));
+    assert!(asked("ebay_slabs") && !asked("ebay_legacy") && !asked("ebay_census"));
 }
 
 #[tokio::test]

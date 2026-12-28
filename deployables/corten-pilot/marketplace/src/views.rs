@@ -131,7 +131,7 @@ pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
     ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
-    ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
+    EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;

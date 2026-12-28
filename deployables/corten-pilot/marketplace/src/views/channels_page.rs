@@ -19,6 +19,7 @@ use platform::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
         empty_state::EmptyState,
+        input::Input,
         steps::{Step, StepState, Steps, StepsLayout},
     },
 };
@@ -43,6 +44,7 @@ use crate::{
     },
     ebay_labels::{CONFIRM, Labels, LabelsForm, READ, Refused},
     ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
+    ebay_stock::{self, StockFields},
     text::{ChannelsMsg, Pilot, pilot},
 };
 
@@ -2242,6 +2244,434 @@ fn label_tone(status: &str) -> BadgeTone {
     }
 }
 
+#[derive(Id)]
+pub struct EbayStockId;
+
+/// Inventory from the graded cards in a seller's eBay listings: a list to read, the listings to pick, the card each
+/// one is, and what became of every listing added.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+pub fn EbayStockPage<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, screen: &'a ebay_stock::Screen) -> impl Patch {
+    use ebay_stock::Refused;
+    let here = url::EbayStock { id };
+    html! {
+        <section id={EbayStockId} class={Page}>
+            <header class={HeadStack {}}>
+                if screen.review.is_some() {
+                    <BackLink href={&here.href()} label={p.ebay_stock_back_to_list()} />
+                } else {
+                    <BackLink href={&matches_url(id, false).href()} label={p.ebay_labels_back()} />
+                }
+                <h1 class={PageTitle {}}>{p.ebay_stock_title()}</h1>
+                <p class={Muted}>{p.ebay_stock_intro()}</p>
+            </header>
+            if let Some(stock) = screen.stock.as_ref().filter(|stock| stock.enabled) {
+                <p class={Callout::INFO}>{p.ebay_stock_changes()}</p>
+                if let Some(refused) = screen.refused {
+                    <p class={Callout::WARNING} role="alert">
+                        {match refused {
+                            Refused::NothingPicked => p.ebay_stock_nothing_picked(),
+                            Refused::NoCard => p.ebay_stock_no_card(),
+                            Refused::NoGrade => p.ebay_stock_no_grade(),
+                            Refused::NoLocation => p.ebay_stock_no_location(),
+                            Refused::Changed => p.ebay_stock_refused_changed(),
+                            Refused::Unconfirmed => p.ebay_stock_unconfirmed(),
+                        }}
+                    </p>
+                }
+                if !screen.allowed {
+                    <p class={Callout::INFO} role="status">{p.ebay_stock_not_allowed()}</p>
+                } else if let Some(review) = &screen.review {
+                    <EbayStockReview t={t} p={p} id={id} review={review} />
+                } else {
+                    <EbayStockState t={t} p={p} id={id} stock={stock} />
+                }
+                if screen.review.is_none() && !stock.results.is_empty() {
+                    <EbayStockResults t={t} p={p} id={id} stock={stock} />
+                }
+            } else if screen.stock.is_some() {
+                <p class={Callout::INFO} role="status">{p.ebay_stock_off()}</p>
+            } else {
+                <div class={Callout::WARNING} role="alert"><p>{p.ebay_stock_failed()}</p></div>
+                <p class={Row}><a class={primary()} href={&here}>{p.ebay_new_retry()}</a></p>
+            }
+        </section>
+    }
+}
+
+/// Where the seller stands: what to do first, the read under way, or the listings to pick from.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+fn EbayStockState<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_stock::Stock) -> impl Render {
+    let here = url::EbayStock { id };
+    let ready = stock.needs.is_none();
+    html! {
+        if let Some(needs) = stock.needs.as_deref() {
+            <div class={Callout::INFO} role="status">
+                if needs == "access" {
+                    <p>{p.ebay_stock_needs_access()}</p>
+                    <p>
+                        <a
+                            class={primary()}
+                            href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                        >
+                            {p.ebay_new_needs_access_action()}
+                        </a>
+                    </p>
+                } else {
+                    <p>{p.ebay_stock_needs_check()}</p>
+                    <p><a class={primary()} href={matches_url(id, false)}>{p.ebay_labels_next_action()}</a></p>
+                }
+            </div>
+        }
+        if stock.unfinished > 0 && ready && stock.stage.as_deref() == Some("ready") {
+            <form class={Card} method="post" action={&here}>
+                <h2 class={PartTitle {}}>{p.ebay_stock_unfinished(stock.unfinished)}</h2>
+                <p class={Muted}>{p.ebay_stock_unfinished_hint()}</p>
+                <input type="hidden" name={StockFields::FIELDS.intent} value={ebay_stock::FINISH}>
+                <p class={Row}><button type="submit" class={primary()}>{p.ebay_stock_finish()}</button></p>
+            </form>
+        }
+        match (stock.stage.as_deref(), &stock.list) {
+            (Some("reading"), _) => {
+                <section class={Card}>
+                    <div role="status"><h2 class={PartTitle {}}>{p.ebay_stock_reading()}</h2></div>
+                    <p class={Muted}>{p.ebay_stock_reading_hint()}</p>
+                    <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
+                        <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
+                    </form>
+                </section>
+            }
+            (Some("ready"), Some(list)) => {
+                if ready {
+                    <EbayStockChoices t={t} p={p} id={id} list={list} />
+                    <EbayStockRead p={p} id={id} again={true} />
+                }
+            }
+            (stage, _) => {
+                if stage == Some("expired") {
+                    <p class={Callout::INFO} role="status">{p.ebay_stock_expired()}</p>
+                } else if stage == Some("failed") {
+                    <p class={Callout::WARNING} role="status">
+                        {match stock.reason.as_deref() {
+                            Some("access") => p.ebay_stock_failed_access(),
+                            Some("unreadable") => p.ebay_stock_failed_unreadable(),
+                            Some("seller-daily") => p.ebay_stock_failed_seller_daily(),
+                            Some("app-daily") => p.ebay_stock_failed_app_daily(),
+                            _ => p.ebay_stock_failed_incomplete(),
+                        }}
+                    </p>
+                }
+                if ready { <EbayStockRead p={p} id={id} again={false} /> }
+            }
+        }
+    }
+}
+
+/// Asks Channels to read which listings can be added.
+#[component(css = ChannelsPage)]
+fn EbayStockRead<'a>(p: Pilot, id: &'a str, again: bool) -> impl Render {
+    html! {
+        <form method="post" action={url::EbayStock { id }}>
+            <input type="hidden" name={StockFields::FIELDS.intent} value={ebay_stock::READ}>
+            if again {
+                <button type="submit" class={outline()}>{p.ebay_stock_read_again()}</button>
+            } else {
+                <button type="submit" class={primary()}>{p.ebay_stock_read()}</button>
+            }
+        </form>
+    }
+}
+
+/// The listings that can be added, none ticked until the seller does, and why the others cannot.
+#[component(css = ChannelsPage)]
+fn EbayStockChoices<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, list: &'a ebay_stock::List) -> impl Render {
+    let f = StockFields::FIELDS;
+    let skipped: usize = list.skipped.iter().map(|group| group.count).sum();
+    let others = p.ebay_stock_skipped(skipped).to_string();
+    let one = list.choices.len() == 1;
+    html! {
+        if list.choices.is_empty() {
+            <EmptyState title={p.ebay_stock_empty()}><p>{p.ebay_stock_empty_hint()}</p></EmptyState>
+        } else {
+            <form class={Section} method="get" action={url::EbayStock { id }}>
+                <h2 class={PartTitle {}}>{p.ebay_stock_ready(list.total)}</h2>
+                if !one { <p class={Muted}>{p.ebay_stock_ready_hint()}</p> }
+                <input type="hidden" name={f.picked} value="yes">
+                for choice in &list.choices {
+                    <div class={Card}>
+                        <label class={Check}>
+                            <input type="checkbox" name={f.listing} value={&choice.key} checked={one}>
+                            <EbayStockFacts t={t} p={p} choice={choice} />
+                        </label>
+                        if !one {
+                            <p>
+                                <a
+                                    href={stock_listing_url(id, &choice.key)}
+                                    aria-label={p.ebay_stock_only_named(choice.title.as_deref().unwrap_or(&choice.certificate))}
+                                >
+                                    {p.ebay_stock_only()}
+                                </a>
+                            </p>
+                        }
+                    </div>
+                }
+                if list.total > list.choices.len() { <p class={Muted}>{p.ebay_stock_first(list.choices.len())}</p> }
+                <p class={Row}><button type="submit" class={primary()}>{p.ebay_stock_next()}</button></p>
+            </form>
+        }
+        if skipped > 0 {
+            <Fold title={&others} note={None} open={false}>
+                <div class={FoldBody}>
+                    for group in &list.skipped {
+                        <section class={Card}>
+                            <span class={Strong}>{p.ebay_labels_skipped_count(group.count)}</span>
+                            <p>{stock_skip_words(p, &group.reason)}</p>
+                            <ul>
+                                for title in &group.titles { <li class={Muted}>{title}</li> }
+                            </ul>
+                            if group.count > group.titles.len() && !group.titles.is_empty() {
+                                <p class={Muted}>{p.ebay_new_first(group.titles.len())}</p>
+                            }
+                        </section>
+                    }
+                </div>
+            </Fold>
+        }
+    }
+}
+
+/// One listing's own review, where its card can also be searched for.
+fn stock_listing_url(id: &str, key: &str) -> String {
+    format!("{}?{}={}", url::EbayStock { id }.href(), StockFields::FIELDS.listing.as_str(), crate::api::segment(key))
+}
+
+/// A listing as eBay shows it.
+#[component(css = ChannelsPage)]
+fn EbayStockFacts<'a>(t: ChannelsMsg, p: Pilot, choice: &'a ebay_stock::Choice) -> impl Render {
+    html! {
+        <span class={OfferWords}>
+            <span class={Strong}>{choice.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+            <span class={Row}>
+                if let Some(price) = offer_price(t, Some(&choice.price_usd)) { <strong>{price}</strong> }
+                <span>
+                    {&choice.company}
+                    if let [grade] = &choice.grades[..] { " " {&grade.label} }
+                </span>
+                <span>{t.ebay_matches_certificate(&choice.certificate)}</span>
+                <span class={Muted}>{p.ebay_labels_listing(&choice.listing_id)}</span>
+            </span>
+        </span>
+    }
+}
+
+/// Why a listing can't be added from here.
+fn stock_skip_words(p: Pilot, reason: &str) -> &'static str {
+    match reason {
+        "format" => p.ebay_stock_skip_format(),
+        "marketplace" => p.ebay_stock_skip_marketplace(),
+        "on-hold" => p.ebay_stock_skip_on_hold(),
+        "variations" => p.ebay_stock_skip_variations(),
+        "lot" => p.ebay_stock_skip_lot(),
+        "quantity" => p.ebay_stock_skip_quantity(),
+        "price" => p.ebay_stock_skip_price(),
+        "not-a-slab" => p.ebay_stock_skip_not_a_slab(),
+        "grading" => p.ebay_stock_skip_grading(),
+        "duplicate" => p.ebay_stock_skip_duplicate(),
+        "in-inventory" => p.ebay_stock_skip_in_inventory(),
+        "unchecked" => p.ebay_stock_skip_unchecked(),
+        _ => p.ebay_stock_skip_unnamed(),
+    }
+}
+/// The picked listings, each with the cards it may be. No card is chosen for the seller.
+#[component(css = ChannelsPage)]
+fn EbayStockReview<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, review: &'a ebay_stock::Review) -> impl Render {
+    let f = StockFields::FIELDS;
+    let here = url::EbayStock { id };
+    let one = review.entries.len() == 1;
+    html! {
+        if let [entry] = &review.entries[..] {
+            <form class={Form} method="get" action={&here} role="search">
+                <input type="hidden" name={f.listing} value={&entry.choice.key}>
+                <label class={Field}>
+                    <span class={Strong}>{p.ebay_stock_search()}</span>
+                    <input class={Input {}} type="search" name={f.q} value={&review.q} maxlength={200} autocomplete="off">
+                </label>
+                <p class={Row}><button type="submit" class={outline()}>{p.ebay_stock_search_action()}</button></p>
+            </form>
+        }
+        <form class={Section} method="post" action={&here}>
+            <h2 class={PartTitle {}}>{p.ebay_stock_review(review.entries.len())}</h2>
+            <p class={Muted}>{if one { p.ebay_stock_review_one_hint() } else { p.ebay_stock_review_hint() }}</p>
+            if review.too_many { <p class={Callout::INFO}>{p.ebay_stock_over_limit(review.entries.len())}</p> }
+            <input type="hidden" name={f.intent} value={ebay_stock::ADD}>
+            <input type="hidden" name={f.proof} value={&review.proof}>
+            if !review.q.is_empty() { <input type="hidden" name={f.q} value={&review.q}> }
+            for entry in &review.entries {
+                <section class={Card}>
+                    <EbayStockFacts t={t} p={p} choice={&entry.choice} />
+                    <input type="hidden" name={f.listing} value={&entry.choice.key}>
+                    <EbayStockCards p={p} id={id} entry={entry} one={one} />
+                </section>
+            }
+            match &review.locations[..] {
+                [] => { <p class={Callout::WARNING} role="alert">{p.ebay_stock_locations_failed()}</p> }
+                [only] => {
+                    <p>{p.ebay_stock_location_only(&only.name)}</p>
+                    <input type="hidden" name={f.location} value={&only.storage_location_id}>
+                }
+                several => {
+                    <label class={Field}>
+                        <span class={Strong}>{p.ebay_stock_location()}</span>
+                        <select name={f.location} required>
+                            <option value="" selected={review.location.is_empty()}>{p.ebay_stock_location_choose()}</option>
+                            for location in several {
+                                <option
+                                    value={&location.storage_location_id}
+                                    selected={location.storage_location_id == review.location}
+                                >
+                                    {&location.name}
+                                </option>
+                            }
+                        </select>
+                    </label>
+                }
+            }
+            <p class={Muted}>{p.ebay_stock_add_hint()}</p>
+            <p class={Row}>
+                <button type="submit" class={primary()} disabled={review.locations.is_empty()}>{p.ebay_stock_add()}</button>
+            </p>
+        </form>
+    }
+}
+
+/// The cards a listing may be, and which 10 it is when eBay's grade can mean two.
+#[component(css = ChannelsPage)]
+fn EbayStockCards<'a>(p: Pilot, id: &'a str, entry: &'a ebay_stock::Entry, one: bool) -> impl Render {
+    let key = &entry.choice.key;
+    let card = format!("{}{key}", ebay_stock::CARD);
+    let grade = format!("{}{key}", ebay_stock::GRADE);
+    let found = match &entry.cards {
+        ebay_stock::Cards::Found(found) => &found[..],
+        _ => &[],
+    };
+    html! {
+        if !found.is_empty() {
+            <fieldset class={Choices}>
+                <legend class={Strong}>{p.ebay_stock_which_card()}</legend>
+                for item in found {
+                    <label class={Check}>
+                        <input
+                            type="radio"
+                            name={&card}
+                            value={&item.catalog_item_id}
+                            checked={entry.card == item.catalog_item_id}
+                            required={one}
+                        >
+                        <span class={OfferWords}>
+                            <span>{&item.title}</span>
+                            <span class={Muted}>
+                                {item.subtitle.as_deref().unwrap_or_default()}
+                                if let Some(variant) = &item.card_variant { " · " {variant} }
+                            </span>
+                        </span>
+                    </label>
+                }
+                if !one {
+                    <label class={Check}>
+                        <input type="radio" name={&card} value="" checked={entry.card.is_empty()}>
+                        <span>{p.ebay_stock_leave_out()}</span>
+                    </label>
+                }
+            </fieldset>
+        } else if matches!(entry.cards, ebay_stock::Cards::Failed) {
+            <p>{p.ebay_stock_cards_failed()}</p>
+        } else {
+            <p>{p.ebay_stock_cards_none()}</p>
+        }
+        if !one { <p><a href={stock_listing_url(id, key)}>{p.ebay_stock_search_alone()}</a></p> }
+        match &entry.choice.grades[..] {
+            [only] => { <input type="hidden" name={&grade} value={&only.option_id}> }
+            several => {
+                <fieldset class={Choices}>
+                    <legend class={Strong}>{p.ebay_stock_which_grade()}</legend>
+                    for option in several {
+                        <label class={Check}>
+                            <input
+                                type="radio"
+                                name={&grade}
+                                value={&option.option_id}
+                                checked={entry.grade == option.option_id}
+                                required={one}
+                            >
+                            <span>{&option.label}</span>
+                        </label>
+                    }
+                </fieldset>
+            }
+        }
+    }
+}
+
+/// Where a confirmation leads back to, below a list that may be long.
+#[derive(Id)]
+pub struct EbayStockResultsId;
+
+/// What became of every listing the seller confirmed, and what is left to do for the new drafts.
+#[component(css = ChannelsPage)]
+fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_stock::Stock) -> impl Render {
+    html! {
+        <section id={EbayStockResultsId} class={Section}>
+            <h2 class={PartTitle {}}>{p.ebay_stock_results()}</h2>
+            if stock.results.iter().any(|result| result.added) {
+                <div class={Callout::INFO}>
+                    <p>{p.ebay_stock_next_draft()}</p>
+                    <p>{p.ebay_stock_next_match()}</p>
+                    <p><a href={matches_url(id, false)}>{p.ebay_labels_next_action()}</a></p>
+                </div>
+            }
+            <ul class={Cards} role="list">
+                for result in &stock.results {
+                    <li class={Card}>
+                        <span class={Row}>
+                            if result.added {
+                                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                    {p.ebay_stock_added()}
+                                </span>
+                            } else {
+                                <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                    {p.ebay_stock_not_added()}
+                                </span>
+                            }
+                            <span class={Muted}>{p.ebay_labels_listing(&result.listing_id)}</span>
+                        </span>
+                        <span class={Strong}>{result.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                        <span>{t.ebay_matches_certificate(&result.certificate)}</span>
+                        if let (Some(item), Some(draft)) = (&result.item_id, &result.draft_id) {
+                            <p class={Row}>
+                                <a href={url::SellerListing { id: draft, place: Default::default() }}>
+                                    {p.ebay_stock_open_draft()}
+                                </a>
+                                <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
+                                    {p.ebay_stock_open_item()}
+                                </a>
+                            </p>
+                        } else {
+                            <p>
+                                {match result.reason.as_deref() {
+                                    Some("certificate") => p.ebay_stock_reason_certificate(),
+                                    Some("location") => p.ebay_stock_reason_location(),
+                                    Some("card") => p.ebay_stock_reason_card(),
+                                    Some("unchecked") => p.ebay_stock_reason_unchecked(),
+                                    _ => p.ebay_stock_reason_unnamed(),
+                                }}
+                            </p>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
 /// Why a listing made outside Chase Sets stays on eBay, and the one thing the seller can do.
 fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
     match blocker {
@@ -2355,6 +2785,12 @@ fn EbayLegacyPanel<'a>(
                         </label>
                         <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_legacy_move()}</button></p>
                     </form>
+                }
+                if adding.several {
+                    <div class={Callout::INFO}>
+                        <p>{p.ebay_stock_offer()}</p>
+                        <p><a href={url::EbayStock { id }}>{p.ebay_stock_open()}</a></p>
+                    </div>
                 }
                 if labels {
                     <div class={Callout::INFO}>
