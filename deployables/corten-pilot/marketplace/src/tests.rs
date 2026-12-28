@@ -16877,7 +16877,7 @@ async fn a_listing_from_stock_shows_that_stock_and_no_options_to_choose() {
             assert!(page.contains("Charizard Base Set Form Raw Condition Near Mint"), "{asked}: {page}");
             assert!(page.contains("Selling from your stock"), "{asked}: {page}");
             assert!(!page.contains("Ponyta") && !html.contains(r#"<select name="option."#), "{asked}: {html}");
-            assert!(!html.contains(r#"name="q""#), "the stock is the item, so there is none to look for: {html}");
+            assert!(!html.contains(" data-find"), "the stock is the item, so there is none to look for: {html}");
             assert!(!tag_with(&html, r#"value="create-listing""#).contains(" disabled"), "{html}");
         }
         // Leaving the stock goes back to the item that was there.
@@ -16890,7 +16890,7 @@ async fn a_listing_from_stock_shows_that_stock_and_no_options_to_choose() {
         assert!(option_select(&html, "dim_form").unwrap().contains(r#"value="slab" selected"#), "{html}");
         // Another item, asked for or chosen, is not the stock any more.
         let html = new_listing(&pilot, "inventoryItemId=inv_card&change=1", script).await;
-        assert!(html.contains(r#"name="q""#) && !text(&html).contains("Selling from your stock"), "{html}");
+        assert!(html.contains(" data-find") && !text(&html).contains("Selling from your stock"), "{html}");
         let html = new_listing(&pilot, "inventoryItemId=inv_card&choose=cat_slab", script).await;
         assert!(text(&html).contains("Ponyta") && !text(&html).contains("Selling from your stock"), "{html}");
         assert!(!html.contains(r#"value="inv_card" selected"#), "{html}");
@@ -17036,7 +17036,7 @@ async fn photos_a_listing_does_not_need_are_optional_not_unwelcome() {
 #[tokio::test]
 async fn the_sell_side_with_nothing_to_accept_leads_a_buyer_to_make_an_offer() {
     let pilot = Pilot::new().await;
-    let options = "dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm";
+    let options = "dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw";
     let (_, _, html) = pilot.send(get(&format!("/items/unlisted?market=sell&{options}"), None)).await;
     assert!(text(&html).contains("There are no offers to accept right now. Want to buy it? Make an offer"), "{html}");
     let to = format!("/items/unlisted?{}#make-offer", options.replace('&', "&amp;"));

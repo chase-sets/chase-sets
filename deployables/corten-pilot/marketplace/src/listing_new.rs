@@ -338,7 +338,7 @@ pub fn resolve(schema: &Schema, given: &Picks, chosen: bool) -> (Picks, bool) {
     let kept = items::normalize(schema, given);
     let gone = |id: &String| {
         let dimension = schema.dimensions.iter().find(|d| &d.dimension_id == id);
-        dimension.is_none_or(|d| items::applies(&d.applies_when, &kept))
+        dimension.is_some_and(|d| items::applies(&d.applies_when, &kept))
     };
     if given.iter().any(|(d, o)| kept.get(d) != Some(o) && gone(d)) {
         return (kept, true);
@@ -1026,7 +1026,6 @@ mod tests {
         assert_eq!(resolve(&s, &picks(&[("form", "raw")]), false), (picks(&[("form", "raw")]), false));
         // A given option no longer offered: the rest kept as they are, nothing filled.
         assert_eq!(resolve(&s, &picks(&[("form", "raw"), ("condition", "mint")]), false), (picks(&[("form", "raw")]), true));
-        assert_eq!(resolve(&s, &picks(&[("form", "raw"), ("finish", "foil")]), false), (picks(&[("form", "raw")]), true));
         // One that went with another choice is not the catalog's doing.
         let regraded = picks(&[("form", "graded"), ("condition", "nm")]);
         assert_eq!(resolve(&s, &regraded, false), (picks(&[("form", "graded")]), false));

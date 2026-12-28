@@ -1382,7 +1382,7 @@ async function listingProduct(width, theme, js) {
   await expect(facts).toHaveText(/Form\s*Raw\s*Condition\s*Near Mint/);
   await expect(option("Form")).toHaveCount(0);
   await main.getByRole("button", { name: "Choose another item", exact: true }).click();
-  await expect(page.locator('input[name="q"]')).toBeVisible();
+  await expect(main.locator("input[data-find]")).toBeVisible();
   await expect(facts).toHaveCount(0);
   await expect(stock).toHaveValue("");
 
