@@ -16,6 +16,7 @@ use platform::{
     },
 };
 
+use super::printing_line::PrintingLine;
 use crate::{
     app::url,
     checkout_start::{Recovery, Said, Source, StartScreen, Who},
@@ -296,6 +297,11 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 if let Some(subtitle) = source.subtitle() {
                                     <p class={Muted}>{subtitle}</p>
                                 }
+                                <PrintingLine
+                                    printing={source.card_variant.as_deref()}
+                                    said={source.subtitle()}
+                                    lead={false}
+                                />
                             </div>
                         }
                         <dl class={Lines}>

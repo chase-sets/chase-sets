@@ -29,13 +29,14 @@ use platform::{
     },
 };
 
-use super::{photo_checks::PhotoChecks, product_options::options_text};
+use super::{photo_checks::PhotoChecks, printing_line::PrintingLine, product_options::options_text};
 use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
     cart_attempt::State as Attempted,
     clock::Clock,
     listing_new::USD,
+    printing::named,
     sell_list::{
         AttemptNotice, Declined, Line, LineForm, LineReadiness, Merged, Pick, ReadinessDetail, ReadinessLabel, Recovery,
         RecoveryLabel, SellListScreen, Surface, support_reference,
@@ -318,8 +319,9 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
 #[component(css = SellListPage)]
 fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attempt: &'a AttemptNotice) -> impl Render {
     let title = if attempt.state == Attempted::Partial { t.attempt_partial() } else { t.attempt_ambiguous() };
-    let offer = |id: &'a str| -> &'a str {
-        screen.lines.iter().find(|l| l.row.offer_id.as_deref() == Some(id)).map_or(id, |l| l.row.item_title.as_str())
+    let offer = |id: &str| {
+        let line = screen.lines.iter().find(|l| l.row.offer_id.as_deref() == Some(id));
+        line.map_or_else(|| id.to_owned(), |l| named(&l.row.item_title, l.row.card_variant.as_deref()))
     };
     html! {
         <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
@@ -670,7 +672,8 @@ fn LineCard<'a>(
         "final-unavailable" => Some(t.page_terms_comparison_final_unavailable_inline()),
         _ => None,
     });
-    let review_label = t.page_review_item_offers_and_terms(&row.item_title).to_string();
+    let name = named(&row.item_title, row.card_variant.as_deref());
+    let review_label = t.page_review_item_offers_and_terms(&name).to_string();
     html! {
         <li
             id={SellListEntryId(&row.line_id)}
@@ -700,6 +703,7 @@ fn LineCard<'a>(
                     if let Some(subtitle) = &subtitle {
                         <p class={Hint}>{subtitle}</p>
                     }
+                    <PrintingLine printing={row.card_variant.as_deref()} said={subtitle.as_deref()} lead={false} />
                 </div>
             </div>
             <p class={Big}>
@@ -843,7 +847,14 @@ fn LineCard<'a>(
                     <input type="hidden" name="intent" value="remove-sell-list-line">
                     <input type="hidden" name="lineId" value={&row.line_id}>
                     {SubmitKey::field(LineForm::FIELDS.attempt_id)}
-                    <button class={ghost()} type="submit" disabled={held}>{t.page_remove()}</button>
+                    <button
+                        class={ghost()}
+                        type="submit"
+                        disabled={held}
+                        aria-label={format!("{}: {name}", t.page_remove())}
+                    >
+                        {t.page_remove()}
+                    </button>
                 </form>
             </div>
         </li>

@@ -54,7 +54,7 @@ describe("eBay's sold count", () => {
 });
 
 describe("the quantity eBay shows", () => {
-  const show = (wanted: number, available: number, unread = 0, known = true) =>
+  const show = (wanted: number, available: number | null, unread = 0, known = true) =>
     ebayQuantityToShow({ wanted, available, unread, known });
   it("offers what is left after unread sales", () => {
     expect(show(5, 2)).toBe(5);
@@ -68,5 +68,10 @@ describe("the quantity eBay shows", () => {
   it("only ever lowers a listing whose sales are not known", () => {
     expect(show(5, 2, 0, false)).toBe(2);
     expect(show(1, 2, 0, false)).toBe(1);
+  });
+  it("offers what can be sold when eBay does not say what it shows", () => {
+    expect(show(5, null, 2)).toBe(3);
+    expect(show(1, null, 1)).toBe(0);
+    expect(show(2, null, 0, false)).toBe(2);
   });
 });

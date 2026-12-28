@@ -6,10 +6,10 @@
   "consumers": {
     "src/account.rs": "3604b89459c4215329fd392f3f323040cf749ef3e569b262b197b5249aba91ee",
     "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
-    "src/incumbent_tests.rs": "9a07d720404edec0101732bb88f4156591cb2c2f760dfc5443aaed7d2bd3734a",
+    "src/incumbent_tests.rs": "7b4448a242ddb560c38f3a4727160dd3d60f5d8e84bd8cf9759b933da19c0f88",
     "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
     "src/lib.rs": "39e0a73b72c0e4200d94bb32459f88df891ae04ec31b090512db08b5ef363c03",
     "src/market.rs": "e226bb2942eef59f137136e36f0b0b82963a031a451f9323247f22a9bf3eaecd",
-    "src/routes.rs": "ce3d2416bfa8d9ac4eb39a747121addc769b62f039945d819ae7eb33eea7ae3f"
+    "src/routes.rs": "6930c70882a1b9431b2812e13b5e1f702e7bdf7b60c49f7415a272c2a378ad2f"
   }
 }

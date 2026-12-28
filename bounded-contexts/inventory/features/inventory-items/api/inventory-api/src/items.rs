@@ -2,10 +2,11 @@
 //! `channel-allocations/read-model/queries.ts`.
 
 use crate::{
-    Row, counted, distinct, is_object, keyed, not_found, receipts, refused, selection, text,
+    Row, counted, distinct, is_object, keyed, not_found, page, receipts, refused, safe, selection,
+    text,
 };
 use chase_sets_api_mounts::{
-    Answer, Failed, Page, Query, coerce,
+    Answer, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write as _, sync::LazyLock};
 use unicode_normalization::UnicodeNormalization;
 
-const USUAL: f64 = 50.0;
+const USUAL: i64 = 50;
 const MOST: f64 = 250.0;
 const LONGEST_SEARCH: usize = 100;
 const MOST_WORDS: usize = 8;
@@ -79,8 +80,17 @@ const LEDGER: &str = "SELECT ledger_entry_id, item_id, account_id, occurred_at, 
     FROM inventory_item_ledger WHERE item_id = $1 AND account_id = $2 \
     ORDER BY occurred_at DESC, ledger_entry_id DESC LIMIT 50";
 
-const NAMES: &str = "SELECT catalog_item_id, language_code, title, subtitle, product_schema \
+const NAMES: &str = "SELECT catalog_item_id, language_code, title, subtitle, blueprint_id, card_variant, product_schema \
     FROM inventory_catalog_items WHERE catalog_item_id = ANY($1::text[])";
+
+/// `CARD_BLUEPRINT_IDS`
+pub const CARD_BLUEPRINTS: [&str; 5] = [
+    "bpr_seed_pokemon_card_single",
+    "bpr_seed_magic_card_print",
+    "bpr_seed_one_piece_card_print",
+    "bpr_seed_lorcana_card_print",
+    "bpr_seed_yugioh_card_print",
+];
 
 const ALLOCATION: &str = "SELECT account_id, inventory_item_id, mode, partitions, set_at, allocation_revision \
     FROM inventory_channel_stock_allocations WHERE account_id = $1 AND inventory_item_id = $2";
@@ -144,17 +154,9 @@ fn page_sql(words: usize) -> String {
     sql
 }
 
-/// The number a caller gave, as `JSON.stringify` writes it back.
-fn echoed(given: Option<&str>, usual: f64) -> Value {
-    let number = given.map_or(usual, coerce::number_of);
-    rows::whole(number.abs()).map_or(Value::from(number), |whole| {
-        Value::from(if number < 0.0 { -whole } else { whole })
-    })
-}
-
 /// `GET /items`
 pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Failed> {
-    let page = match Page::held(query, USUAL, MOST) {
+    let page = match page(query, USUAL as f64, MOST) {
         Ok(page) => page,
         Err(refused) => return Ok(refused),
     };
@@ -166,8 +168,8 @@ pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fai
         rows::all(db, &sql, &binds).await
     };
     let found = read(page.limit, page.offset).await?;
-    // The count comes with the rows, so a page past the last match has none.
-    let first = if found.is_empty() && !patterns.is_empty() && page.offset > 0 {
+    // The count comes with the rows, so a page past the last item has none.
+    let first = if found.is_empty() && page.offset > 0 {
         read(1, 0).await?.into_iter().next()
     } else {
         found.first().cloned()
@@ -182,8 +184,9 @@ pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fai
         "items": items,
         "total": total,
         "count": count,
-        "limit": echoed(query.get("limit"), USUAL),
-        "offset": echoed(query.get("offset"), 0.0),
+        // As they were given, and not as they were held.
+        "limit": safe(query.get("limit"), USUAL),
+        "offset": safe(query.get("offset"), 0),
     })))
 }
 
@@ -224,12 +227,12 @@ async fn named(db: &Pool, items: Vec<Row>) -> Result<Vec<Row>, Failed> {
         .into_iter()
         .map(|item| {
             let card = cards.get(text(&item, "catalog_catalog_item_id")?);
-            enriched(item, card)
+            Ok(enriched(item, card))
         })
         .collect()
 }
 
-fn enriched(mut item: Row, card: Option<&Row>) -> Result<Row, Failed> {
+fn enriched(mut item: Row, card: Option<&Row>) -> Row {
     item.shift_remove("total_count");
     let known = |column: &str| {
         let value = card.and_then(|card| card.get(column));
@@ -237,11 +240,9 @@ fn enriched(mut item: Row, card: Option<&Row>) -> Result<Row, Failed> {
     };
     let schema = known("product_schema");
     let schema = Some(&schema).filter(|schema| is_object(schema));
-    let options = match item.get("selected_options") {
-        Some(Value::Array(options)) => options.clone(),
-        _ => Vec::new(),
-    };
-    let words = selection::summary(schema, &options).map_err(|_| rows::unread())?;
+    let options = selection::stored(item.get("selected_options"));
+    // A schema that cannot be read leaves only this item without words.
+    let words = selection::summary(schema, &options).unwrap_or_default();
     if !item.get("graded_card").is_some_and(is_object) {
         item.insert("graded_card".into(), Value::Null);
     }
@@ -253,9 +254,15 @@ fn enriched(mut item: Row, card: Option<&Row>) -> Result<Row, Failed> {
     item.insert("language_code".into(), known("language_code"));
     item.insert("item_title".into(), known("title"));
     item.insert("item_subtitle".into(), known("subtitle"));
+    let is_card = |blueprint: &str| CARD_BLUEPRINTS.contains(&blueprint);
+    let is_card = known("blueprint_id").as_str().is_some_and(is_card);
+    let variant = known("card_variant");
+    let printing = variant.as_str().map(js::trim);
+    let printing = printing.filter(|printing| is_card && !printing.is_empty());
+    item.insert("card_variant".into(), json!(printing));
     let words = Some(words).filter(|words| !words.is_empty());
     item.insert("product_summary".into(), json!(words));
-    Ok(item)
+    item
 }
 
 /// `GET /items/{itemId}/channel-stock-allocation`: shared with every channel until it is set.
@@ -336,20 +343,6 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_told_back_as_it_was_given() {
-        for (given, told) in [
-            (None, "50"),
-            (Some(""), "0"),
-            (Some("-0"), "0"),
-            (Some("-3"), "-3"),
-            (Some("250.5"), "250.5"),
-            (Some("Infinity"), "null"),
-        ] {
-            assert_eq!(echoed(given, USUAL).to_string(), told, "{given:?}");
-        }
-    }
-
-    #[test]
     fn only_a_well_written_partition_is_told() {
         let stored = json!([
             { "units": 2, "channelConnectionId": "chc_1", "more": 1 },
@@ -368,10 +361,50 @@ mod tests {
     fn an_item_without_a_card_keeps_its_own_facts() {
         let item = json!({ "total_count": 1, "item_id": "inv_1", "selected_options": null, "graded_card": 1, "ship_from_address": null });
         let Value::Object(item) = item else { panic!() };
-        let told = Value::Object(enriched(item, None).unwrap());
+        let told = Value::Object(enriched(item, None));
         assert_eq!(
             told.to_string(),
-            r#"{"item_id":"inv_1","selected_options":[],"graded_card":null,"ship_from_address":{"name":"","line1":"","city":"","state":"","postalCode":"","country":"US"},"language_code":null,"item_title":null,"item_subtitle":null,"product_summary":null}"#
+            r#"{"item_id":"inv_1","selected_options":[],"graded_card":null,"ship_from_address":{"name":"","line1":"","city":"","state":"","postalCode":"","country":"US"},"language_code":null,"item_title":null,"item_subtitle":null,"card_variant":null,"product_summary":null}"#
         );
+    }
+
+    #[test]
+    fn an_option_or_a_schema_that_cannot_be_read_costs_an_item_only_its_words() {
+        let told = |schema: Value| {
+            let options = json!([null, { "dimensionId": "form", "optionId": "raw" }, { "dimensionId": "condition" }]);
+            let item = json!({ "item_id": "inv_1", "selected_options": options });
+            let card = json!({ "title": "Weedle", "product_schema": schema });
+            let told = enriched(item.as_object().unwrap().clone(), card.as_object());
+            ["item_title", "selected_options", "product_summary"].map(|name| told[name].to_string())
+        };
+        let options = r#"[{"dimensionId":"form","optionId":"raw"}]"#;
+        let title = r#""Weedle""#;
+        let card = selection::tests::card();
+        assert_eq!(told(card), [title, options, r#""Form: Raw""#]);
+        assert_eq!(told(json!({})), [title, options, "null"]);
+    }
+
+    #[test]
+    fn only_a_card_says_which_printing_it_is() {
+        for (blueprint, variant, told) in [
+            (
+                json!("bpr_seed_magic_card_print"),
+                json!(" Foil "),
+                json!("Foil"),
+            ),
+            (json!("bpr_seed_magic_card_print"), json!(" "), Value::Null),
+            (json!("bpr_seed_magic_card_print"), Value::Null, Value::Null),
+            (
+                json!("bpr_seed_magic_sealed_product"),
+                json!("booster-pack"),
+                Value::Null,
+            ),
+            (Value::Null, json!("Foil"), Value::Null),
+        ] {
+            let row = |value: Value| value.as_object().unwrap().clone();
+            let card = row(json!({ "blueprint_id": blueprint, "card_variant": variant }));
+            let item = enriched(row(json!({ "item_id": "inv_1" })), Some(&card));
+            assert_eq!(item["card_variant"], told, "{card:?}");
+        }
     }
 }

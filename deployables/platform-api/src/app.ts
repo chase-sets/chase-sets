@@ -76,11 +76,13 @@ import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
+  createIdentityClosedAccountsReader,
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
   readIdentityMountedAgentAuthorizations,
   readIdentityOperatorMemberships,
+  type AccountWalletReader,
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
@@ -164,6 +166,7 @@ import {
   createSettlementPolicyConsoleSource,
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
+  createSettlementAccountWalletReader,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
   createSettlementPrepaidBalanceSwitch,
@@ -176,6 +179,7 @@ import {
   lookupPayoutBySupportReference,
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
+  type ClosedAccountsPort,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -611,7 +615,14 @@ export function createPlatformApiHost(
       ...(settlementPool
         ? ({
             channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
-          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+            accountWallet: createSettlementAccountWalletReader(settlementPool),
+          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding; accountWallet: AccountWalletReader }>)
+        : {}),
+      // Money Health lists what the wallets of closed accounts still hold or owe.
+      ...(settlementPool && identityPool
+        ? ({ closedAccounts: createIdentityClosedAccountsReader(identityPool) } satisfies Readonly<{
+            closedAccounts: ClosedAccountsPort;
+          }>)
         : {}),
       // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
       // a Settlement database Payments keeps its own defaults, which refuse every refund and funding.
@@ -717,7 +728,6 @@ export function createPlatformApiHost(
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
-      readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
         connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],
       }),

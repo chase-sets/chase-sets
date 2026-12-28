@@ -24,8 +24,8 @@ statements and gives them their rows. The host relays every other request under 
 all writes, the seven other contexts that share the prefix, and these reads of Discovery.
 
 1. `/items`, `/items/{id}/similar` and `/sets/{slug}` search, and may ask the retrieval provider.
-2. `/items/suggest` and `/items/bulk-cart-preview` are relayed by name, because `/items/{id}` would
-   take them.
+2. `/items/suggest`, `/items/bulk-cart-preview` and `/items/card-variants` are relayed by name,
+   because `/items/{id}` would take them.
 3. Everything under `/google-shopping` is for operators and goes with its sync jobs.
 
 ## Who may read what
@@ -48,7 +48,7 @@ The host reads `DATABASE_URL_DISCOVERY`, besides what every context needs. In it
    `discovery_market_supply_holds`, `discovery_offer_demand_matches` and
    `discovery_buyer_offer_standing`.
 3. `discovery_google_shopping_feed_rows`, `discovery_search_catalog_reference_records`,
-   `discovery_saved_list_picker` and `discovery_product_alert_pages`.
+   `discovery_search_items`, `discovery_saved_list_picker` and `discovery_product_alert_pages`.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 

@@ -396,6 +396,9 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.reportedContent.actionLabel.withdrawReviewReply": "withdraw reply",
   "platformOperations.reportedContent.actionNote": "Action note",
   "platformOperations.reportedContent.actionRefused": "{action} was refused. {reason}",
+  "platformOperations.reportedContent.actionUnconfirmed":
+    "We don't know if {action} was saved. If it was, this page can take a moment to show it. Check the page again before you send it again.",
+  "platformOperations.reportedContent.actionUnconfirmedCheck": "Check in a new tab",
   "platformOperations.reportedContent.allStatuses": "All statuses",
   "platformOperations.reportedContent.allTargets": "All targets",
   "platformOperations.reportedContent.applyFilters": "Apply filters",
@@ -463,6 +466,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.riskAlerts.action.acknowledge": "Acknowledge",
   "platformOperations.riskAlerts.action.requestManualPayoutReview": "Request manual payout review",
   "platformOperations.riskAlerts.actionNote": "Action note",
+  "platformOperations.riskAlerts.actionNoteLimit": "Up to {count} characters.",
   "platformOperations.riskAlerts.alertKind": "Alert kind",
   "platformOperations.riskAlerts.allKinds": "All kinds",
   "platformOperations.riskAlerts.allStatuses": "All statuses",

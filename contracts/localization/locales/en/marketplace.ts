@@ -134,6 +134,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",
+  "marketplace.features.listings.api.route.error.queryInvalid":
+    "Use whole numbers for the page, and a full date and time with its time zone.",
   "marketplace.features.listings.api.route.error.inventorySnapshotInvalid":
     "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
@@ -725,6 +727,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountListingsNew.view.account": "View account",
   "marketplace.routes.accountListings.bulk.action.listing.label": "Listing {listingId}",
   "marketplace.routes.accountListings.bulk.action.request.failed": "Bulk listing action failed.",
+  "marketplace.features.offers.api.route.account.registration.required":
+    "Register or sign in before submitting an offer.",
   "marketplace.features.offers.api.route.authentication.context.missing": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.2": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.3": "Authentication context missing.",

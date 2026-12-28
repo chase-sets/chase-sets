@@ -29,7 +29,6 @@ import { payloadDigest } from "./payload-digest";
 import { reserveOrderPull } from "./order-pull";
 import { reserveLiveExport } from "./live-export";
 import { reserveTrackingWriteBack } from "./tracking-writeback";
-import { reserveReadyToShipCanary } from "./ready-to-ship-canary";
 
 type OperationRow = Readonly<{
   operation_id: string;
@@ -433,7 +432,7 @@ export function createOutboundOperationStore(
     reserveConnectorClaimedOperations: async (
       input: ReserveConnectorClaimedOperationsInput,
     ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> => {
-      const { capabilities, canaryGrantId, ...reservation } = input;
+      const { capabilities, ...reservation } = input;
       assertReserveClaimedOutboundOperationsInput(reservation, true);
       if (
         reservation.claimant.claimantKind !== "connector" ||
@@ -444,7 +443,7 @@ export function createOutboundOperationStore(
         throw new OutboundSyncError("invalid-input", "connector claim capabilities are invalid.");
       }
       return withPgTransaction(dependencies.db, (db) =>
-        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities, canaryGrantId),
+        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities),
       );
     },
   };
@@ -476,7 +475,6 @@ async function reserveClaimedOutboundOperations(
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
   capabilities: ReserveConnectorClaimedOperationsInput["capabilities"],
-  canaryGrantId?: string,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null>;
 async function reserveClaimedOutboundOperations(
   dependencies: OutboundSyncRuntimeDependencies,
@@ -484,7 +482,6 @@ async function reserveClaimedOutboundOperations(
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
   capabilities?: ReserveConnectorClaimedOperationsInput["capabilities"],
-  canaryGrantId?: string,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> {
   const connection = await readConnection(db, input.connectionId, true);
   if (!connection) throw new OutboundSyncError("connection-not-found");
@@ -507,17 +504,6 @@ async function reserveClaimedOutboundOperations(
   const expiresAtMs = Date.parse(reservedAt) + input.leaseMs;
   if (input.maxLeaseExpiresAtMs !== undefined && expiresAtMs >= input.maxLeaseExpiresAtMs) return null;
   const leaseExpiresAt = new Date(expiresAtMs).toISOString();
-  if (canaryGrantId && !held) {
-    const canary = await reserveReadyToShipCanary(db, {
-      connectionId: input.connectionId,
-      claimant: input.claimant,
-      grantId: canaryGrantId,
-      providerIdentity: admission.providerIdentity,
-      reservedAt,
-      leaseExpiresAt,
-    });
-    if (canary) return canary;
-  }
   const reservation = {
     reservationId,
     connectionId: input.connectionId,

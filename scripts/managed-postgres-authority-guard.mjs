@@ -17,6 +17,10 @@ const ACTION_MANIFEST_NAMES = new Set(["action.yml", "action.yaml"]);
 const EXCLUDED_DIRECTORIES = new Set([".git", "node_modules", ".pnpm"]);
 const MAX_OUTSTANDING_READDIRS = 4;
 const SECRET_REFERENCE = /\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)\b/g;
+// GitHub ends an expression at the first `}}` outside a string literal and ignores case in context names.
+const EXPRESSION = /\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}/g;
+const EXPRESSION_STRING = /'[^']*'/g;
+const SECRETS_CONTEXT = /(?<![\w-]|\.\s*)secrets(?![\w-])(?:\.[A-Za-z_]\w*(?![\w-]))?/gi;
 const REMOTE_PINNED_USES = /^[^/@\s]+\/[^@\s]+(?:\/[^@\s]+)*@[0-9a-f]{40}$/i;
 const TLS_DOWNGRADE =
   /(?:rejectUnauthorized\s*:\s*false|sslmode\s*(?:=|["']?\s*[,):]\s*["']?)require\b|PGSSLMODE\s*[:=]\s*["']?require\b|NODE_TLS_REJECT_UNAUTHORIZED\s*[:=]\s*["']?0\b)/i;
@@ -199,6 +203,7 @@ function discoverIngressAndSteps(parsedFiles, violations) {
         stepAnchor: "workflow",
         scope: "workflow",
         ingresses,
+        violations,
         excludeKeys: new Set(["jobs"]),
       });
       for (const [jobId, job] of Object.entries(parsed.value.jobs ?? {})) {
@@ -208,13 +213,14 @@ function discoverIngressAndSteps(parsedFiles, violations) {
         const jobUses = typeof job.uses === "string" ? job.uses : null;
         if (job.secrets === "inherit") {
           violations.push(violation("secrets-inherit-forbidden", { file: parsed.file, jobId, stepAnchor: "job" }));
-        } else if (job.secrets && typeof job.secrets === "object") {
+        } else if (job.secrets) {
           collectSecretReferences(job.secrets, {
             file: parsed.file,
             jobId,
             stepAnchor: jobUses ? `uses:${jobUses}` : "job",
             scope: "job-call",
             ingresses,
+            violations,
           });
         }
         collectSecretReferences(job, {
@@ -223,12 +229,14 @@ function discoverIngressAndSteps(parsedFiles, violations) {
           stepAnchor: "job",
           scope: "job",
           ingresses,
+          violations,
+          conditionKey: "if",
           excludeKeys: new Set(["steps", "secrets"]),
         });
         if (jobUses) {
           usesSites.push({ file: parsed.file, jobId, stepAnchor: `uses:${jobUses}`, target: jobUses, kind: "job" });
         }
-        collectSteps(parsed.file, jobId, job.steps, ingresses, steps, usesSites);
+        collectSteps(parsed.file, jobId, job.steps, ingresses, steps, usesSites, violations);
       }
       continue;
     }
@@ -239,6 +247,7 @@ function discoverIngressAndSteps(parsedFiles, violations) {
       stepAnchor: "action",
       scope: "action",
       ingresses,
+      violations,
       excludeKeys: new Set(["runs"]),
     });
     collectSecretReferences(parsed.value.runs, {
@@ -247,14 +256,15 @@ function discoverIngressAndSteps(parsedFiles, violations) {
       stepAnchor: "action",
       scope: "action",
       ingresses,
+      violations,
       excludeKeys: new Set(["steps"]),
     });
-    collectSteps(parsed.file, "action", parsed.value.runs?.steps, ingresses, steps, usesSites);
+    collectSteps(parsed.file, "action", parsed.value.runs?.steps, ingresses, steps, usesSites, violations);
   }
   return { ingresses, steps, usesSites };
 }
 
-function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites) {
+function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites, violations) {
   if (!Array.isArray(candidateSteps)) {
     return;
   }
@@ -285,12 +295,18 @@ function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites) 
       stepAnchor,
       scope: "step",
       ingresses,
+      violations,
+      conditionKey: "if",
     });
   }
 }
 
+// excludeKeys and conditionKey name keys of the given value only, never of the values nested in it.
 function collectSecretReferences(value, context) {
   if (typeof value === "string") {
+    if (hasUnnamedSecretReference(value, context.isCondition)) {
+      context.violations.push(violation("secret-reference-form-forbidden", context));
+    }
     SECRET_REFERENCE.lastIndex = 0;
     for (const match of value.matchAll(SECRET_REFERENCE)) {
       context.ingresses.push({
@@ -312,12 +328,24 @@ function collectSecretReferences(value, context) {
     }
     return;
   }
+  const nested = { ...context, excludeKeys: undefined, conditionKey: undefined };
   for (const [key, child] of Object.entries(value)) {
     if (context.excludeKeys?.has(key)) {
       continue;
     }
-    collectSecretReferences(child, context);
+    collectSecretReferences(key, nested);
+    collectSecretReferences(child, { ...nested, isCondition: key === context.conditionKey });
   }
+}
+
+// Only `secrets.NAME` tells the manifest which secret is read. A condition is an expression even without `${{ }}`.
+function hasUnnamedSecretReference(value, isCondition) {
+  const expressions = isCondition && !value.includes("${{") ? [value] : matches(value, EXPRESSION, 1);
+  return expressions.some((expression) =>
+    matches(expression.replace(EXPRESSION_STRING, "''"), SECRETS_CONTEXT, 0).some(
+      (reference) => !reference.startsWith("secrets."),
+    ),
+  );
 }
 
 async function validateUsesTargets(repositoryRoot, usesSites, parsedFiles, violations) {

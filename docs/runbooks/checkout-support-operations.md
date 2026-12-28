@@ -324,7 +324,10 @@ open. Resume the recorded refund instead (step 4).
      still holds it; the waiting records are closed.
    - `not-parked`: there was nothing to resume.
    - HTTP 409 `refund_processor_state_unknown`: the processor could not
-     confirm what it holds. Nothing changed. Try again later.
+     confirm what it holds, or listed a refund on the payment in another
+     currency or without one. Nothing changed, and the refund stays parked.
+     Try again later. If the answer stays the same, look the payment up at the
+     processor and escalate to the Payments owner.
    - HTTP 409 `refund_processor_unrecorded_refunds`: the processor holds a
      refund on this payment that Payments has no record of, for example one
      made by hand at the processor. Payments matches each refund the processor
@@ -423,6 +426,6 @@ open. Resume the recorded refund instead (step 4).
     when it failed or cancelled it), holds
     it for another amount, or has completed it while its report was never
     applied here; and, once a day has passed, when the processor could not be
-    asked. Escalate each to the Payments owner, who has the processor event
+    asked or lists the refund in another currency or without one. Escalate each to the Payments owner, who has the processor event
     redelivered or reviews the refund. A further item says how many were not
     checked in that run.

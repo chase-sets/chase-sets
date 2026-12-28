@@ -463,6 +463,11 @@
       "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
     },
     {
+      "portName": "closedAccounts",
+      "providedBy": "identity",
+      "purpose": "List which accounts are closed, so Money Health can show an operator those whose wallet still holds or owes money."
+    },
+    {
       "portName": "termsAcceptanceResolver",
       "providedBy": "identity",
       "purpose": "Resolve whether a buyer has accepted the active Terms of Service version so wallet balance credit can be applied at checkout without Settlement querying Identity storage."

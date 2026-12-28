@@ -1,6 +1,7 @@
 //! Where a seller keeps stock: `storage-locations/read-model/queries.ts` and the read of its
 //! `route.ts`.
 
+use crate::counted;
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
@@ -11,17 +12,13 @@ use serde_json::json;
 
 const MOST: i64 = 250;
 
-fn sql(is_archived_too: bool, is_limited: bool) -> String {
-    let current = if is_archived_too {
-        ""
+/// The places a caller asks about, on every page.
+fn asked(is_archived_too: bool) -> &'static str {
+    if is_archived_too {
+        "FROM inventory_storage_locations WHERE account_id = $1"
     } else {
-        " AND is_archived = false"
-    };
-    let limit = if is_limited { " LIMIT $2" } else { "" };
-    format!(
-        "SELECT * FROM inventory_storage_locations WHERE account_id = $1{current} \
-         ORDER BY is_archived ASC, name ASC{limit}"
-    )
+        "FROM inventory_storage_locations WHERE account_id = $1 AND is_archived = false"
+    }
 }
 
 /// A limit as it must be written: no sign, no zero before it and nothing around it.
@@ -40,11 +37,20 @@ pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fai
     }
     let mut binds = vec![Bind::Text(account)];
     binds.extend(limit.map(Bind::Whole));
-    let is_archived_too = query.get("includeArchived") == Some("true");
-    let items = rows::all(db, &sql(is_archived_too, limit.is_some()), &binds).await?;
-    let count = items.len();
+    let asked = asked(query.get("includeArchived") == Some("true"));
+    let page = limit.map_or("", |_| " LIMIT $2");
+    let sql = format!("SELECT * {asked} ORDER BY is_archived ASC, name ASC{page}");
+    let items = rows::all(db, &sql, &binds).await?;
+    let count = items.len() as i64;
+    // A full page may have left places out. Any other is all of them.
+    let total = if limit == Some(count) {
+        let sql = format!("SELECT COUNT(*)::integer AS total {asked}");
+        counted(rows::all(db, &sql, &binds[..1]).await?.first(), "total")?
+    } else {
+        count
+    };
     Ok(Answer::ok(
-        json!({ "items": items, "total": count, "count": count }),
+        json!({ "items": items, "total": total, "count": count }),
     ))
 }
 

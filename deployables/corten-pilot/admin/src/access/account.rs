@@ -22,7 +22,8 @@
 //!
 //! Whoever may close the account is told in the dialog what it still has to ship, which
 //! Fulfillment counts. The count only warns: the page is drawn and the account can be closed
-//! without it.
+//! without it. A platform admin also says why it closes: Identity refuses to close an account whose
+//! wallet still has or owes money, unless the reason is an enforcement one.
 //!
 //! A platform admin also sees and changes whether the account can ship what it sells. Fulfillment
 //! keeps that, audits each change with its reason, and never turns it on by itself.
@@ -171,6 +172,10 @@ const UNSHIPPED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub const LABEL_CHOICES: [&str; 2] = ["prepaid-label", "seller-label-later"];
 /// The change that first turns shipping on, with both label choices.
 pub const START_SHIPPING: &str = "initialize";
+/// Why an account is closed, as Identity records it. Identity closes an account whose wallet still has
+/// or owes money only for the first four.
+pub const CLOSE_REASONS: [&str; 6] =
+    ["policy-violation", "fulfillment-failure", "payment-risk", "identity-verification", "seller-requested", "operator-other"];
 /// The longest reason Fulfillment keeps with a change of an account's shipping.
 pub const SHIPPING_REASON_MAX: usize = 500;
 
@@ -200,6 +205,8 @@ pub struct HubForm {
     pub auth_method: String,
     pub api_key_id: String,
     pub api_key_name: String,
+    /// One of `CLOSE_REASONS`; none is Identity's `operator-other`.
+    pub close_reason: String,
     /// `initialize`, or `enable:` or `revoke:` and a label choice.
     pub shipping_change: String,
     pub reason: String,
@@ -244,8 +251,16 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
                 Tab::Overview,
             ),
         ),
+        "close" if !form.close_reason.is_empty() && !CLOSE_REASONS.contains(&form.close_reason.as_str()) => {
+            Some(Err(StatusCode::BAD_REQUEST))
+        }
         action @ ("suspend" | "reactivate" | "close") => {
-            allow(accounts, write(Method::POST, format!("/accounts/{acc}/{action}"), empty, Tab::Overview))
+            let body = if action == "close" && !form.close_reason.is_empty() {
+                Some(json!({ "reason": form.close_reason, "reference": null }))
+            } else {
+                empty
+            };
+            allow(accounts, write(Method::POST, format!("/accounts/{acc}/{action}"), body, Tab::Overview))
         }
         "assign-account-badge" | "remove-account-badge" if form.badge_key != ASSIGNABLE_BADGE => {
             Some(Err(StatusCode::BAD_REQUEST))

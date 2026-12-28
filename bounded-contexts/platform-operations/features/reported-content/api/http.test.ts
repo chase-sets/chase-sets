@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv, ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createId } from "@chase-sets/primitives/typed-ids";
 import { describe, expect, it, vi } from "vitest";
 import {
   REPORTED_CONTENT_ACTIONS_BY_TARGET_TYPE,
@@ -81,6 +82,37 @@ describe("a refused reported-content command", () => {
 });
 
 describe("reported-content HTTP authorization", () => {
+  it("gives the runtime the id the page sent, and refuses one that is not a moderation action's", async () => {
+    const record = vi.fn<ReportedContentServices["recordModerationAction"]>().mockResolvedValue(recorded);
+    const app = new Hono<AuthenticatedApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", actor);
+      c.set("context", context);
+      await next();
+    });
+    app.route(
+      "/",
+      createReportedContentRoutes({ recordModerationAction: record } as unknown as ReportedContentServices),
+    );
+    const post = (id: string) =>
+      app.request("/listing/lst_1/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+        body: JSON.stringify({ action: "dismiss" }),
+      });
+
+    const actionId = createId("rca");
+    expect((await post(actionId)).status).toBe(200);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ actionId }), context);
+
+    for (const wrong of ["", "rca_1", createId("raa"), actionId.toLowerCase()]) {
+      const response = await post(wrong);
+      expect(response.status, wrong).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { reason: "invalid-request" } });
+    }
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
   it("names reported content when it refuses someone without the grant", async () => {
     const app = new Hono<AuthenticatedApiEnv>();
     app.use("*", async (c, next) => {

@@ -12,7 +12,6 @@ import {
   type CheckoutProcessingFeePolicyValue,
 } from "./features/checkout-processing-fee/domain/policy";
 import { authenticityFeePolicy, type AuthenticityFeePolicyValue } from "./features/authenticity-fee/domain/policy";
-import { marketplaceSalesFeeSchedulePolicy } from "./features/marketplace-sales-fee/domain/policy";
 
 export type {
   CommercialTermsResolver,
@@ -23,10 +22,6 @@ export type { CommercialTermsAccountSource } from "./features/resolutions/read-m
 export { createIdentityCommercialTermsAccountSource } from "./features/resolutions/integrations/account-source/identity-account-source";
 export { createCommercialTermsPublicPolicySources } from "./support/runtime-support/public-policy-sources";
 export { createCommercialTermsHostResolver } from "./support/runtime-support/host-ports";
-
-export function createCommercialTermsServer(deps: Readonly<{ db: PgQueryable }>) {
-  return createCommercialTermsResolver(deps);
-}
 
 export { createCommercialTermsResolver, createNoopCommercialTermsResolver };
 export { quoteLockedMarketplaceFeeTerms } from "./features/resolutions/read-model/resolve";
@@ -80,18 +75,6 @@ export function createCheckoutProcessingFeePolicyResolver(db: PgQueryable): Chec
   };
 }
 
-export function createNoopCheckoutProcessingFeePolicyResolver(): CheckoutProcessingFeePolicyResolver {
-  return {
-    resolveCheckoutProcessingFeePolicy: async (params) => ({
-      value: checkoutProcessingFeePolicy.defaultValue,
-      source: "fallback",
-      documentId: null,
-      effectiveFrom: null,
-      resolvedAt: params?.at ?? new Date().toISOString(),
-    }),
-  };
-}
-
 export type { CheckoutProcessingFeePolicyValue } from "./features/checkout-processing-fee/domain/policy";
 
 export type { PublishedStandardScheduleTerms };
@@ -134,19 +117,6 @@ export function createStandardScheduleResolver(db: PgQueryable): StandardSchedul
   };
 }
 
-export function createNoopStandardScheduleResolver(): StandardScheduleResolver {
-  return {
-    resolveStandardScheduleTerms: async (params) => ({
-      accountType: coerceCommercialAccountType(params?.accountType),
-      marketplaceSalesFeePercentageBps: 0,
-      marketplaceSalesFeeFixedAmount: "0.00",
-      scheduleId: null,
-      scheduleLabel: null,
-      resolvedAt: params?.effectiveAt ?? new Date().toISOString(),
-    }),
-  };
-}
-
 export type ResolvedAuthenticityFeePolicy = Readonly<{
   value: AuthenticityFeePolicyValue;
   source: "policy" | "fallback";
@@ -182,21 +152,6 @@ export function createAuthenticityFeePolicyResolver(db: PgQueryable): Authentici
   };
 }
 
-export function createNoopAuthenticityFeePolicyResolver(): AuthenticityFeePolicyResolver {
-  return {
-    resolveAuthenticityFeePolicy: async (params) => ({
-      value: authenticityFeePolicy.defaultValue,
-      source: "fallback",
-      documentId: null,
-      effectiveFrom: null,
-      resolvedAt: params?.at ?? new Date().toISOString(),
-    }),
-  };
-}
-
 export type { AuthenticityFeePolicyValue, AuthenticityFeeBand } from "./features/authenticity-fee/domain/policy";
 
-export { checkoutProcessingFeePolicy } from "./features/checkout-processing-fee/domain/policy";
-export { authenticityFeePolicy } from "./features/authenticity-fee/domain/policy";
-export { marketplaceSalesFeeSchedulePolicy } from "./features/marketplace-sales-fee/domain/policy";
 export { createCommercialTermsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

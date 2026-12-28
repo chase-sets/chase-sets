@@ -100,7 +100,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../seller-market-evidence-projection.ts"),
             "export function buildPricingSellerMarketEvidenceProjectionHandlers(",
             "",
-            0x8374_0beb_8ce0_9d1c,
+            0xd8f0_90b2_efff_b42d,
         ),
         (
             include_str!(
@@ -292,6 +292,19 @@ fn a_capture_binds_each_member_as_postgresql_reads_it() {
     ] {
         assert_eq!(values(product), Err(stop));
     }
+}
+
+#[test]
+fn a_read_that_failed_or_contradicts_itself_replaces_no_asks() {
+    for coverage in ["complete", "partial", "none", "", "2"] {
+        assert!(replaces(Some("observed"), Some(coverage)), "{coverage}");
+        assert!(!replaces(Some("unavailable"), Some(coverage)), "{coverage}");
+        assert!(!replaces(None, Some(coverage)), "{coverage}");
+    }
+    for coverage in ["unknown", "inconsistent"] {
+        assert!(!replaces(Some("observed"), Some(coverage)), "{coverage}");
+    }
+    assert!(replaces(Some("observed"), None));
 }
 
 #[test]

@@ -94,6 +94,12 @@ export type MarketplaceListingEvidenceReadiness = Readonly<{
   publicGallery: readonly MarketplaceListingPublicGalleryImage[];
 }>;
 
+/** Where a Listing may be sold, and what its photos still need before Chase Sets can publish it. */
+export type MarketplaceListingReadiness = Readonly<{
+  publicationScope: "native" | "channel-only";
+  evidenceReadiness: MarketplaceListingEvidenceReadiness;
+}>;
+
 export type MarketplaceListingEvidenceCoverage = Readonly<{
   listingId: string;
   listingStatus: string;

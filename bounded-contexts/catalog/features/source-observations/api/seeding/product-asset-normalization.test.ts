@@ -1,10 +1,11 @@
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CatalogAssetStoragePutInput } from "./asset-storage";
 import {
   extractApprovedLorcanaImageEvidence,
   extractApprovedOnePieceImageEvidence,
   normalizeLorcanaImageAsset,
+  normalizePromotionImageAsset,
   normalizeProductAssetSet,
   prepareProductAssetSource,
   productAssetShape,
@@ -411,6 +412,66 @@ describe("product asset normalization", () => {
       providerKey: "lorcanajson",
       imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
     });
+  });
+
+  it.each([
+    ["lorcanajson", "https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
+    ["lorcanajson", "https://cards.lorcast.io/synthetic.avif"],
+    ["lorcast", "https://synthetic.invalid/card.webp"],
+    ["scrydex", "https://images.scrydex.com.synthetic.invalid/card"],
+    ["tcgplayer", "https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
+  ])("never asks for a Lorcana picture of %s at %s", async (providerKey, url) => {
+    expect(extractApprovedLorcanaImageEvidence({ providerKey, imageUrls: [url] })).toMatchObject({
+      status: "unapproved",
+      imageUrls: [],
+      diagnostics: [`${providerKey} provided no Lorcana image URI on a known picture host.`],
+    });
+    const fetcher = vi.fn<typeof fetch>();
+    const putObject = vi.fn();
+    await expect(
+      normalizeLorcanaImageAsset({
+        shape: "lorcana-card-print",
+        providerKey,
+        imageUrls: [url],
+        observedAt: "2026-06-23T00:00:00.000Z",
+        storageBaseKey: "synthetic",
+        fetcher,
+        assetStorage: { putObject },
+      }),
+    ).resolves.toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(putObject).not.toHaveBeenCalled();
+  });
+
+  it("passes over a Lorcana address it does not know for one it does", () => {
+    const known = "https://images.lorcanajson.org/cards/en/1/041.webp";
+    expect(
+      extractApprovedLorcanaImageEvidence({
+        providerKey: "LorcanaJSON",
+        imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg", ` ${known} `],
+      }),
+    ).toMatchObject({ status: "current", imageUrls: [known], diagnostics: [] });
+  });
+
+  it.each([
+    ["scryfall", "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg"],
+    ["ygoprodeck", "https://synthetic.invalid/card.jpg"],
+    ["tcgplayer", "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg"],
+  ])("never asks for a promoted picture of %s at %s", async (providerKey, sourceUrl) => {
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(
+      normalizePromotionImageAsset({
+        shape: "as-pictured",
+        providerKey,
+        sourceUrl,
+        observedAt: "2026-06-23T00:00:00.000Z",
+        storageBaseKey: "synthetic",
+        fetcher,
+        assetStorage: { putObject: vi.fn() },
+        findExisting: () => null,
+      }),
+    ).rejects.toMatchObject({ name: "PictureHostRefusedError" });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("records missing Lorcana images as review diagnostics instead of retained payloads", () => {

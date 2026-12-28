@@ -13,12 +13,14 @@ const { marketplaceSalesFeeSchedulePolicy } = await import(
   owner("features/marketplace-sales-fee/domain/policy.ts").href
 );
 const { checkoutProcessingFeePolicy } = await import(owner("features/checkout-processing-fee/domain/policy.ts").href);
+const { authenticityFeePolicy } = await import(owner("features/authenticity-fee/domain/policy.ts").href);
 const { createCommercialTermsPublicPolicySources } = await import(
   owner("support/runtime-support/public-policy-sources.ts").href
 );
 
 const market = marketplaceSalesFeeSchedulePolicy.defaultValue;
 const checkout = checkoutProcessingFeePolicy.defaultValue;
+const authenticity = authenticityFeePolicy.defaultValue;
 const marketEdit = {
   ...market,
   label: "\uFEFF Seller terms ",
@@ -49,6 +51,21 @@ const row = (value, effective_from, effective_until = null) => ({ value, effecti
 const unavailable = new Error("synthetic Commercial Terms owner read unavailable");
 let statement;
 const policies = [];
+const check =
+  (definition) =>
+  ([name, raw, refusal]) => {
+    if (!refusal) return { name, raw, value: definition.decodeValue(raw) };
+    let failure;
+    assert.throws(
+      () => definition.decodeValue(raw),
+      (error) => {
+        failure = error;
+        return error.name === refusal;
+      },
+      name,
+    );
+    return { name, raw, error: { name: failure.name, message: failure.message } };
+  };
 for (const [definition, active, revision, cases] of [
   [
     marketplaceSalesFeeSchedulePolicy,
@@ -123,19 +140,7 @@ for (const [definition, active, revision, cases] of [
 ]) {
   const key = definition.policyKey;
   const checks = [["launch", definition.defaultValue], ["active", active], ["revision", revision], ...cases].map(
-    ([name, raw, refusal]) => {
-      if (!refusal) return { name, raw, value: definition.decodeValue(raw) };
-      let failure;
-      assert.throws(
-        () => definition.decodeValue(raw),
-        (error) => {
-          failure = error;
-          return error.name === refusal;
-        },
-        name,
-      );
-      return { name, raw, error: { name: failure.name, message: failure.message } };
-    },
+    check(definition),
   );
   const current = row(active, at, after);
   const expired = row([], before, at);
@@ -175,4 +180,55 @@ for (const [definition, active, revision, cases] of [
   }
   policies.push({ key, defaultValue: definition.defaultValue, checks, windows });
 }
+const band = authenticity.bands[0];
+const bands = (...changes) => ({ ...authenticity, bands: changes.map((change) => ({ ...band, ...change })) });
+policies.push({
+  key: authenticityFeePolicy.policyKey,
+  defaultValue: authenticity,
+  checks: [
+    ["launch", authenticity],
+    [
+      "coerced amounts and percentage",
+      {
+        optInThresholdAmount: [" 0042.5 "],
+        bands: [
+          {
+            minOrderValueAmount: 0,
+            category: "any",
+            flatAmount: ["8"],
+            percentageBps: "0x64",
+            capAmount: 1e3,
+            extra: 1,
+          },
+        ],
+      },
+    ],
+    ["retired bands go", bands({ category: "raw" }, {}, { category: "graded" })],
+    ["nothing but retired bands", bands({ category: "raw" })],
+    ["two bands", bands({}, { minOrderValueAmount: "500" })],
+    ["root required", [], domain],
+    ["threshold required", { bands: [band] }, domain],
+    ["threshold comes before the bands", { optInThresholdAmount: "1.234", bands: [] }, domain],
+    ["threshold cannot be read", { ...authenticity, optInThresholdAmount: { toString: 1 } }, "TypeError"],
+    ["bands must be a list", { ...authenticity, bands: { 0: band } }, domain],
+    ["bands cannot be empty", { ...authenticity, bands: [] }, domain],
+    ["a band is an object", { ...authenticity, bands: [band, "any"] }, domain],
+    ["a list is a band without fields", { ...authenticity, bands: [[]] }, domain],
+    ["minimum missing", bands({ minOrderValueAmount: null }), domain],
+    ["minimum below zero", bands({ minOrderValueAmount: "-1.00" }), domain],
+    ["minimum comes before the category", bands({ minOrderValueAmount: "", category: "sealed" }), domain],
+    ["category unknown", bands({ category: "sealed", flatAmount: "" }), domain],
+    ["category is not coerced", bands({ category: ["any"] }), domain],
+    ["flat amount invalid", bands({ flatAmount: "8,00" }), domain],
+    ["percentage missing", bands({ percentageBps: undefined }), domain],
+    ["percentage too high", bands({ percentageBps: 10001 }), domain],
+    ["cap must be positive", bands({ capAmount: "0.00" }), domain],
+    ["a retired band is checked as well", bands({}, { category: "raw", capAmount: "" }), domain],
+    ["minimum repeated once read", bands({ minOrderValueAmount: "5" }, { minOrderValueAmount: "5.00" }), domain],
+    ["retired bands cannot repeat either", bands({}, { category: "raw" }, { category: "raw" }), domain],
+  ].map(check(authenticityFeePolicy)),
+  windows: [],
+});
+// The TypeScript also asks for the version of each document, which a window has no use for.
+statement = statement.replace(", stream_version::text", "");
 process.stdout.write(JSON.stringify({ at, statement, policies }));
