@@ -280,7 +280,7 @@ let id = "";
       await page.getByRole("link", { name: `View Source Observations (${provider})` }).isVisible(),
       "the origin names its provider",
     );
-    await page.getByRole("row", { name: /k\/1/ }).getByRole("button", { name: "Unlink" }).click();
+    await page.getByRole("row", { name: /k\/1/ }).getByRole("button", { name: "Unlink", exact: true }).click();
     await done(page, "catalog_ref_unlinked");
     await landed(page, "unlinked", () => page.getByText("No external catalog item references").first().isVisible());
   }
@@ -301,7 +301,7 @@ let id = "";
         page.getByRole("cell", { name: "dim_a:opt_1", exact: true }).isVisible(),
       )
     ) {
-      await page.getByRole("row", { name: /sku-1/ }).getByRole("button", { name: "Unlink" }).click();
+      await page.getByRole("row", { name: /sku-1/ }).getByRole("button", { name: "Unlink", exact: true }).click();
       await done(page, "product_ref_unlinked");
       await landed(page, "unlinked", () => page.getByText("No external references").first().isVisible());
     }
