@@ -419,8 +419,12 @@ async function resolveCartLines(
            option.product_summary,
            option.product_measure_snapshot
          FROM checkout_marketplace_seller_options option
+         LEFT JOIN checkout_seller_accounts option_seller
+           ON option_seller.account_id = option.seller_account_id
          WHERE option.product_id = line.product_id
            AND option.status = 'active'
+           -- A suspended or closed seller drops out the same way: Ordering refuses their listings.
+           AND COALESCE(option_seller.status, 'active') = 'active'
            AND option.price_currency_code IS NOT NULL
            AND option.listing_stream_version > 0
            -- At-capacity sellers (m127 #4883) drop out of both the
