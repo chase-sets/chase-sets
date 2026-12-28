@@ -35144,11 +35144,7 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
             "First, check what you already have on eBay",
             "/account/channels/ebay/ebay_needs_matches/listings",
         ),
-        (
-            "ebay_needs_review",
-            "tell what some of your eBay listings are",
-            "/account/channels/ebay/ebay_needs_review/listings",
-        ),
+        ("ebay_needs_review", "tell what some of your eBay listings are", "/account/channels/ebay/ebay_needs_review/listings"),
         ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
         (
             "ebay_needs_setup",
