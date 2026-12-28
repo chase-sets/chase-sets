@@ -8236,7 +8236,7 @@ async fn an_action_without_an_answer_keeps_its_note_and_is_not_called_refused_or
         }
         assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
         // The note stays where it was typed: the page to check opens beside it.
-        assert!(html.contains(&format!(r#"<a href="{at}" target="_blank" rel="noreferrer">Check in a new tab</a>"#)), "{html}");
+        assert!(html.contains(&format!(r#" href="{at}" target="_blank" rel="noreferrer">Check in a new tab</a>"#)), "{html}");
     }
 
     // When the page cannot be read either, the general page still says the result is not known.

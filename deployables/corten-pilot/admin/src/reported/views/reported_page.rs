@@ -320,7 +320,9 @@ fn Unconfirmed<'a>(t: Ops, words: &'a str, here: &'a str) -> impl Render {
     html! {
         <div class={(Callout::WARNING, CalloutApart {})} role="alert" tabindex="-1" autofocus>
             <p>{words}</p>
-            <a href={here} target="_blank" rel="noreferrer">{t.reported_action_unconfirmed_check()}</a>
+            <p>
+                <a class={outline()} href={here} target="_blank" rel="noreferrer">{t.reported_action_unconfirmed_check()}</a>
+            </p>
         </div>
     }
 }
