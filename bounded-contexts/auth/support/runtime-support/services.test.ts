@@ -39,6 +39,7 @@ describe("Account lifecycle proof enrollment", () => {
       "passkey-routes.ts",
       "phone-code-routes.ts",
       "register-routes.ts",
+      "social-login-routes.ts",
     ]);
     expect(matching(/startAdminWorkspaceAuth\(/)).toEqual(["account-selection-routes.ts", "social-login-routes.ts"]);
     // Only Pending Registration consume starts or resumes a reserved Session id.
