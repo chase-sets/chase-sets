@@ -51,7 +51,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(HANDLED, "function isKnown(", "\n}\n"),
-            0,
+            0xc593_1318_3dae_9db2,
         ),
         (
             part(
@@ -59,12 +59,15 @@ fn the_typescript_is_the_one_this_follows() {
                 "export async function findHandledEventRequirements<",
                 "\nasync function readHealthyCheckpoints<",
             ),
-            0,
+            0xf42c_9b44_0ebf_7b19,
         ),
-        (part(HANDLED, "function selects(", "\n}\n"), 0),
+        (
+            part(HANDLED, "function selects(", "\n}\n"),
+            0x9a92_0e63_28a8_cdd0,
+        ),
         (
             part(EVENT_STORE, "function gapSafeHeadSql(", "\n}\n"),
-            0,
+            0xa678_1540_a6b0_4b59,
         ),
         (
             part(
