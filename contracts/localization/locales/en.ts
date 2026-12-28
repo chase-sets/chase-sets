@@ -9065,6 +9065,7 @@ export const englishTranslations = {
   "marketplace.features.listings.ui.listingListPage.withdraw.selected": "Withdraw selected",
   "marketplace.features.listings.ui.listingListPage.withdrawn.listings": "Withdrawn listings",
   "marketplace.features.listings.ui.listingListPage.withdrawn.listings.detail": "No longer for sale",
+  "marketplace.features.offers.api.route.account.registration.required": "Register or sign in before submitting an offer.",
   "marketplace.features.offers.api.route.authentication.context.missing": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.2": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.3": "Authentication context missing.",
