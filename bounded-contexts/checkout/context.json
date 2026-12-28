@@ -556,7 +556,7 @@
         "routeId": "buy-checkout-readiness",
         "actions": ["Start account checkout session", "Start guest Buy Now checkout session"],
         "command": "StartCheckoutSession",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"]
+        "helperUses": ["appendFreshWriteTokenFromSources"]
       },
       "destination": {
         "routeId": "buy-checkout-session",
@@ -583,7 +583,7 @@
         "routeId": "buy-checkout-session",
         "actions": ["Confirm checkout", "Continue to payment"],
         "command": "ConfirmCheckoutSession",
-        "helperUses": ["appendFreshWriteTokenFromSources", "navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": ["appendFreshWriteTokenFromSources", "navigateAfterWrite"]
       },
       "destination": {
         "routeId": "buy-checkout-confirmation",
@@ -611,8 +611,8 @@
         "actions": ["Refresh checkout preview", "Update checkout review state"],
         "command": "Checkout session review commands",
         "helperUses": [
-          "navigateAfterWriteFromSourcesWithPlatformPostWriteToken",
-          "navigateAfterWriteWithPlatformPostWriteToken"
+          "appendFreshWriteTokenFromSources",
+          "navigateAfterWrite"
         ]
       },
       "destination": {
@@ -635,7 +635,7 @@
         "routeId": "buy-checkout-session",
         "actions": ["Submit offer intent"],
         "command": "ConfirmCheckoutSession",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"]
+        "helperUses": ["appendFreshWriteTokenFromSources"]
       },
       "destination": {
         "routeId": "account-offer-submitted",
@@ -664,7 +664,7 @@
         "routeId": "account-cart",
         "actions": ["Update Buy Cart"],
         "command": "Checkout cart commands",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"]
+        "helperUses": ["appendFreshWriteTokenFromSources"]
       },
       "destination": {
         "routeId": "account-cart",
@@ -706,7 +706,7 @@
         "routeId": "item-detail",
         "actions": ["Build View cart link after guest item detail add-to-cart"],
         "command": "Checkout addGuestCartLine semantic handoff",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"],
+        "helperUses": ["navigateAfterWrite"],
         "postWriteHandoffs": [
           {
             "kind": "checkout.cart.add-line",
@@ -763,7 +763,7 @@
         "routeId": "item-detail",
         "actions": ["Build Sell List account-gate links after guest item detail add-to-sell-list"],
         "command": "Checkout addGuestSellListLine semantic handoff",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"],
+        "helperUses": ["navigateAfterWrite"],
         "postWriteHandoffs": [
           {
             "kind": "checkout.sell-list.add-line",
@@ -949,7 +949,7 @@
         "routeId": "account-sell-list",
         "actions": ["Start guest seller checkout from Sell List readiness"],
         "command": "CreateGuestSellListReadiness",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "sell-checkout-session",
@@ -978,7 +978,7 @@
         "routeId": "sell-checkout-session",
         "actions": ["Confirm signed-in seller checkout"],
         "command": "ConfirmSellListCheckout",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"]
+        "helperUses": ["appendFreshWriteTokenFromSources"]
       },
       "destination": {
         "routeId": "sell-checkout-confirmation",

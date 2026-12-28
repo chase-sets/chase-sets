@@ -9,6 +9,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { module as discoveryModule } from "../../../index";
@@ -18,7 +19,14 @@ import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vo
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
-import { discoverySearchCursorState, searchDiscoveryItems, type DiscoverySearchParams } from "./queries";
+import {
+  discoverySearchCursorState,
+  searchDiscoveryItems,
+  searchDiscoveryItemsByNaturalKey,
+  searchDiscoverySemanticItems,
+  type DiscoverySearchParams,
+} from "./queries";
+import { findSimilarDiscoveryItems } from "./similar-items";
 import { installSimilarItemsReaderView } from "./similar-items-reader-views";
 import suggestionParity from "./suggestion-parity.fixture.json";
 import { readRustSuggestions } from "./suggestion-parity.test-support";
@@ -83,7 +91,8 @@ async function withSuggestionParityReader(compare: (reader: PgQueryable) => Prom
     await reader.query(`CREATE ROLE ${role} NOLOGIN`);
     await reader.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
     await reader.query(`GRANT SELECT
-      (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
+      (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple,
+       blueprint_id, field_filter_values)
       ON public.discovery_search_items TO ${role}`);
     await reader.query(`SET LOCAL ROLE ${role}`);
     expect((await reader.query("SELECT current_user")).rows).toEqual([{ current_user: role }]);
@@ -190,19 +199,29 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
         throw new Error("The suggestion route must not use another search operation.");
       };
       const fixtureIds = suggestionParity.rows.map(({ catalogItemId }) => catalogItemId);
+      const printings = new Map(suggestionParity.printings.map((printing) => [printing.catalogItemId, printing]));
       const expectedItems = new Map(
         suggestionParity.rows.map(({ catalogItemId, title, subtitle, slug, category }) => [
           catalogItemId,
-          { catalogItemId, title, subtitle, slug, category },
+          {
+            catalogItemId,
+            title,
+            subtitle,
+            slug,
+            category,
+            cardVariant: printings.get(catalogItemId)?.cardVariant ?? null,
+          },
         ]),
       );
       try {
         for (const row of suggestionParity.rows) {
+          const printing = printings.get(row.catalogItemId);
           await pool.query(
             `INSERT INTO discovery_search_items
-             (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple)
+             (catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple,
+              blueprint_id, field_filter_values)
            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, setweight(to_tsvector('english', $8), $10::"char"),
-                   setweight(to_tsvector('simple', $9), $10::"char"))`,
+                   setweight(to_tsvector('simple', $9), $10::"char"), $11, $12::jsonb)`,
             [
               row.catalogItemId,
               row.title,
@@ -214,6 +233,10 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
               row.english,
               row.simple,
               row.weight,
+              printing?.blueprintId ?? null,
+              JSON.stringify(
+                printing ? [{ fieldId: catalogSeedIds.fields.cardVariant, valueLabel: printing.valueLabel }] : [],
+              ),
             ],
           );
         }
@@ -1808,4 +1831,139 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     expect(restored.map(({ name }) => name).sort()).toEqual([...FACET_TOKEN_INDEXES].sort());
     expect(await analyzedIndexes()).toEqual([...FACET_TOKEN_INDEXES].sort());
   }, 300_000);
+});
+
+describe("the printing of items that share a title and a subtitle", () => {
+  const { blueprints, fields } = catalogSeedIds;
+  const LONG_PRINTING = "Premium Parallel Set - Master Ball";
+  const cardVariant = (valueLabel: string) => ({ fieldId: fields.cardVariant, label: "Card Variant", valueLabel });
+  const rarity = { fieldId: fields.rarity, label: "Rarity", valueLabel: "Common" };
+  const PRINTED = [
+    ["printed_a", blueprints.pokemonCardSingle, [rarity, cardVariant("Standard Set")], "Standard Set"],
+    ["printed_b", blueprints.pokemonCardSingle, [cardVariant(LONG_PRINTING), rarity], LONG_PRINTING],
+    ["printed_c", blueprints.magicCardPrint, [cardVariant(" Nonfoil ")], "Nonfoil"],
+    ["printed_d", blueprints.pokemonSealedProduct, [cardVariant("booster-pack")], null],
+    ["printed_e", null, [cardVariant("sealed-product")], null],
+    ["printed_f", blueprints.pokemonCardSingle, [rarity], null],
+    ["printed_g", blueprints.lorcanaCardPrint, [cardVariant("  ")], null],
+  ] as const;
+  const expected = PRINTED.map(([id, , , printing]) => [id, printing]);
+  const embedding = [1, ...Array<number>(1_023).fill(0)];
+  let printedPool: PgTransactionalPool;
+
+  beforeAll(async () => {
+    if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery printing DB lane.");
+    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "card_variant");
+    await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
+    const pools = createMultiContextTestPools(databaseUrls);
+    printedPool = pools.discovery;
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(discoveryModule, printedPool);
+    for (const [id, blueprint, values] of PRINTED) {
+      await printedPool.query(
+        `INSERT INTO discovery_search_items
+           (catalog_item_id, slug, title, subtitle, status, blueprint_id, field_filter_values, category_slugs,
+            set_code, card_number, search_embedding, search_text, search_text_simple)
+         VALUES ($1, $1, 'Acidic Slime', 'Magic 2011 #161', 'active', $2, $3::jsonb, '["cards"]',
+                 'm11', '161', $4::halfvec, to_tsvector('english', 'slime'), to_tsvector('simple', 'slime'))`,
+        [id, blueprint, JSON.stringify(values), JSON.stringify(embedding)],
+      );
+    }
+    await printedPool.query(
+      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, search_embedding)
+       VALUES ('origin', 'origin', 'Origin', 'active', '["cards"]', $1::halfvec)`,
+      [JSON.stringify(embedding)],
+    );
+  }, 120_000);
+
+  afterAll(async () => {
+    if (printedPool) await closeMultiContextTestPools({ discovery: printedPool });
+  });
+
+  const printings = (items: readonly { catalog_item_id: string; card_variant: string | null }[]) =>
+    items
+      .filter((item) => item.catalog_item_id !== "origin")
+      .map((item) => [item.catalog_item_id, item.card_variant])
+      .sort(([left], [right]) => String(left).localeCompare(String(right)));
+
+  it("comes with every search read, and never for a sealed product", async () => {
+    for (const params of [
+      { search: "slime" },
+      {},
+      { sort: "price_asc" },
+      { sort: "price_desc", dimensionFilters: [] },
+      { sort: "newest", category: "cards" },
+    ] satisfies DiscoverySearchParams[]) {
+      const { items } = await searchDiscoveryItems(printedPool, params, { queryVocabulary });
+      expect(printings(items), JSON.stringify(params)).toEqual(expected);
+    }
+    const exact = await searchDiscoveryItemsByNaturalKey(printedPool, { setCode: "m11", cardNumber: "161" });
+    expect(printings(exact.items)).toEqual(expected);
+    const semantic = await searchDiscoverySemanticItems(printedPool, {}, embedding);
+    expect(printings(semantic.map(({ item }) => item))).toEqual(expected);
+  });
+
+  it("comes with suggestions, similar items and both reader views", async () => {
+    const suggestions = await suggestDiscoveryItems(printedPool, "slime", queryVocabulary);
+    expect(suggestions.map((item) => [item.catalogItemId, item.cardVariant])).toEqual(expected);
+    for (const semanticEnabled of [true, false]) {
+      const similar = await findSimilarDiscoveryItems(printedPool, "origin", { semanticEnabled });
+      expect(similar?.mode).toBe(semanticEnabled ? "semantic" : "category");
+      expect(printings(similar?.items ?? [])).toEqual(expected);
+    }
+    await withPgTransaction(printedPool, async (db) => {
+      await installDiscoverySuggestionReaderView(db);
+      await installSimilarItemsReaderView(db);
+    });
+    for (const view of ["discovery_suggestion_items", "discovery_similar_items_reader"]) {
+      const { rows } = await printedPool.query<{ catalog_item_id: string; card_variant: string | null }>(
+        `SELECT catalog_item_id, card_variant FROM public.${view}`,
+      );
+      expect(printings(rows), view).toEqual(expected);
+    }
+  });
+
+  it("is looked up for the listed page only, not for every match", async () => {
+    const reader = await printedPool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query(
+        `INSERT INTO discovery_search_items
+           (catalog_item_id, slug, title, status, blueprint_id, field_filter_values, search_text, search_text_simple)
+         SELECT 'many_' || n, 'many_' || n, 'Many ' || n, 'active', $1, $2::jsonb,
+                to_tsvector('english', 'many'), to_tsvector('simple', 'many')
+         FROM generate_series(1, 3000) AS n`,
+        [blueprints.magicCardPrint, JSON.stringify([cardVariant("Foil")])],
+      );
+      await reader.query("ANALYZE discovery_search_items");
+      for (const params of [{ search: "many" }, { sort: "price_asc" }] satisfies DiscoverySearchParams[]) {
+        const statements: { sql: string; values: readonly unknown[] }[] = [];
+        const recording = {
+          query: (sql: string, values: readonly unknown[] = []) => {
+            statements.push({ sql, values });
+            return reader.query(sql, values);
+          },
+        } as PgQueryable;
+        await searchDiscoveryItems(
+          recording,
+          { ...params, limit: 5 },
+          { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
+        );
+        const list = statements.find(({ sql }) => sql.includes("AS card_variant"));
+        if (!list) throw new Error("The search issued no list statement.");
+        const { rows } = await reader.query<{ "QUERY PLAN": string }>(
+          `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) ${list.sql}`,
+          list.values,
+        );
+        const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
+        const lookups = [...plan.matchAll(/on discovery_search_items printed .*loops=(\d+)/g)];
+        expect(lookups, plan).toHaveLength(1);
+        // Five items and the one that tells whether another page follows.
+        expect(Number(lookups[0]![1]), plan).toBe(6);
+      }
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+  }, 120_000);
 });

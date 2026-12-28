@@ -7,6 +7,7 @@ import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { ObjectStorage } from "@chase-sets/object-storage";
 import type { CommercialTermsResolver } from "../../api";
 import type { ListingEvidencePolicyEvaluator } from "../../features/listings/api/evidence-requirement-resolver";
+import type { ListingPhotoImageWork } from "../../features/listings/api/listing-photo-line";
 import type { MarketplaceGradedCardDetails } from "../../features/listings/domain/domain";
 import type { ListingPhotoDelivery } from "../../features/listings/domain/listing-photo-urls";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
@@ -75,6 +76,8 @@ export type MarketplaceRuntimeDeps = Readonly<{
   db: PgQueryable;
   commercialTermsResolver: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
+  /** Absent, Marketplace still works on one photo at a time, but shares no limit with other contexts. */
+  listingPhotoImageWork?: ListingPhotoImageWork;
   /** The marketplace-owned platform-policy runtime; absent falls back to compiled policy defaults. */
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
   listingEvidencePolicyEvaluator?: ListingEvidencePolicyEvaluator;

@@ -238,7 +238,14 @@ mod tests {
     fn a_result_is_the_titles_card_only_by_its_whole_name_and_number() {
         let found = |title: &str, name: &str, subtitle: Option<&str>| {
             let subtitle = subtitle.map(str::to_owned);
-            let result = Suggestion { catalog_item_id: "cat".into(), title: name.into(), subtitle, category: None, slug: None };
+            let result = Suggestion {
+                catalog_item_id: "cat".into(),
+                title: name.into(),
+                subtitle,
+                category: None,
+                card_variant: None,
+                slug: None,
+            };
             Card::read(title).unwrap().may_be(&result)
         };
         assert!(found("1999 Pokemon Base Set Ponyta 60/102 PSA 9", "Ponyta", Some("Base Set #60")));
