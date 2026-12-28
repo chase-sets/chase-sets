@@ -2496,8 +2496,7 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
     let label = if screen.offers.len() == 1 { t.page_offer_singular() } else { t.page_offer_plural() };
     // Someone who chose Sell to make an offer finds nothing to accept: the way to the offer.
     let to_offer = (screen.market == Market::Sell && screen.can_offer(address)).then(|| {
-        let buy = url::Item { slug, state: address.with_market(Market::Buy), after: Default::default() };
-        format!("{}{}", buy.href(), MakeOfferId.fragment())
+        format!("{}#make-offer", url::Item { slug, state: address.with_market(Market::Buy), after: Default::default() }.href())
     });
     let best_in = |o: &Offer| {
         let Some(currency) = o.price_currency_code.as_deref() else { return false };
