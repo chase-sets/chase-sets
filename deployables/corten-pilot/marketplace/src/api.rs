@@ -12304,9 +12304,25 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// What eBay will not take a new listing with, as Channels found it.
+    pub problems: Vec<EbaySetupProblem>,
+    /// eBay shows something working again that the last check found broken, so it is checked now.
+    pub rechecking: bool,
     /// The seller lets Chase Sets create eBay inventory locations.
     #[serde(rename = "canCreateLocations")]
     pub can_create_locations: bool,
+}
+
+/// A chosen policy or location that stops new eBay listings (`SetupProblem`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbaySetupProblem {
+    /// `fulfillment`, `payment`, `return` or `location`.
+    pub item: String,
+    /// The policy ID, or the eBay location's key.
+    pub key: String,
+    /// `missing` from eBay, or `unusable`: a policy for vehicles only, or a location turned off.
+    pub reason: String,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.

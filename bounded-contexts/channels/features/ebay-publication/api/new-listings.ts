@@ -10,6 +10,7 @@ import type { Assignment, Scan } from "../../ebay-connection/domain/listing-matc
 import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
 import { ebaySku, ebayVariation } from "../../ebay-connection/domain/sku";
+import { readSetupProblems } from "../../ebay-connection/read-model/setup-problems";
 import { startEbayListingSales } from "../../ebay-orders/read-model/store";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
@@ -25,6 +26,7 @@ import {
   type NewListingScope,
 } from "../domain/new-listing";
 import {
+  awaitSetup,
   claimNewListings,
   countListingsWithoutPhoto,
   dropNewListing,
@@ -49,7 +51,7 @@ type Target = Readonly<{ connectionId: string; accountId: string }>;
 export type SellerListingPhotos = (accountId: string) => Promise<ReadonlyMap<string, readonly string[]>>;
 
 /** What the seller has to do before anything can be listed. */
-export type NewListingNeed = "access" | "checking" | "matches" | "settings";
+export type NewListingNeed = "access" | "checking" | "matches" | "review" | "settings" | "setup";
 
 export type NewListingItem = Readonly<{
   listingId: string;
@@ -75,6 +77,8 @@ const shownItems = 100;
 const nothing = { count: 0, items: [] };
 /** Tries before the seller is told eBay does not answer, a little over four hours in. */
 const maximumAttempts = 12;
+/** How often a listing that waits for a working eBay setup is looked at. */
+const setupWaitSeconds = 600;
 const parallelListings = 5;
 /** New listings start for this long, so what eBay has is recorded well inside the lease. */
 const startForMs = 45_000;
@@ -131,17 +135,25 @@ export function createEbayNewListings(deps: {
         : null;
     const settings = await readSettings(db, target.connectionId);
     const listed = await readListedSlabs(db, state.scope.bindingId);
-    const needs: NewListingNeed | null = !state.scope.writable
+    const missing: NewListingNeed | null = !state.scope.writable
       ? "access"
       : check === "checking"
         ? "checking"
-        : !scan || !listed || scan.unidentified || scan.legacy !== "complete"
+        : !scan || !listed
           ? "matches"
-          : !settings
-            ? "settings"
-            : null;
+          : scan.unidentified
+            ? "review"
+            : scan.legacy !== "complete"
+              ? "matches"
+              : !settings
+                ? "settings"
+                : null;
+    const setupProblems = await readSetupProblems(db, target, state.scope.setupGeneration);
+    // A listing that may already be up still has to be looked for, so a broken setup keeps its scope.
+    const needs: NewListingNeed | null =
+      missing ?? (setupProblems.some(({ item }) => item !== "location") ? "setup" : null);
     const listing: NewListingScope | null =
-      needs === null
+      missing === null
         ? {
             connection: {
               ...target,
@@ -152,6 +164,7 @@ export function createEbayNewListings(deps: {
             },
             settings: settings!,
             setup: state.setup,
+            setupProblems,
             scan: scan!,
             listed: listed!,
           }
@@ -170,9 +183,18 @@ export function createEbayNewListings(deps: {
     const photos = (await deps.readPhotos?.(target.accountId)) ?? new Map<string, readonly string[]>();
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
       const { needs, listing } = await readState(target, db, envelope);
-      if (!listing) {
+      if (!listing || needs) {
         if (wanted) throw new EbaySetupError(needs === "access" ? "read-only" : "generation-conflict");
-        return { needs, ready: nothing, waiting: nothing, refused: nothing, problems: [], withoutPhoto: 0 };
+        // What the seller asked for stays asked for, whatever has to happen first.
+        const asked = (await readNewListingRows(db, target)).filter((row) => row.waiting);
+        const facts = await readNewListingFacts(
+          db,
+          target,
+          asked.map((row) => row.listingId),
+          await deps.resolveBuffer(db),
+        );
+        const waiting = group(facts.map((fact) => present(fact, { kind: "unavailable" })));
+        return { needs, ready: nothing, waiting, refused: nothing, problems: [], withoutPhoto: 0 };
       }
       let rows = new Map((await readNewListingRows(db, target)).map((row) => [row.listingId, row]));
       const facts = await readNewListingFacts(
@@ -205,11 +227,12 @@ export function createEbayNewListings(deps: {
         );
         rows = new Map((await readNewListingRows(db, target)).map((row) => [row.listingId, row]));
       }
+      const waiting = judged.filter(({ listingId }) => rows.get(listingId)?.waiting);
       const settled = judged.filter(({ listingId }) => !rows.get(listingId)?.waiting);
       return {
         needs,
         ready: group(ready.filter(({ listingId }) => !rows.has(listingId)).map(({ item }) => item)),
-        waiting: group(judged.filter(({ listingId }) => rows.get(listingId)?.waiting).map(({ item }) => item)),
+        waiting: group(waiting.filter(({ judgement }) => !needsSetup(judgement)).map(({ item }) => item)),
         refused: group(
           settled.flatMap(({ listingId, item, judgement }) => {
             const row = rows.get(listingId);
@@ -219,7 +242,8 @@ export function createEbayNewListings(deps: {
           }),
         ),
         problems: newListingProblems.flatMap((problem) => {
-          const items = settled.flatMap(({ item, judgement }) =>
+          // One the seller already asked for waits for its location too, so it is named there.
+          const items = (problem === "setup" ? judged : settled).flatMap(({ item, judgement }) =>
             judgement.kind === "problem" && judgement.problem === problem ? [item] : [],
           );
           return items.length ? [{ problem, ...group(items) }] : [];
@@ -319,6 +343,12 @@ export function createEbayNewListings(deps: {
       refuseNewListing(deps.db, claim, listingId, { reason, message });
     // eBay may have published the listing without its answer arriving.
     let unknown = row.publishingAt !== null;
+    // The seller asked for it and only their eBay setup is in the way, so it stays asked for.
+    const waitForSetup = () => awaitSetup(deps.db, claim, listingId, setupWaitSeconds);
+    if (!unknown && needsSetup(judgement)) {
+      await waitForSetup();
+      return null;
+    }
     // Until the last try, such a listing may be up without eBay showing it to us yet.
     const unsettled = unknown && row.attempts < maximumAttempts;
     try {
@@ -344,7 +374,8 @@ export function createEbayNewListings(deps: {
       unknown = false;
       if (judgement.kind !== "ready") {
         // The seller sees why on the same page, or nothing when it sold meanwhile.
-        await dropNewListing(deps.db, claim, listingId);
+        if (needsSetup(judgement)) await waitForSetup();
+        else await dropNewListing(deps.db, claim, listingId);
         return null;
       }
       if (row.attempts > maximumAttempts) {
@@ -467,6 +498,10 @@ export function createEbayNewListings(deps: {
   return { newListings, processNewListings };
 }
 export type EbayNewListingServices = ReturnType<typeof createEbayNewListings>;
+
+function needsSetup(judgement: NewListingJudgement) {
+  return judgement.kind === "problem" && judgement.problem === "setup";
+}
 
 /** The seller's eBay access or setup cannot be used right now, which a later try may find fixed. */
 function unusable(error: unknown): null {

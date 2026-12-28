@@ -145,7 +145,6 @@ import {
 } from "./features/ebay-connection/read-model/schema";
 import { createEbaySellerSetupRuntime } from "./features/ebay-connection/api/setup-runtime";
 import { createEbaySellerSetupReconciliation } from "./features/ebay-connection/api/setup-reconciliation";
-import type { EbaySellerSetupReconciliationAdmission } from "./features/ebay-connection/domain/setup-reconciliation";
 import { createEbaySellerSetupReconciliationProjector } from "./features/ebay-connection/read-model/setup-reconciliation-projection";
 import { ebaySellerSetupReconciliationMigrations } from "./features/ebay-connection/read-model/setup-reconciliation-schema";
 import { ebaySetupDeclaration, type EbayOAuthConfiguration } from "./features/ebay-connection/domain/configuration";
@@ -324,7 +323,6 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelCredentialKeyring?: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration?: EbayAccountDeletionConfiguration | null;
     ebayOAuthConfiguration?: EbayOAuthConfiguration | null;
-    ebaySellerSetupReconciliationAdmission?: EbaySellerSetupReconciliationAdmission;
     webhookTelemetry?: ProviderWebhookTelemetry;
     channelCredentialCapabilities?: readonly ChannelCredentialCapabilityBinding[];
     marketplaceChannelInboundClamp?: MarketplaceChannelInboundClampCapability;
@@ -636,6 +634,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         ebayConnection,
         storageLocationAuthority,
         connectionEpochs,
+        health: connectionHealth,
         resolveBuffer,
       }),
       ebayOrders,
@@ -661,7 +660,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         eventStore,
         ebayConnection,
         health: connectionHealth,
-        admission: ports.ebaySellerSetupReconciliationAdmission,
       }),
       ebayAccountDeletion: {
         config: ports.ebayAccountDeletionConfiguration ?? null,

@@ -104,6 +104,44 @@ export async function listSettledBulkRepriceRowNumbers(
   return new Set(result.rows.map((row) => Number(row.row_number)));
 }
 
+/**
+ * What earlier workers left behind for a job: the rows whose result is known, and for the others the listing their price
+ * was sent to.
+ */
+export async function loadEarlierBulkRepriceRows(
+  db: PgQueryable,
+  params: Readonly<{ jobId: string }>,
+): Promise<
+  Readonly<{
+    settled: ReadonlySet<number>;
+    sent: ReadonlyMap<number, Readonly<{ resolvedListingId: string; previousPriceAmount: string | null }>>;
+  }>
+> {
+  const result = await db.query<{
+    row_number: number;
+    outcome: BulkRepriceRowOutcome;
+    resolved_listing_id: string | null;
+    previous_price_amount: string | null;
+  }>(
+    `SELECT row_number, outcome, resolved_listing_id, previous_price_amount::text AS previous_price_amount
+     FROM pricing_bulk_reprice_rows
+     WHERE job_id = $1`,
+    [params.jobId],
+  );
+  const settled = new Set<number>();
+  const sent = new Map<number, Readonly<{ resolvedListingId: string; previousPriceAmount: string | null }>>();
+  for (const row of result.rows) {
+    if (row.outcome !== "unconfirmed") settled.add(Number(row.row_number));
+    else if (row.resolved_listing_id !== null) {
+      sent.set(Number(row.row_number), {
+        resolvedListingId: row.resolved_listing_id,
+        previousPriceAmount: row.previous_price_amount,
+      });
+    }
+  }
+  return { settled, sent };
+}
+
 export type BulkRepriceRowOutcomeSummary = Readonly<{
   applied: number;
   unchanged: number;
