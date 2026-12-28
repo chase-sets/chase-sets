@@ -6,6 +6,7 @@ export const catalogShellSupportEnglishTranslations = {
   "catalog.support.shellSupport.ui.entityDetailPage.the.requested.item.does.not.exist":
     "The requested item does not exist.",
   "catalog.support.shellSupport.ui.entityListPage.all.statuses": "All statuses",
+  "catalog.support.shellSupport.ui.entityListPage.all.but.archived": "All except archived",
   "catalog.support.shellSupport.ui.entityListPage.apply.filters": "Apply filters",
   "catalog.support.shellSupport.ui.entityListPage.close.filters": "Close filters",
   "catalog.support.shellSupport.ui.entityListPage.error": "Error",
@@ -23,6 +24,8 @@ export const catalogShellSupportEnglishTranslations = {
   "catalog.support.shellSupport.ui.lifecycleControls.confirm.action.description":
     "Are you sure you want to {action} this item?",
   "catalog.support.shellSupport.ui.lifecycleControls.confirm.action.title": "{action}?",
+  "catalog.support.shellSupport.ui.lifecycleControls.confirm.archive.draft":
+    "This draft leaves the lists, and nobody can edit or publish it anymore. You can't undo this. To see it later, filter the list by Archived.",
   "catalog.support.shellSupport.ui.useFetch.unknown.error": "Unknown error",
   "catalog.support.shellSupport.ui.entityListPage.create.first": "Create your first {entityName} to get started.",
   "catalog.support.shellSupport.ui.entityListPage.loading": "Loading {title}...",

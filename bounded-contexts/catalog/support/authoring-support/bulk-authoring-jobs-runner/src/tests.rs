@@ -356,8 +356,8 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("dimensions", 8873, 0xb5c9_74ff_de40_036e),
             ("fields", 3326, 0x311b_964f_8144_582a),
             ("components", 6370, 0x3b7c_9cca_0c90_c463),
-            ("blueprints", 6806, 0x5075_e70c_8f24_c1ad),
-            ("categories", 3598, 0x7e8e_b8b0_ee43_ebe9),
+            ("blueprints", 6868, 0x964c_c7a6_7ae0_184a),
+            ("categories", 3660, 0xf5e1_9579_a4af_9152),
             ("reference data", 12113, 0x560a_023a_3139_1782),
             ("an item's blueprint", 343, 0xf432_ea5d_c3a0_57ef),
             (
@@ -366,7 +366,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
                 0x8cdc_83e0_6197_87c5
             ),
             ("an item's tags", 421, 0xfef8_abd9_9266_07b6),
-            ("an item's end and its state", 8461, 0xbffa_8a03_3d04_d301),
+            ("an item's end and its state", 8498, 0x0e57_5d05_cd54_76a0),
             ("the publish command", 5867, 0x0110_bfb1_4d86_c79c),
             ("publication readiness", 5322, 0xf933_2590_a4ea_0d1e),
             (
@@ -377,10 +377,10 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("dimension filters", 1599, 0x5db9_dda9_bd18_1dbf),
             ("field filters", 1773, 0xbe06_31fe_4ad0_4df2),
             ("component filters", 1899, 0xe4a6_691c_4c23_491d),
-            ("blueprint filters", 2131, 0x2179_f39b_918c_ab54),
-            ("category filters", 1934, 0x73e6_dad0_153d_12b6),
+            ("blueprint filters", 2285, 0x97d3_0693_ae4b_6660),
+            ("category filters", 2088, 0xbb85_b6e7_5559_2352),
             ("reference data filters", 4753, 0xe495_3eb3_2e06_13fa),
-            ("item filters", 14886, 0xaaf0_b984_0896_e43d),
+            ("item filters", 15024, 0x5850_23bb_da33_bd72),
         ]
     );
 }
@@ -527,10 +527,10 @@ fn decides_on_the_status_a_stream_leaves() {
     let archive = &subject.actions[0];
     let active = items(&[created(), ("published", json!({ "blueprintId": "bp" }))]);
     assert_eq!(subject.decide(archive, &active), Ok(None));
-    let draft = items(&[created()]);
+    let archived = items(&[created(), ("archived", json!({}))]);
     assert_eq!(
-        subject.decide(archive, &draft),
-        words("Only active items can be archived.")
+        subject.decide(archive, &archived),
+        words("Only draft or active items can be archived.")
     );
     assert_eq!(subject.decide(archive, &[]), words(item::UNCREATED));
 }

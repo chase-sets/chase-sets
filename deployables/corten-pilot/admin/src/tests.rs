@@ -3224,6 +3224,11 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints/bpr_seed" | "/blueprints/bpr_other") => {
             Json(catalog_blueprint(rest.trim_start_matches("/blueprints/"))).into_response()
         }
+        (Method::POST, "/blueprints/bpr_other/archive") => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "This draft can't be archived because something published uses it: item \"Booster Box\".",
+        ),
         (Method::GET, "/blueprints/bpr_active") => {
             let mut active = catalog_blueprint("bpr_active");
             active["status"] = json!("active");
@@ -3910,6 +3915,42 @@ async fn categories_are_created_revised_and_published_not_activated() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("This action is not available here."), "{html}");
     assert_eq!(pilot.catalog_writes().len(), 3, "nothing more sent");
+}
+
+#[tokio::test]
+async fn a_draft_category_blueprint_or_item_is_archived_after_asking() {
+    let pilot = Pilot::new().await;
+    let leaves = "This draft leaves the lists, and nobody can edit or publish it anymore. You can't undo this.";
+    for (list, page, api) in [
+        ("/catalog/categories", "/catalog/categories/ctg_seed", "/api/catalog/categories/ctg_seed/archive"),
+        ("/catalog/blueprints", "/catalog/blueprints/bpr_seed", "/api/catalog/blueprints/bpr_seed/archive"),
+        ("/catalog/catalog-items", "/catalog/catalog-items/cat_named_ready", "/api/catalog/items/cat_named_ready/archive"),
+    ] {
+        let (_, _, html) = pilot.send(get(list, Some("staff"))).await;
+        assert!(html.contains("All except archived"), "{list}: {html}");
+        let (_, _, html) = pilot.send(get(page, Some("staff"))).await;
+        assert!(
+            html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-archive">Archive</button>"#),
+            "{page}: {html}"
+        );
+        assert!(html.replace("&#39;", "'").contains(leaves), "{page}: {html}");
+        assert!(html.contains(r#"name="action" value="archive">Archive</button>"#), "{page}: {html}");
+        let (status, _, _) = pilot.send(post(&format!("{page}/lifecycle"), "action=archive&status=draft", true)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{page}");
+        let sent = pilot.catalog_writes().pop().unwrap();
+        assert_eq!((sent.method, sent.path.as_str()), (Method::POST, api));
+    }
+
+    // What still uses it is the form's message, and the draft keeps its choices.
+    let at = "/catalog/blueprints/bpr_other/lifecycle";
+    let (status, _, html) = pilot.send(post(at, "action=archive&status=draft", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("because something published uses it: item") && html.contains("Booster Box"), "{html}");
+    assert!(html.contains(r#"value="publish">Publish</button>"#), "{html}");
+
+    // One in use is asked about as before.
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
+    assert!(html.contains("Are you sure you want to archive this item?") && !html.contains("This draft leaves"), "{html}");
 }
 
 #[tokio::test]
@@ -4950,6 +4991,31 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
         sent[0]["lines"].as_array().unwrap().iter().map(|l| l["containedCatalogItemId"].as_str().unwrap()).collect();
     assert_eq!(added, ["cat_a", "cat_b"], "the line read, then the new one");
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
+}
+
+/// The item and what contains it wait for the write. What it contains is read from the write's own
+/// stream and its names are not written here: a receipt on either would hold the page for all of
+/// Catalog's projections.
+#[tokio::test]
+async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
+    let pilot = Pilot::new().await;
+    let add = "content_type_id=pct_1&inclusion_policy_id=&contained_catalog_item_id=cat_b&contained_options=&quantity=2\
+               &expected_version=4";
+    let (_, headers, _) = pilot.send(post("/catalog/catalog-items/cat_box/contents", add, true)).await;
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let before = pilot.catalog_calls().len();
+    let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let reads = pilot.catalog_calls().split_off(before);
+    let waits = |path: &str| {
+        let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
+        read.headers.contains_key("chase-sets-read-after-write")
+    };
+    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
+    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+        assert!(!waits(path), "{path}: {reads:?}");
+    }
 }
 
 #[tokio::test]

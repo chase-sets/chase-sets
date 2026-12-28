@@ -4,6 +4,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repository";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { withDraftArchiveCheck } from "../../../support/authoring-support/draft-archive";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import {
   CatalogDomainError,
@@ -294,7 +295,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
   const commandHandler = createCatalogItemCommandHandler(
     deps,
     aggregateRuntime.repository,
-    aggregateRuntime.commandHandler,
+    withDraftArchiveCheck({ ...aggregateRuntime, db: deps.db, kind: "item", archive: "ArchiveCatalogItem" }),
   );
   const detachPromotionTargetReferences = async (input: {
     itemId: string;
@@ -330,7 +331,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
         readyStatus: "active",
         command: { type: "ArchiveCatalogItem" },
         streamId: (id) => `catalog.item-${id}`,
-        blockedReason: (status) => `Only active Catalog Items can be archived. Current status: ${status}.`,
+        blockedReason: (status) => `Only active Catalog Items can be archived in bulk. Current status: ${status}.`,
       },
     ],
     commandHandler,

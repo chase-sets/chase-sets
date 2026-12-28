@@ -65,6 +65,11 @@ function blueprintListQuery(params: BlueprintListParams) {
     extraConditions.push("jsonb_array_length(dimension_rules) = 0");
   }
 
+  // Archived records stay out of the list until someone filters for them.
+  if (!params.status) {
+    extraConditions.push("status <> 'archived'");
+  }
+
   return buildFilteredQuery("catalog_blueprints", params, ["key", "name"], "key ASC", extraConditions);
 }
 
