@@ -568,7 +568,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         return support_requests(&method, rest, &body, cookie.contains("support-remedies"));
     }
     if let Some(rest) = uri.path().strip_prefix("/api/experience/risk-alerts") {
-        return risk_alerts(&method, rest);
+        return risk_alerts(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix("/api/experience/reported-content") {
         if cookie.contains("moderator-lag") && headers.contains_key("chase-sets-read-after-write") {
@@ -904,6 +904,9 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
             Json(json!({ "error": { "code": "validation_failed", "reason": "note-required", "message": "This action needs a note. Write why you are doing it, then choose the action again." } })),
         )
             .into_response(),
+        (Method::POST, "/review/rev_1/actions") if body.contains("Not theirs") => {
+            refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "You don't have access to reported content.")
+        }
         (Method::POST, "/listing/lst_1/actions" | "/review/rev_1/actions") => written(StatusCode::OK, "act_1"),
         (Method::POST, "/listing/lst_1/acknowledge") => written(StatusCode::OK, "ack_1"),
         // An API that names a reason and says nothing about it.
@@ -1342,8 +1345,9 @@ fn support_lookup(reference: &str) -> Response {
 }
 
 /// Platform Operations' risk alerts: a candidate with evidence and a threshold, and an
-/// acknowledged one that is not a candidate. Actions answer their receipt.
-fn risk_alerts(method: &Method, rest: &str) -> Response {
+/// acknowledged one that is not a candidate, whose payout review is refused. Other actions answer
+/// their receipt.
+fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
     let alert = |id: &str, status: &str, candidate: bool| {
         json!({
             "alert_id": id, "account_id": "acc_seller", "alert_kind": "chargeback-velocity", "status": status,
@@ -1366,6 +1370,11 @@ fn risk_alerts(method: &Method, rest: &str) -> Response {
         .into_response(),
         (Method::GET, "/ral_1") => Json(alert("ral_1", "needs-review", true)).into_response(),
         (Method::GET, "/ral_2") => Json(alert("ral_2", "acknowledged", false)).into_response(),
+        (Method::POST, "/ral_2/actions") if body.contains("request-manual-payout-review") => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+        ),
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -8148,6 +8157,38 @@ async fn a_moderation_action_is_sent_and_the_page_is_read_after_it() {
     let writes: Vec<String> = pilot.calls_to(REPORTED).into_iter().filter(|c| c.method == Method::POST).map(|c| c.body).collect();
     assert_eq!(writes.len(), 2, "the unknown action and the forbidden one write nothing: {writes:?}");
     assert_eq!(writes[1], r#"{"action":"withdraw-review","note":null}"#);
+}
+
+/// The note field of a moderation or risk alert page, holding `note`.
+fn note_field(note: &str) -> String {
+    format!(r#"<textarea name="note" rows="3" maxlength="1000">{note}</textarea>"#)
+}
+
+#[tokio::test]
+async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_at_the_refusal() {
+    let pilot = Pilot::new().await;
+    let (review, alert) = ("/support/reported-content/review/rev_1", "/support/risk-alerts/ral_2");
+    for at in [review, alert] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        assert!(html.contains(&note_field("")) && !html.contains(" autofocus"), "{html}");
+    }
+    for (at, action, status, refused) in [
+        (review, "withdraw-review", StatusCode::FORBIDDEN, "Withdraw review was refused. You don't have access to reported content."),
+        (review, "acknowledge", StatusCode::UNPROCESSABLE_ENTITY, "Acknowledge was refused. The change was not made."),
+        (
+            alert,
+            "request-manual-payout-review",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Request manual payout review was refused. This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+        ),
+    ] {
+        let body = format!("action={action}&note=Not+theirs%3A+%3Cb%3E%0D%0Asecond+line");
+        let (answered, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
+        assert_eq!(answered, status, "{action}: {html}");
+        assert!(html.contains(refused), "{action}: {html}");
+        assert!(html.contains(&note_field("Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+    }
 }
 
 #[tokio::test]

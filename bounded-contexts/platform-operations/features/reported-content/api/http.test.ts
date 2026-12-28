@@ -81,6 +81,21 @@ describe("a refused reported-content command", () => {
 });
 
 describe("reported-content HTTP authorization", () => {
+  it("names reported content when it refuses someone without the grant", async () => {
+    const app = new Hono<AuthenticatedApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { ...actor, permissions: ["platform-feedback.view"] });
+      c.set("context", context);
+      await next();
+    });
+    app.route("/", createReportedContentRoutes({} as ReportedContentServices));
+    const response = await app.request("/listing/lst_1/actions", { method: "POST" });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: { code: "authorization_forbidden", message: "You don't have access to reported content." },
+    });
+  });
+
   it("authorizes reported-content with the reported-content grant", async () => {
     const services = {
       listReportedContentQueue: vi
