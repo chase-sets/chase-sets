@@ -1289,6 +1289,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["channels", "identity"] as const),
     furtherContextNames: Object.freeze(["channels"] as const),
   }),
+  // Signals: a cancelled order's refund is reserved here, and payments.reconciliation asks Stripe for it.
+  "cancel-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-order-cancellation-refund-effect",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+    signals: true,
+  }),
+  // Signals: so is the refund a support request ends in, once any return it waits for allows it.
+  "support-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-support-refund-effect",
+    sourceContextNames: Object.freeze(["platform-operations", "fulfillment"] as const),
+    signals: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;

@@ -4,7 +4,7 @@ use crate::{Binding, CursorError, CursorState, clamp, js_whitespace};
 
 use super::{
     CategoryCount, ITEM_COLUMNS, LexicalQueryPort, LexicalReadError, LexicalRequest, LexicalRows,
-    PlanError, SearchPage, SearchRow, Statement, bounded_search_text, filters,
+    PlanError, SearchPage, SearchRow, Statement, bounded_search_text, card_variant_column, filters,
     market_summary_for_transport,
     page::{item_ids, summaries_by_id, with_market_summary},
 };
@@ -39,7 +39,8 @@ pub fn compile_structured_lookup(
     Ok(Some(Statement {
         kind: Some(super::StatementKind::StructuredPoint),
         sql: format!(
-            "SELECT {ITEM_COLUMNS}, updated_at FROM {} WHERE {} ORDER BY title ASC, catalog_item_id ASC LIMIT ${}",
+            "SELECT {ITEM_COLUMNS}, updated_at, {} FROM {} WHERE {} ORDER BY title ASC, catalog_item_id ASC LIMIT ${}",
+            card_variant_column("discovery_search_items.catalog_item_id"),
             filter.from,
             filter.conditions.join(" AND "),
             filter.bindings.len(),

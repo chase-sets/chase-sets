@@ -588,6 +588,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "true"
       - name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
         secret: true
         secretKey: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
@@ -952,6 +954,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "true"
       - name: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"
         secret: true
         secretKey: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"

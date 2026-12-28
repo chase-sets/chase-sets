@@ -17,7 +17,7 @@ it. In this order it
    look at.
 
 Refunds that wait to be decided because what that needs to read is behind are only listed here.
-`payments.refund-decisions` decides them, and stays on TypeScript.
+`payments.refund-decisions` decides them.
 
 The worker's log names up to eight of the things a pass left open, each with a short code. An
 operation goes there by its key with a `.` for each `:`.

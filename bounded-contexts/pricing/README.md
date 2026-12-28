@@ -90,7 +90,9 @@ each lower edge is inclusive and each upper edge exclusive.
 list, trace and SSE reads (`pricing.view`). Lists and keyset-paged traces are bounded to 100 rows.
 Missing and foreign IDs both return `404 not_found`; SSE connections share the actor's account limit.
 The worker's `PRICING_REPRICING_DRY_RUN_JOB_LANE_COUNT` defaults to 1. Requests and traces are
-durable across worker lease expiry; a replacement claim resumes the persisted cursor. Hashing uses
+durable across worker lease expiry; a replacement claim resumes the persisted cursor. A passing database
+error gives the claim back for a later attempt. When no attempts are left, or after any other error, the
+run and its job become `failed` in one transaction, and the seller has to start a new run. Hashing uses
 recursively sorted object keys, preserves array order, and includes only scope, exclusions, rules and
 maxChangesPerDay. First activation consumes one completed exact-body-hash run atomically with policy
 creation from its stored body. Validity is indefinite; revise, resume, pause and delete are ungated.

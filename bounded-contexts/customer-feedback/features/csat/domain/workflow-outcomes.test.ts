@@ -4,7 +4,6 @@ import {
   csatWorkflowOutcomeSourceContext,
   isCsatWorkflowOutcomeCode,
   isProvenanceAuthoritative,
-  sourceContextForOutcomeCode,
 } from "./workflow-outcomes";
 
 describe("workflow / outcome code allow-list", () => {
@@ -16,7 +15,6 @@ describe("workflow / outcome code allow-list", () => {
 
   it("maps every code to exactly one owning source context", () => {
     for (const code of csatWorkflowOutcomeCodes) {
-      expect(typeof sourceContextForOutcomeCode(code)).toBe("string");
       expect(csatWorkflowOutcomeSourceContext[code].length).toBeGreaterThan(0);
     }
   });

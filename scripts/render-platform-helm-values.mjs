@@ -740,6 +740,7 @@ export function buildPlatformHelmValues(options = {}) {
     productionEnvOverrides: _productionEnvOverrides,
     productionEbayEnv,
     stagingEbayEnv,
+    stagingPrepaidBalanceEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
     productionComponents: _productionComponents,
@@ -785,7 +786,8 @@ export function buildPlatformHelmValues(options = {}) {
   if (options.deploymentEnvironment === "staging") {
     // The API connects eBay test accounts and the worker keeps their access current, so both
     // carry the same Sandbox application.
-    const apiEnv = [...stagingEbayEnv, ...stagingApiEnv];
+    // Both also hold money added by card as Prepaid Balance, from one list so they never differ.
+    const apiEnv = [...stagingEbayEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
       env: [
@@ -802,6 +804,7 @@ export function buildPlatformHelmValues(options = {}) {
           (entry) =>
             ![
               ...stagingEbayEnv,
+              ...stagingPrepaidBalanceEnv,
               ...doksStagingWorkerScalerEnv,
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
@@ -810,6 +813,7 @@ export function buildPlatformHelmValues(options = {}) {
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...stagingEbayEnv,
+        ...stagingPrepaidBalanceEnv,
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,

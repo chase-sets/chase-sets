@@ -21,7 +21,19 @@ pub(crate) const ITEM: &str = "SELECT item.status,
        item.category_ids,
        COALESCE(blueprint.dimension_rules, '[]'::jsonb) AS dimension_rules,
        COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order,
-       item.field_values
+       item.field_values,
+       COALESCE((
+         SELECT jsonb_agg(
+           jsonb_build_object(
+             'dimensionId', option.dimension_id,
+             'optionId', option.option_id,
+             'appliesWhen', option.applies_when
+           ) ORDER BY option.dimension_id, option.option_id
+         )
+         FROM catalog_dimension_options AS option
+         WHERE option.applies_when <> '[]'::jsonb
+           AND blueprint.dimension_rules @> jsonb_build_array(jsonb_build_object('dimensionId', option.dimension_id))
+       ), '[]'::jsonb) AS option_applicability
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint
        ON blueprint.blueprint_id = item.blueprint_id
@@ -152,6 +164,7 @@ async fn ready(handler: &Handler<'_>, id: &str) -> Result<Option<Item>, Error> {
         rules: get(row, 5)?,
         order: get(row, 6)?,
         fields: get(row, 7)?,
+        applicability: get(row, 8)?,
     }))
 }
 
