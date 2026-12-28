@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { conflictResponse, internalErrorResponse, validationFailedResponse } from "@chase-sets/http/responses";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 
 type EventStoreErrorLike = Readonly<{
   code: string;
@@ -20,7 +21,7 @@ function isEventStoreError(error: unknown): error is EventStoreErrorLike {
 }
 
 export function errorHandler(error: unknown, c: Context): Response {
-  if (isDomainError(error)) {
+  if (isDomainError(error) && !isUnhandledVariant(error)) {
     return c.json(validationFailedResponse(error.message), 400);
   }
 

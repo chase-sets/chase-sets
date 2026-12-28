@@ -8,6 +8,7 @@ import {
   subtractNonNegativeMoneyAmounts,
   tryMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type CommercialAccountType = "personal" | "business" | "enterprise";
 export type CommercialTermsStatus = "active" | "inactive";
@@ -32,7 +33,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new CommercialTermsDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new CommercialTermsDomainError(unhandledVariantMessage(value));
 }
 
 export function ensureIsoTimestamp(value: string, message: string) {

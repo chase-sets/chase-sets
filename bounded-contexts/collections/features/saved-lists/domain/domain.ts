@@ -1,5 +1,6 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import {
   savedListEventSchemaVersion,
   savedListLimits,
@@ -717,5 +718,5 @@ function fail(code: SavedListDomainErrorCode, message: string): never {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled Saved List variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }

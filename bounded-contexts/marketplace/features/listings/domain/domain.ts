@@ -29,6 +29,7 @@ import type {
 } from "@chase-sets/primitives/typed-ids";
 import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import {
   assertFeeLockTranchesPreserved,
   currentMarketplaceListingFeeLock,
@@ -51,7 +52,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 function ensurePositiveInteger(value: number, message: string): number {
