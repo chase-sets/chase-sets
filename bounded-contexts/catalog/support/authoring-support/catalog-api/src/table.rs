@@ -24,6 +24,9 @@ pub struct Table {
     pub plural: &'static str,
     /// What takes one out of draft, and what it then is.
     pub begin: (&'static str, &'static str),
+    /// Whether one that was never published can be archived. Archived ones stay out of its list until
+    /// a caller asks for them.
+    pub drafts_end: bool,
     pub order: &'static str,
     /// Columns a search looks in. A table that has none looks by its `more`.
     pub searched: &'static [&'static str],
@@ -108,6 +111,8 @@ impl Table {
         (self.more)(&mut filter, &asked);
         if let Some(status) = asked("status") {
             filter.with(status, |at| format!("status = ${at}"));
+        } else if self.drafts_end {
+            filter.when("status <> 'archived'");
         }
         if let Some(search) = asked("search").filter(|_| !self.searched.is_empty()) {
             filter.with(containing(&search), |at| {
@@ -290,19 +295,36 @@ mod tests {
                 &blueprints::TABLE,
                 "hasFieldRules=false&hasDimensionRules=true"
             ),
-            " WHERE jsonb_array_length(field_rules) = 0 AND jsonb_array_length(dimension_rules) > 0"
+            " WHERE jsonb_array_length(field_rules) = 0 AND jsonb_array_length(dimension_rules) > 0 AND status <> 'archived'"
         );
+    }
+
+    #[test]
+    fn archived_records_that_may_never_have_been_published_are_listed_when_asked_for() {
+        for table in [&blueprints::TABLE, &categories::TABLE, &items::TABLE] {
+            let unasked = (" WHERE status <> 'archived'".to_owned(), vec![]);
+            assert_eq!(filter(table, "status="), unasked, "{}", table.plural);
+            let asked = (" WHERE status = $1".to_owned(), vec!["archived".to_owned()]);
+            assert_eq!(filter(table, "status=archived"), asked, "{}", table.plural);
+        }
+        assert_eq!(filter(&templates::TABLE, "").0, "");
     }
 
     #[test]
     fn a_list_of_categories_is_held_to_a_parent_or_a_level() {
         let sql = |query| filter(&categories::TABLE, query).0;
-        assert_eq!(sql("hierarchy=root"), " WHERE parent_category_id IS NULL");
+        assert_eq!(
+            sql("hierarchy=root"),
+            " WHERE parent_category_id IS NULL AND status <> 'archived'"
+        );
         assert_eq!(
             sql("hierarchy=child"),
-            " WHERE parent_category_id IS NOT NULL"
+            " WHERE parent_category_id IS NOT NULL AND status <> 'archived'"
         );
-        assert_eq!(sql("hierarchy=all&parentCategoryId="), "");
+        assert_eq!(
+            sql("hierarchy=all&parentCategoryId="),
+            " WHERE status <> 'archived'"
+        );
         assert_eq!(
             filter(
                 &categories::TABLE,
@@ -346,9 +368,12 @@ mod tests {
         let sql = |query: &str| filter(&items::TABLE, query).0;
         assert_eq!(
             sql("blueprintState=assigned"),
-            " WHERE item.blueprint_id IS NOT NULL"
+            " WHERE item.blueprint_id IS NOT NULL AND status <> 'archived'"
         );
-        assert_eq!(sql("blueprintState=other&hasImages=yes&tag="), "");
+        assert_eq!(
+            sql("blueprintState=other&hasImages=yes&tag="),
+            " WHERE status <> 'archived'"
+        );
         for name in ["hasSourceReferences", "hasImages", "missingRequiredFields"] {
             let holds = sql(&format!("{name}=true"));
             let holds = holds.strip_prefix(" WHERE ").unwrap();

@@ -25,6 +25,7 @@ mod structure;
 mod table;
 mod templates;
 mod text;
+mod uses;
 
 pub use routes::CONTEXT;
 

@@ -256,6 +256,7 @@ export async function changes(bench: Bench) {
   await put("something after nothing", held, { lines: [heldLine] });
   await remove("one that never held anything", old, {});
   await remove("one product", box, { containerSelectedOptions: one }, { door: "back" });
+  await changing(bench)("a draft archived that one in use holds", 400, ["POST", `/items/${item.pack}/archive`]);
 
   // What a command writes itself, before any projection does it again.
   const rows = await compare.rows(
