@@ -736,32 +736,6 @@ function disputeLifecycleState(eventType: string, status: string | null): Proces
   return eventType === "charge.dispute.created" ? "created" : "updated";
 }
 
-/** Every status Stripe documents for a dispute. One it adds later says nothing here about the money. */
-const disputeStatuses: ReadonlySet<string> = new Set([
-  "warning_needs_response",
-  "warning_under_review",
-  "warning_closed",
-  "needs_response",
-  "under_review",
-  "won",
-  "lost",
-  "prevented",
-  "charge_refunded",
-]);
-
-/** A dispute's amount and what Stripe took for it. Null for what cannot be read in US dollars. */
-function disputeTerms(dispute: StripeDisputeTerms) {
-  const taken = dispute.balance_transactions;
-  return {
-    amount: minorUnitsToMoney(dispute.amount ?? null),
-    currencyCode: dispute.currency?.toLowerCase() === "usd" ? ("usd" as const) : null,
-    feeAmount:
-      Array.isArray(taken) && taken.every((entry) => Number.isSafeInteger(entry.fee) && entry.currency === "usd")
-        ? centsToMoneyAmount(BigInt(taken.reduce((sum, entry) => sum + entry.fee!, 0)))
-        : null,
-  };
-}
-
 function setupIntentReferenceFromSession(session: StripeCheckoutSessionResponse) {
   const setupIntent = session.setup_intent;
   if (typeof setupIntent === "string") {
@@ -2977,3 +2951,29 @@ const definitiveRefundRefusalCodes: ReadonlySet<string> = new Set([
   "refund_disputed_payment",
   "amount_too_large",
 ]);
+
+/** Every status Stripe documents for a dispute. One it adds later says nothing here about the money. */
+const disputeStatuses: ReadonlySet<string> = new Set([
+  "warning_needs_response",
+  "warning_under_review",
+  "warning_closed",
+  "needs_response",
+  "under_review",
+  "won",
+  "lost",
+  "prevented",
+  "charge_refunded",
+]);
+
+/** A dispute's amount and what Stripe took for it. Null for what cannot be read in US dollars. */
+function disputeTerms(dispute: StripeDisputeTerms) {
+  const taken = dispute.balance_transactions;
+  return {
+    amount: minorUnitsToMoney(dispute.amount ?? null),
+    currencyCode: dispute.currency?.toLowerCase() === "usd" ? ("usd" as const) : null,
+    feeAmount:
+      Array.isArray(taken) && taken.every((entry) => Number.isSafeInteger(entry.fee) && entry.currency === "usd")
+        ? centsToMoneyAmount(BigInt(taken.reduce((sum, entry) => sum + entry.fee!, 0)))
+        : null,
+  };
+}
