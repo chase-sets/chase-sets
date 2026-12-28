@@ -1737,7 +1737,7 @@ async function printings(width, theme, js) {
   const page = await context.newPage();
   page.on("pageerror", (err) => errors.push(err.message));
   const main = page.locator("main");
-  for (const [name, session, path, printing, control] of [
+  for (const [name, session, path, printing, control, count = 1] of [
     ["inventory", "stock_printings", "/account/inventory", longest, "Record sale for Pikachu, " + longest],
     ["item", "stock_printings", "/account/inventory/items/inv_p4", longest],
     [
@@ -1750,16 +1750,24 @@ async function printings(width, theme, js) {
     ["create", "lister", "/account/listings/new?q=slime", "Nonfoil", "Choose: Acidic Slime, Magic 2011 #161, Foil"],
     ["create-chosen", "lister", "/account/listings/new?choose=cat_2", "Foil"],
     ["intake", "intake_two", "/account/inventory/add?q=printings", longest, "Copies of Acidic Slime, Foil"],
+    ["sell-list", "trader", "/account/sell-list", longest, "Remove: Pikachu, " + longest, 2],
+    ["offers", "trader", "/account/offers/submitted", longest, "Select your offer for Pikachu, " + longest, 3],
+    ["offer", "trader", "/account/offers/submitted/off_open", longest],
+    ["matches", "trader", "/account/offers/matches", longest, null, 4],
+    ["match", "trader", "/account/offers/matches/off_ready", longest],
+    ["listings", "lister", "/account/listings", longest, "Open: Charizard, " + longest, 2],
+    ["listing", "lister", "/account/listings/lst_active", longest],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
       { name: "chase_sets_color_mode", value: theme, url: origin },
     ]);
     await visit(page, path);
-    const said = main.getByText(printing, { exact: true });
-    await expect(said).toHaveCount(1);
+    const shown = main.getByText(printing, { exact: true }).filter({ visible: true });
+    await expect(shown).toHaveCount(count);
+    const said = shown.first();
     await expect(said).toBeVisible();
-    if (control) await expect(main.getByLabel(control, { exact: true })).toBeVisible();
+    if (control) await expect(main.getByLabel(control, { exact: true }).first()).toBeVisible();
     const fits = await said.evaluate((el) => {
       const words = document.createRange();
       words.selectNodeContents(el);
