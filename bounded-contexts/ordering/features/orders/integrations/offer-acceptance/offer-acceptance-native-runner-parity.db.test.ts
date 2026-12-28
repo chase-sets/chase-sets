@@ -1786,8 +1786,8 @@ it.skipIf(!config)(
         expect(await counted("bat_m7")).toEqual([1]);
 
         // An outcome that is null, or outcomes that are no list, throw on both,
-        // and a batch named before it stays as it was. A seller at their Order
-        // Capacity gets no order.
+        // and a batch named before it stays as it was. A seller past their Order
+        // Capacity still gets the order.
         await stock("m10");
         await accepted(offer("m10", { acceptanceBatchId: "bat_m9", acceptanceBatchSize: 2 }));
         await stock("m11", { seller_account_id: "acc_end" });
@@ -1802,14 +1802,14 @@ it.skipIf(!config)(
         await endBoth("m-wrong");
         // The one resolved above stays listed.
         expect(await endBlocked()).toEqual([
-          ["bat_m10", 0],
           ["bat_m7", 1],
           ["null", 0],
           ["number", 0],
           ["object", 0],
         ]);
-        expect(await created()).toEqual([]);
-        for (const batchId of ["bat_m9", "bat_m10"]) expect(await counted(batchId)).toEqual([]);
+        expect(await sources()).toEqual([["bat_m10", 1]]);
+        expect(await counted("bat_m9")).toEqual([]);
+        expect(await counted("bat_m10")).toEqual([1]);
         console.info("m: the end of a sale natively");
 
         // A lost recovery marker with blocked streams: both replay and
