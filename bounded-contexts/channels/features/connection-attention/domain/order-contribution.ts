@@ -9,6 +9,7 @@ export const channelOrderAttentionReasons = [
   "backdated-sale",
   "ebay-order-recording-refused",
   "ebay-order-cancelled",
+  "ebay-order-refunded",
   "ebay-order-in-check-interval",
 ] as const;
 export type ChannelOrderAttentionReason = (typeof channelOrderAttentionReasons)[number];

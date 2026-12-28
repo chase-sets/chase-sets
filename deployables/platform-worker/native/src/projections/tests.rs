@@ -1433,6 +1433,30 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         members("seller-evidence"),
         expect(&captures::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
     );
+    use chase_sets_payments_refund_effect_runner as refund_effects;
+    assert_eq!(
+        members("cancel-refund"),
+        expect(&[
+            (
+                &refund_effects::CANCELLED_REPLAY,
+                refund_effects::CANCELLED_ORDER
+            ),
+            (
+                &refund_effects::CAPTURED_REPLAY,
+                refund_effects::CAPTURED_ORDER
+            ),
+        ])
+    );
+    assert_eq!(
+        members("support-refund"),
+        expect(&[
+            (
+                &refund_effects::REQUESTS_REPLAY,
+                refund_effects::REQUESTS_ORDER
+            ),
+            (&refund_effects::LABELS_REPLAY, refund_effects::LABELS_ORDER),
+        ])
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -2500,7 +2524,14 @@ fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
         .filter(|g| g.signals)
         .map(|g| (g.name, g.members[0].replay.target, g.indexing))
         .collect();
-    assert_eq!(signalling, [("listing-supply", "ordering", false)]);
+    assert_eq!(
+        signalling,
+        [
+            ("listing-supply", "ordering", false),
+            ("cancel-refund", "payments", false),
+            ("support-refund", "payments", false)
+        ]
+    );
     let contexts = &["MARKETPLACE", "ORDERING"][..];
     let on = signalling_config("listing-supply", contexts, Some("on")).unwrap();
     assert_eq!(
@@ -3218,6 +3249,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_payments_payment_outcome_runner::postgres as payments;
+    use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
@@ -3291,6 +3323,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
                 "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                refund_effects::RefundDecisions::SCHEDULE.name,
+                "payments.refund-decisions.run"
             ),
             (
                 payments::PaymentReconciliation::SCHEDULE.name,

@@ -59,7 +59,8 @@
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "description": "The same not_found listing response for a foreign account, missing listing/photo/source, replaced photo, or removed photo.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "Shared rate_limited response, before listing or object I/O.", "headers": { "Retry-After": { "description": "Seconds until retry.", "schema": { "type": "integer", "minimum": 1 } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "500": { "description": "Storage unavailable, decode failure, pixel limit exceeded, or encoded JPEG exceeds the byte budget; never a JPEG success." }
+          "500": { "description": "Storage unavailable, decode failure, pixel limit exceeded, or encoded JPEG exceeds the byte budget; never a JPEG success." },
+          "503": { "description": "listing_photos_busy: too many photos are being processed. Nothing was read; send the same request again after Retry-After.", "headers": { "Retry-After": { "description": "Seconds until retry.", "schema": { "type": "integer", "minimum": 1 } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
