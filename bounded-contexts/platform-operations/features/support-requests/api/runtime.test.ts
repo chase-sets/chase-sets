@@ -1734,7 +1734,7 @@ describe("support request runtime", () => {
           submittedByRole: "buyer",
           evidenceType: "photo",
           summary: "As-received front and back photos.",
-          actor: { ...staffEvidenceActor(), tenantId: "tnt_test", userId: "usr_test" },
+          actor: { ...staffEvidenceActor(true, "acc_buyer"), tenantId: "tnt_test", userId: "usr_test" },
           attachments: attachmentManifestReferences(manifest),
           attachmentOperationId: operationId,
           scope: "operations",
