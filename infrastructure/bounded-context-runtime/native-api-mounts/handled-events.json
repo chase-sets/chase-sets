@@ -914,6 +914,168 @@
       "streamPrefixes": ["platform-policy.document-"]
     }
   },
+  "inventory": {
+    "inventory-catalog-item-projection:catalog:v5": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "catalog.blueprint.created",
+        "catalog.blueprint.dimensions-set",
+        "catalog.blueprint.product-resolution-rules-set",
+        "catalog.blueprint.published",
+        "catalog.blueprint.revised",
+        "catalog.catalog-item.archived",
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.created",
+        "catalog.catalog-item.display-identity-resolved",
+        "catalog.catalog-item.external-catalog-item-reference-linked",
+        "catalog.catalog-item.external-catalog-item-reference-unlinked",
+        "catalog.catalog-item.external-product-reference-linked",
+        "catalog.catalog-item.external-product-reference-unlinked",
+        "catalog.catalog-item.field-value-cleared",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.gtin-linked",
+        "catalog.catalog-item.gtin-unlinked",
+        "catalog.catalog-item.published",
+        "catalog.catalog-item.retired",
+        "catalog.dimension.created",
+        "catalog.dimension.option-added",
+        "catalog.dimension.option-revised",
+        "catalog.dimension.revised"
+      ],
+      "streamPrefixes": null
+    },
+    "inventory-channel-stock-allocation-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["inventory.channel-stock-allocation.set"],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-fulfillment-recovered-item-workflow:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["fulfillment.return-shipment.facility-intake-completed.v1"],
+      "streamPrefixes": null
+    },
+    "inventory-fulfillment-restock-workflow:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.returned"],
+      "streamPrefixes": null
+    },
+    "inventory-hold-collision-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["inventory.hold-collision-recorded"],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-hold-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.hold.consumed",
+        "inventory.hold.converted",
+        "inventory.hold.expired",
+        "inventory.hold.extended",
+        "inventory.hold.placed",
+        "inventory.hold.released"
+      ],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-item-ledger-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.hold.consumed",
+        "inventory.hold.converted",
+        "inventory.hold.expired",
+        "inventory.hold.placed",
+        "inventory.hold.released",
+        "inventory.item.adjusted",
+        "inventory.item.created",
+        "inventory.item.offline-sale-recorded",
+        "inventory.restock-decision.recorded"
+      ],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-item-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["inventory.item.adjusted", "inventory.item.created", "inventory.item.stock-authority-claimed"],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-order-dispatch-workflow:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.dispatched",
+        "fulfillment.shipment.returned"
+      ],
+      "streamPrefixes": null
+    },
+    "inventory-order-reservation-workflow:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["ordering.order.cancelled", "ordering.order.created"],
+      "streamPrefixes": null
+    },
+    "inventory-recovered-item-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.recovered-item.authenticity-review-completed.v1",
+        "inventory.recovered-item.authenticity-review-required.v1",
+        "inventory.recovered-item.created.v1",
+        "inventory.recovered-item.disposed.v1",
+        "inventory.recovered-item.disposition-authority-recorded.v1",
+        "inventory.recovered-item.disposition-decided.v1",
+        "inventory.recovered-item.identified.v1",
+        "inventory.recovered-item.inspection-completed.v1",
+        "inventory.recovered-item.merged.v1",
+        "inventory.recovered-item.sellable.v1",
+        "inventory.recovered-item.source-corrected.v1",
+        "inventory.recovered-item.transferred.v1",
+        "inventory.recovered-item.value-reported.v1"
+      ],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-reservation-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.reservation.confirmed",
+        "inventory.reservation.rejected",
+        "inventory.reservation.released"
+      ],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-restock-decision-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["inventory.restock-decision.pending", "inventory.restock-decision.recorded"],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-storage-location-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.storage-location.archived",
+        "inventory.storage-location.created",
+        "inventory.storage-location.updated"
+      ],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-turnaround-projection:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.external-channel-sale.recorded",
+        "inventory.item.adjusted",
+        "inventory.item.created",
+        "inventory.receipt.cost-corrected"
+      ],
+      "streamPrefixes": ["inventory."]
+    },
+    "inventory-turnaround-publication-projection:marketplace:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.created",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.paused",
+        "marketplace.listing.published",
+        "marketplace.listing.withdrawn"
+      ],
+      "streamPrefixes": null
+    }
+  },
   "notifications": {
     "notifications-source-facts-outbox-projection:customer-feedback:v1": {
       "projectionRevision": 1,
