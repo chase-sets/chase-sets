@@ -219,7 +219,7 @@ const [first, address, session] = PAGES[0];
   await page.context().close();
 }
 
-// Real redraws: a search drawn into the page, and a visit that keeps the shell.
+// Real redraws: a search drawn into the page, then a visit that keeps the shell.
 if (app === "marketplace") {
   const { page, theme, fail } = await open({ session: "intake_two" });
   await visit(page, "/account/inventory/add", theme);
@@ -237,8 +237,12 @@ if (app === "marketplace") {
   await expect(pictures(page).first()).toBeAttached();
   await reach(page);
   await allLost(page, "the same rows drawn again");
-
-  await page.goto("/search?q=orbit");
+  await page.context().close();
+}
+if (app === "marketplace") {
+  const { page, theme, fail } = await open();
+  await visit(page, "/search?q=orbit", theme);
+  await fail();
   await page.evaluate(() => (globalThis.sameDocument = true));
   await page.locator("main a[href^='/items/']").first().click();
   await page.waitForURL("**/items/**");
