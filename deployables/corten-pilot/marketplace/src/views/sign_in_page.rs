@@ -368,15 +368,17 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
                     }
                 </form>
             }
-            Method::Passkey => { <PasskeyForm p={p} ask={ask} identifier={identifier} /> }
+            Method::Passkey => {
+                <PasskeyForm p={p} ask={ask} identifier={identifier} unknown={screen.unknown_passkey.as_deref()} />
+            }
         }
     }
 }
 
 /// Signing in with a passkey: the passkey step signs a challenge for the identifier and sends the
-/// form with the credential.
+/// form with the credential. The browser is asked to forget an `unknown` one, which Auth does not have.
 #[component(css = SignInPage)]
-fn PasskeyForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str) -> impl Render {
+fn PasskeyForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str, unknown: Option<&'a str>) -> impl Render {
     let f = SignInForm::FIELDS;
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
@@ -386,6 +388,7 @@ fn PasskeyForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str) -> impl Render {
             class={Form}
             method="post"
             action={url::SignIn { ask: ask.clone() }}
+            on:connect={unknown.map(|credential| passkey::forget(credential))}
             on:submit={passkey::signIn(event, target, parts, &challenges, identifier)}
         >
             <input type="hidden" name={f.intent} value="passkey-sign-in">
@@ -720,7 +723,11 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                             <p>{p.sign_in_join_as(email)}</p>
                         </header>
                         if screen.failed_safe {
-                            <Refused title={p.sign_in_join_failed()} text={p.sign_in_join_failed_about()} />
+                            let why = match screen.method {
+                                invite::Method::Passkey => p.sign_in_join_failed_passkey(),
+                                invite::Method::Password => p.sign_in_join_failed_about(),
+                            };
+                            <Refused title={p.sign_in_join_failed()} text={why} />
                         }
                         <section class={(panel(), Body)}>
                             <nav

@@ -705,7 +705,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
             // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password
             // and one passkey, `guard_none` has no passkey, and Auth cannot list the passkeys of `guard_down`.
-            "guard" | "guard_email" | "guard_none" | "guard_down" => Json(json!({ "actor": {
+            // `guard_keys` signs in with passkeys only, and `guard_old`'s Auth does not say how else it may.
+            "guard" | "guard_email" | "guard_none" | "guard_down" | "guard_keys" | "guard_old" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller", "sessionId": "ses_here",
                 "permissions": ["security.manage"],
             } }))
@@ -3687,7 +3688,9 @@ fn social_login(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Respo
 /// `clash` conflicts with the attempt, `short` is refused and `lost` leaves it ambiguous, whose
 /// status is confirming; a passkey's credential `created` accepts it too. A passkey challenge is
 /// `cmd_1`; a sign-in with the credential `signed` starts a session, and a registration with
-/// `created` creates `new@..`'s account or adds a passkey to `known@..`, starting no session. A new
+/// `created` creates `new@..`'s account or adds a passkey to `known@..`, starting no session. Auth has
+/// no passkey for the credential `removed` or a real browser's, `theirs` is of another email and
+/// `late` came after its challenge. A new
 /// password is saved with Identity's receipt, unless the current one is `wrong` or the new one names
 /// the refusal (`REFUSED_PASSWORDS`).
 fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
@@ -3784,6 +3787,11 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         },
         "/api/auth/passkeys/sign-in" => match (text("challengeId").as_str(), text("webauthnResponse").as_str()) {
             ("cmd_1", "signed") => started("tok_passkey"),
+            ("cmd_1", "theirs") => refusal(StatusCode::UNAUTHORIZED, "passkey_refused", "No."),
+            ("cmd_1", "late") => refusal(StatusCode::UNAUTHORIZED, "passkey_challenge_expired", "No."),
+            ("cmd_1", answer) if answer == "removed" || answer.starts_with('{') => {
+                refusal(StatusCode::UNAUTHORIZED, "passkey_unknown", "No.")
+            }
             _ => unknown(),
         },
         "/api/auth/passkeys/register" => match (text("email").as_str(), text("webauthnResponse").as_str()) {
@@ -15103,7 +15111,12 @@ fn auth_passkeys(session: &str, method: &Method, path: &str) -> Option<Response>
             "guard_down" => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
             "guard_email" => Json(json!({ "items": [key], "canRemove": false })).into_response(),
             "guard_none" => Json(json!({ "items": [], "canRemove": false })).into_response(),
-            _ => Json(json!({ "items": [phone, key], "canRemove": true })).into_response(),
+            "guard_keys" => Json(json!({ "items": [phone, key], "otherWays": ["passkey"], "canRemove": true })).into_response(),
+            "guard_old" => Json(json!({ "items": [phone, key], "canRemove": true })).into_response(),
+            _ => {
+                let ways = json!(["password", "magic-link", "passkey", "google"]);
+                Json(json!({ "items": [phone, key], "otherWays": ways, "canRemove": true })).into_response()
+            }
         });
     }
     let id = rest.strip_prefix('/')?.strip_suffix("/remove")?;
@@ -15144,6 +15157,15 @@ async fn the_security_page_lists_the_users_passkeys_and_asks_before_it_removes_o
         assert!(input_named(form, "passkey_id").unwrap().contains(&format!(r#"value="{id}""#)), "{form}");
     }
 
+    let still = "You can still sign in with your password, an email link, another passkey or Google.";
+    assert_eq!(shown.matches(still).count(), 2, "each question says what is left: {shown}");
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_keys"))).await;
+    let only = "After this, you can only sign in with another passkey. Check that you still have it first.";
+    assert_eq!(text(&html).matches(only).count(), 2, "{}", text(&html));
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_old"))).await;
+    assert!(html.contains(r#"value="remove-passkey""#), "{html}");
+    assert!(!text(&html).contains("still sign in with") && !text(&html).contains("only sign in with"), "{}", text(&html));
+
     let (_, _, html) = pilot.send(get(SECURITY, Some("guard_email"))).await;
     assert!(!html.contains(r#"value="remove-passkey""#), "the only way to sign in stays: {html}");
     assert!(text(&html).contains("This is the only way you can sign in, so you can&#39;t remove it yet."), "{}", text(&html));
@@ -15183,7 +15205,9 @@ async fn a_passkey_is_removed_as_the_browser_asked_and_the_page_says_what_else_e
 
         let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(text(&html).contains("Your passkey was removed. You&#39;re signed out everywhere else."), "{}", text(&html));
+        let done = "Your passkey was removed. You&#39;re signed out everywhere else. \
+                    If your device still offers it, delete it there too.";
+        assert!(text(&html).contains(done), "{}", text(&html));
     }
 }
 
@@ -26018,6 +26042,14 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
     assert!(page.contains("You haven&#39;t joined yet") && page.contains("Check your password"), "{page}");
     assert!(html.contains(r#"type="password""#), "the form again: {html}");
 
+    // Nobody typed a password for a passkey.
+    let passkey = format!("intent=passkey&attempt={INVITE_ATTEMPT}");
+    let (status, _, html) = pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &passkey)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let page = text(&html);
+    assert!(page.contains("We couldn&#39;t use your passkey. Try again, or use a password."), "{page}");
+    assert!(!page.contains("Check your password"), "{page}");
+
     // No attempt the API could apply: nothing is sent.
     let (status, _, _) = pilot.send(sign_in_post("/invite/ivt_1?token=good", None, "attempt=nope&password=right")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -26127,12 +26159,22 @@ async fn a_passkey_signs_in_with_its_credential_and_without_one_says_it_failed()
     assert!(html.contains(r#"value="passkey-sign-in""#), "the passkey's step again: {html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/passkeys/sign-in").len(), 1);
 
-    // A credential Auth refuses is the generic failure, as marketplace's.
-    let refused = body.replace("webauthnResponse=signed", "webauthnResponse=forged");
-    let (status, headers, html) = pilot.send(sign_in_post(at, None, &refused)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(headers.get(header::SET_COOKIE).is_none());
-    assert!(text(&html).contains("Something went wrong."), "{html}");
+    // One Auth refuses says why in its own words: nothing was typed that could be checked.
+    for (credential, says) in [
+        ("removed", "We don&#39;t know this passkey. It may have been removed. Choose another passkey, or sign in another way."),
+        ("theirs", "That passkey didn&#39;t work with this email. Choose another passkey, or sign in another way."),
+        ("late", "We couldn&#39;t confirm your passkey. Try again."),
+        ("uncoded", "We couldn&#39;t confirm your passkey. Try again."),
+    ] {
+        let refused = body.replace("webauthnResponse=signed", &format!("webauthnResponse={credential}"));
+        let (status, headers, html) = pilot.send(sign_in_post(at, None, &refused)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{credential}");
+        assert!(headers.get(header::SET_COOKIE).is_none(), "{credential}: {headers:?}");
+        assert!(text(&html).contains(says), "{credential}: {}", text(&html));
+        assert!(!text(&html).contains("Check what you entered"), "{credential}: {}", text(&html));
+        // Only the one Auth doesn't have may be forgotten: another email's still signs that person in.
+        assert_eq!(html.contains("cred_1"), credential == "removed", "{credential}: the browser is told: {html}");
+    }
 }
 
 #[tokio::test]
@@ -26170,6 +26212,13 @@ async fn a_passkey_registration_lands_on_the_new_account_or_says_to_sign_in_with
     assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "{html}");
     assert!(html.contains(r#"value="New Seller""#) && html.contains(r#"aria-current="page">Passkey"#), "{html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/passkeys/register").len(), 2);
+
+    // One Auth could not confirm: what was typed is not what was wrong.
+    let late = body.replace("webauthnResponse=created", "webauthnResponse=expired");
+    let (status, _, html) = pilot.send(sign_in_post("/register", None, &late)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We couldn&#39;t confirm your passkey. Try again."), "{html}");
+    assert!(html.contains(r#"value="New Seller""#), "{html}");
 }
 
 /// Auth sees who the browser acts for on every call, so registering never asks it to add to them.

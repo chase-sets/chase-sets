@@ -5739,12 +5739,15 @@ pub struct SecurityUser {
     pub updated_at: String,
 }
 
-/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `can_remove` is false
-/// while the one listed is their only way to sign in.
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `other_ways` is how else
+/// they can sign in without one of them (`passkey` is another one), and `can_remove` is false while there
+/// is none.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Passkeys {
     pub items: Vec<Passkey>,
+    #[serde(default)]
+    pub other_ways: Vec<String>,
     pub can_remove: bool,
 }
 
