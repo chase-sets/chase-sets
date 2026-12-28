@@ -1729,6 +1729,7 @@ async function printings(width, theme, js) {
     isMobile: width < 600,
     colorScheme: theme,
     javaScriptEnabled: js,
+    timezoneId: readerZone,
     serviceWorkers: "block",
   });
   await context.route("**/*", (route) =>
