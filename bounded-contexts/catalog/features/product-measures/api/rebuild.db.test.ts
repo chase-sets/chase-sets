@@ -1,6 +1,7 @@
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
+  localProjectionCheckpointKey,
   rebuildLocalProjectionHandlerSets,
   rebuildProjectionGroup,
   resetProjectionGroup,
@@ -260,12 +261,20 @@ describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt
     return { append, group, groups, itemEvent, latePublication, option, rebuildAround, services, sweep, sync };
   }
 
-  /** The rows a database crash empties: the tables are unlogged, the checkpoint and the generation are not. */
-  const crash = (projection = dimensionProjection) =>
-    pool.query(
-      `TRUNCATE ${projection === blueprintProjection ? "catalog_blueprints" : "catalog_dimensions"},
-         event_projection_recovery_markers CASCADE`,
+  /**
+   * What a database crash empties: the tables are unlogged, the checkpoint and the generation are not. A crash empties
+   * every projection; here it is one, so that a test shows what the rebuild of that one repairs.
+   */
+  async function crash(projection: string) {
+    await pool.query(
+      `TRUNCATE ${projection === blueprintProjection ? "catalog_blueprints" : "catalog_dimensions"} CASCADE`,
     );
+    const marker = await pool.query(
+      "DELETE FROM event_projection_recovery_markers WHERE projection_kind = 'subscription' AND projection_key = $1",
+      [localProjectionCheckpointKey("catalog", projection)],
+    );
+    expect(marker.rowCount).toBe(1);
+  }
 
   const minutesPass = () =>
     pool.query("UPDATE event_projection_group_generations SET cutover_at = cutover_at - interval '3 minutes'");
@@ -309,7 +318,7 @@ describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt
     const { itemEvent, sweep, sync } = await setup();
     const before = await settled(sweep);
 
-    await crash();
+    await crash(dimensionProjection);
     await itemEvent("slab_1", "ctg_new");
     expect((await published("slab_1")).at(-1)).toEqual(everyCombination("slab_1"));
     // Nothing is checked or saved from the emptied rows.
@@ -359,7 +368,7 @@ describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt
     const { itemEvent, services, sweep } = await setup();
     const before = await settled(sweep);
 
-    await crash();
+    await crash(dimensionProjection);
     await itemEvent("slab_1", "ctg_new");
     await rebuildLocalProjectionHandlerSets(
       "catalog",
@@ -373,7 +382,7 @@ describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt
     const { latePublication, sweep } = await setup();
     await settled(sweep);
 
-    await crash();
+    await crash(dimensionProjection);
     const land = await latePublication("slab_1");
     await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 0, held: null });
 
