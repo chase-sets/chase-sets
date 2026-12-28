@@ -1,6 +1,7 @@
 import { type PgQueryable, type PgTransactionalPool, withPgTransaction } from "@chase-sets/event-core-postgres";
 import {
   activateCatalogProviderIntegrationProfileVersion,
+  CatalogProviderProfileVersionAmbiguousError,
   catalogProviderProfileVersionIngestionUnitKey,
   catalogProviderProfileVersionsCompete,
   catalogProviderIntegrationProfileVersions,
@@ -334,6 +335,7 @@ async function listProfileVersions(
   return result.rows.map(rowToProfileVersion);
 }
 
+// Every profile with the version is read, because the selector is applied to the rows afterwards.
 async function getProfileVersion(
   db: PgQueryable,
   providerKey: string,
@@ -344,8 +346,7 @@ async function getProfileVersion(
     `SELECT *
      FROM catalog_provider_integration_profile_versions
      WHERE provider_key = $1 AND profile_version = $2
-     ORDER BY profile_key ASC
-     LIMIT 1`,
+     ORDER BY profile_key ASC`,
     [providerKey.trim().toLowerCase(), profileVersion.trim()],
   );
 
@@ -476,17 +477,7 @@ function selectProfileVersion(
     return selected[0] ?? null;
   }
 
-  const options = selected
-    .map(
-      (version) =>
-        `${version.providerKey}/${version.profileKey}@${version.profileVersion} (${catalogProviderProfileVersionIngestionUnitKey(
-          version,
-        )})`,
-    )
-    .join(", ");
-  throw new Error(
-    `Catalog provider '${normalizedProviderKey}' has multiple profile units for version '${normalizedProfileVersion}'. Select a profileKey or ingestionUnitKey. Versions: ${options}.`,
-  );
+  throw new CatalogProviderProfileVersionAmbiguousError(providerKey, normalizedProfileVersion, selected);
 }
 
 async function countProfileVersionReferences(
