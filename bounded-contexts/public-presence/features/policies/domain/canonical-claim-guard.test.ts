@@ -1193,7 +1193,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // or path changed; C1-C7 normalization is unchanged.
   // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
   // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "e18550f4e514a02d9069f3a90892e67fd8800b719c79f6716beab097f8673539",
+  // Repinned when the generated workflow inventory was deleted: its verify:static surface entry leaves with it. No
+  // other entry changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "c294c7b7fdf53e496fc98cd3aab7332f3c22c2ccafedb1d441b3b6d616e54ca5",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
