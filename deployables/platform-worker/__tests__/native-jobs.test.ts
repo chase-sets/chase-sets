@@ -857,7 +857,9 @@ describe("native scheduled jobs", () => {
         undefined,
         false,
       );
-      return Object.fromEntries(Object.entries(env).filter(([key]) => /NATIVE_EBAY_(?!LISTING_LABELS)|KEYRING/u.test(key)));
+      return Object.fromEntries(
+        Object.entries(env).filter(([key]) => /NATIVE_EBAY_(?!LISTING_LABELS)|KEYRING/u.test(key)),
+      );
     };
     const neither = { NATIVE_EBAY_ENVIRONMENT: "off", NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: "" };
     const application = {
