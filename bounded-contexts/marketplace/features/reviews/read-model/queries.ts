@@ -116,7 +116,7 @@ const sharedReviewColumns = `
     page.revealed_at,
     page.scoring_disposition,
     page.feedback_redacted_at,
-    CASE WHEN page.reply_status = 'active' THEN page.reply_feedback ELSE NULL END AS reply_feedback,
+    CASE page.reply_status WHEN 'active' THEN page.reply_feedback END AS reply_feedback,
     page.reply_status,
     page.reply_submitted_at`;
 
