@@ -1,0 +1,24 @@
+{
+  "dir": "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
+  "holds": "The native Inventory routes read stock, places, cards, returns, imports, the seller's own record, channel links, turnaround and the results of changes.",
+  "manifest": "5240f1e093f161ad6d7b6a5b370efb71b9ef93307ba5b1c9be9e84b1252a697f",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/attempts.rs": "46ece6af576053295371ef87abbb1ef39306cb029a65dc0c9de1f41d5fbc6627",
+    "src/cards.rs": "922fecb45a7e9dbd885a42d232ea63d7b46bef596eeff0b68a80a20942c1d645",
+    "src/channel_skus.rs": "2b844083c3d86309566687badb8fa3d1b20be9ae915cd3e44fff74b5259e6a61",
+    "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
+    "src/imports.rs": "95dfe2957b157d9ec53ac8548741d09cb945ebcf7ccb0f595d63a8becf984a0d",
+    "src/incumbent_tests.rs": "62ecd31506a066dee2a26e76e9921e0bceacc01ef7a4fb698f7ac05861c9df9d",
+    "src/items.rs": "8f48c59260efb29f4f5e285d54b90aee74aac03f44a0c7f3180294d158374b3e",
+    "src/lib.rs": "06174f67db41f2f740160ed786bdd12f2d0e496155c0f5b13ab0e4ee68c9d651",
+    "src/locations.rs": "9bc57e064a5d6a482e7aa7f00c9e3b167274a02701618e2ebe75f286e54a8e2a",
+    "src/receipts.rs": "14a8bbd98e0b941d0461fd7e4e61c3c0cef802ac803460b98da21bb4090514b2",
+    "src/recovered.rs": "0bb4ea45dbf92a8fa44b0505e8959f4fb1abcd29cd468ce0ce043cd4e243d622",
+    "src/restock.rs": "521c65b44a2148018f506ce8f0400915764f8f4c126a464607366167ad0f7977",
+    "src/routes.rs": "eda2882cf6bda29e507f5d13696056036965add73ae5944b53de4399b5db4080",
+    "src/selection.rs": "46ae5deb62658350dbb2e632b60dfa203651fb58ce6656e3d2f867e22f10e60d",
+    "src/switching.rs": "97eb2a6d08a9c52116a7520c8bf612227dbac75848b190540052b4961c2aa376",
+    "src/turnaround.rs": "4324eb0e5389a6c57baa779b28ef77289a301e3968c4d53c831489eaf35503a0"
+  }
+}
