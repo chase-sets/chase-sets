@@ -14,6 +14,11 @@ import {
   sellerMarketEvidenceClockToleranceMs,
   sellerMarketEvidenceCoverageReconciles,
 } from "./seller-market-evidence-work";
+import {
+  marketFullReadAfterMs,
+  marketSalesOverlapMs,
+  sellerMarketEvidencePosture,
+} from "./seller-market-evidence-pace";
 
 export { sellerMarketEvidenceClockToleranceMs };
 
@@ -46,32 +51,8 @@ export const sellerMarketEvidenceLimits = Object.freeze({
   /** numeric(12,2): ten whole digits. Contract prices stop at 9999999.99. */
   amountCents: 999_999_999_999,
 });
-/**
- * The endpoint policy of every issued request: recent sales and the cheapest live asks from
- * every seller. Price history is never requested, so the connector needs no history host.
- */
-export const sellerMarketEvidencePosture: TcgplayerMarketObservationPosture = Object.freeze({
-  salesOffset: 0,
-  salesLimit: 100,
-  salesPageSize: 25,
-  salesPageBudget: 4,
-  salesConditions: [],
-  salesLanguages: [],
-  salesVariants: [],
-  salesListingType: "All",
-  listingsVerifiedOnly: false,
-  listingsPageSize: 50,
-  listingsPageBudget: 2,
-  listingsDeliveredCeiling: "10000.00",
-  historyRange: "annual",
-  timeoutMs: 15_000,
-});
-/** In-stock products per request, least recently requested first. */
-export const sellerMarketEvidenceProductsPerRequest = 3;
 /** SKU ids only scope a request (history is never read), so a few keep the claim header small. */
 export const sellerMarketEvidenceSkusPerProduct = 16;
-/** A connection is issued its next request no sooner than this after the last one. */
-export const sellerMarketEvidenceRequestIntervalMs = 15 * 60_000;
 
 export type SellerMarketEvidenceProduct = Readonly<{
   catalogItemId: string;
@@ -207,6 +188,58 @@ export function parseSellerMarketEvidenceBatch(
   return { ...batch, capturedAt: new Date(capturedAt).toISOString() };
 }
 
+/** What is remembered of a card's last read, so that the next one can be smaller. */
+export type MarketReadState = Readonly<{
+  /** The newest sale any read of the card has seen; null when it had none. */
+  latestSaleAt: Date | null;
+  /** From this time on, the next read must be a full one. */
+  fullReadAfter: Date;
+}>;
+
+/** Whether both reads of a card were answered. A page that failed part way leaves coverage unknown. */
+export function marketProductRead({ sales, listings }: SecondaryProduct): boolean {
+  return [sales, listings].every((endpoint) => endpoint.status === "observed" && endpoint.coverage !== "unknown");
+}
+
+/**
+ * What one read of a card adds, and what to remember of it. A read of only the newest page leaves out
+ * sales already recorded, except those of the overlap. Its page may not reach back to the newest known
+ * sale; the sales in between are then missing, so the next read is a full one. So is the read after
+ * a full one that found a whole page of sales in one day. The state is null when the card was not read.
+ */
+export function settleMarketRead(
+  product: SecondaryProduct,
+  read: Readonly<{ full: boolean; known: MarketReadState | null; capturedAt: Date; now: Date }>,
+): Readonly<{ product: SecondaryProduct; state: MarketReadState | null }> {
+  const { full, known, capturedAt, now } = read;
+  const soldAt = (sale: SecondaryProduct["sales"]["rows"][number]) => Date.parse(sale.orderDate);
+  const { rows, coverage } = product.sales;
+  const latestKnown = known?.latestSaleAt?.getTime() ?? null;
+  const kept =
+    full || latestKnown === null ? rows : rows.filter((sale) => soldAt(sale) >= latestKnown - marketSalesOverlapMs);
+  const trimmed = kept.length === rows.length ? product : { ...product, sales: { ...product.sales, rows: kept } };
+  if (!marketProductRead(product)) return { product: trimmed, state: null };
+  // A sale dated after the read is a provider error. Remembered, it would hide every later sale.
+  const times = rows
+    .map(soldAt)
+    .filter((at) => at <= capturedAt.getTime())
+    .sort((left, right) => right - left);
+  const latest = Math.max(latestKnown ?? -Infinity, times[0] ?? -Infinity);
+  const pageEnd = times[sellerMarketEvidencePosture.salesPageSize - 1];
+  const gap = full
+    ? pageEnd !== undefined && pageEnd > capturedAt.getTime() - marketSalesOverlapMs
+    : // Only a read that ended before its page budget has seen every sale there is.
+      !["complete", "inconsistent"].includes(coverage) &&
+      (latestKnown === null || !times.some((at) => at <= latestKnown));
+  return {
+    product: trimmed,
+    state: {
+      latestSaleAt: Number.isFinite(latest) ? new Date(latest) : null,
+      fullReadAfter: gap ? now : full || !known ? new Date(now.getTime() + marketFullReadAfterMs) : known.fullReadAfter,
+    },
+  };
+}
+
 // Report a product check, not a price for every variant. Empty results and
 // bounded samples are valid checks; a broken page or a refused row is not.
 export function marketProductChecks(products: readonly SecondaryProduct[], admittedAt: Date) {
@@ -278,6 +311,32 @@ export function sellerMarketEvidencePayload(
       };
     }),
   };
+}
+
+/**
+ * The payloads that carry one answer, in append order. An answer too large for one event is split
+ * between its products, never inside one: consumers keep the first event that names a product and
+ * its request. A product that is too large by itself is left for the event store to refuse.
+ */
+export function splitSellerMarketEvidencePayload(
+  payload: ChannelSellerMarketEvidenceAdmittedPayload,
+  maxBytes: number,
+): readonly ChannelSellerMarketEvidenceAdmittedPayload[] {
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const available = maxBytes - bytes({ ...payload, products: [] });
+  const parts: ChannelSellerMarketEvidenceAdmittedPayload["products"][number][][] = [];
+  let used = Number.POSITIVE_INFINITY;
+  for (const product of payload.products) {
+    // Counted with the comma that separates it from the next one.
+    const size = bytes(product) + 1;
+    if (used + size > available) {
+      parts.push([]);
+      used = 0;
+    }
+    parts.at(-1)!.push(product);
+    used += size;
+  }
+  return parts.map((products) => ({ ...payload, products }));
 }
 
 /** Refuses the whole batch if any number would not fit the seller's projection. */
