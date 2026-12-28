@@ -105,6 +105,7 @@ import {
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { createListingPhotoLines } from "./listing-photo-line";
 import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
@@ -952,6 +953,7 @@ function normalizeAnonymousOwnerId(value: string) {
 }
 
 export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): MarketplaceListingServices {
+  const photoLines = createListingPhotoLines(deps.listingPhotoImageWork);
   const listingCodec = createPassthroughDomainEventCodec<MarketplaceListingEvent>();
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
@@ -1781,36 +1783,41 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       `A listing can carry at most ${gatePolicy.maxListingEvidenceCount} evidence images.`,
     );
     const generatedAt = new Date().toISOString();
-    const photos: MarketplaceListingPhoto[] = [];
-    for (const [index, upload] of params.listingPhotoUploads.entries()) {
-      const contentType = upload.contentType.toLowerCase();
-      assert(
-        LISTING_PHOTO_UPLOAD_CONTENT_TYPES.has(contentType),
-        "Listing evidence must be JPEG, PNG, or WebP images.",
-      );
-      assert(upload.body.byteLength > 0, "Listing photo uploads cannot be empty.");
-      assert(
-        upload.body.byteLength <= gatePolicy.maxListingEvidenceUploadBytes,
-        `Listing photo uploads cannot exceed ${maxListingEvidenceUploadMb} MB.`,
-      );
+    const photoStorage = deps.listingPhotoStorage;
+    const photos = await photoLines.upload(params.accountId, async (imageWork) => {
+      const photos: MarketplaceListingPhoto[] = [];
+      for (const [index, upload] of params.listingPhotoUploads.entries()) {
+        const contentType = upload.contentType.toLowerCase();
+        assert(
+          LISTING_PHOTO_UPLOAD_CONTENT_TYPES.has(contentType),
+          "Listing evidence must be JPEG, PNG, or WebP images.",
+        );
+        assert(upload.body.byteLength > 0, "Listing photo uploads cannot be empty.");
+        assert(
+          upload.body.byteLength <= gatePolicy.maxListingEvidenceUploadBytes,
+          `Listing photo uploads cannot exceed ${maxListingEvidenceUploadMb} MB.`,
+        );
 
-      const photoId = createId("lpho");
-      photos.push(
-        await normalizeListingPhoto({
-          sourceBody: upload.body,
-          storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
-          photoId,
-          originalFilename: upload.originalFilename,
-          altText: upload.altText ?? null,
-          slotId: upload.slotId ?? null,
-          viewKind: upload.viewKind ?? null,
-          capturedAt: upload.capturedAt ?? null,
-          sortOrder: existingActiveCount + index,
-          generatedAt,
-          photoStorage: deps.listingPhotoStorage,
-        }),
-      );
-    }
+        const photoId = createId("lpho");
+        photos.push(
+          await normalizeListingPhoto({
+            sourceBody: upload.body,
+            storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
+            photoId,
+            originalFilename: upload.originalFilename,
+            altText: upload.altText ?? null,
+            slotId: upload.slotId ?? null,
+            viewKind: upload.viewKind ?? null,
+            capturedAt: upload.capturedAt ?? null,
+            sortOrder: existingActiveCount + index,
+            generatedAt,
+            photoStorage,
+            imageWork,
+          }),
+        );
+      }
+      return photos;
+    });
 
     assertEvidenceCountAndBytesWithinBudget({
       existingEvidence,
@@ -2584,12 +2591,18 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       const photo = listing.evidence.find((entry) => entry.photoId === params.photoId && entry.status === "active");
       if (!photo) return null;
       assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
-      const source = await deps.listingPhotoStorage.getObject(photo.assetSet.source.storageKey);
-      if (!source) return null;
-      const body = await sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
-        .flatten({ background: LISTING_PHOTO_JPEG_BACKGROUND })
-        .jpeg({ quality: LISTING_PHOTO_JPEG_QUALITY })
-        .toBuffer();
+      const photoStorage = deps.listingPhotoStorage;
+      const body = await photoLines.download(params.accountId, (imageWork) =>
+        imageWork(async () => {
+          const source = await photoStorage.getObject(photo.assetSet.source.storageKey);
+          if (!source) return null;
+          return sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
+            .flatten({ background: LISTING_PHOTO_JPEG_BACKGROUND })
+            .jpeg({ quality: LISTING_PHOTO_JPEG_QUALITY })
+            .toBuffer();
+        }),
+      );
+      if (!body) return null;
       assert(body.byteLength <= LISTING_PHOTO_JPEG_MAX_BYTES, "Listing photo JPEG exceeds the byte budget.");
       return { body, etag: `"${createHash("sha256").update(body).digest("hex")}"` };
     },
@@ -2630,20 +2643,24 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       );
 
       const photoId = createId("lpho");
-      const replacement = await normalizeListingPhoto({
-        sourceBody: params.upload.body,
-        storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
-        photoId,
-        originalFilename: params.upload.originalFilename,
-        altText: params.upload.altText ?? target.altText,
-        slotId: params.slotId ?? target.slotId,
-        viewKind: params.viewKind ?? target.viewKind,
-        capturedAt: params.capturedAt ?? null,
-        replacesPhotoId: target.photoId,
-        sortOrder: target.sortOrder,
-        generatedAt: new Date().toISOString(),
-        photoStorage: deps.listingPhotoStorage,
-      });
+      const photoStorage = deps.listingPhotoStorage;
+      const replacement = await photoLines.upload(params.accountId, (imageWork) =>
+        normalizeListingPhoto({
+          sourceBody: params.upload.body,
+          storageBaseKey: listingPhotoStorageBaseKey(params.listingId, photoId),
+          photoId,
+          originalFilename: params.upload.originalFilename,
+          altText: params.upload.altText ?? target.altText,
+          slotId: params.slotId ?? target.slotId,
+          viewKind: params.viewKind ?? target.viewKind,
+          capturedAt: params.capturedAt ?? null,
+          replacesPhotoId: target.photoId,
+          sortOrder: target.sortOrder,
+          generatedAt: new Date().toISOString(),
+          photoStorage,
+          imageWork,
+        }),
+      );
 
       // Governance is evaluated against the post-replacement active set: the
       // demoted target no longer counts, the replacement does.

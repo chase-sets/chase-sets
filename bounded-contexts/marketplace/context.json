@@ -855,6 +855,11 @@
       "purpose": "Store normalized Marketplace Listing Photo WebP assets and read retained sources for authenticated JPEG downloads without making Marketplace own object-storage infrastructure."
     },
     {
+      "portName": "listingPhotoImageWork",
+      "providedBy": "platform-api",
+      "purpose": "Decode and encode one Listing Photo at a time inside the memory the API process shares with support and return evidence images. Absent, Marketplace still works on one photo at a time."
+    },
+    {
       "portName": "rateLimitPolicyResolver",
       "providedBy": "platform-operations",
       "purpose": "Resolve the runtime-configurable rate-limit policy for anonymous listing-draft capture, public standard-terms preview, and authenticated Listing Photo JPEG downloads without Marketplace querying Platform Operations storage."

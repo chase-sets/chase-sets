@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { openSupportEvidenceCanonicalizer } from "@chase-sets/platform-operations/server";
 
+import { createImageWorkBudget } from "../src/image-work-budget";
 import {
   createPlatformBootstrapStoragePorts,
   createSupportEvidenceAttachmentStorage,
@@ -176,5 +177,39 @@ describe("platform bootstrap storage ports", () => {
     });
     await openPlatformSupportEvidenceCanonicalizer(false);
     expect(openSupportEvidenceCanonicalizer).toHaveBeenLastCalledWith({ productionLike: false });
+  });
+
+  it("redraws support evidence two at a time inside the budget it shares with listing photos", async () => {
+    const finish: (() => void)[] = [];
+    const canonicalize = vi.fn(
+      () =>
+        new Promise<{ kind: "rejected"; code: "undecodable" }>((resolve) =>
+          finish.push(() => resolve({ kind: "rejected", code: "undecodable" })),
+        ),
+    );
+    vi.mocked(openSupportEvidenceCanonicalizer).mockResolvedValueOnce({
+      status: "uncertified-development",
+      fingerprint: {} as never,
+      canonicalize,
+    });
+    const { listingPhoto, evidenceRedraw } = createImageWorkBudget();
+    const queue = await openPlatformSupportEvidenceCanonicalizer(false, evidenceRedraw);
+    let photoDone = () => {};
+    const photo = listingPhoto(() => new Promise<void>((resolve) => (photoDone = resolve)));
+    const redraws = [1, 2, 3].map((byte) =>
+      queue.canonicalize({ body: Uint8Array.of(byte), declaredContentType: "image/jpeg" }),
+    );
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+    await turn();
+    expect(canonicalize).not.toHaveBeenCalled();
+    photoDone();
+    await photo;
+    await turn();
+    expect(canonicalize).toHaveBeenCalledTimes(2);
+    finish.splice(0).forEach((done) => done());
+    await turn();
+    finish.splice(0).forEach((done) => done());
+    await expect(Promise.all(redraws)).resolves.toHaveLength(3);
   });
 });

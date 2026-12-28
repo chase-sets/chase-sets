@@ -8609,6 +8609,7 @@ export const englishTranslations = {
   "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole-number order capacity of at least 1.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
+  "marketplace.features.listings.api.route.error.photosBusy": "Too many photos are being processed right now. Try again in a minute.",
   "marketplace.features.listings.api.route.error.priceCurrencyInvalid": "Choose a valid three-letter currency code.",
   "marketplace.features.listings.api.route.error.quantityExceedsStock": "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
   "marketplace.features.listings.api.route.error.shippingMeasureMissing": "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.",

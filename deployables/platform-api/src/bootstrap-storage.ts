@@ -13,6 +13,7 @@ import {
 } from "@chase-sets/platform-operations/server";
 
 import type { PlatformApiBootstrapConfig } from "./config";
+import { createImageWorkBudget } from "./image-work-budget";
 
 export function createPlatformBootstrapStoragePorts(
   config: Pick<PlatformApiBootstrapConfig, "catalogAssetStorage" | "listingPhotoStorage">,
@@ -61,7 +62,10 @@ function privateStoreClient(config: S3ObjectStorageOptions) {
   );
 }
 
-export async function openPlatformSupportEvidenceCanonicalizer(productionLike: boolean) {
+export async function openPlatformSupportEvidenceCanonicalizer(
+  productionLike: boolean,
+  imageWork: ReturnType<typeof createImageWorkBudget>["evidenceRedraw"] = createImageWorkBudget().evidenceRedraw,
+) {
   const canonicalizer = await openSupportEvidenceCanonicalizer({ productionLike });
   if (productionLike && canonicalizer.status !== "certified") {
     getObservabilityRuntime().logger.warn("Support evidence canonicalizer is unavailable.", {
@@ -69,5 +73,7 @@ export async function openPlatformSupportEvidenceCanonicalizer(productionLike: b
       fingerprint: canonicalizer.fingerprint,
     });
   }
-  return createSupportEvidenceCanonicalizationQueue(canonicalizer);
+  return createSupportEvidenceCanonicalizationQueue({
+    canonicalize: (input) => imageWork(() => canonicalizer.canonicalize(input)),
+  });
 }

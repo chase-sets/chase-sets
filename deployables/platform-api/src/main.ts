@@ -110,6 +110,7 @@ import { closePlatformApiPools, createPlatformApiRuntimePools, runPlatformApiSta
 import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "./realtime-composition";
 import { buildDiscoverySuggestionHostPorts } from "./discovery-suggestion-reader";
 import { createSupportEvidenceAttachmentStorage, openPlatformSupportEvidenceCanonicalizer } from "./bootstrap-storage";
+import { createImageWorkBudget } from "./image-work-budget";
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
 registerPostWriteConsistencyRecorder(recordPostWriteConsistencyEvent);
@@ -277,8 +278,10 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
   };
   const returnIntakeEvidenceStorage = createReturnIntakeEvidenceStorage(config.listingPhotoStorage);
   const supportEvidenceAttachmentStorage = createSupportEvidenceAttachmentStorage(config.listingPhotoStorage);
+  const imageWork = createImageWorkBudget();
   const supportEvidenceCanonicalizer = await openPlatformSupportEvidenceCanonicalizer(
     ["production", "staging", "preview"].includes(config.deploymentEnvironment ?? "dev"),
+    imageWork.evidenceRedraw,
   );
 
   if (config.paymentProcessor.kind === "fake") {
@@ -341,6 +344,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       checkoutObservabilityTelemetry,
       waitlistAnalyticsRecorder,
       listingPhotoStorage,
+      listingPhotoImageWork: imageWork.listingPhoto,
       listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
       supportEvidenceAttachmentStorage,

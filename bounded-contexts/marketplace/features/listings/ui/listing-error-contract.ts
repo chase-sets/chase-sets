@@ -97,6 +97,11 @@ export const listingErrorContract = {
     code: "listing_evidence_invalid",
     copy: "marketplace.features.listings.api.route.error.evidenceInvalid",
   },
+  "photos-busy": {
+    status: 503,
+    code: "listing_photos_busy",
+    copy: "marketplace.features.listings.api.route.error.photosBusy",
+  },
   "listing-gate-policy-invalid": {
     status: 400,
     code: "listing_gate_policy_invalid",

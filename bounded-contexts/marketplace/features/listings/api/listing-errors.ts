@@ -5,6 +5,7 @@ import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-pri
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
 import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error-contract";
+import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { MarketplaceListingEvidenceIncompleteError, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
@@ -77,6 +78,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
         return null;
     }
   }
+  if (error instanceof ListingPhotosBusyError) return "photos-busy";
   if (error instanceof MarketplaceAttemptError)
     return error.code === "invalid_attempt"
       ? "attempt-invalid"
@@ -104,6 +106,6 @@ export function listingErrorResponse(error: unknown, allowed: readonly ListingEr
         : {};
   return new Response(JSON.stringify({ error: { code: entry.code, message: t(entry.copy), ...details } }), {
     status: entry.status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(code === "photos-busy" ? { "Retry-After": "60" } : {}) },
   });
 }

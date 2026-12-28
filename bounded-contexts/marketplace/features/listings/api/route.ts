@@ -15,6 +15,7 @@ import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { toMarketplaceItemListingRow } from "../read-model/queries";
 import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
+import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
 import { t } from "@chase-sets/localization";
@@ -699,7 +700,13 @@ export function createAccountListingRoutes(
     }
     const rateLimit = await jpegRateLimiter.check(access.actor.accountId);
     if (rateLimit.limited) return rateLimitExceededJsonResponse(LISTING_PHOTO_JPEG_RATE_LIMIT_SURFACE, rateLimit);
-    const jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    let jpeg: Awaited<ReturnType<typeof services.getListingPhotoJpeg>>;
+    try {
+      jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    } catch (error) {
+      if (error instanceof ListingPhotosBusyError) return listingErrorResponse(error, ["photos-busy"]);
+      throw error;
+    }
     if (!jpeg) {
       return c.json(
         { error: { code: "not_found", message: t("marketplace.features.listings.api.route.listing.not.found") } },
@@ -1373,6 +1380,7 @@ export function createAccountListingRoutes(
         "shipping-measure-missing",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
         ...authoredTextListingErrors,
         ...listingAttemptErrors,
       ]);
@@ -1422,6 +1430,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1556,6 +1565,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
         ...authoredTextListingErrors,
       ]);
     }
