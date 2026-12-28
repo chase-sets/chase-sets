@@ -23,7 +23,7 @@ import { buildFulfillmentOrderProjectionHandlers } from "../integrations/source/
 import { createFulfillmentShipmentRuntime } from "./runtime";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { parseAdmissionIdentity } from "@chase-sets/order-groups";
-import { ShipmentAdmissionBusyError } from "../domain/common";
+import { FulfillmentDomainError, ShipmentAdmissionBusyError } from "../domain/common";
 import { ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
 
 describe("Shipment Group admission authority", () => {
@@ -1290,6 +1290,80 @@ describe("fulfillment shipment runtime", () => {
     const raised = latest();
     expect(raised).not.toEqual(labelled);
     await expect(recover(problem)).resolves.toMatchObject({ receiptKind: "shipment-attempt", commitReceipt: raised });
+  });
+
+  it("answers a lookup the same for a missing shipment and another seller's, whatever that one holds", async () => {
+    const memory = createInMemoryEventStore();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createPostageOperationDb() as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+    await seedPackedShipmentAggregate(services, context, "shp_2");
+    await memory.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_2",
+      expectedVersion: 4,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+    const recover = (shipmentId: string, sellerAccountId: string, tenantId = "tnt_test") =>
+      services.recoverShipmentMutation(
+        { shipmentId, sellerAccountId, mutationAttemptId: "618f47d2-9d2a-4d68-8f33-6fb718c7829c" },
+        { ...context, tenantId: tenantId as never },
+      );
+
+    for (const lookup of [
+      () => recover("shp_missing", "acc_other"),
+      () => recover("shp_1", "acc_other"),
+      () => recover("shp_2", "acc_other"),
+      () => recover("shp_2", "acc_seller", "tnt_other"),
+    ]) {
+      await expect(lookup()).rejects.toThrow(new FulfillmentDomainError("Shipment mutation recovery is unavailable."));
+    }
+    await expect(recover("shp_2", "acc_seller")).rejects.toThrow("Unhandled variant: fulfillment.shipment.repainted");
+  });
+
+  it("refuses a label address that lacks a field as the seller's to correct", async () => {
+    const memory = createInMemoryEventStore();
+    const purchaseUspsLabel = vi.fn();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createPostageOperationDb() as never,
+      postageLabelProvider: { providerName: "synthetic-postage", providerMode: "test", purchaseUspsLabel } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+
+    const refused = await services
+      .purchaseUspsLabel(
+        {
+          shipmentId: "shp_1",
+          sellerAccountId: "acc_seller",
+          serviceLevel: "USPS_GROUND_ADVANTAGE",
+          recipient: {
+            name: "Buyer",
+            street1: "2 Market St",
+            city: "",
+            state: "IL",
+            postalCode: "60601",
+            country: "US",
+          },
+        },
+        context,
+      )
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(FulfillmentDomainError);
+    expect(refused).toMatchObject({ message: expect.stringMatching(/city is required\.$/) });
+    expect(purchaseUspsLabel).not.toHaveBeenCalled();
   });
 
   it("closes a fresh operation without buying when the stored shipment is cancelled behind its page row", async () => {
