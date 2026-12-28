@@ -341,7 +341,6 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     connectorOAuth?: ConnectorOAuthService;
     /** For a host that ends pairings but never serves an extension. */
     connectorPairingRevocation?: ConnectorPairingRevocation;
-    readyToShipCanaryOwnerUserId?: string;
     connectionConsumers?: ConnectionConsumerTopology;
     /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
@@ -454,7 +453,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       oauth: ports?.connectorOAuth,
       pairingRevocation: ports?.connectorPairingRevocation,
-      readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
       connectionEpochs,
       beforeConnectionLock: ebayConnection.beforeConnectionLock,
       disconnectEffect: ebayConnection.disconnectEffect,
@@ -770,7 +768,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           authority: connectorFeed,
           outboundSync,
           registry: channelProviderRegistry,
-          readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
           stagedRuns: tcgplayerCsv,
           resolvePolicy: () => policies.resolvePolicy(connectorTransportPolicy),
           ...(ports.channelSkuReads ? { skuReads: ports.channelSkuReads } : {}),

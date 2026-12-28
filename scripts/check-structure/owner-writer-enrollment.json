@@ -1248,6 +1248,17 @@
     },
     {
       "file": "bounded-contexts/identity/api.ts",
+      "symbol": "disablePasskeySignInForAuth",
+      "sink": "services.users.commandHandler",
+      "ordinal": 1,
+      "keys": ["user"],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/identity/api.ts::disablePasskeySignInForAuth",
+      "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
+      "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
+    },
+    {
+      "file": "bounded-contexts/identity/api.ts",
       "symbol": "enablePasswordCredentialForAuth",
       "sink": "services.users.commandHandler",
       "ordinal": 1,

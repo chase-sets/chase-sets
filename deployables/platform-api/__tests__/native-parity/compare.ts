@@ -208,8 +208,13 @@ export class Comparison {
   readonly twins = new Twins();
   readonly #differences: string[] = [];
   #asked = 0;
+  /** Reads that were to wait and did not, by handled events: on both sides, and on one only. */
+  readonly early = { both: 0, typescript: 0 };
 
-  constructor(private readonly ports: Ports) {}
+  constructor(
+    private readonly ports: Ports,
+    private readonly handledEvents = false,
+  ) {}
 
   get asked() {
     return this.#asked;
@@ -252,6 +257,12 @@ export class Comparison {
     this.#asked += 1;
     const answers = await this.ask(ask, door);
     const { typescript, native } = answers;
+    if (this.handledEvents && status === 503 && typescript.status === 200) {
+      // The native host has no address of some sources, and waits for those as before.
+      this.early[native.status === 503 ? "typescript" : "both"] += 1;
+      if (native.status === 503) return answers;
+      status = 200;
+    }
     if (typescript.status !== status || native.status !== status)
       this.note(
         name,
@@ -281,7 +292,8 @@ export class Comparison {
   async alone(name: string, side: Side, ask: Ask, door: Door = "front", status?: number): Promise<Answer> {
     this.#asked += 1;
     const answer = await send(this.ports()[side][door], ask);
-    if (status !== undefined && answer.status !== status)
+    const isEarly = this.handledEvents && status === 503 && answer.status === 200;
+    if (status !== undefined && answer.status !== status && !isEarly)
       this.note(name, `${side} answered ${answer.status}, not ${status}: ${answer.text.slice(0, 300)}`);
     return answer;
   }

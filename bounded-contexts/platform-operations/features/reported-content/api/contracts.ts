@@ -7,7 +7,7 @@ import {
   type PlatformOperationsReportedContentModerationActionFor,
   type PlatformOperationsReportedContentTargetType,
 } from "@chase-sets/event-core/public-event-payloads";
-import { parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
+import { parseAccountId } from "@chase-sets/primitives/typed-ids";
 
 export type ReportedContentQueueStatus =
   | "needs-review"
@@ -111,7 +111,7 @@ export function parseReportedContentModerationCommand(
 function isTargetIdFor(targetType: ReportedContentTargetType, targetId: string): boolean {
   if (targetType !== "account-profile") return true;
   try {
-    parseStrictTypedUlid(targetId, "acc");
+    parseAccountId(targetId);
     return true;
   } catch {
     return false;

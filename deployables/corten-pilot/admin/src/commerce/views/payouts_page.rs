@@ -22,7 +22,8 @@ use platform::{
 use crate::{
     commerce::{
         money, money_display,
-        payouts::{FILTERS, MoneyHealth, OperationsAttention, OperationsScreen, Payout, Run, payout_href, url},
+        payouts::{ClosedWallet, FILTERS, MoneyHealth, OperationsAttention, OperationsScreen, Payout, Run, payout_href, url},
+        wallet,
     },
     text::{Com, Ops, Pilot},
     views::{LiveStatus, LiveWords, toned_by_name},
@@ -82,10 +83,94 @@ fn OpenPayout<'a>(column: &'a str, label: &'a str, href: Option<String>) -> impl
     }
 }
 
+/// The closed accounts whose wallet still has or owes money. `rows` is none when they could not be
+/// read, which is not the same as no such account. Each links its wallet for a viewer who may open it.
+#[component(css = MoneyHealthPage)]
+fn ClosedWallets<'a>(t: Com, p: Pilot, rows: Option<&'a [ClosedWallet]>, total: u64, wallets: bool) -> impl Render {
+    let wallet = |id: &'a str| wallets.then(|| wallet::url::Wallet { id, view: wallet::url::View::default() });
+    html! {
+        <section class={KitCard { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby="mh-closed">
+            <header class={CardHeader {}}><h2 id="mh-closed">{p.closed_wallets_title()}</h2></header>
+            <div class={CardContent {}}>
+                match rows {
+                    None => {
+                        <KitAlert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                            <p>{p.closed_wallets_unread()}</p>
+                        </KitAlert>
+                    }
+                    Some([]) => <Empty title={p.closed_wallets_none()} description={p.closed_wallets_none_about()} />,
+                    Some(rows) => {
+                        <p class={Muted}>{p.closed_wallets_about()}</p>
+                        <div class={crate::views::TableSheet::PLAIN}>
+                            <KitTable layout={TableLayout::Stack}>
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">{p.closed_wallets_account()}</th>
+                                            <th scope="col">{p.closed_wallets_sales()}</th>
+                                            <th scope="col">{p.closed_wallets_pending()}</th>
+                                            <th scope="col">{p.closed_wallets_added()}</th>
+                                            <th scope="col">{p.closed_wallets_since()}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        for row in rows {
+                                            <tr>
+                                                <td>
+                                                    <CellLabel>{p.closed_wallets_account()}</CellLabel>
+                                                    <p class={(Strong, Words)}>
+                                                        if let Some(href) = &wallet(&row.account_id) {
+                                                            <a href={href}>{&row.account_id}</a>
+                                                        } else {
+                                                            {&row.account_id}
+                                                        }
+                                                    </p>
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{p.closed_wallets_sales()}</CellLabel>
+                                                    {money_display(t, &row.available_balance_amount, &row.currency_code)}
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{p.closed_wallets_pending()}</CellLabel>
+                                                    {money_display(t, &row.pending_balance_amount, &row.currency_code)}
+                                                </td>
+                                                <td class={Number}>
+                                                    <CellLabel>{p.closed_wallets_added()}</CellLabel>
+                                                    {money_display(t, &row.prepaid_balance_amount, &row.currency_code)}
+                                                </td>
+                                                <td>
+                                                    <CellLabel>{p.closed_wallets_since()}</CellLabel>
+                                                    {row.updated_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at))}
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </KitTable>
+                        </div>
+                        if total > rows.len() as u64 {
+                            <p class={Muted}>
+                                {p.access_showing(crate::text::pilot::AccessShowing { shown: rows.len(), total })}
+                            </p>
+                        }
+                    }
+                }
+            </div>
+        </section>
+    }
+}
+
 /// Money Health. Top to bottom: the header, the platform balance forecast, the provider's
-/// diagnostics, negative balances, the payouts needing attention and recent reconciliation.
+/// diagnostics, negative balances, closed accounts with money, the payouts needing attention and
+/// recent reconciliation.
 #[component(css)]
-pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<&'a str>) -> impl Render {
+pub fn MoneyHealthPage<'a>(
+    t: Com,
+    p: Pilot,
+    screen: &'a MoneyHealth,
+    wallets: bool,
+    marketplace: Option<&'a str>,
+) -> impl Render {
     let forecast = &screen.platform_balance_forecast;
     let health = &screen.provider_health;
     let diagnostics = [
@@ -231,6 +316,15 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
                     }
                 </div>
             </section>
+            if screen.closed_account_balances_status.is_some() {
+                <ClosedWallets
+                    t={t}
+                    p={p}
+                    rows={screen.closed_account_balances.as_deref()}
+                    total={screen.closed_account_balances_total.unwrap_or_default()}
+                    wallets={wallets}
+                />
+            }
             <section class={KitCard { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby="mh-payouts">
                 <header class={CardHeader {}}><h2 id="mh-payouts">{t.mh_payouts_needing_attention()}</h2></header>
                 <div class={CardContent {}}>

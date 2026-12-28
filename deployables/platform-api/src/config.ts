@@ -228,6 +228,7 @@ export type PlatformApiReadConsistencyConfig = Readonly<{
   pollIntervalMs: number;
   exactDependencyMode: ReadConsistencyExactDependencyMode;
   routeTuning: readonly ReadConsistencyRouteTuning[];
+  handledEventsOnly: boolean;
   wakeBeforeWaitEnabled: boolean;
   readinessNotificationsEnabled: boolean;
 }>;
@@ -731,6 +732,7 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       pollIntervalMs: getRequiredPositiveNumberEnv("READ_CONSISTENCY_POLL_INTERVAL_MS", 75),
       exactDependencyMode: getReadConsistencyExactDependencyModeEnv("READ_CONSISTENCY_EXACT_DEPENDENCY_MODE"),
       routeTuning: loadReadConsistencyRouteTuning(),
+      handledEventsOnly: getBooleanEnv("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED", false),
       wakeBeforeWaitEnabled: getBooleanEnv("READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED", true),
       readinessNotificationsEnabled: getBooleanEnv("READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED", false),
     },

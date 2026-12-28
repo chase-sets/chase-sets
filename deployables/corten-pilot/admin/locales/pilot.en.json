@@ -122,6 +122,15 @@
     "to_ship_tell_seller": "Tell the seller before you close it.",
     "to_ship_none": "We found no orders waiting to ship.",
     "to_ship_unknown": "We couldn't count the orders this account still has to ship. Check with the seller before you close it.",
+    "close_reason": "Why are you closing it?",
+    "close_choose": "Choose a reason",
+    "close_policy": "They broke our policies",
+    "close_fulfillment": "They didn't ship orders",
+    "close_payment_risk": "Payment risk",
+    "close_identity": "We couldn't verify who they are",
+    "close_seller": "The seller asked us to",
+    "close_another": "Another reason",
+    "close_wallet": "If the wallet still has or owes money, only the first four reasons close the account. The money then shows in Money Health for you to settle.",
     "shipping": "Shipping",
     "shipping_about": "A seller can confirm a sale from their Sell List only when shipping is on for the label choice they saved.",
     "shipping_waiting": "This seller has saved their shipping setup and can't confirm a sale until shipping is on for it.",
@@ -179,6 +188,18 @@
   },
   "payout": {
     "check_again": "Check again"
+  },
+  "closed_wallets": {
+    "title": "Closed accounts with money to settle",
+    "about": "Nobody can sign in to a closed account. Settle what is left with its owner, then record it as an adjustment in the wallet.",
+    "none": "No closed account has money left",
+    "none_about": "A closed account whose wallet has or owes money appears here.",
+    "unread": "We couldn't read which closed accounts still have money. Reload to try again.",
+    "account": "Account",
+    "sales": "From sales",
+    "pending": "Not available yet",
+    "added": "Added by card",
+    "since": "Unchanged since"
   },
   "chart": {
     "empty_title": "No data yet",

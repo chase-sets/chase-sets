@@ -195,7 +195,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.projectionOperations.behind": "Behind",
   "platformOperations.projectionOperations.backToOperations": "Back to projection operations",
   "platformOperations.projectionOperations.blockedStreams": "Blocked streams",
-  "platformOperations.projectionOperations.blockedStreamDetailTitle": "{projection} / {stream}",
+  "platformOperations.projectionOperations.blockedStream": "Blocked stream",
   "platformOperations.projectionOperations.cancel": "Cancel",
   "platformOperations.projectionOperations.catalog": "Catalog",
   "platformOperations.projectionOperations.caughtUp": "Caught up",
@@ -222,6 +222,8 @@ export const platformOperationsEnglishTranslations = {
     "The realtime connection for a watched operation dropped. Its state may be frozen until it reconnects.",
   "platformOperations.projectionOperations.connectionStaleSince": "Stale since {value}",
   "platformOperations.projectionOperations.context": "Context",
+  "platformOperations.projectionOperations.copied": "Copied",
+  "platformOperations.projectionOperations.copyId": "Copy ID",
   "platformOperations.projectionOperations.count": "Count",
   "platformOperations.projectionOperations.deferred": "Deferred",
   "platformOperations.projectionOperations.description":
@@ -349,6 +351,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.projectionOperations.state": "State",
   "platformOperations.projectionOperations.statusSource": "Status source",
   "platformOperations.projectionOperations.stream": "Stream",
+  "platformOperations.projectionOperations.subscriptionDetailTitle": "{projection} from {source}",
   "platformOperations.projectionOperations.subscriptions": "Subscriptions",
   "platformOperations.projectionOperations.subscriptionMatrix": "Subscription matrix",
   "platformOperations.projectionOperations.subscriptionMatrixDescription":
@@ -369,6 +372,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.projectionOperations.wakeUnavailable": "Push-wake status unavailable",
   "platformOperations.projectionOperations.wakeUnavailableDescription":
     "The API host did not return push-wake status. This is expected briefly during deploys; otherwise check the API host logs.",
+  "platformOperations.projectionOperations.worker": "Worker",
   "platformOperations.projectionOperations.workers": "Workers",
   "platformOperations.projectionOperations.yes": "yes",
   "platformOperations.reportedContent.action": "Action",
@@ -391,6 +395,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.reportedContent.actionLabel.withdrawReview": "withdraw review",
   "platformOperations.reportedContent.actionLabel.withdrawReviewReply": "withdraw reply",
   "platformOperations.reportedContent.actionNote": "Action note",
+  "platformOperations.reportedContent.actionRefused": "{action} was refused. {reason}",
   "platformOperations.reportedContent.allStatuses": "All statuses",
   "platformOperations.reportedContent.allTargets": "All targets",
   "platformOperations.reportedContent.applyFilters": "Apply filters",
@@ -403,7 +408,9 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.reportedContent.detailDescription":
     "Reports are grouped by reported target for moderation review.",
   "platformOperations.reportedContent.detailMetaTitle": "{targetType} {targetId} | Reported Content",
-  "platformOperations.reportedContent.detailTitle": "{targetType} {targetId}",
+  "platformOperations.reportedContent.detailTitle.accountProfile": "Reported account profile",
+  "platformOperations.reportedContent.detailTitle.listing": "Reported listing",
+  "platformOperations.reportedContent.detailTitle.review": "Reported review",
   "platformOperations.reportedContent.distinctReporters": "Distinct reporters",
   "platformOperations.reportedContent.emptyDescription":
     "Reported listings, reviews and account profiles appear here after submission.",

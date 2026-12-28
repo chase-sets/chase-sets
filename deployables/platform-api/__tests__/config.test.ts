@@ -191,6 +191,7 @@ function resetConfigEnv() {
   delete process.env.READ_CONSISTENCY_POLL_INTERVAL_MS;
   delete process.env.READ_CONSISTENCY_EXACT_DEPENDENCY_MODE;
   delete process.env.READ_CONSISTENCY_ROUTE_TUNING_JSON;
+  delete process.env.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED;
   delete process.env.READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED;
   delete process.env.READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED;
   delete process.env.NODE_ENV;
@@ -450,6 +451,7 @@ describe("platform api config", () => {
       pollIntervalMs: 75,
       exactDependencyMode: "enabled",
       routeTuning: defaultCriticalReadConsistencyRouteTuning,
+      handledEventsOnly: false,
       wakeBeforeWaitEnabled: true,
       readinessNotificationsEnabled: false,
     });
@@ -1321,9 +1323,17 @@ describe("platform api config", () => {
           exactDependencyMode: "enabled",
         },
       ],
+      handledEventsOnly: false,
       wakeBeforeWaitEnabled: true,
       readinessNotificationsEnabled: false,
     });
+  });
+
+  it("waits only for handled events when its environment flag says so", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    process.env.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED = "true";
+
+    expect(loadConfig().readConsistency?.handledEventsOnly).toBe(true);
   });
 
   it("enables read consistency wake-before-wait from its environment flag", () => {
