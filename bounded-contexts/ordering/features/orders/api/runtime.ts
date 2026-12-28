@@ -148,6 +148,8 @@ import {
   type OrderSourceClaim,
 } from "./order-source-claims";
 
+const sellerOrderCapacityReachedReason = "Seller has reached their Order Capacity limit.";
+
 export type TaxDestinationAddress = AddressSnapshot;
 
 export type TaxQuote = Readonly<{
@@ -2315,13 +2317,16 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
   ) => {
     const shippingRates = await deps.shippingRatesResolver();
     const taxAdjustedPlan = await buildAcceptedOfferPlan(params, shippingRates);
-    return createOrdersFromPlan(
+    const result = await createOrdersFromPlan(
       params.buyerAccountId,
       taxAdjustedPlan,
       normalizeAddressSnapshot(params.shippingDestinationSnapshot, "Shipping destination"),
       context,
       params.orderIdsOverride,
     );
+    // An accepted Offer may exceed the limit, so this never happens; without it the sale would be lost silently.
+    if (result.rejectedSellerAccountIds.length > 0) throw new OrderingDomainError(sellerOrderCapacityReachedReason);
+    return result;
   };
 
   const createOrdersFromAcceptedOfferBatch: OrderingOrderServices["createOrdersFromAcceptedOfferBatch"] = async (
@@ -2454,6 +2459,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         group.shippingDestinationSnapshot,
         context,
       );
+      if (buyerOrderResult.rejectedSellerAccountIds.length > 0) {
+        throw new OrderingDomainError(sellerOrderCapacityReachedReason);
+      }
       orderIds.push(...buyerOrderResult.orderIds);
     }
 

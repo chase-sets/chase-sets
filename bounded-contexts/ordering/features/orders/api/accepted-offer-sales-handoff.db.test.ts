@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineBoundedContextModule, type BcApiEntry } from "@chase-sets/bounded-context-module";
-import { attachReadConsistencyMiddleware, bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  attachReadConsistencyMiddleware,
+  bootstrapContextDatabase,
+  resetProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createAccountUserTestRequestContext,
@@ -137,7 +141,8 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
         runner.projectionName,
       ),
     );
-    return { reaction, projection, supplyInputs, app, services };
+    const reactionGroup = runtime.projectionGroups.find((group) => group.projectionName === reactionName)!;
+    return { reaction, reactionGroup, projection, supplyInputs, app, services };
   }
 
   async function supply(suffix: string, inputs: readonly ("inventory" | "listing")[] = ["inventory", "listing"]) {
@@ -554,6 +559,94 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
       expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
       expect(await blockedReasons()).toEqual([]);
     });
+
+    /** Refuses a row in the database, after everything the same run wrote before it. */
+    async function failWhen(table: "event_store_events" | "ordering_seller_open_order_claims", condition: string) {
+      await pools.ordering.query(`
+        CREATE FUNCTION fail_test_order() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF ${condition} THEN RAISE EXCEPTION 'test-only refusal'; END IF;
+          RETURN NEW;
+        END $$`);
+      await pools.ordering.query(
+        `CREATE TRIGGER fail_test_order BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION fail_test_order()`,
+      );
+      return () => pools.ordering.query(`DROP TRIGGER fail_test_order ON ${table}`);
+    }
+
+    it.each([
+      ["single", "its Order can't be written"],
+      ["batch", "the second buyer's Order can't be written"],
+      ["batch", "the second buyer is refused"],
+    ] as const)("keeps nothing of a %s acceptance when %s, and orders all of it later", async (kind, failure) => {
+      const runtime = compose();
+      await cap(1);
+      await openOrders(1);
+      const blocks = failure === "the second buyer is refused";
+      const otherBuyer = "acc_handoff_other_buyer";
+      const batch = kind === "batch" ? { acceptanceBatchId: "batch_part_way", acceptanceBatchSize: 2 } : {};
+      const offers = [
+        ...(kind === "batch" ? [{ ...(await supply("part_way_first")), ...batch }] : []),
+        { ...(await supply("part_way_last")), ...batch, buyerAccountId: otherBuyer },
+      ];
+      const allow = blocks
+        ? await failWhen(
+            "ordering_seller_open_order_claims",
+            "(SELECT count(*) FROM ordering_seller_open_order_claims) >= 2",
+          )
+        : await failWhen(
+            "event_store_events",
+            `NEW.event_type = 'ordering.order.created' AND NEW.payload->>'buyerAccountId' = '${otherBuyer}'`,
+          );
+      for (const offer of offers) await accept(offer, "above");
+      const streamId = `marketplace.offer-${offers.at(-1)!.offerId}`;
+      const attempt = () =>
+        blocks ? runtime.reaction.retryBlockedStream(streamId) : runtime.reaction.runOnce().then(() => undefined);
+
+      if (blocks) await runtime.reaction.runOnce();
+      for (let index = 0; index < 3; index++) {
+        if (blocks) expect(await attempt()).toMatchObject({ state: "still-blocked" });
+        else await expect(attempt()).rejects.toThrow("Failed to append events");
+        expect(await createdOrders()).toEqual([]);
+        expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(1);
+        expect(await blockedReasons()).toEqual(
+          blocks ? [{ stream_id: streamId, error_message: "test-only refusal" }] : [],
+        );
+      }
+
+      await allow();
+      await attempt();
+      expect((await createdOrders()).map((order) => order.buyer).sort()).toEqual(
+        offers.map((offer) => offer.buyerAccountId).sort(),
+      );
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(1 + offers.length);
+      expect(await runtime.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+    });
+
+    // The accepted Offer's input row commits with its Order, and neither a rebuild nor a database crash removes it.
+    it.each(["single", "batch"] as const)(
+      "orders a %s acceptance once when its group is rebuilt before the order page shows its order",
+      async (kind) => {
+        const runtime = compose();
+        const offer = {
+          ...(await supply("rebuilt")),
+          ...(kind === "batch" ? { acceptanceBatchId: "batch_rebuilt", acceptanceBatchSize: 1 } : {}),
+        };
+        await accept(offer, "above");
+        await runtime.reaction.runOnce();
+        expect((await pools.ordering.query("SELECT order_id FROM ordering_order_pages")).rows).toEqual([]);
+        await resetProjectionGroup(runtime.reactionGroup);
+        await runtime.reaction.runOnce();
+        expect(await createdOrders()).toHaveLength(1);
+        expect(
+          (
+            await pools.ordering.query(
+              "SELECT relpersistence::text AS persistence FROM pg_class WHERE oid = 'ordering_offer_acceptance_inputs'::regclass",
+            )
+          ).rows,
+        ).toEqual([{ persistence: "p" }]);
+      },
+    );
 
     it.each(["single", "batch"] as const)(
       "orders a %s stream an earlier release blocked at the limit, once it is retried",
