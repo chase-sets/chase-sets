@@ -143,9 +143,6 @@ ALTER TABLE event_store_events
 CREATE INDEX IF NOT EXISTS event_store_events_tenant_global_idx
   ON event_store_events (tenant_id, global_position ASC);
 
-CREATE INDEX IF NOT EXISTS event_store_events_type_idx
-  ON event_store_events (event_type);
-
 CREATE INDEX IF NOT EXISTS event_store_events_type_global_idx
   ON event_store_events (event_type, global_position ASC);
 

@@ -510,7 +510,7 @@ describeDb("applies a migration data step atomically", () => {
 
       const observed = observeForwardedSql(pool);
       await expect(bootstrap([indexMigration], observed.pool, shortLockWaits)).rejects.toThrow("lock_timeout");
-      expect(observed.forwarded.some((entry) => entry.sql.startsWith("DROP INDEX CONCURRENTLY IF EXISTS \"data"))).toBe(
+      expect(observed.forwarded.some((entry) => entry.sql.startsWith('DROP INDEX CONCURRENTLY IF EXISTS "data'))).toBe(
         false,
       );
       expect(await ledgerRows()).toEqual([]);
@@ -591,7 +591,8 @@ describeDb("applies a migration data step atomically", () => {
       ALTER TABLE event_projection_group_generations DROP COLUMN previous_generation_retain_until;
       ALTER TABLE event_subscription_applications DROP COLUMN lease_fencing_token;
       CREATE INDEX event_store_events_stream_idx ON event_store_events (stream_id, stream_version);
-      CREATE INDEX event_store_events_global_idx ON event_store_events (global_position)`);
+      CREATE INDEX event_store_events_global_idx ON event_store_events (global_position);
+      CREATE INDEX event_store_events_type_idx ON event_store_events (event_type)`);
     await pool.query(`DELETE FROM ${SCHEMA_MIGRATIONS_TABLE} WHERE migration_id = ANY($1)`, [
       ["20261228_event_store_table_upgrades", "20261228_event_store_redundant_indexes"],
     ]);
@@ -615,13 +616,20 @@ describeDb("applies a migration data step atomically", () => {
     ]);
     const indexes = await pool.query<{ name: string }>(
       "SELECT indexname AS name FROM pg_indexes WHERE tablename = 'event_store_events' AND indexname = ANY($1)",
-      [["event_store_events_stream_idx", "event_store_events_global_idx", "event_store_events_type_global_idx"]],
+      [
+        [
+          "event_store_events_stream_idx",
+          "event_store_events_global_idx",
+          "event_store_events_type_idx",
+          "event_store_events_type_global_idx",
+        ],
+      ],
     );
     expect(indexes.rows).toEqual([{ name: "event_store_events_type_global_idx" }]);
     expect((await pool.query("SELECT event_id FROM event_store_events")).rows).toEqual([{ event_id: "evt_1" }]);
-    expect(second.forwarded.filter((entry) => /ALTER (TABLE|SEQUENCE)|(CREATE|DROP) INDEX CONC/.test(entry.sql))).toEqual(
-      [],
-    );
+    expect(
+      second.forwarded.filter((entry) => /ALTER (TABLE|SEQUENCE)|(CREATE|DROP) INDEX CONC/.test(entry.sql)),
+    ).toEqual([]);
   });
 
   async function indexState(): Promise<Readonly<{ oid: string; valid: boolean }> | undefined> {

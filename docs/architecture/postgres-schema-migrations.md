@@ -18,6 +18,8 @@ The migration ledger table records:
 
 Ledgered migrations are idempotent by id. If a migration fails before its ledger row is inserted, the next bootstrap retries it. Migration statements must therefore be replay-safe or guard themselves with `IF EXISTS`, `IF NOT EXISTS`, or idempotent predicates.
 
+A `CREATE INDEX CONCURRENTLY` that is interrupted, for example by `lock_timeout`, leaves an invalid index that queries ignore and that `IF NOT EXISTS` accepts as done. The runner therefore drops an invalid index of the same name before a pending concurrent build, unless a session is still building an index on that table, and records the migration only when the index is valid. A bootstrap ends by logging a warning for every other invalid index in the schema. It does not rebuild those: rebuilding a large index could outlast the bootstrap Job. Run `REINDEX INDEX CONCURRENTLY` on it, or drop it when its name ends in `_ccnew` or `_ccold`.
+
 ## Event-Store Migrations
 
 The event-store context/category backfill no longer runs as always-on boot SQL. It is a ledgered migration:
@@ -26,6 +28,10 @@ The event-store context/category backfill no longer runs as always-on boot SQL. 
 - enforce `NOT NULL` after the backfill.
 
 Large `event_store_events` indexes also moved out of boot schema SQL. They run as `CREATE INDEX CONCURRENTLY IF NOT EXISTS` in a ledgered migration, outside an explicit transaction block. This avoids holding write-blocking index locks on the append-only event table during ordinary fleet boot.
+
+The `ALTER SEQUENCE` and `ALTER TABLE` statements that add columns to databases from earlier releases run once, in `20261228_event_store_table_upgrades`. The boot SQL is one query and so one transaction, and even an `ALTER TABLE` that changes nothing locks its table until that transaction ends. Do not add `ALTER TABLE` on an event or subscription table to the boot SQL.
+
+`20261228_event_store_redundant_indexes` drops three indexes on `event_store_events` that repeat another one: `event_store_events_stream_idx` (the stream version constraint), `event_store_events_global_idx` (the primary key) and `event_store_events_type_idx` (`event_store_events_type_global_idx`). A rollback to an earlier release does not recreate them, because its index migration is already recorded, and its queries use the remaining indexes.
 
 Context-owned read-model indexes can stay in additive boot schema SQL unless production evidence shows they need the same concurrent-index treatment.
 

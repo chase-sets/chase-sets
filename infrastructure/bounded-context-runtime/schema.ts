@@ -109,13 +109,15 @@ const concurrentEventStoreIndexesMigration = {
   statements: eventStoreEventsReadIndexStatements.map((statement) => statement.concurrent),
 };
 
-// The unique constraint on (stream_id, stream_version) and the primary key serve the same reads.
+// The unique constraint on (stream_id, stream_version), the primary key and the (event_type, global_position) index
+// serve the same reads.
 const redundantEventStoreIndexesMigration = {
   migrationId: "20261228_event_store_redundant_indexes",
-  description: "Drop event indexes that repeat the primary key and the stream version constraint.",
+  description: "Drop event indexes that repeat another event index.",
   statements: [
     "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
     "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
   ],
 };
 
@@ -727,7 +729,9 @@ async function applyStatementsAndLedgerRow(client: PgPoolClient, migration: BcSc
     }
     await client.query(statement);
     if ((await readInvalidIndexes(client)).some((index) => index.name === indexName)) {
-      throw new Error(`Schema migration ${migration.migrationId} left index ${indexName} invalid, so it is not recorded.`);
+      throw new Error(
+        `Schema migration ${migration.migrationId} left index ${indexName} invalid, so it is not recorded.`,
+      );
     }
   }
 

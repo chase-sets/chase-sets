@@ -354,12 +354,13 @@ describe("bounded context runtime schema", () => {
     expect(queryLog.filter((entry) => entry.sql.includes("UPDATE event_store_events")).length).toBe(1);
     expect(
       queryLog.filter((entry) => entry.sql.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_")),
-    ).toHaveLength(7);
+    ).toHaveLength(6);
     expect(
       queryLog.map((entry) => entry.sql).filter((sql) => sql.startsWith("DROP INDEX CONCURRENTLY IF EXISTS")),
     ).toEqual([
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
       "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
     ]);
     for (const table of [
       "event_store_events",
@@ -372,9 +373,7 @@ describe("bounded context runtime schema", () => {
       ).toHaveLength(1);
     }
     expect(
-      queryLog.filter((entry) =>
-        entry.sql.includes("ALTER SEQUENCE event_store_events_global_position_seq CACHE 1;"),
-      ),
+      queryLog.filter((entry) => entry.sql.includes("ALTER SEQUENCE event_store_events_global_position_seq CACHE 1;")),
     ).toHaveLength(1);
     expect(
       queryLog.filter((entry) => entry.sql.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS example_pages_")),
