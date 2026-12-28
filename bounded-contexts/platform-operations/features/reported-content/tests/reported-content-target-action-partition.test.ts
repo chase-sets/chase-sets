@@ -63,11 +63,28 @@ function targetIdFor(targetType: string) {
   );
 }
 
+/** What the operator reads for each refusal below. */
+const sentences: Readonly<Record<string, string>> = {
+  "invalid-request": "The request was incomplete. Reload the page and choose the action again.",
+  "unknown-target-type":
+    "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
+  "invalid-target-id":
+    "This ID isn't one the queue can act on. Open the item from the moderation queue and try again.",
+  "unknown-action": "The queue doesn't know this action. Reload the page and choose one of the actions shown.",
+  "action-not-allowed":
+    "This action isn't available for this kind of item. Choose one of the actions shown on its page.",
+  "note-required": "This action needs a note. Write why you are doing it, then choose the action again.",
+  "target-not-queued":
+    "The moderation queue has no report about this, so there is nothing to act on. Open the item from the queue again.",
+  "invalid-listing-removal-directive":
+    "The marketplace couldn't be told to unlist this listing. Nothing was changed. Send the listing's ID to an engineer.",
+};
+
 async function expectRejected(response: Response, reason: string) {
   const text = await response.text();
   expect(response.status).toBe(400);
   expect(JSON.parse(text)).toEqual({
-    error: { code: "validation_failed", reason, message: "The reported content action was rejected." },
+    error: { code: "validation_failed", reason, message: sentences[reason] },
   });
   expect(text).not.toContain(marker);
 }
