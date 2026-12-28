@@ -16857,11 +16857,12 @@ fn create_calls(pilot: &Pilot) -> usize {
     pilot.stand.calls.lock().unwrap().iter().filter(|c| c.method == Method::POST && c.path == CREATE_LISTING).count()
 }
 
-/// A create's fields from inventory: the attempt the form drew, the intent, the item and price.
+/// A create's fields from inventory: the attempt the form drew, the intent, the item it showed and price.
 fn inventory_create<'a>(attempt: &'a str, intent: &'a str, item: &'a str, price: &'a str) -> Vec<(&'a str, &'a str)> {
     vec![
         ("attempt", attempt),
         ("intent", intent),
+        ("stockShown", item),
         ("inventoryItemId", item),
         ("priceAmount", price),
         ("priceCurrencyCode", "USD"),
@@ -17119,7 +17120,7 @@ async fn a_listing_from_stock_shows_that_stock_and_no_options_to_choose() {
     }
     // Refused, the form still shows the stock.
     let mut fields = inventory_create(ATTEMPT, "create-listing", "inv_card", "1.00");
-    fields.extend([("stockShown", "inv_card"), ("catalogItemId", "cat_slab"), ("option.dim_form", "slab")]);
+    fields.extend([("catalogItemId", "cat_slab"), ("option.dim_form", "slab")]);
     let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
@@ -17133,12 +17134,13 @@ async fn a_listing_from_stock_shows_that_stock_and_no_options_to_choose() {
     assert_eq!(created(&pilot, LISTED)["inventoryItemId"], "inv_card");
 }
 
+const STOCK_UNSEEN: &str = "Nothing was saved. Check that this is what you want to sell, then try again.";
+
 /// Without the script the stock select can change under an item the page still shows: neither the
 /// stock nor that item is listed until the page has shown what will be.
 #[tokio::test]
 async fn stock_chosen_or_left_after_the_page_was_drawn_is_shown_before_it_is_listed() {
     let pilot = Pilot::new().await;
-    let says = "You changed which stock to sell from. Check the item, then try again.";
     let card = [("catalogItemId", "cat_card"), ("option.dim_form", "chc_raw"), ("option.dim_condition", "chc_lp")];
     for (shown, sent, item) in [
         (Some(""), "inv_etb", "Elite Trainer Box Sealed"),
@@ -17148,18 +17150,63 @@ async fn stock_chosen_or_left_after_the_page_was_drawn_is_shown_before_it_is_lis
     ] {
         for intent in ["create-listing", "create-and-publish-listing"] {
             let mut fields = inventory_create(ATTEMPT, intent, sent, "45.00");
+            fields.retain(|(name, _)| *name != "stockShown");
             fields.extend(card);
             fields.extend(shown.map(|shown| ("stockShown", shown)));
             let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
             let page = text(&html);
-            assert!(page.contains(says) && page.contains(item), "{shown:?} {sent}: {page}");
+            assert!(page.contains(STOCK_UNSEEN) && page.contains(item), "{shown:?} {sent}: {page}");
             assert!(html.contains(&format!(r#"name="stockShown" value="{sent}""#)), "{html}");
             assert!(html.contains(r#"value="45.00""#), "what was typed is kept: {html}");
         }
     }
     assert_eq!(create_calls(&pilot), 0);
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == ENSURE), "no stock is made either");
+}
+
+/// A page opened before the form said what it showed (`stockShown`) still names its stock in the notice.
+/// Changed or not since, its stock is shown first, and the page that shows it lists it.
+#[tokio::test]
+async fn an_older_pages_stock_is_shown_before_it_is_listed_and_then_the_second_press_lists_it() {
+    for script in [false, true] {
+        // The older page showed the trainer box: left as it was, then changed to the card.
+        for (sent, shows) in [("inv_etb", "Elite Trainer Box Sealed"), ("inv_card", "Charizard Base Set")] {
+            for intent in ["create-listing", "create-and-publish-listing"] {
+                let pilot = Pilot::new().await;
+                let press = |fields: &[(&str, &str)]| {
+                    let mut req = post_multipart(LISTING_NEW, "lister", fields, &[]);
+                    if script {
+                        req.headers_mut().insert("corten", "action".parse().unwrap());
+                    }
+                    req
+                };
+                let mut fields = inventory_create(ATTEMPT, intent, sent, "45.00");
+                fields.retain(|(name, _)| *name != "stockShown");
+                let (status, _, html) = pilot.send(press(&fields)).await;
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+                let page = text(&html);
+                assert!(page.contains(STOCK_UNSEEN) && page.contains(shows), "{sent}: {page}");
+                assert!(page.contains("Selling from your stock"), "{sent}: {page}");
+                assert_eq!(create_calls(&pilot), 0, "{sent} {intent}");
+                // The form it answers with, sent again.
+                let shown = tag_with(&html, r#"name="stockShown""#);
+                assert!(shown.contains(&format!(r#"value="{sent}""#)), "{shown}");
+                assert!(html.contains(&format!(r#"value="{sent}" selected"#)), "{html}");
+                fields.push(("stockShown", sent));
+                let (_, _, html) = pilot.send(press(&fields)).await;
+                assert_eq!(create_calls(&pilot), 1, "{sent} {intent}: {html}");
+                assert_eq!(created(&pilot, LISTED)["inventoryItemId"], sent);
+            }
+        }
+    }
+    // An older page with nothing chosen is told that, not about its stock.
+    let pilot = Pilot::new().await;
+    let fields = [("attempt", ATTEMPT), ("intent", "create-listing"), ("inventoryItemId", ""), ("priceAmount", "45.00")];
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Check this listing Nothing chosen yet") && !page.contains(STOCK_UNSEEN), "{page}");
 }
 
 #[tokio::test]

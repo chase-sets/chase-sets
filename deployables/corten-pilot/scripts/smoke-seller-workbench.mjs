@@ -1396,6 +1396,19 @@ async function listingProduct(width, theme, js) {
   await expect(facts).toHaveCount(0);
   await expect(stock).toHaveValue("");
 
+  // A page opened before the form said which stock it showed, its stock changed since where no script
+  // redraws it: the stock is shown, and pressing again lists it.
+  const check = "Nothing was saved. Check that this is what you want to sell, then try again.";
+  await visit(page, create + "inv_card&priceAmount=45.00");
+  await main.locator('input[name="stockShown"]').evaluate((field) => field.remove());
+  if (!js) await stock.selectOption("inv_etb");
+  await save.click();
+  await expect(main.getByText(check, { exact: true })).toBeVisible();
+  await expect(main.locator('input[name="stockShown"]')).toHaveValue(js ? "inv_card" : "inv_etb");
+  await expect(stock).toHaveValue(js ? "inv_card" : "inv_etb");
+  await save.click();
+  await expect(page).toHaveURL(/\/account\/listings\/lst_/);
+
   await visit(page, "/account/listings/new?choose=cat_slab");
   await expect(option("Form")).toHaveValue("");
   await page.locator('input[name="priceAmount"]').fill("45.00");
@@ -1420,8 +1433,7 @@ async function listingProduct(width, theme, js) {
   await stock.selectOption("inv_card");
   if (!js) {
     await save.click();
-    const says = "You changed which stock to sell from. Check the item, then try again.";
-    await expect(main.getByText(says, { exact: true })).toBeVisible();
+    await expect(main.getByText(check, { exact: true })).toBeVisible();
     await capture(page, "create-stock-changed", theme, js);
   }
   await expect(facts).toHaveText(/Form\s*Raw\s*Condition\s*Near Mint/);
