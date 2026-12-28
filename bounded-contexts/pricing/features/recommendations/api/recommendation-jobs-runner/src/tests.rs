@@ -1193,7 +1193,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "function moneyNumber(",
             "\nexport type PricingRecommendationServices",
-            0xfb71_a020_6a30_f4d7,
+            0x61fb_0ab9_c3fe_e9a7,
         ),
         (
             RUNTIME_TS,

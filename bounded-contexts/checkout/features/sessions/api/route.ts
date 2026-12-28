@@ -104,6 +104,16 @@ export function checkoutPaymentStartRefusal(actor: NonNullable<CheckoutApiEnv["V
   };
 }
 
+/**
+ * The 403 body for an agent that may not change Offers, on every step of a checkout that ends in one;
+ * null for people. Marketplace asks the same of the submission itself.
+ */
+function offerSubmissionRefusal(actor: NonNullable<CheckoutApiEnv["Variables"]["actor"]>) {
+  return actor.agentGrant && !actor.permissions.includes("offers.manage")
+    ? { error: { code: "authorization_forbidden", message: t("checkout.features.sessions.api.route.forbidden") } }
+    : null;
+}
+
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("checkout.features.sessions.api.route.request.failed");
 }
@@ -649,6 +659,10 @@ export function createAccountCheckoutSessionRoutes(
         },
         403,
       );
+    }
+    const offerRefusal = entry.source.type === "offer-intent" ? offerSubmissionRefusal(access.actor) : null;
+    if (offerRefusal) {
+      return c.json(offerRefusal, 403);
     }
 
     // Every entry caller sends one caller-created key per deliberate
@@ -1280,6 +1294,11 @@ export function createAccountCheckoutSessionRoutes(
           },
           404,
         );
+      }
+
+      const offerRefusal = session.source_type === "offer-intent" ? offerSubmissionRefusal(access.actor) : null;
+      if (offerRefusal) {
+        return c.json(offerRefusal, 403);
       }
 
       const confirmationTokenId = body.confirmationTokenId;

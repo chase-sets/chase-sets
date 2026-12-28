@@ -63,6 +63,13 @@ async fn refuse(handler: &Handler<'_>, payload: &Value) -> Result<(), Error> {
     Ok(())
 }
 
+/// Runs into the same without a word of it, if a payload says so.
+async fn swallow(handler: &Handler<'_>, payload: &Value) {
+    if payload["swallowed"] == true {
+        let _ = handler.prepare(REFUSED).await;
+    }
+}
+
 /// Changes the stock of the item a payload names, if it names one.
 async fn adjust(handler: &mut Handler<'_>, job: &Record, payload: &Value) -> Result<(), Error> {
     let Some(item) = payload["item"].as_str() else {
@@ -181,7 +188,9 @@ impl Lane for Fixture {
                 result: Some(&json!({"attempt": unit.attempt})),
                 message: None,
             };
-            held.finish(self, end).await
+            let ended = held.finish(self, end).await;
+            swallow(held, &unit.payload).await;
+            ended
         };
         claim.on(finish).await
     }

@@ -81,6 +81,7 @@ mod pick_page;
 mod place_lines;
 mod postage_page;
 mod pricing_health_page;
+mod printing_line;
 mod product_options;
 mod recommendations_page;
 mod record_card;
@@ -246,6 +247,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
     platform::unit_box::UnitBox,
+    printing_line::PrintingLine,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,

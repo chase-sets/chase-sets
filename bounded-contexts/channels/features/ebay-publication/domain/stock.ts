@@ -46,11 +46,15 @@ export function weighEbaySales(ledger: EbaySalesLedger, sold: number | null, now
   return { ledger: { ...ledger, base, unexplained }, unread: open + quantity, known: true };
 }
 
-/** The quantity eBay should show. Taking a listing off sale is left to the delist that follows. */
+/**
+ * The quantity eBay should show. Taking a listing off sale is left to the delist that follows. When eBay does not say
+ * what it shows now, `available` is null and the listing gets what Chase Sets can sell, which may be none.
+ */
 export function ebayQuantityToShow(
-  input: Readonly<{ wanted: number; available: number; unread: number; known: boolean }>,
+  input: Readonly<{ wanted: number; available: number | null; unread: number; known: boolean }>,
 ): number {
   const quantity = Math.max(0, input.wanted - input.unread);
+  if (input.available === null) return quantity;
   if (!input.known && quantity > input.available) return input.available;
   return quantity || Math.min(input.available, 1);
 }

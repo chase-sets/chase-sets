@@ -641,7 +641,8 @@ Chapter ... English Lorcana Card Print ... lorcanajson, tcgplayer ... draft`.
 
 LorcanaJSON, Lorcast, Scrydex, and TCGplayer may provide image URI evidence only
 when the provider-data signoff permits that evidence class; official Disney
-Lorcana/Ravensburger images are validation labels only. Promotion downloads
+Lorcana/Ravensburger images are validation labels only, also when LorcanaJSON
+names them: Catalog asks no Ravensburger host for a picture. Promotion downloads
 approved images into Catalog-owned Product Asset Sets following
 `catalog-product-image-retention-v1` and publishes only Chase Sets asset URLs as
 compatibility `imageUrls`. Takedown or source-revocation requests use the

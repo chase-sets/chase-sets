@@ -297,7 +297,7 @@ Notes:
 - Seller Order Capacity is owned by Marketplace; Order Capacity is the ubiquitous-language term for the cap this setting records.
 - The setting is scoped by account id and is event-sourced on a Marketplace-owned stream. `maxOpenOrders: null` means unlimited, the default -- no stream exists until a seller sets a cap for the first time.
 - Setting a cap requires a whole number of at least 1. Re-setting the same value is a no-op; changing it emits a fresh fact. Clearing returns the account to unlimited.
-- This slice is additive and inert: the setting and its events publish, but nothing consumes them yet. Ordering owns Open Order truth and Order Capacity enforcement -- computing At Capacity and refusing new order intake -- as a later slice.
+- Ordering owns Open Order truth and Order Capacity enforcement: it computes At Capacity and refuses new cart orders. An accepted Offer is a binding sale and always gets its order, so Open Orders can exceed the cap.
 - This setting never gates in-flight orders, payments, fulfillment, refunds, or the account's buying ability -- only new order intake.
 
 ## Order Capacity

@@ -25,6 +25,8 @@ pnpm observation-pack:capture -- capture --preset one-piece-romance-dawn --targe
 pnpm observation-pack:capture -- capture --preset lorcana-the-first-chapter --target local --output-dir artifacts/observation-packs
 ```
 
+A capture asks only the picture hosts Catalog knows for the provider (see [Catalog Asset Storage](./catalog-asset-storage.md#failure-policy)). `refusedImageReferences` in its result counts the pictures it left out. LorcanaJSON's set files name their pictures on Ravensburger's host, which is not one of them, so `lorcana-the-first-chapter` reports `blocked` while no picture in the file is on a known host. Replaying a pack that was already captured asks no provider and does not change.
+
 After #5951 provisions the scoped keys, repeat the four commands with `--target space` and omit `--output-dir`. Each command invokes the configured executable `ProviderAdapter`, sanitizes its returned transport envelopes, strips pricing and market fields, uploads immutable chunks/assets before the manifest, and performs exact read-back and hash verification. Record each support-safe JSON result and its `manifestKey`; do not attach manifests, envelopes, images, provider responses, or credentials to GitHub.
 
 Verify each captured Space pack independently:

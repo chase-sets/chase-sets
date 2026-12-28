@@ -993,6 +993,23 @@ describeDb("pricing market-rollups SQL persistence boundary (#4305)", () => {
     }
   });
 
+  it("closes every product's figures whatever quantities sellers list", async () => {
+    const pool = pools.pricing;
+    await seedJuly1Trades(pool);
+    await pool.query(
+      `INSERT INTO pricing_market_listing_inputs (
+         listing_id, seller_account_id, catalog_catalog_item_id, product_id, price_amount, quantity_cap, status, updated_at
+       ) VALUES
+         ('listing_large_one', 'seller_large', 'cat_1', 'prod_1', 50.00, 2147483647, 'active', now()),
+         ('listing_large_two', 'seller_large', 'cat_1', 'prod_1', 50.00, 2147483647, 'active', now())`,
+    );
+
+    await runDailyRollupCloser(pool, { now: "2026-07-01T23:00:00.000Z" });
+
+    const { aggregates } = await getProductMarketStatsSnapshot(pool, { catalogItemId: "cat_1", productId: "prod_1" });
+    expect(aggregates[0]).toMatchObject({ volume30d: 4, sellThroughRate: "0.0000" });
+  });
+
   it("runs the daily closer idempotently: a second consecutive pass reproduces identical rollups and snapshots", async () => {
     const pool = pools.pricing;
     await seedJuly1Trades(pool);
