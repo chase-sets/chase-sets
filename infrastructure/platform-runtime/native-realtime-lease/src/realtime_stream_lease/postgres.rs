@@ -15,12 +15,11 @@ fn parameters<'a>(command: &Command<'a>) -> Vec<Parameter<'a>> {
     let text = |value| Text(Cow::Borrowed(value));
     let ttl = |value: std::num::NonZeroU32| Text(Cow::Owned(value.to_string()));
     match *command {
-        Command::Begin
-        | Command::LockCounters
-        | Command::CleanupExpired
-        | Command::Commit
-        | Command::Rollback => vec![],
-        Command::CountLeases(keys) | Command::StoreCounters(keys) => vec![TextArray(keys)],
+        Command::Begin | Command::CleanupExpired | Command::Commit | Command::Rollback => vec![],
+        Command::LockCounters(keys)
+        | Command::CountLeases(keys)
+        | Command::StoreCounters(keys)
+        | Command::DecrementCounters(keys) => vec![TextArray(keys)],
         Command::InsertLease {
             lease_id,
             connection_key,
@@ -99,8 +98,12 @@ impl<C: Connection> LeaseSession for Session<C> {
             Command::Begin if ready == Idle => Transaction,
             Command::Commit if ready == Transaction => Idle,
             Command::Rollback if matches!(ready, Transaction | FailedTransaction) => Idle,
-            Command::Renew { .. } | Command::Release(_) if ready == Idle => Idle,
-            Command::LockCounters
+            Command::Renew { .. } | Command::Release(_) | Command::DecrementCounters(_)
+                if ready == Idle =>
+            {
+                Idle
+            }
+            Command::LockCounters(_)
             | Command::CleanupExpired
             | Command::CountLeases(_)
             | Command::InsertLease { .. }
@@ -142,10 +145,12 @@ fn reply(command: Command<'_>, Completion { tag, counters }: Completion) -> Repl
         Command::Begin => tag == "BEGIN",
         Command::Commit => tag == "COMMIT",
         Command::Rollback => tag == "ROLLBACK",
-        Command::LockCounters => tag == "LOCK TABLE",
-        Command::CleanupExpired => count(&tag, "UPDATE ").is_some(),
+        // Its own two rows, and one for each account with an expired lease.
+        Command::LockCounters(_) => count(&tag, "INSERT 0 ").is_some_and(|rows| rows >= 2),
+        Command::StoreCounters(_) => count(&tag, "UPDATE ").is_some_and(|rows| rows >= 2),
+        Command::CleanupExpired => count(&tag, "DELETE ").is_some(),
         Command::InsertLease { .. } => tag == "INSERT 0 1",
-        Command::StoreCounters(_) => tag == "INSERT 0 2",
+        Command::DecrementCounters(_) => count(&tag, "UPDATE ").is_some_and(|rows| rows <= 2),
         Command::Release(_) | Command::Renew { .. } => {
             let verb = if matches!(command, Command::Release(_)) {
                 "DELETE "
@@ -179,15 +184,20 @@ mod tests {
         let text = |value| Text(Cow::Borrowed(value));
         for op in [
             Command::Begin,
-            Command::LockCounters,
             Command::CleanupExpired,
             Command::Commit,
             Command::Rollback,
         ] {
             assert!(parameters(&op).is_empty());
         }
-        assert_eq!(parameters(&Command::CountLeases(keys)), [TextArray(keys)]);
-        assert_eq!(parameters(&Command::StoreCounters(keys)), [TextArray(keys)]);
+        for op in [
+            Command::LockCounters(keys),
+            Command::CountLeases(keys),
+            Command::StoreCounters(keys),
+            Command::DecrementCounters(keys),
+        ] {
+            assert_eq!(parameters(&op), [TextArray(keys)]);
+        }
         assert_eq!(
             parameters(&Command::InsertLease {
                 lease_id: "lease",
@@ -287,23 +297,21 @@ mod tests {
     }
 
     #[test]
-    fn a_release_says_whether_it_deleted_and_counters_are_stored_as_a_pair() {
+    fn a_release_says_whether_it_deleted_and_an_acquire_writes_at_least_its_own_counters() {
         let keys = ["global", "connection:fixture"];
         for (command, tag, expected) in [
             (Command::Release("lease"), "DELETE 1", Reply::Affected(1)),
             (Command::Release("lease"), "DELETE 0", Reply::Affected(0)),
             (Command::Release("lease"), "DELETE 2", Reply::Unexpected),
             (Command::Release("lease"), "UPDATE 2", Reply::Unexpected),
-            (Command::LockCounters, "LOCK TABLE", Reply::Done),
-            (Command::LockCounters, "SELECT 2", Reply::Unexpected),
-            (Command::CleanupExpired, "UPDATE 7", Reply::Done),
-            (Command::CleanupExpired, "DELETE 7", Reply::Unexpected),
-            (Command::StoreCounters(keys), "INSERT 0 2", Reply::Done),
-            (
-                Command::StoreCounters(keys),
-                "INSERT 0 1",
-                Reply::Unexpected,
-            ),
+            (Command::LockCounters(keys), "INSERT 0 3", Reply::Done),
+            (Command::LockCounters(keys), "INSERT 0 1", Reply::Unexpected),
+            (Command::StoreCounters(keys), "UPDATE 2", Reply::Done),
+            (Command::StoreCounters(keys), "UPDATE 1", Reply::Unexpected),
+            (Command::CleanupExpired, "DELETE 0", Reply::Done),
+            (Command::CleanupExpired, "UPDATE 7", Reply::Unexpected),
+            (Command::DecrementCounters(keys), "UPDATE 2", Reply::Done),
+            (Command::DecrementCounters(keys), "UPDATE 3", Reply::Unexpected),
         ] {
             let completion = Completion {
                 tag: tag.into(),

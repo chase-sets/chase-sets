@@ -19,21 +19,23 @@ pub enum Reply {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command<'a> {
     Begin,
-    /// Locks the counter table, alone and first: one writer at a time, and
-    /// nothing is held while waiting. The previous release takes its row
-    /// locks in either order, so no row order is safe beside it.
-    LockCounters,
-    CleanupExpired,
-    /// Counts the unexpired leases under that lock. The leases are the count.
+    /// Locks the counter rows of these keys, and of every account with an
+    /// expired lease, in the order of their keys. Alone and before the count,
+    /// so the next statement sees every lease committed before the lock.
+    LockCounters([&'a str; 2]),
+    /// Counts the unexpired leases under those locks. The leases are the count.
     CountLeases([&'a str; 2]),
     InsertLease {
         lease_id: &'a str,
         connection_key: &'a str,
         ttl_ms: NonZeroU32,
     },
-    /// Stores the number of lease rows for processes of the previous release,
-    /// which read it. Expired rows count: those processes subtract them.
+    /// Stores the unexpired leases in the locked rows, for processes of the
+    /// previous release, which read them.
     StoreCounters([&'a str; 2]),
+    /// Skips a lease that another process is deleting, so nothing waits for
+    /// one while it holds counters.
+    CleanupExpired,
     Commit,
     Rollback,
     Renew {
@@ -41,31 +43,27 @@ pub enum Command<'a> {
         ttl_ms: NonZeroU32,
     },
     Release(&'a str),
+    /// After a release deleted its lease. An acquire that counts between the
+    /// two leaves the stored copy one too low until the next acquire.
+    DecrementCounters([&'a str; 2]),
 }
 
 impl Command<'_> {
     pub const fn sql(&self) -> &'static str {
         match self {
             Self::Begin => "BEGIN",
-            Self::LockCounters => {
-                "LOCK TABLE platform_realtime_stream_counters IN EXCLUSIVE MODE"
-            }
-            // The admission stores the global count itself.
-            Self::CleanupExpired =>
-                "WITH expired AS (
-                   DELETE FROM platform_realtime_stream_leases
+            Self::LockCounters(_) =>
+                "INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+                 SELECT key.counter_key, 0, now()
+                 FROM (
+                   SELECT unnest($1::text[])
+                   UNION
+                   SELECT 'connection:' || connection_key
+                   FROM platform_realtime_stream_leases
                    WHERE expires_at <= now()
-                   RETURNING connection_key
-                 )
-                 UPDATE platform_realtime_stream_counters AS counter
-                 SET active_count = (
-                       SELECT COUNT(*)::integer
-                       FROM platform_realtime_stream_leases AS lease
-                       WHERE lease.expires_at > now()
-                         AND counter.counter_key = 'connection:' || lease.connection_key
-                     ),
-                     updated_at = now()
-                 WHERE counter.counter_key IN (SELECT 'connection:' || connection_key FROM expired)",
+                 ) AS key(counter_key)
+                 ORDER BY key.counter_key
+                 ON CONFLICT (counter_key) DO UPDATE SET updated_at = EXCLUDED.updated_at",
             Self::CountLeases(_) =>
                 "SELECT counter.counter_key, COUNT(lease.lease_id)::integer AS active_count
                  FROM unnest($1::text[]) AS counter(counter_key)
@@ -87,14 +85,29 @@ impl Command<'_> {
                    now()
                  )",
             Self::StoreCounters(_) =>
-                "INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
-                 SELECT counter.counter_key, COUNT(lease.lease_id)::integer, now()
-                 FROM unnest($1::text[]) AS counter(counter_key)
-                 LEFT JOIN platform_realtime_stream_leases AS lease
-                   ON counter.counter_key IN ('global', 'connection:' || lease.connection_key)
-                 GROUP BY counter.counter_key
-                 ON CONFLICT (counter_key) DO UPDATE
-                 SET active_count = EXCLUDED.active_count, updated_at = EXCLUDED.updated_at",
+                "UPDATE platform_realtime_stream_counters AS counter
+                 SET active_count = (
+                       SELECT COUNT(*)::integer
+                       FROM platform_realtime_stream_leases AS lease
+                       WHERE lease.expires_at > now()
+                         AND counter.counter_key IN ('global', 'connection:' || lease.connection_key)
+                     ),
+                     updated_at = now()
+                 WHERE counter.counter_key IN (
+                   SELECT unnest($1::text[])
+                   UNION
+                   SELECT 'connection:' || connection_key
+                   FROM platform_realtime_stream_leases
+                   WHERE expires_at <= now()
+                 )",
+            Self::CleanupExpired =>
+                "DELETE FROM platform_realtime_stream_leases
+                 WHERE lease_id IN (
+                   SELECT lease_id
+                   FROM platform_realtime_stream_leases
+                   WHERE expires_at <= now()
+                   FOR UPDATE SKIP LOCKED
+                 )",
             Self::Commit => "COMMIT",
             Self::Rollback => "ROLLBACK",
             Self::Renew { .. } =>
@@ -103,6 +116,16 @@ impl Command<'_> {
                  WHERE lease_id = $1
                    AND expires_at > now()",
             Self::Release(_) => "DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1",
+            Self::DecrementCounters(_) =>
+                "UPDATE platform_realtime_stream_counters
+                 SET active_count = GREATEST(0, active_count - 1), updated_at = now()
+                 WHERE counter_key IN (
+                   SELECT counter_key
+                   FROM platform_realtime_stream_counters
+                   WHERE counter_key = ANY($1::text[])
+                   ORDER BY counter_key
+                   FOR UPDATE
+                 )",
         }
     }
 }
@@ -115,8 +138,7 @@ pub trait LeaseSession {
     /// True only when the session is known to be idle and reusable.
     fn drained(&self) -> bool;
 
-    /// Execute only `command.sql()`. Bind CountLeases and StoreCounters
-    /// as one text array. Bind Insert/Renew TTL as decimal text. Confirm COMMIT by the server tag, never by a ROLLBACK tag.
+    /// Execute only `command.sql()`. Bind counter keys as one text array. Bind Insert/Renew TTL as decimal text. Confirm COMMIT by the server tag, never by a ROLLBACK tag.
     fn execute(&mut self, command: Command<'_>)
     -> impl Future<Output = Result<Reply, Self::Error>>;
 }
@@ -209,8 +231,7 @@ async fn reserve<S: LeaseSession>(
 ) -> Result<Option<u32>, Failure<S::Error>> {
     let keys = [GLOBAL, scoped_key];
     done(session, Command::Begin).await?;
-    done(session, Command::LockCounters).await?;
-    done(session, Command::CleanupExpired).await?;
+    done(session, Command::LockCounters(keys)).await?;
     let Reply::Counters(rows) = session
         .execute(Command::CountLeases(keys))
         .await
@@ -245,6 +266,7 @@ async fn reserve<S: LeaseSession>(
     )
     .await?;
     done(session, Command::StoreCounters(keys)).await?;
+    done(session, Command::CleanupExpired).await?;
     Ok(Some(active_count + 1))
 }
 
@@ -269,39 +291,25 @@ impl StreamLease {
     }
 
     /// Consume the local lease once. Releasing a lease already removed by
-    /// cleanup is a no-op.
+    /// cleanup is a no-op. An error after the delete is about the stored copy
+    /// only: the place is free.
     pub async fn release<S: LeaseSession>(self, session: &mut S) -> Result<(), Failure<S::Error>> {
         if !session.drained() {
             return Err(Failure::Undrained);
         }
-        // The place is free here, whatever becomes of the stored copy.
         match session
             .execute(Command::Release(&self.id))
             .await
             .map_err(Failure::Operation)?
         {
-            Reply::Affected(0) => return Ok(()),
-            Reply::Affected(1) => {}
-            _ => return Err(Failure::UnexpectedReply),
+            Reply::Affected(0) => Ok(()),
+            Reply::Affected(1) => {
+                let keys = [GLOBAL, self.scoped_key.as_str()];
+                done(session, Command::DecrementCounters(keys)).await
+            }
+            _ => Err(Failure::UnexpectedReply),
         }
-        let stored = store(session, &self.scoped_key).await;
-        if stored.is_err() && !session.drained() {
-            // The first failure is the one to report. A session that cannot
-            // roll back stays undrained and is not reused.
-            let _ = end(session, Command::Rollback).await;
-        }
-        stored
     }
-}
-
-async fn store<S: LeaseSession>(
-    session: &mut S,
-    scoped_key: &str,
-) -> Result<(), Failure<S::Error>> {
-    done(session, Command::Begin).await?;
-    done(session, Command::LockCounters).await?;
-    done(session, Command::StoreCounters([GLOBAL, scoped_key])).await?;
-    end(session, Command::Commit).await
 }
 
 async fn done<S: LeaseSession>(

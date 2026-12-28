@@ -47,7 +47,9 @@ impl LeaseSession for Session {
             }
             (Command::Commit, Ok(Reply::Done)) => self.drained = !self.leave_undrained_after_commit,
             (Command::Rollback, Ok(Reply::Done)) => self.drained = true,
-            (Command::Renew { .. } | Command::Release(_), _) => assert!(self.drained),
+            (Command::Renew { .. } | Command::Release(_) | Command::DecrementCounters(_), _) => {
+                assert!(self.drained);
+            }
             _ => assert!(!self.drained),
         }
         result
@@ -86,11 +88,10 @@ fn counters(global: i32, local: i32) -> Vec<CounterRow> {
     ]
 }
 
-fn locks(rows: Vec<CounterRow>) -> [Step; 4] {
+fn locks(rows: Vec<CounterRow>) -> [Step; 3] {
     [
         (Command::Begin, Ok(Reply::Done)),
-        (Command::LockCounters, Ok(Reply::Done)),
-        (Command::CleanupExpired, Ok(Reply::Done)),
+        (Command::LockCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
         (
             Command::CountLeases([GLOBAL, SCOPED]),
             Ok(Reply::Counters(rows)),
@@ -98,17 +99,14 @@ fn locks(rows: Vec<CounterRow>) -> [Step; 4] {
     ]
 }
 
-fn released() -> [Step; 5] {
+fn released() -> [Step; 2] {
     [
         (Command::Release(ID), Ok(Reply::Affected(1))),
-        (Command::Begin, Ok(Reply::Done)),
-        (Command::LockCounters, Ok(Reply::Done)),
-        (Command::StoreCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
-        (Command::Commit, Ok(Reply::Done)),
+        (Command::DecrementCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
     ]
 }
 
-fn writes() -> [Step; 2] {
+fn writes() -> [Step; 3] {
     [
         (
             Command::InsertLease {
@@ -119,6 +117,7 @@ fn writes() -> [Step; 2] {
             Ok(Reply::Done),
         ),
         (Command::StoreCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
+        (Command::CleanupExpired, Ok(Reply::Done)),
     ]
 }
 
@@ -170,25 +169,26 @@ fn owned_task_uses_shared_keys_and_locks_before_expiry_then_commits_renewal_and_
 }
 
 #[test]
-fn a_release_frees_the_place_before_it_stores_the_counters() {
+fn a_release_frees_the_place_before_it_decrements_the_counters() {
     let admitted = || {
         locks(counters(4, 1))
             .into_iter()
             .chain(writes())
             .chain([(Command::Commit, Ok(Reply::Done))])
     };
-    // Already removed by a cleanup, which stored the counters.
+    // Already removed by a cleanup, whose acquire stored the counters.
     let gone = vec![(Command::Release(ID), Ok(Reply::Affected(0)))];
-    // The stored copy fails after the lease is gone: reported, and rolled back.
+    // The stored copy fails after the lease is gone: reported, and nothing more.
     let failed = vec![
         (Command::Release(ID), Ok(Reply::Affected(1))),
-        (Command::Begin, Ok(Reply::Done)),
-        (Command::LockCounters, Err("lock lost")),
-        (Command::Rollback, Ok(Reply::Done)),
+        (
+            Command::DecrementCounters([GLOBAL, SCOPED]),
+            Err("deadlock detected"),
+        ),
     ];
     for (steps, expected) in [
         (gone, Ok(())),
-        (failed, Err(Failure::Operation("lock lost"))),
+        (failed, Err(Failure::Operation("deadlock detected"))),
     ] {
         let mut session = Session::new(admitted().chain(steps));
         let lease = ready(acquire(&mut session, ID.into(), KEY, limits()))

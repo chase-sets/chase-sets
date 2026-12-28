@@ -84,8 +84,7 @@ impl LeaseSession for ControlSession {
     async fn execute(&mut self, command: Command<'_>) -> Result<Reply, Self::Error> {
         let expected = [
             Command::Begin,
-            Command::LockCounters,
-            Command::CleanupExpired,
+            Command::LockCounters(COUNTERS),
             Command::CountLeases(COUNTERS),
             Command::InsertLease {
                 lease_id: LEASE_ID,
@@ -93,12 +92,10 @@ impl LeaseSession for ControlSession {
                 ttl_ms: TTL,
             },
             Command::StoreCounters(COUNTERS),
+            Command::CleanupExpired,
             Command::Commit,
             Command::Release(LEASE_ID),
-            Command::Begin,
-            Command::LockCounters,
-            Command::StoreCounters(COUNTERS),
-            Command::Commit,
+            Command::DecrementCounters(COUNTERS),
         ];
         {
             let mut trace = self.control.trace.lock().unwrap();
@@ -127,11 +124,7 @@ impl LeaseSession for ControlSession {
             }
             Command::Commit => {
                 assert!(self.in_transaction);
-                // The gate holds the admission, not the release's stored counters.
-                let admission = self.control.trace.lock().unwrap().len() == 7;
-                if let Some(gate) = &self.control.commit
-                    && admission
-                {
+                if let Some(gate) = &self.control.commit {
                     gate.started.notify_one();
                     gate.finish.notified().await;
                 }
@@ -141,6 +134,7 @@ impl LeaseSession for ControlSession {
                 assert!(!self.in_transaction);
                 return Ok(Reply::Affected(1));
             }
+            Command::DecrementCounters(_) => assert!(!self.in_transaction),
             _ => assert!(self.in_transaction),
         }
         Ok(Reply::Done)
@@ -277,15 +271,12 @@ impl PlatformHost {
 
     fn assert_released(&self, expected: End<&'static str>) {
         assert_eq!(*self.report.lock().unwrap(), Some(expected),);
-        // The lease is deleted first, then the counters are stored.
+        // The lease is deleted first, then the counters are decremented.
         assert_eq!(
             self.control.trace.lock().unwrap()[7..],
             [
                 Command::Release(LEASE_ID),
-                Command::Begin,
-                Command::LockCounters,
-                Command::StoreCounters(COUNTERS),
-                Command::Commit,
+                Command::DecrementCounters(COUNTERS),
             ]
         );
         assert_eq!(self.control.checked_out.load(Ordering::SeqCst), 2);

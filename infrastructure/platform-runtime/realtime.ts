@@ -623,8 +623,15 @@ export function createRealtimeRoutes(
         503,
       );
     }
+    const releaseLease = async () => {
+      try {
+        await streamLease?.release();
+      } catch (error) {
+        options.observer?.streamError?.({ connectionKey, error });
+      }
+    };
     if (signal.aborted) {
-      await streamLease?.release();
+      await releaseLease();
       return c.body(null, 204);
     }
     if (!streamLease) {
@@ -792,7 +799,7 @@ export function createRealtimeRoutes(
       } finally {
         signal.removeEventListener("abort", abortStream);
         streamLease.lost?.removeEventListener("abort", abortStream);
-        await streamLease.release();
+        await releaseLease();
         if (connectionOpened) {
           options.observer?.connectionClosed?.({
             connectionKey,

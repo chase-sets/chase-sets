@@ -1,10 +1,11 @@
-import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
 export type RealtimeStreamLease = Readonly<{
   activeConnectionCount: number;
   renew?: () => Promise<boolean>;
   /** Aborted once the lease no longer counts: whatever it admitted must end. */
   lost?: AbortSignal;
+  /** The limiters here report a release that failed to `onReleaseError` and do not reject. */
   release: () => void | Promise<void>;
 }>;
 
@@ -74,24 +75,56 @@ export function createInMemoryRealtimeStreamLimiter(): RealtimeStreamLimiter {
 }
 
 /**
- * The leases are the count. The counters are a stored copy for processes of the previous release,
- * which read them: the number of lease rows, expired ones too, because those processes subtract an
- * expired lease when they delete it.
+ * The leases are the count. The counters are a stored copy that only processes of the previous release
+ * read, during a rollout or after a rollback, so a small error that the next open corrects is accepted:
  *
- * Whatever writes a counter first locks the whole table, in a statement of its own. The next
- * statement then sees every lease, and nothing is held while waiting. Row locks cannot promise
- * that: the previous release takes the global row and an account's row in either order.
+ * - An open that counts between a release's delete and its decrement leaves the copy one too low.
+ * - The previous release takes its counter rows in no fixed order, so it can deadlock with a release here,
+ *   as two of its own can. The lease is already deleted then, and only the decrement is lost.
+ *
+ * Everything here takes counter rows in the order of their keys. An open takes them before it counts, in
+ * a statement of its own, so the next statement sees every lease committed before the lock. Its rows
+ * are its own two and those of every account whose expired leases it deletes.
  */
-const lockCountersSql = `LOCK TABLE platform_realtime_stream_counters IN EXCLUSIVE MODE`;
+const lockCountersSql = `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+ SELECT key.counter_key, 0, now()
+ FROM (
+   SELECT unnest($1::text[])
+   UNION
+   SELECT 'connection:' || connection_key FROM platform_realtime_stream_leases WHERE expires_at <= now()
+ ) AS key(counter_key)
+ ORDER BY key.counter_key
+ ON CONFLICT (counter_key) DO UPDATE SET updated_at = EXCLUDED.updated_at`;
 
-const storeCountersSql = `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
- SELECT counter.counter_key, COUNT(lease.lease_id)::integer, now()
- FROM unnest($1::text[]) AS counter(counter_key)
- LEFT JOIN platform_realtime_stream_leases AS lease
-   ON counter.counter_key IN ('global', 'connection:' || lease.connection_key)
- GROUP BY counter.counter_key
- ON CONFLICT (counter_key) DO UPDATE
- SET active_count = EXCLUDED.active_count, updated_at = EXCLUDED.updated_at`;
+const storeCountersSql = `UPDATE platform_realtime_stream_counters AS counter
+ SET active_count = (
+       SELECT COUNT(*)::integer
+       FROM platform_realtime_stream_leases AS lease
+       WHERE lease.expires_at > now()
+         AND counter.counter_key IN ('global', 'connection:' || lease.connection_key)
+     ),
+     updated_at = now()
+ WHERE counter.counter_key IN (
+   SELECT unnest($1::text[])
+   UNION
+   SELECT 'connection:' || connection_key FROM platform_realtime_stream_leases WHERE expires_at <= now()
+ )`;
+
+// Skips a lease that another process is deleting, so nothing waits for one while it holds counters.
+const deleteExpiredLeasesSql = `DELETE FROM platform_realtime_stream_leases
+ WHERE lease_id IN (
+   SELECT lease_id FROM platform_realtime_stream_leases WHERE expires_at <= now() FOR UPDATE SKIP LOCKED
+ )`;
+
+const decrementCountersSql = `UPDATE platform_realtime_stream_counters
+ SET active_count = GREATEST(0, active_count - 1), updated_at = now()
+ WHERE counter_key IN (
+   SELECT counter_key
+   FROM platform_realtime_stream_counters
+   WHERE counter_key = ANY($1::text[])
+   ORDER BY counter_key
+   FOR UPDATE
+ )`;
 
 export function createPostgresRealtimeStreamLimiter(
   options: Readonly<{
@@ -100,6 +133,7 @@ export function createPostgresRealtimeStreamLimiter(
     renewIntervalMs?: number;
     cleanupIntervalMs?: number;
     onRenewalError?: (error: unknown) => void;
+    onReleaseError?: (error: unknown) => void;
   }>,
 ): RealtimeStreamLimiter {
   const leaseTtlMs = options.leaseTtlMs ?? 30_000;
@@ -113,13 +147,13 @@ export function createPostgresRealtimeStreamLimiter(
       const client: PgPoolClient = await options.pool.connect();
       const globalCounterKey = "global";
       const connectionCounterKey = realtimeStreamConnectionCounterKey(request.connectionKey);
+      const counterKeys = [globalCounterKey, connectionCounterKey];
 
       try {
         // PostgreSQL dates the lease from BEGIN, not from the commit.
         const startedAt = Date.now();
         await client.query("BEGIN");
-        await client.query(lockCountersSql);
-        await cleanupExpiredRealtimeStreamLeases(client);
+        await client.query(lockCountersSql, [counterKeys]);
         const countResult = await client.query<{
           counter_key: string;
           active_count: string | number;
@@ -131,7 +165,7 @@ export function createPostgresRealtimeStreamLimiter(
             AND counter.counter_key IN ('global', 'connection:' || lease.connection_key)
            GROUP BY counter.counter_key
            ORDER BY counter.counter_key`,
-          [[globalCounterKey, connectionCounterKey]],
+          [counterKeys],
         );
         const counts = new Map(countResult.rows.map((row) => [row.counter_key, Number(row.active_count)]));
         const activeCount = counts.get(globalCounterKey) ?? 0;
@@ -156,7 +190,8 @@ export function createPostgresRealtimeStreamLimiter(
           )`,
           [leaseId, request.connectionKey, leaseTtlMs],
         );
-        await client.query(storeCountersSql, [[globalCounterKey, connectionCounterKey]]);
+        await client.query(storeCountersSql, [counterKeys]);
+        await client.query(deleteExpiredLeasesSql);
         await client.query("COMMIT");
 
         let released = false;
@@ -193,18 +228,18 @@ export function createPostgresRealtimeStreamLimiter(
 
             released = true;
             kept.stop();
-            // The place is free here, whatever becomes of the stored copy.
-            const removed = await options.pool.query(
-              `DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1`,
-              [leaseId],
-            );
-            if (removed.rowCount === 0) {
-              return;
+            try {
+              const removed = await options.pool.query(
+                `DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1`,
+                [leaseId],
+              );
+              // The place is free here, whatever becomes of the stored copy.
+              if (removed.rowCount !== 0) {
+                await options.pool.query(decrementCountersSql, [counterKeys]);
+              }
+            } catch (error) {
+              reportLeaseError(error, options.onReleaseError);
             }
-            await withPgTransaction(options.pool, async (transaction) => {
-              await transaction.query(lockCountersSql);
-              await transaction.query(storeCountersSql, [[globalCounterKey, connectionCounterKey]]);
-            });
           },
         };
       } catch (error) {
@@ -215,26 +250,6 @@ export function createPostgresRealtimeStreamLimiter(
       }
     },
   };
-}
-
-async function cleanupExpiredRealtimeStreamLeases(client: PgPoolClient) {
-  // The admission stores the global count itself.
-  await client.query(
-    `WITH expired AS (
-       DELETE FROM platform_realtime_stream_leases
-       WHERE expires_at <= now()
-       RETURNING connection_key
-     )
-     UPDATE platform_realtime_stream_counters AS counter
-     SET active_count = (
-           SELECT COUNT(*)::integer
-           FROM platform_realtime_stream_leases AS lease
-           WHERE lease.expires_at > now()
-             AND counter.counter_key = 'connection:' || lease.connection_key
-         ),
-         updated_at = now()
-     WHERE counter.counter_key IN (SELECT 'connection:' || connection_key FROM expired)`,
-  );
 }
 
 function realtimeStreamConnectionCounterKey(connectionKey: string): string {
@@ -248,6 +263,7 @@ export function createRedisRealtimeStreamLimiter(
     leaseTtlSeconds?: number;
     renewIntervalMs?: number;
     onRenewalError?: (error: unknown) => void;
+    onReleaseError?: (error: unknown) => void;
   }>,
 ): RealtimeStreamLimiter {
   const namespace = options.namespace ?? "chase_sets:realtime:streams";
@@ -307,10 +323,14 @@ export function createRedisRealtimeStreamLimiter(
 
           released = true;
           kept.stop();
-          await options.client.eval(RELEASE_STREAM_LEASE_SCRIPT, {
-            keys: [globalKey, connectionKey, leaseKey],
-            arguments: [],
-          });
+          try {
+            await options.client.eval(RELEASE_STREAM_LEASE_SCRIPT, {
+              keys: [globalKey, connectionKey, leaseKey],
+              arguments: [],
+            });
+          } catch (error) {
+            reportLeaseError(error, options.onReleaseError);
+          }
         },
       };
     },
@@ -364,22 +384,20 @@ function keepLease(
       }
       return renewed;
     });
-    observeLeaseRenewal(renewal, input.onRenewalError);
+    void renewal.catch((error: unknown) => reportLeaseError(error, input.onRenewalError));
   }, input.renewIntervalMs);
   renewalTimer.unref?.();
   confirm(input.startedAt);
   return { lost: lost.signal, stop };
 }
 
-function observeLeaseRenewal(renewal: Promise<boolean>, onError?: (error: unknown) => void): void {
-  void renewal.catch((error: unknown) => {
-    try {
-      onError?.(error);
-    } catch {
-      // A background lease-renewal observer must never turn a recoverable
-      // coordination outage into an unhandled rejection or process exit.
-    }
-  });
+function reportLeaseError(error: unknown, onError?: (error: unknown) => void): void {
+  try {
+    onError?.(error);
+  } catch {
+    // An observer must never turn a recoverable coordination outage into an
+    // unhandled rejection or process exit, or keep a stream from ending.
+  }
 }
 
 const ACQUIRE_STREAM_LEASE_SCRIPT = `

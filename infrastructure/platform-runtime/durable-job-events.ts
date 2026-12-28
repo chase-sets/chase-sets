@@ -167,7 +167,11 @@ export async function createDurableJobEventStream<T>(options: DurableJobEventStr
           replayByteCount = 0;
         }
       } finally {
-        await lease.release();
+        try {
+          await lease.release();
+        } catch (error) {
+          console.warn("A durable job stream could not release its lease; the lease expires by itself.", error);
+        }
         controller.close();
       }
     },

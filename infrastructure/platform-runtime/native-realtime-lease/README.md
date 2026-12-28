@@ -5,9 +5,9 @@ and host-owned acquire, renewal, and release lifecycle. It does not open a
 connection, create tables, or register routes. The caller supplies a control
 pool whose transport preserves PostgreSQL's completion tag and ReadyForQuery
 status. The lease rows are the count. The counters are a stored copy for
-processes of the previous release, written under a lock on their table by each
-admission and, after the lease is deleted, by each release. The SQL and its
-order match `../realtime-stream-limiter.ts`.
+processes of the previous release: each admission stores the count in them
+under row locks, and each release decrements them after it deletes its lease.
+The SQL and its order match `../realtime-stream-limiter.ts`.
 
 `BodyGrant::bind` attaches a cancellable source to the lease for a response.
 The host supplies its poll method and the same monotonic clock as the keeper.
