@@ -25,6 +25,7 @@ export const DISCOVERY_PUBLIC_LISTING_FIELDS = [
   "product_id",
   "item_title",
   "item_subtitle",
+  "card_variant",
   "selected_options",
   "product_summary",
   "graded_card",

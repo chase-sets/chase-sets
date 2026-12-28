@@ -1,14 +1,18 @@
 use serde_json::{Value, json};
-use std::{borrow::Cow, fmt};
+use std::{borrow::Cow, collections::HashSet, fmt};
 
 const SHIPPING_ALLOWANCE_BPS: u16 = 500;
 const MAX_MONEY_CENTS: u64 = 999_999_999_999;
 const CATEGORIES: [&str; 3] = ["card", "bank-account", "platform-credit"];
+/// The one category a band can still have, before those a stored band may have had.
+const BAND_CATEGORIES: [&str; 3] = [ANY, "raw", "graded"];
+const ANY: &str = "any";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Policy {
     Marketplace,
     Checkout,
+    Authenticity,
 }
 
 impl Policy {
@@ -16,6 +20,7 @@ impl Policy {
         match self {
             Self::Marketplace => "commercial-terms.marketplace-sales-fee-schedule",
             Self::Checkout => "commercial-terms.checkout-processing-fee",
+            Self::Authenticity => "commercial-terms.authenticity-fee",
         }
     }
 
@@ -37,6 +42,16 @@ impl Policy {
                     {"paymentMethodCategory":"platform-credit","percentageBpsDelta":-290,"fixedAmountDelta":"-0.30"}
                 ]
             }),
+            Self::Authenticity => json!({
+                "optInThresholdAmount": "100.00",
+                "bands": [{
+                    "minOrderValueAmount": "0.00",
+                    "category": ANY,
+                    "flatAmount": "8.00",
+                    "percentageBps": 200,
+                    "capAmount": "50.00"
+                }]
+            }),
         }
     }
 
@@ -47,11 +62,13 @@ impl Policy {
                     "Marketplace sales fee schedule policy value must be an object."
                 }
                 Self::Checkout => "Checkout processing-fee policy value must be an object.",
+                Self::Authenticity => "Authenticity fee policy value must be an object.",
             }));
         }
         match self {
             Self::Marketplace => marketplace(&raw),
             Self::Checkout => checkout(&raw),
+            Self::Authenticity => authenticity(&raw),
         }
     }
 }
@@ -202,6 +219,66 @@ fn method(raw: &Value) -> Result<(usize, i16, String), DecodeError> {
     Ok((category, bps as i16, format_money(fixed)))
 }
 
+/// Every band is checked, and compared with the others, before those of a retired category go.
+fn authenticity(raw: &Value) -> Result<Value, DecodeError> {
+    let threshold = nonnegative_money(
+        &raw["optInThresholdAmount"],
+        "Authenticity fee opt-in threshold",
+        true,
+    )?;
+    let bands = raw["bands"]
+        .as_array()
+        .filter(|bands| !bands.is_empty())
+        .ok_or_else(|| domain("Authenticity fee policy must declare at least one band."))?;
+    let bands = bands.iter().map(band).collect::<Result<Vec<_>, _>>()?;
+    let mut seen = HashSet::new();
+    let mut pairs = bands
+        .iter()
+        .map(|band| (&band["category"], &band["minOrderValueAmount"]));
+    if !pairs.all(|pair| seen.insert(pair)) {
+        return Err(domain(
+            "Authenticity fee policy bands must not repeat a minimum order value.",
+        ));
+    }
+    let bands: Vec<&Value> = bands
+        .iter()
+        .filter(|band| band["category"] == ANY)
+        .collect();
+    Ok(json!({ "optInThresholdAmount": threshold, "bands": bands }))
+}
+
+fn band(raw: &Value) -> Result<Value, DecodeError> {
+    if !raw.is_object() && !raw.is_array() {
+        return Err(domain("Authenticity fee band must be an object."));
+    }
+    let minimum = nonnegative_money(
+        &raw["minOrderValueAmount"],
+        "Authenticity fee band minimum order value",
+        true,
+    )?;
+    let category = BAND_CATEGORIES
+        .into_iter()
+        .find(|category| raw["category"] == *category)
+        .ok_or_else(|| domain("Authenticity fee band category must be \"any\"."))?;
+    let flat = nonnegative_money(
+        &raw["flatAmount"],
+        "Authenticity fee band flat amount",
+        true,
+    )?;
+    let bps = nonnegative_bps(
+        number(raw.get("percentageBps"))?,
+        "Authenticity fee band percentage",
+    )?;
+    let cap = nonnegative_money(&raw["capAmount"], "Authenticity fee band cap amount", false)?;
+    Ok(json!({
+        "minOrderValueAmount": minimum,
+        "category": category,
+        "flatAmount": flat,
+        "percentageBps": bps,
+        "capAmount": cap
+    }))
+}
+
 fn trim_js(input: &str) -> &str {
     input.trim_matches(|ch| {
         matches!(ch,
@@ -293,7 +370,7 @@ fn radix_number(digits: &str, base: u32) -> Option<f64> {
                 .map(move |position| digit & (1 << position) != 0)
         })
         .skip_while(|bit| !bit);
-    let leading_ones = bits.by_ref().take(54).fold(true, |ones, bit| ones && bit);
+    let leading_ones = bits.by_ref().take(54).filter(|bit| *bit).count() == 54;
     let width = bits.take(971).count() + 54;
     if width > 1024 || (width == 1024 && leading_ones) {
         None
