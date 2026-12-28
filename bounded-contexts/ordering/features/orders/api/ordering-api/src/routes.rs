@@ -52,7 +52,6 @@ const PURCHASE_LIST: Waits = Waits::Through {
         "ordering-marketplace-supply-input-projection",
         "ordering-inventory-supply-input-projection",
         "ordering-marketplace-offer-acceptance",
-        "ordering-catalog-card-variant-projection",
         "ordering-order-projection",
     ],
     reaction: &OFFERS,

@@ -54,8 +54,7 @@ The host reads `DATABASE_URL_ORDERING` and `DATABASE_URL_MARKETPLACE`, besides w
 needs. In Ordering its login needs `SELECT` on:
 
 1. `ordering_order_pages`, `ordering_order_line_pages`, `ordering_order_hold_pages`,
-   `ordering_account_pages`, `ordering_seller_open_order_claims` and
-   `ordering_catalog_card_variants`.
+   `ordering_account_pages` and `ordering_seller_open_order_claims`.
 2. `ordering_payment_deadline_inputs`, `ordering_fulfillment_cancellation_inputs` and
    `ordering_offer_acceptance_inputs`.
 3. `ordering_order_refund_timeline_pages`, `ordering_order_refund_totals`,

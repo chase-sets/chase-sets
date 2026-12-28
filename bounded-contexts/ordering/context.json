@@ -459,9 +459,6 @@
               "projectionName": "ordering-marketplace-offer-acceptance"
             },
             {
-              "projectionName": "ordering-catalog-card-variant-projection"
-            },
-            {
               "readModelTable": "ordering_order_pages"
             },
             {

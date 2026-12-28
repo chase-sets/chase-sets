@@ -109,10 +109,6 @@ export async function readAfterWrite(bench: Bench) {
     await compare.same(`purchases after a change in ${source}`, 503, after(bySide.purchases, named));
     await compare.same(`sales do not wait for ${source}`, 200, after(bySide.sales, named));
     await applied(source, noted[source], [projection, 1]);
-    if (source === "catalog") {
-      await compare.same("purchases still wait for card printing", 503, after(bySide.purchases, named));
-      await applied(source, noted[source], ["ordering-catalog-card-variant-projection", 1]);
-    }
     await compare.same(`purchases with the change in ${source}`, 200, after(bySide.purchases, named));
   }
   // It is followed, but by nothing any of these is made of, and Collections by nothing at all.

@@ -14,6 +14,6 @@
     "src/orders.rs": "18c0d173bfdacd17124e14f26540dbafaa09db20927bb30e9ac93b81981321aa",
     "src/postage.rs": "fc6d08d5261185d8975735995f1fabe3962f64b309931e683373460d88a3bc73",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
-    "src/routes.rs": "1b9c12d95716069e16a8d93f132da3b64f1c50950a907c332a73d9ae8287797a"
+    "src/routes.rs": "28685fd95ef48e86ea45bff5e4e984c5b6eebac83e453ae0ed390db36deac7ee"
   }
 }
