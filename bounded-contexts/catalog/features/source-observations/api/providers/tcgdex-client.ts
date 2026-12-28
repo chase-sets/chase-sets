@@ -1,6 +1,7 @@
 import { correctTcgdexCard } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
+import { fetchKnownPicture } from "./picture-hosts";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { SourceObservationPokemonCardNormalized } from "../../domain/domain";
@@ -450,7 +451,12 @@ export async function normalizeTcgdexImageAsset(input: {
 }): Promise<NonNullable<SourceObservationPokemonCardNormalized["productAssetSet"]>> {
   const connector = requireTcgdexConnector(input.profile);
   const assetUrl = `${input.imageBaseUrl}/${connector.highQualityAssetVariant}`;
-  const response = await sendCatalogProviderRequest("tcgdex", input.fetcher, assetUrl, undefined, "asset");
+  const response = await fetchKnownPicture({
+    provider: "tcgdex",
+    providerKey: "tcgdex",
+    url: assetUrl,
+    fetcher: input.fetcher,
+  });
   if (!response.ok) {
     throw new Error(`TCGdex asset request failed with ${response.status} for ${assetUrl}.`);
   }

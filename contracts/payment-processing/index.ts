@@ -313,6 +313,8 @@ export type ProcessorPaymentRefunds = Readonly<{
     refundId: string | null;
     processorRefundReference: string;
     amount: string;
+    /** Lower-case text as the processor lists it. Null when it cannot be read. */
+    currencyCode: string | null;
     processorStatus: string;
   }>[];
 }>;
@@ -382,6 +384,20 @@ export type ProcessorRefundUpdate = Readonly<{
   status: ProcessorRefundResult["status"];
   failureReason: string | null;
   occurredAt: string;
+}>;
+
+/**
+ * One dispute of a payment as the processor holds it now, in the terms its own reports of it use.
+ * The amount and the currency are null when they cannot be read as a payment of this kind, the fee is
+ * null when the processor does not say what it took for the dispute, and the state is null when it
+ * uses a status that is not known here.
+ */
+export type ProcessorPaymentDispute = Readonly<{
+  providerDisputeId: string;
+  amount: string | null;
+  currencyCode: PaymentCurrencyCode | null;
+  feeAmount: string | null;
+  lifecycleState: ProcessorPaymentDisputeLifecycleState | null;
 }>;
 
 export type ProcessorDisputeEvidence = Readonly<{
@@ -584,6 +600,10 @@ export interface PaymentProcessorGateway {
   /** Null when the processor's answer does not settle what it holds. */
   retrievePaymentRefunds?(input: ProcessorPaymentRefundsInput): Promise<ProcessorPaymentRefunds | null>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundLookup>;
+  /** Every dispute the processor holds on the payment, closed ones included. Null when its answer does not say. */
+  retrievePaymentDisputes?(
+    input: Readonly<{ processorPaymentReference: string }>,
+  ): Promise<readonly ProcessorPaymentDispute[] | null>;
   submitDisputeEvidence?(
     input: SubmitProcessorDisputeEvidenceInput,
   ): Promise<SubmittedProcessorDisputeEvidence | ProcessorDisputeClosedWithoutEvidence>;

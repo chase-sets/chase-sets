@@ -74,6 +74,15 @@ describe("Buyer Offer Policy real account routes", () => {
     if (!writes) expect(await store.readAll()).toEqual(before);
   });
 
+  it.each(["ten", "1.5", "Infinity"])("refuses a page of %s policies", async (limit) => {
+    const { runtime } = await fixture();
+    const list = vi.spyOn(runtime, "list");
+    const response = await app(runtime).request(`/policies?limit=${limit}`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_query" } });
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it.each([
     { offers: Array.from({ length: 101 }, () => ({ offerId: null })) },
     { offers: [{ ...terms.offers[0]!, selectedOptions: Array.from({ length: 101 }, () => null) }] },

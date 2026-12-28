@@ -4,7 +4,7 @@
 use crate::{
     Refused, Stop,
     authored::{Command, Events, Kind, Written, events, paths},
-    command::Status,
+    command::{Commands, Status},
     must, order, sent,
     table::{Row, Table},
     text,
@@ -142,7 +142,8 @@ impl Kind for Template {
 
     /// A template that is in use, or is to be, uses only what there is.
     async fn check(
-        db: &Pool,
+        commands: &Commands<'_>,
+        _id: &str,
         now: Option<&Written<Self>>,
         command: &Command<Self>,
     ) -> Result<(), Stop> {
@@ -157,7 +158,7 @@ impl Kind for Template {
             _ => return Ok(()),
         };
         let used = Used::by(title, subtitle)?;
-        let found = Found::of(db, &used).await?;
+        let found = Found::of(commands.db, &used).await?;
         Ok(used.is_there(&found)?)
     }
 }

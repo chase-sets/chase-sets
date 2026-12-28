@@ -36,7 +36,7 @@ use crate::{
     app::url,
     clock::Clock,
     support::{Role, countdown, terminal},
-    support_list::{Intake, OpenInput, PICTURES, Step, SupportListScreen, checklist},
+    support_list::{Intake, OpenInput, PICTURES, Photos, Step, SupportListScreen, checklist},
     text::SupportMsg,
 };
 
@@ -132,7 +132,11 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
             if let Some(error) = &said.error {
                 <div class={Callout::DANGER} tabindex="-1" autofocus>
                     <p class={Strong}>{error}</p>
-                    <p>{t.list_photos_retry()}</p>
+                    match said.photos {
+                        Some(Photos::ChooseAgain) => { <p>{t.list_photos_choose_again()}</p> }
+                        Some(Photos::StartAgain) => { <p>{t.list_photos_send_again()}</p> }
+                        None => {}
+                    }
                 </div>
             }
             if let Some(error) = &screen.lookup_error {
