@@ -13,26 +13,26 @@ import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { findMcpTool } from "@chase-sets/platform-runtime/mcp-contracts";
 import type { McpToolHandlerInput } from "@chase-sets/platform-runtime/mcp";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { module as catalogModule } from "../../../index";
-import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
-import { buildCatalogAuthoringTestApp } from "../../../support/authoring-support/test-support";
+import { module as catalogModule } from "../index";
+import { createCatalogServices, type CatalogServices } from "../support/authoring-support/services";
+import { buildCatalogAuthoringTestApp } from "../support/authoring-support/test-support";
 import {
   lorcanajsonLorcanaCardReferenceProviderProfile,
   lorcastLorcanaCardReferenceProviderProfile,
   mtgjsonMtgSetReferenceProviderProfile,
   type CatalogProviderIntegrationProfile,
-} from "../../source-observations/api/provider-integration-profiles";
+} from "../features/source-observations/api/provider-integration-profiles";
 import {
   context,
   lorcanaCardPrintObservation,
   magicSetReferenceObservation,
-} from "../../source-observations/api/seeding/runtime-test-harness";
+} from "../features/source-observations/api/seeding/runtime-test-harness";
 import {
   resolvePromotionReferenceHierarchy,
   resolvePromotionReferenceHierarchyReadOnly,
   type ReferenceHierarchySourceObservationNormalized,
-} from "../../source-observations/api/source-observation-promotion-reference-hierarchy";
-import { createReferenceDataMcpHandlers } from "./mcp";
+} from "../features/source-observations/api/source-observation-promotion-reference-hierarchy";
+import { createReferenceDataMcpHandlers } from "../features/reference-data/api/mcp";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
