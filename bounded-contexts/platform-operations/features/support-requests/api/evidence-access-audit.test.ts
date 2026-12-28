@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createEvidenceAccessAudit, parseEvidenceAccessAttempt } from "./evidence-access-audit";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { mintEvidenceActorThroughIdentity } from "../tests/evidence-access-identity";
 
@@ -182,7 +182,7 @@ describe("Support evidence cleanup service attempts", () => {
     await createEvidenceAccessAudit(eventStore, () => "2026-10-15T00:00:00.000Z").record(
       "sup_case",
       "cleanup-request",
-      evidenceActor("platform-admin", ["support.manage"], true, "acc_operator"),
+      staffEvidenceActor(),
       {
         decision: "allowed",
         reason: "any-case-grant",

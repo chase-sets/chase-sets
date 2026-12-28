@@ -330,10 +330,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         } else if cookie.contains("chase_sets_session=platform-support-operator") {
             actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=support-viewer") {
-            actor(&["support.view"])
+            actor(&["support.view", "support.manage"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
-                "support.manage",
+                "support.platform.view",
+                "support.platform.manage",
                 "support.remedies.propose",
                 "support.remedies.approve",
                 "support.remedies.override-return",
@@ -342,7 +343,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
                 "support.remedies.correct",
             ])
         } else if cookie.contains("chase_sets_session=support-agent") || cookie.contains("chase_sets_session=support-lag") {
-            actor(&["support.manage"])
+            actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=intake-manager") {
             actor(&["return-intake.view", "return-intake.manage"])
         } else if cookie.contains("chase_sets_session=intake-viewer") {
@@ -3231,6 +3232,11 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints/bpr_seed" | "/blueprints/bpr_other") => {
             Json(catalog_blueprint(rest.trim_start_matches("/blueprints/"))).into_response()
         }
+        (Method::POST, "/blueprints/bpr_other/archive") => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "This draft can't be archived because something published uses it: item \"Booster Box\".",
+        ),
         (Method::GET, "/blueprints/bpr_active") => {
             let mut active = catalog_blueprint("bpr_active");
             active["status"] = json!("active");
@@ -3917,6 +3923,42 @@ async fn categories_are_created_revised_and_published_not_activated() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("This action is not available here."), "{html}");
     assert_eq!(pilot.catalog_writes().len(), 3, "nothing more sent");
+}
+
+#[tokio::test]
+async fn a_draft_category_blueprint_or_item_is_archived_after_asking() {
+    let pilot = Pilot::new().await;
+    let leaves = "This draft leaves the lists, and nobody can edit or publish it anymore. You can't undo this.";
+    for (list, page, api) in [
+        ("/catalog/categories", "/catalog/categories/ctg_seed", "/api/catalog/categories/ctg_seed/archive"),
+        ("/catalog/blueprints", "/catalog/blueprints/bpr_seed", "/api/catalog/blueprints/bpr_seed/archive"),
+        ("/catalog/catalog-items", "/catalog/catalog-items/cat_named_ready", "/api/catalog/items/cat_named_ready/archive"),
+    ] {
+        let (_, _, html) = pilot.send(get(list, Some("staff"))).await;
+        assert!(html.contains("All except archived"), "{list}: {html}");
+        let (_, _, html) = pilot.send(get(page, Some("staff"))).await;
+        assert!(
+            html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-archive">Archive</button>"#),
+            "{page}: {html}"
+        );
+        assert!(html.replace("&#39;", "'").contains(leaves), "{page}: {html}");
+        assert!(html.contains(r#"name="action" value="archive">Archive</button>"#), "{page}: {html}");
+        let (status, _, _) = pilot.send(post(&format!("{page}/lifecycle"), "action=archive&status=draft", true)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{page}");
+        let sent = pilot.catalog_writes().pop().unwrap();
+        assert_eq!((sent.method, sent.path.as_str()), (Method::POST, api));
+    }
+
+    // What still uses it is the form's message, and the draft keeps its choices.
+    let at = "/catalog/blueprints/bpr_other/lifecycle";
+    let (status, _, html) = pilot.send(post(at, "action=archive&status=draft", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("because something published uses it: item") && html.contains("Booster Box"), "{html}");
+    assert!(html.contains(r#"value="publish">Publish</button>"#), "{html}");
+
+    // One in use is asked about as before.
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
+    assert!(html.contains("Are you sure you want to archive this item?") && !html.contains("This draft leaves"), "{html}");
 }
 
 #[tokio::test]
@@ -8146,7 +8188,7 @@ const LOOKUP: &str = "/api/platform/support-reference-lookup";
 async fn reference_lookup_finds_the_record_a_reference_names_and_links_its_admin_page() {
     let pilot = Pilot::new().await;
     let search = "/support/reference-lookup?reference=+ORD-A1B2C3D4+";
-    assert_eq!(pilot.send(get(search, Some("support-agent"))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.send(get(search, Some("support-viewer"))).await.0, StatusCode::FORBIDDEN);
     assert!(pilot.calls_to(LOOKUP).is_empty(), "scoped support cannot query the platform lookup");
 
     let operator = Some("platform-support-operator");
@@ -8438,7 +8480,17 @@ async fn support_requests_reads_the_queue_with_the_filters_admin_web_offers() {
     assert!(html.contains(r#"aria-current="page">Ready for support</a>"#), "the status tab: {html}");
     assert!(marks_current(&html, "/support/requests"), "the nav serves it: {html}");
     assert!(!page_body(&html).contains("<dialog"), "no sheet without a request: {html}");
-    assert_eq!(pilot.send(get("/support/requests", Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
+    // Nor does an account's own support person, who may open only that account's requests.
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get("/support/requests", Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, "/support/requests", "", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+        let act = post_as(other, "/support/requests/req_1", "intent=note&summary=Called", false);
+        assert_eq!(pilot.send(act).await.0, StatusCode::FORBIDDEN, "{other}");
+        let photo = get("/support/requests/req_1/attachments/sea_abc123", Some(other));
+        assert_eq!(pilot.send(photo).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(SUPPORT_REQUESTS).len(), sent);
 }
 
 #[tokio::test]
@@ -8802,8 +8854,13 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
     let (status, _, html) = pilot.send(post_as("support-agent", at, "userId=", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
 
-    assert_eq!(pilot.send(get(at, Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(pilot.send(post_as("feedback-viewer", at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN);
+    // A seller's own support permissions open neither the page nor the lookup.
+    let sent = pilot.calls_to(EBAY_DELETION).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get(at, Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(EBAY_DELETION).len(), sent);
 }
 
 #[tokio::test]

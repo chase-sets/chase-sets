@@ -215,7 +215,7 @@
     "order": 7,
     "visibility": "signed-in",
     "requiredPermissions": [
-      "support.manage"
+      "support.platform.manage"
     ],
     "requiredPermissionsMatch": "all",
     "excludedRoleKeys": [],
@@ -439,7 +439,7 @@
     "order": 5,
     "visibility": "signed-in",
     "requiredPermissions": [
-      "support.manage"
+      "support.platform.manage"
     ],
     "requiredPermissionsMatch": "all",
     "excludedRoleKeys": [],

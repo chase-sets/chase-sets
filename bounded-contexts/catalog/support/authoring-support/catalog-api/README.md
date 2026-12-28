@@ -6,6 +6,10 @@ display templates, reference data and what a sealed product holds with, under `/
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
+**Before the host may name `catalog`:** the TypeScript routes refuse a `set` or `expansion` key that gives
+another such record's page address (`features/reference-data/api/set-keys.ts`), under the lease set creations
+share. `POST` and `PUT /reference-records` here do not check that yet.
+
 | Route | Handler |
 | --- | --- |
 | `GET` and `POST /dimensions` | `dimensions.rs` |
@@ -97,7 +101,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
-   `catalog_product_content_inclusion_policies`,
+   `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
    `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities`.
@@ -160,8 +164,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     change is 409 `conflict`, whatever its lines say. What cannot be read is 400 before that: a
     `containedCatalogItemId` that is an id of another kind, a Dimension that
     `containerSelectedOptions` names twice, chosen options that cannot be kept.
-15. A draft item takes a Blueprint or is removed, and an item in use is archived. One that is archived
-    or removed takes no change. An item in use keeps a value that its Blueprint requires, and
+15. A draft item takes a Blueprint or is removed, and a draft or an item in use is archived. One that
+    is archived or removed takes no change. An item in use keeps a value that its Blueprint requires, and
     `requiredFieldIds` has to be there to clear another.
 16. An item has an English `title`. That one, `subtitle` and `description` are text, or a
     `defaultLocale` with `values`. A `subtitle` that is false or 0 is none. `languageCode` is text,
@@ -184,6 +188,11 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     shown as is `unavailable` when it cannot be worked out, and the rest is answered all the same. The
     preview reads the items and what is stored of how they are shown together, so without either it is
     500.
+22. A draft Category, Blueprint or item is archived unless something published uses it (`uses.rs`).
+    The refusal names up to three of those. It reads what the projections have applied, so one that was
+    published a moment ago may be missed. A change of many leaves drafts as they are.
+23. A list of Categories, Blueprints or items leaves out the archived ones, unless `status` asks for
+    them.
 
 ## Proof
 

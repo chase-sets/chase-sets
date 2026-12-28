@@ -1,7 +1,7 @@
 import type { Bench } from "./bench";
 import { id } from "./callers";
 import { ids } from "./catalog-authored";
-import { changing, lives } from "./catalog-changes";
+import { changing, drafts, lives } from "./catalog-changes";
 import { blueprint, category, component, dimension, field, inGoodCondition, option, words } from "./catalog-fixtures";
 
 type Body = Readonly<Record<string, unknown>>;
@@ -340,6 +340,11 @@ export async function blueprints(bench: Bench) {
       name: "Later",
     });
   await lives(change, "blueprints", made, "publish");
+
+  const ending = [id("bpr", 980), id("bpr", 981)] as const;
+  for (const blueprintId of ending)
+    await change(`${blueprintId} to archive`, 201, create, { ...about, blueprintId, key: blueprintId });
+  await drafts(bench, "blueprints", [...ending, id("dtp", 951)]);
 }
 
 export async function categories(bench: Bench) {
@@ -426,4 +431,18 @@ export async function categories(bench: Bench) {
       name: "Later",
     });
   await lives(change, "categories", made, "publish");
+
+  const [unused, used, parent] = [id("ctg", 980), id("ctg", 981), id("ctg", 982)];
+  for (const categoryId of [unused, used, parent])
+    await change(`${categoryId} to archive`, 201, create, { ...about, categoryId, key: categoryId });
+  await drafts(bench, "categories", [unused, used, id("dtp", 952)]);
+  const archived = (name: string, status: number) =>
+    change(`a draft archived ${name}`, status, ["POST", `/categories/${parent}/archive`]);
+  for (let n = 983; n < 987; n += 1) {
+    const child = { ...about, categoryId: id("ctg", n), key: `under a draft ${n}`, name: `Under a draft ${n}` };
+    await change(`${n} under a draft`, 201, create, { ...child, parentCategoryId: parent });
+    await change(`${n} under a draft, published`, 200, ["POST", `/categories/${child.categoryId}/publish`]);
+  }
+  await bench.sync();
+  await archived("with more under it than are named", 400);
 }

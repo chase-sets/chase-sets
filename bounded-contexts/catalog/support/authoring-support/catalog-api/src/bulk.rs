@@ -17,10 +17,16 @@ pub type Action = (&'static str, &'static str, &'static str);
 /// What can be done to many records of most kinds.
 pub fn actions(table: &Table) -> [Action; 3] {
     let (begin, begun) = table.begin;
+    // Drafts are archived one at a time.
+    let archived = if table.drafts_end {
+        "archived in bulk"
+    } else {
+        "archived"
+    };
     [
         (begin, "draft", begun),
         ("deprecate", "active", "deprecated"),
-        ("archive", "deprecated", "archived"),
+        ("archive", "deprecated", archived),
     ]
 }
 
