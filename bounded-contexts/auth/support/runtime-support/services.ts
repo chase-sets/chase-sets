@@ -75,6 +75,8 @@ import {
   createInvitationProjectionFreshnessWaiter,
   type InvitationProjectionFreshnessWaiter,
 } from "./invitation-projection-freshness";
+import { readIdentityProjectionPosition, type IdentityProjectionFreshnessWaiter } from "./identity-projection-freshness";
+import { createSocialSignInProjectionFreshnessWaiter } from "./social-sign-in-projection-freshness";
 
 type AuthIdentityReadServices = Readonly<{
   bootstrapTenantId: string;
@@ -134,6 +136,11 @@ export type AuthServices = Readonly<{
    * no-wait behavior).
    */
   awaitInvitationProjectionFreshness?: InvitationProjectionFreshnessWaiter;
+  /**
+   * Bounded wait for Auth to show what a social sign-in wrote in Identity, before its redirect.
+   * Optional on the type for the same reason as the invitation wait above.
+   */
+  awaitSocialSignInProjectionFreshness?: IdentityProjectionFreshnessWaiter;
   sessions: ReturnType<typeof createSessionRuntime>;
   sessionEpochs?: AuthSessionEpochs;
   /**
@@ -326,6 +333,10 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
     },
     awaitInvitationProjectionFreshness: createInvitationProjectionFreshnessWaiter({
       readInvitationProjectionPosition: createAuthIdentityInvitationProjectionPositionReader(db),
+      workSignalGateway: ports.readConsistencyWorkSignalGateway,
+    }),
+    awaitSocialSignInProjectionFreshness: createSocialSignInProjectionFreshnessWaiter({
+      readProjectionPosition: (projectionName) => readIdentityProjectionPosition(db, projectionName),
       workSignalGateway: ports.readConsistencyWorkSignalGateway,
     }),
     sessions,
