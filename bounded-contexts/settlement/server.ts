@@ -15,16 +15,12 @@ export {
  */
 export { createWalletRoutes } from "./features/wallets/api/route";
 export type { WalletServices } from "./features/wallets/api/runtime";
-export { createSettlementBalanceCreditResolver } from "./features/wallets/api/balance-credit-resolver";
 export type {
   SettlementBalanceCreditResolution,
   SettlementBalanceCreditResolver,
   WalletSpendHoldPort,
 } from "./features/wallets/api/balance-credit-resolver";
-export {
-  createSettlementCheckoutBalanceCreditResolver,
-  createSettlementWalletSpendHoldPort,
-} from "./features/wallets/api/balance-credit-hold-port";
+export { createSettlementCheckoutBalanceCreditResolver } from "./features/wallets/api/balance-credit-hold-port";
 export { createSettlementChannelLabelFunding } from "./features/wallets/api/channel-label-funding";
 export { createSettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
 export { createSettlementPrepaidBalanceSwitch } from "./features/wallets/api/prepaid-balance-switch";

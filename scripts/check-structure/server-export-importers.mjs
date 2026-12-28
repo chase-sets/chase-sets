@@ -66,8 +66,6 @@ export const checkedServerExports = new Map([
     "bounded-contexts/settlement",
     new Set([
       "MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
-      "createSettlementBalanceCreditResolver",
-      "createSettlementWalletSpendHoldPort",
       "createWalletRoutes",
       "settlementPayoutFeePolicy",
       "walletAdjustmentLimitsPolicy",
