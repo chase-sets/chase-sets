@@ -182,7 +182,8 @@ function classify(
  * the ones Inventory was given, so a later difference asks the seller instead of rewriting them.
  * A recorded sale that is refunded in full or cancelled asks about its stock once, whichever comes
  * first. Only a refund that did not go through after all changes that: a question nobody answered is
- * taken back, and the seller is asked to check the sale again once they may have acted on it.
+ * taken back, and the seller is asked to check the sale again once they may have acted on it, or once
+ * shipping has given the order up, even if this line never showed the refund.
  */
 export function planEbayOrderLine(
   line: EbayOrderLine,
@@ -195,12 +196,13 @@ export function planEbayOrderLine(
     const over = stored.cancelled || stored.detail === "refunded";
     const cancelled = stored.cancelled || line.cancelled;
     const changed = line.quantity !== null && line.quantity !== stored.quantity;
-    const undone = over && !cancelled && line.refunded === false;
+    const kept = !cancelled && line.refunded === false;
+    const undone = over && kept;
     let { detail } = stored;
     if (undone) detail = stored.checked || givenUp || changed ? "quantity-changed" : null;
     // Noted at once, and asked as soon as Inventory has the sale.
     else if (!over && line.refunded && !line.cancelled) detail = "refunded";
-    else if (!over && changed) detail = "quantity-changed";
+    else if (!over && (changed || (givenUp && kept))) detail = "quantity-changed";
     if (cancelled === stored.cancelled && detail === stored.detail) return null;
     return { ...stored, cancelled, detail, checked: over && !undone && stored.checked };
   }

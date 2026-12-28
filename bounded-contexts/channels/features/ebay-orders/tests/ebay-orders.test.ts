@@ -418,6 +418,24 @@ describe("what a read of an order line changes", () => {
     const again = { ...stored, state: "recorded", detail: "quantity-changed" } as const;
     for (const checked of [false, true]) expect(planEbayOrderLine(line, [link], { ...again, checked })).toBeNull();
   });
+  it("asks once about an order shipping gave up for a refund this line never showed", () => {
+    for (const state of ["recording", "recorded"] as const) {
+      const sale = { ...stored, state };
+      const changed = { ...sale, detail: "quantity-changed" } as const;
+      expect(planEbayOrderLine(line, [link], sale, true)).toEqual(changed);
+      for (const checked of [false, true])
+        expect(planEbayOrderLine(line, [link], { ...changed, checked }, true)).toBeNull();
+      // Nothing says that the refund failed, or something else already asks.
+      expect(planEbayOrderLine({ ...line, refunded: null }, [link], sale, true)).toBeNull();
+      expect(planEbayOrderLine({ ...line, refunded: true }, [link], sale, true)).toEqual({
+        ...sale,
+        detail: "refunded",
+      });
+      expect(planEbayOrderLine({ ...line, cancelled: true }, [link], sale, true)).toEqual({ ...sale, cancelled: true });
+      expect(planEbayOrderLine(line, [link], { ...sale, cancelled: true }, true)).toBeNull();
+    }
+    expect(planEbayOrderLine(line, [link], stored, true)).toBeNull();
+  });
   it("keeps the recorded amount and asks the seller when eBay later reports another", () => {
     const recorded = { ...stored, state: "recorded" } as const;
     const plan = planEbayOrderLine({ ...line, quantity: 2, unitPriceAmount: "14.00" }, [link], recorded);

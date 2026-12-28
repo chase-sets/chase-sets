@@ -784,6 +784,43 @@ describe("eBay sales", () => {
       expect((await shop.told()).map(({ payload }) => payload.status)).toEqual(["active", "refunded"]);
     });
 
+    it("asks once about an older order given up for a refund that failed before its daily read", async () => {
+      const orders = [sold("older", 2 * 24 * 60)];
+      const shop = await seller(orders);
+      await shop.db.query("UPDATE channels_ebay_sale_links SET counted_from=$1,sales_from=$1", [minutesAgo(60 * 60)]);
+      const daily = async () => {
+        await shop.db.query(
+          "UPDATE channels_ebay_order_reads SET due_at=now(),read_through=now(),recheck_started_at=now()-interval '1 day'",
+        );
+        await shop.service.readDueOrders();
+      };
+      const statuses = async () => (await shop.told()).map(({ payload }) => payload.status);
+      await shop.service.readDueOrders();
+      expect(await shop.lines()).toMatchObject([{ state: "recorded", detail: null }]);
+      orders[0] = { ...orders[0]!, ...inFull };
+      await shop.later();
+      await shop.service.readDueOrders();
+      // Only the list of open orders was read, so shipping knows and the sale does not.
+      expect(await statuses()).toEqual(["active", "refunded"]);
+      expect(await shop.lines()).toMatchObject([{ state: "recorded", detail: null }]);
+      orders[0] = { ...orders[0]!, orderPaymentStatus: "PAID" };
+      const once = [["older", 1]];
+      for (let pass = 0; pass < 2; pass++) {
+        await daily();
+        expect(await shop.asked()).toEqual({ now: [["older", "quantity-changed"]], times: once });
+      }
+      await shop.service.answerOrder(shop.target, {
+        orderId: "older",
+        lineItemId: "older-line",
+        outcome: "handled",
+      });
+      await daily();
+      expect(await shop.asked()).toEqual({ now: [], times: once });
+      expect(await shop.ready()).toEqual([]);
+      expect(await statuses()).toEqual(["active", "refunded"]);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+    });
+
     it("keeps offering an order to pack until its refund is through", async () => {
       const shop = await recorded("slow");
       const order = shop.orders[0]!;

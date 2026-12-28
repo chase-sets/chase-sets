@@ -49,7 +49,7 @@ export const channelsEnglishTranslations = {
   "channels.ebay.sales.refunded":
     "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
   "channels.ebay.sales.quantityChanged":
-    "eBay changed this order after the sale was counted. Check the quantity and any refund on eBay, and that your stock is right.",
+    "eBay changed this order after the sale was counted. Check the quantity and any refund on eBay, and that your stock is right. If a refund didn’t go through and you haven’t sent the item, ship the order on eBay.",
   "channels.ebay.sales.inCheck":
     "This sold while your listings were being checked, so your stock may not include it yet.",
   "channels.ebay.sales.unmappedLocation":
