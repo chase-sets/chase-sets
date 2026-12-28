@@ -353,7 +353,8 @@ function factsFromProvenance(
   const facts: JsonObject = {};
   for (const entry of fieldProvenance) {
     const key = entry.fieldPath.split(".").at(-1)?.trim();
-    if (key) {
+    // A field's first entry is the proposed value; the ones after it are alternatives.
+    if (key && !Object.hasOwn(facts, key)) {
       facts[key] = entry.value;
     }
   }

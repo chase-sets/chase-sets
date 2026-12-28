@@ -125,6 +125,40 @@ describe("Catalog Merge Candidate review command payloads", () => {
     ]);
   });
 
+  it("keeps the value a candidate proposes when its members stay together in a split", () => {
+    const row = candidateRow();
+    const snapshot = snapshotFromReviewRow(row);
+    if (!snapshot) {
+      throw new Error("Expected a review snapshot.");
+    }
+    const [name] = snapshot.fieldProvenance;
+    const [member] = snapshot.membership;
+    const releaseDate = (observationId: string, value: string, confidence: "high" | "candidate") => ({
+      ...name!,
+      fieldPath: "catalogItem.releaseDate",
+      observationId,
+      value,
+      confidence,
+    });
+    const planned = planCatalogMergeCandidateSplit(
+      row.candidate_id,
+      {
+        ...snapshot,
+        membership: [...snapshot.membership, { ...member!, observationId: "obs_set_date", externalKey: "base1-4-set" }],
+        fieldProvenance: [
+          ...snapshot.fieldProvenance,
+          releaseDate("obs_tcgdex_004", "2025-12-05", "high"),
+          releaseDate("obs_set_date", "2025-06-13", "candidate"),
+        ],
+      },
+      ["obs_tcgplayer_004"],
+    );
+    if (!planned.ok) {
+      throw new Error(`Expected a split plan, got ${planned.blocker}.`);
+    }
+
+    expect(planned.plan.remainingSnapshot.proposedCatalogItemFacts.releaseDate).toBe("2025-12-05");
+  });
   it("refuses a split that names a non-member, takes every member, or leaves a side without a reference", () => {
     const snapshot = snapshotFromReviewRow(candidateRow());
     if (!snapshot) {

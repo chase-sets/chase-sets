@@ -29,6 +29,10 @@ export const checkedServerExports = new Map([
       "reserveReadyToShipCanary",
     ]),
   ],
+  [
+    "bounded-contexts/pricing",
+    new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
+  ],
 ]);
 
 const checkFile = "scripts/check-structure/server-export-importers.mjs";
