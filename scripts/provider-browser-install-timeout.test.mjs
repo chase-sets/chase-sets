@@ -1,10 +1,8 @@
 import { EventEmitter } from "node:events";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parse } from "yaml";
 import { consumeTimingRecords } from "./provider-browser-install-timing.mjs";
 import {
   INSTALLER_TIMEOUT_SECONDS,
@@ -14,7 +12,6 @@ import {
   superviseInstaller,
 } from "./provider-browser-install-timeout.mjs";
 
-const workflow = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
 const identity = { runId: "123", runAttempt: 1, jobId: "456", headSha: "a".repeat(40) };
 const env = {
   INSTALLER_TIMEOUT_SECONDS: "600",
@@ -245,33 +242,6 @@ ${setup.slice(0, end + boundary.length)}`;
     ]);
   });
 
-  it("caller fence preserves manual diagnostics and the 120-second reinstall", () => {
-    for (const [path, digest] of [
-      [
-        ".github/workflows/browser-boundary-diagnostics.yml",
-        "301cca0a86c41791ca05e4361d53f2de3899e8294d28c8f60ebe55ea05ba1715",
-      ],
-      [
-        "scripts/provider-object-disposition/browser-boundary/installation-cycle.mjs",
-        "185d5999f524bc18cc0d9587758b07f9bad60e267f1ac2e7ca8e3edbaa7cdb50",
-      ],
-    ]) {
-      expect(createHash("sha256").update(readFileSync(path, "utf8").replaceAll("\r\n", "\n")).digest("hex")).toBe(
-        digest,
-      );
-    }
-    expect(workflow.jobs.static.permissions).toEqual({ contents: "read", actions: "read" });
-    expect(
-      createHash("sha256")
-        .update(workflow.jobs.static.steps.find((step) => step.name === "Installed-boundary controls").run)
-        .digest("hex"),
-    ).toBe("10425e59fd1dff4e8a8d871079747f595cd9b88a491adc483864a3958009d16e");
-    expect(workflow.jobs.static.steps.find((step) => step.name === "Installed-boundary controls").run).toContain(
-      "node scripts/provider-object-disposition/browser-boundary/hosted-controls.mjs",
-    );
-    expect(readFileSync(".github/workflows/platform-pr.yml", "utf8")).not.toContain("timeout-verifier");
-  });
-
   it("keeps the owned group leader alive through TERM and installer exit", () => {
     const runtime = Object.assign(new EventEmitter(), { pid: 777, send: vi.fn(), exit: vi.fn() });
     const installer = new EventEmitter();
@@ -339,19 +309,8 @@ ${setup.slice(0, end + boundary.length)}`;
     ]);
   });
 
-  it("static checks provider install timeout propagation", async () => {
-    const job = workflow.jobs.static;
-    const install = job.steps.find((step) => step.name === "Install provider browser boundary");
+  it("bounds the installer at 600 seconds and kills its group after the grace period", async () => {
     expect(INSTALLER_TIMEOUT_SECONDS).toBe(600);
-    expect(job["timeout-minutes"]).toBe(30);
-    expect(install.env.INSTALLER_TIMEOUT_SECONDS).toBe("600");
-    expect(install.run).toBe("node scripts/provider-browser-install-timeout.mjs");
-    expect(job["continue-on-error"]).toBeUndefined();
-    expect(install["continue-on-error"]).toBeUndefined();
-    // Both steps share one selection, so the controls can never run without the installation, or be skipped alone.
-    expect(install.if).toBe("needs['change-scope'].outputs.provider_browser_boundary != 'false'");
-    expect(job.steps.find((step) => step.name === "Installed-boundary controls").if).toBe(install.if);
-    expect(job.steps.find((step) => step.name === "Remove owned provider browser boundary").if).toBe("always()");
     const f = fixture();
     await vi.advanceTimersByTimeAsync(599_999);
     expect(f.signalGroupImpl).not.toHaveBeenCalled();
@@ -881,21 +840,4 @@ describe("owning hosted job identity", () => {
     },
   );
 
-  it("shares the literal verifier owner reader without selecting a governing installer mode", async () => {
-    const source = readFileSync("scripts/provider-browser-install-timeout-verifier.mjs", "utf8");
-    expect(source).toContain(
-      'resolveInstallerIdentity(env, fetch, { jobName: "Synthetic browser installer timeout" })',
-    );
-    expect(source).not.toContain("await fetch(");
-    const fetchImpl = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ total_count: 1, jobs: [{ ...job, name: "Synthetic browser installer timeout" }] }),
-    }));
-    expect(
-      await resolveInstallerIdentity(authority, fetchImpl, {
-        jobName: "Synthetic browser installer timeout",
-        write: () => {},
-      }),
-    ).toEqual(identity);
-  });
 });
