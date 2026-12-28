@@ -106,6 +106,9 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.testOnly":
     "Order {order} was not bought because real labels are not turned on here.",
   "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
+  "fulfillment.features.channelFulfillment.postage.uninsured":
+    "Order {order}'s label came without the insurance you reviewed, so we gave it back. You were not charged.",
+  "fulfillment.features.channelFulfillment.postage.uninsuredAction": "Review again to buy a new label.",
   "fulfillment.features.channelFulfillment.postage.voided": "Order {order}'s label was voided.",
   "fulfillment.features.channelFulfillment.postage.voidedAction": "Choose the order again to buy a new label.",
   "fulfillment.features.channelFulfillment.postage.voidTest":

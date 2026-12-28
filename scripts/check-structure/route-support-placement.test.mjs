@@ -106,7 +106,6 @@ describe("route support placement guard", () => {
     const facade = read("features/seller-checkout-risk/api/public.ts");
     for (const symbol of [
       "createSellerCheckoutRiskReader",
-      "readSellerCheckoutRisk",
       "SellerCheckoutRiskOwner",
       "SellerCheckoutRiskResult",
       "SellerCheckoutRiskReader",
