@@ -271,6 +271,16 @@ describe("normalizeListingPhoto", () => {
       }
     },
   );
+  it("refuses a tagged photo with too many pixels and stores nothing", async () => {
+    const body = await sharp({ create: { width: 6001, height: 4000, channels: 3, background: "white" } })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const { photo, stored } = normalize(new Uint8Array(body));
+
+    await expect(photo).rejects.toMatchObject({ code: "unreadable-image" });
+    expect(stored).toEqual([]);
+  });
   it("stores all sizes at the same time and lists them in their own order", async () => {
     let running = 0;
     let mostRunning = 0;
