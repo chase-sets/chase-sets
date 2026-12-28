@@ -6,8 +6,22 @@ import { createDiscoverySuggestionReader } from "./suggestion-reader-client";
 const origin = "http://discovery-reader.invalid:8080";
 const timeoutMs = 5_000;
 const unusableResponse = /^Discovery suggestion reader returned no usable response$/;
-const first = { catalogItemId: "cat_first", title: "First", subtitle: null, slug: "first", category: "Cards" };
-const second = { catalogItemId: "cat_second", title: "Second", subtitle: "2/20", slug: "second", category: null };
+const first = {
+  catalogItemId: "cat_first",
+  title: "First",
+  subtitle: null,
+  slug: "first",
+  category: "Cards",
+  cardVariant: "Foil",
+};
+const second = {
+  catalogItemId: "cat_second",
+  title: "Second",
+  subtitle: "2/20",
+  slug: "second",
+  category: null,
+  cardVariant: null,
+};
 
 describe("Discovery suggestion reader transport", () => {
   it("sends only canonical query fields and preserves the ordered public result shape", async () => {
@@ -39,6 +53,16 @@ describe("Discovery suggestion reader transport", () => {
     const send = vi.fn(async (_request: Request) => Response.json({ items: [], count: 0 }));
     await expect(createDiscoverySuggestionReader(origin, send, timeoutMs)("none found", limit)).resolves.toEqual([]);
     expect(new URL(send.mock.calls[0]![0].url).searchParams.get("limit")).toBe(expected);
+  });
+
+  it("reads a reply from before the printing existed as an item without one", async () => {
+    const { cardVariant: _printing, ...earlier } = first;
+    const read = createDiscoverySuggestionReader(
+      origin,
+      async () => Response.json({ items: [earlier], count: 1 }),
+      timeoutMs,
+    );
+    await expect(read("first", 1)).resolves.toEqual([{ ...first, cardVariant: null }]);
   });
 
   it.each([
@@ -111,6 +135,7 @@ describe("Discovery suggestion reader transport", () => {
     () => Response.json({ items: [first], count: 2 }),
     () => Response.json({ items: [first, second], count: 2 }),
     () => Response.json({ items: [{ ...first, title: 42 }], count: 1 }),
+    () => Response.json({ items: [{ ...first, cardVariant: 42 }], count: 1 }),
     () => Response.json({ items: [first], count: 1 }, { status: 503 }),
     () => new Response(JSON.stringify({ items: [], count: 0 }), { headers: { "content-type": "text/plain" } }),
     () => new Response("private upstream diagnostic", { headers: { "content-type": "application/json" } }),

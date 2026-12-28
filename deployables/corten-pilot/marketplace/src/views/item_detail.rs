@@ -29,10 +29,11 @@ use platform::{
 use serde_json::{Value, json};
 
 use super::{
-    item_tile::{ItemShelf, ItemTile, TileArt, TileBody, TileNote, TileStage, TileTitle},
+    item_tile::{ItemShelf, ItemTile, TileArt, TileBody, TileNote, TilePrinting, TileStage, TileTitle},
     on_marketplace,
     product_options::options_text,
     save_dialog::{SaveDialog, SaveToListId},
+    search_page::identity,
 };
 use crate::{
     api::{FieldValue, Item, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem},
@@ -47,9 +48,10 @@ use crate::{
     },
     listing::{self, ListFields},
     listing_new::USD,
+    printing,
     saving::{self, SaveState},
     selling::{self, SellForm, SellIntent},
-    text::{ItemMsg, Pilot},
+    text::{ItemMsg, Pilot, SearchMsg},
     watching::{self, Side},
 };
 
@@ -452,6 +454,9 @@ pub fn ItemDetail<'a>(
                     if let Some(subtitle) = &item.subtitle {
                         <p class={Subtitle}>{subtitle}</p>
                     }
+                    if let Some(printing) = printing::unsaid(printing::of(item), item.subtitle.as_deref()) {
+                        <p class={Printing}>{printing}</p>
+                    }
                 </div>
                 if screen.product_id.is_some() {
                     <SaveToList t={t} screen={screen} address={address} slug={slug} notice={notice} />
@@ -667,15 +672,22 @@ fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
     let slug = if item.slug.is_empty() { item.catalog_item_id.as_str() } else { item.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() };
     let image = similar_image(item);
+    let search = SearchMsg::default();
+    let name = search.card_view_details_for(&identity(search, item)).to_string();
     html! {
         <li class={ItemTile {}}>
             <a class={TileStage {}} href={&href} tabindex="-1" aria-hidden="true" on:click={analytics::similarItem()}>
                 <TileArt image={image.as_ref()} missing={t.page_image_coming_soon()} priority={false} />
             </a>
             <div class={TileBody {}}>
-                <h3 class={(SubTitle {}, TileTitle {})}><a href={&href} on:click={analytics::similarItem()}>{&item.title}</a></h3>
+                <h3 class={(SubTitle {}, TileTitle {})}>
+                    <a href={&href} aria-label={&name} on:click={analytics::similarItem()}>{&item.title}</a>
+                </h3>
                 if let Some(subtitle) = item.subtitle.as_deref().filter(|s| !s.is_empty()) {
                     <p class={TileNote {}}>{subtitle}</p>
+                }
+                if let Some(printing) = item.printing() {
+                    <p class={TilePrinting {}}>{printing}</p>
                 }
             </div>
         </li>

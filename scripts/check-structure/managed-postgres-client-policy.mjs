@@ -119,7 +119,7 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
         "../search-paging/src/bulk_cart.rs": "9ccee571bae5bba596e89b1331eafdce4b866acff6cf189ea41ec102392f33b4",
-        "../search-paging/src/lexical.rs": "80d1fc056f04d6106e7105abd1765eb32660e6344ed1d9c0e977030f0454057e",
+        "../search-paging/src/lexical.rs": "20c57a78a4e0a98f2c45e231e7d925f8ee81190803f6216cc0287766f9fb8076",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "357ec4d76f95c064cfd4f61de867e325644e3dc931aea7803c3b56fafc1cacf4",
@@ -132,9 +132,9 @@ const nativeProof = {
         "../search-paging/src/lexical/page.rs": "0bd294e5d9af0ae4db9454312f8101d3c85f3bddff005f577929bfa18f0c7a06",
         "../search-paging/src/lexical/recovery.rs": "7b5751036f67aff811f3c1d6580348274c02cb5c73c19a25f87e1c2d28c90482",
         "../search-paging/src/lexical/retrieve.rs": "655354063114680792b511298821083499ee8a4909902ff2ed41f998287413c5",
-        "../search-paging/src/lexical/semantic.rs": "afd68b32245865f09e677e706826b8539e5a657bbf17a3e55a2443fa7a068a2e",
+        "../search-paging/src/lexical/semantic.rs": "d5b391a229f3cce7536c54eb3c0f68b2dc1b79bb92e8bbb6e701b7d0bd5b7226",
         "../search-paging/src/lexical/structured.rs":
-          "bc3bf4772312f4d22116ce1a3124033fdbf44e8e9adcb77ba78702296d32e66f",
+          "8eaf100f0166d68e62d53a10696e322d362418da1f1166ade5b8d74b55dbc842",
         "../search-paging/src/lexical/text.rs": "21ae712feab6bc1c026b32eeb1c6cfc6b316ec55115acfaba3e6a3f6a302b2ce",
         "../search-paging/src/lexical/text_unicode17.rs":
           "6649ccb2a6a1b05a2ffff5a51d46bf91ef9a9b4ac49936b96c440e993abbc4cb",
@@ -145,7 +145,7 @@ const nativeProof = {
         "../search-postgres-parameters/src/hydration.rs":
           "b056234363396f638c5dae95a4ab051ccbd5004731217bc76e4f8d23017175b7",
         "../search-postgres-parameters/src/items.rs":
-          "619ef2b98a28dce7e3f669704567efd6ff9a9e83a35fefc0789c2848617701fa",
+          "5d37d437918b54c8de2bb46e8de4b03c85c09ad0b70af48f4b780b519560f557",
         "../search-postgres-parameters/src/rows.rs": "d2ef2aeae02b940840d6e9557b284f631245c52072084ca0b0218808610d7781",
         "../../api/search-request/Cargo.toml": "5a1575ab66b326b642f06a2a7ee84ccd6812c6dd81d685bc1c6241ec26ceb1cd",
         "../../api/search-request/src/lib.rs": "b4f55f1a8df0b36d81db531a7ddadc169600adf27913b824977316a6fca3bed9",
@@ -160,10 +160,10 @@ const nativeProof = {
     {
       manifest: "cca6563f0a03e232d69b54d96089d9339f899847a4eee935298751d65174f108",
       statements: {
-        "src/lib.rs": "dc51f7aa8593c56fb4363033f9f0370b0fb6abe972b0202c35f0b6fc62097bcf",
+        "src/lib.rs": "6493b34fb6afba6c1b2d7bfe0f38a2c2c35e9e636dfe2676cad4ee05217847cb",
         "src/sql/source.sql": "3a493ae8b84e6c363c50f26854ab4f40ff8a2a86740dcc66b1e31168a60179eb",
-        "src/sql/semantic.sql": "9fdc2a72f476fb431d38b66c09cb5329b03223bb4d17a00acc1b1e523b0bb2ca",
-        "src/sql/category.sql": "69d1a50ec31da02331ff0b2303d1104e8d5f498a757fe563e24ade856176aabc",
+        "src/sql/semantic.sql": "f6c08e62b6024032eb9c310e048c081f66674fea9057561110d54c9a59148d04",
+        "src/sql/category.sql": "a297bfe246475e89aaebf5b15e75915a9a63f44fd85cf0df1a36be7f75853e8e",
       },
       consumers: {
         "src/postgres.rs": "6924b09eba0d7245b7de90b78ad1e9d89d5fd4d323105a3f9b6b36eb8cd448ef",
@@ -174,10 +174,10 @@ const nativeProof = {
     {
       manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
       statements: {
-        "src/lib.rs": "87799167474b519cae9d825f5c8ab9793a8881b89625d0af9dd7122359c523a6",
+        "src/lib.rs": "a99141d6abe84a9c6424753e7199ac3e498209bc4cbdffbde59559f70a9a4397",
       },
       consumers: {
-        "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
+        "src/postgres.rs": "9a1d276ea5f4e7a891108993c526f18894508a6d96cd68974a26dab2e88597b3",
         "examples/native_suggestion_parity.rs": "2362d4aa613cdb4b4c2836b4c9f8532c0a75c3812216c1afbc2f691a47e90542",
       },
       adapterDependency: "chase-sets-discovery-suggestions",
@@ -398,7 +398,7 @@ const searchWriter = {
     "../search-projection-backend/src/apply/mirrors.rs":
       "9d1faedb3c4aa7937bf844e6593e71bc62c41379794d1f5a656b604818440bb1",
     "../search-projection-backend/src/apply/rebuild.rs":
-      "e81d0bbeb9a1598bb87823fedf9a688a12afccba15782c072ffd74a54e717648",
+      "95352a88a762b0323d006a6cdf79819ba94064dd4c7168b855834f8c3a25f2da",
     "../search-projection-backend/src/apply/refresh.rs":
       "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
     "../search-projection-backend/src/apply/sql.rs": "e492908611f55b10ae87e413c9a467361fb13862fd6a21c01461a981233728b9",
