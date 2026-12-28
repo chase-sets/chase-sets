@@ -1,3 +1,4 @@
+import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -36,7 +37,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
 
   beforeEach(async () => {
     await resetMultiContextTestSchemas({ catalog: pool });
-    await pool.query(catalogModule.schemaSql);
+    await pool.query(composeModuleSchemaSql(catalogModule));
   });
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
