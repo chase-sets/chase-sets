@@ -50,7 +50,11 @@ About the wait:
    added to that test's list. A reaction, `Waits::Through` and a source whose database the
    `Context` does not name wait for checkpoints too.
 
-One test of these statements needs a database and is ignored without being asked for. With
-`API_MOUNTS_TEST_DATABASE_URL` naming a new, disposable PostgreSQL 16 or 18 database, as
-`postgresql://<user>:<password>@localhost:<port>/<database>?sslmode=verify-full&sslrootcert=<file>`:
-`cargo test locked_checkpoints -- --ignored`.
+One test of these statements needs a database and is ignored without being asked for:
+`cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that
+speaks TLS as `localhost`, and three variables:
+
+1. `API_MOUNTS_TEST_DATABASE_URL`:
+   `postgresql://<user>:<password>@localhost:<port>/<database>?sslmode=verify-full&sslrootcert=<ca file>&uselibpqcompat=true`
+2. `CHASE_SETS_DEV_POSTGRES_CA`: the same `<ca file>`, as an absolute path.
+3. `DEPLOYMENT_ENVIRONMENT=test`, without which that file is not trusted.

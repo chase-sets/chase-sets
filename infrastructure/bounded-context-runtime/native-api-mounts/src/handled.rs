@@ -469,8 +469,8 @@ mod tests {
         }
     }
 
-    /// `API_MOUNTS_TEST_DATABASE_URL` is a new, disposable database, by an address this crate
-    /// connects to: `localhost`, `sslmode=verify-full` and `sslrootcert`.
+    /// `API_MOUNTS_TEST_DATABASE_URL` is a new, disposable database. The README has the form this
+    /// crate connects to, and what else has to be set.
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL that speaks TLS; run explicitly for changes to these statements"]
     async fn locked_checkpoints_end_at_the_limit_and_leave_the_connection_as_it_was() {
