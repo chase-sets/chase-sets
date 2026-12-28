@@ -47,7 +47,10 @@ const of = ({ projectionName, subscriptionVersion }: Runner): Subscribed => [pro
 export async function handledEvents(bench: Bench) {
   const { compare } = bench;
   const sources = [...new Set(runners.map(({ sourceContextName }) => sourceContextName))];
-  compare.note("the sources", sources.toSorted().join() === Object.keys(samples).toSorted().join() ? null : "are others");
+  compare.note(
+    "the sources",
+    sources.toSorted().join() === Object.keys(samples).toSorted().join() ? null : "are others",
+  );
 
   /** Every read of `source` up to `position`: held by exactly these projections, or answered. */
   const read = async (
@@ -102,7 +105,9 @@ export async function handledEvents(bench: Bench) {
   await bench.waitForHandledEvents(true);
   for (const [source, position] of idle)
     await read(`after an event of ${source} nobody handles`, source, position, expected(source, []));
-  const logged = await waitLogged(bench, () => compare.ask(after(bench, all, { inventory: idle[sources.indexOf("inventory")]![1] })));
+  const logged = await waitLogged(bench, () =>
+    compare.ask(after(bench, all, { inventory: idle[sources.indexOf("inventory")]![1] })),
+  );
   const skipped = Number(/skipped=(\d+)/u.exec(logged)?.[1]);
   compare.note("the waits the native host skipped", skipped === own("inventory").length ? null : logged);
 
@@ -134,7 +139,10 @@ export async function handledEvents(bench: Bench) {
   const path = single(items.alike);
   const total = async (name: string, status: number, position: number) => {
     const { typescript, native } = await compare.ask(after(bench, path, { inventory: position }));
-    for (const [side, answer] of [["typescript", typescript], ["native", native]] as const)
+    for (const [side, answer] of [
+      ["typescript", typescript],
+      ["native", native],
+    ] as const)
       compare.note(name, answer.status === status ? null : `${side} answered ${answer.status}, not ${status}`);
     return [typescript, native].map(({ text }) => /"total_quantity":(\d+)/u.exec(text)?.[1]).join(" and ");
   };
