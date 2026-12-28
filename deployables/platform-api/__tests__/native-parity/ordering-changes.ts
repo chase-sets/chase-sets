@@ -111,7 +111,7 @@ export async function readAfterWrite(bench: Bench) {
     await applied(source, noted[source], [projection, 1]);
     if (source === "catalog") {
       await compare.same("purchases still wait for card printing", 503, after(bySide.purchases, named));
-      await applied(source, noted[source], [["ordering-catalog-card-variant-projection", 1]]);
+      await applied(source, noted[source], ["ordering-catalog-card-variant-projection", 1]);
     }
     await compare.same(`purchases with the change in ${source}`, 200, after(bySide.purchases, named));
   }
