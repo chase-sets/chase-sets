@@ -223,8 +223,8 @@ describe("normalizeListingPhoto", () => {
       ["thumbnail", 192, 2],
       ["search-card", 160, 1],
       ["search-card", 320, 2],
-      ["catalog-detail", 380, 1],
-      ["catalog-detail", 380, 2],
+      ["catalog-detail", photo.assetSet.source.width, 1],
+      ["catalog-detail", photo.assetSet.source.width, 2],
     ]);
   });
 
