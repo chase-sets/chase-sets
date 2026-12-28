@@ -91,6 +91,8 @@
         "catalog.catalog-item.field-value-set",
         "catalog.catalog-item.field-value-cleared"
       ],
+      "batchSize": 500,
+      "checkpointBatchSize": 500,
       "order": 32,
       "projectionHandlerSetNames": ["ordering-catalog-card-variant-projection"]
     },
