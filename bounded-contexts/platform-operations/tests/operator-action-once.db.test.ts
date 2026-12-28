@@ -28,7 +28,10 @@ const describeDb = baseUrl ? describe : describe.skip;
 const operator = createId("usr");
 const seller = createId("acc");
 const listing = createId("lst");
-const context = { tenantId: "tnt_test" as never, audit: { performedByUserId: operator, forAccountId: createId("acc") } };
+const context = {
+  tenantId: "tnt_test" as never,
+  audit: { performedByUserId: operator, forAccountId: createId("acc") },
+};
 const reused =
   "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.";
 
