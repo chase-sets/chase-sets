@@ -252,8 +252,10 @@ planner and the shared executor:
    Reference Record and asset inputs, exact commands and fingerprint. One plan
    binds per approval.
 4. Execute through the session, which folds the complete target stream and runs
-   only the commands its exact suffix has not committed, in every mode. Draft
-   targets count as existing; read models never authorize replay writes.
+   only the commands its exact suffix has not committed, in every mode. Their
+   events commit in one append with one check of every guarded stream, so a moved
+   guard or a crash leaves all of them or none. Draft targets count as existing;
+   read models never authorize replay writes.
 5. Prove the complete event sequence from the target stream, then append
    `catalog.merge-candidate.promotion-applied` once, attributed to the plan's
    initiator.

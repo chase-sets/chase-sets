@@ -40,6 +40,7 @@ use crate::{
         EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
         SetupScreen, SetupState,
     },
+    ebay_labels::{CONFIRM, Labels, LabelsForm, READ, Refused},
     ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
     text::{ChannelsMsg, Pilot, pilot},
 };
@@ -1407,6 +1408,8 @@ pub fn EbayMatchesPage<'a>(
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
     adding: crate::ebay_matches::Adding<'a>,
+    // The seller can give listings a custom label from here.
+    labels: bool,
 ) -> impl Patch {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
@@ -1563,7 +1566,7 @@ pub fn EbayMatchesPage<'a>(
                     }
                 </div>
                 if let Some(legacy) = &screen.legacy {
-                    <EbayLegacyPanel t={t} p={p} id={id} screen={screen} legacy={legacy} adding={adding} />
+                    <EbayLegacyPanel t={t} p={p} id={id} screen={screen} legacy={legacy} adding={adding} labels={labels} />
                 }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
                 if !screen.held && !screen.needs_access {
@@ -1838,6 +1841,278 @@ fn EbayNewListingsFirst<'a>(p: Pilot, group: &'a crate::ebay_new_listings::Group
     }
 }
 
+#[derive(Id)]
+pub struct EbayLabelsId;
+
+/// Custom labels for listings made on eBay: a list to read, the listings to tick beside the label each
+/// would get, and what became of every label asked for.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+pub fn EbayLabelsPage<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    id: &'a str,
+    labels: Option<&'a Labels>,
+    // Every listing starts ticked, as the seller asked.
+    all: bool,
+    refused: Option<Refused>,
+) -> impl Patch {
+    let here = labels_url(id, false);
+    html! {
+        <section id={EbayLabelsId} class={Page}>
+            <header class={HeadStack {}}>
+                <BackLink href={&matches_url(id, false).href()} label={p.ebay_labels_back()} />
+                <h1 class={PageTitle {}}>{p.ebay_labels_title()}</h1>
+                <p class={Muted}>{p.ebay_labels_intro()}</p>
+            </header>
+            if let Some(labels) = labels.filter(|labels| labels.enabled) {
+                <p class={Callout::INFO}>{p.ebay_labels_changes()}</p>
+                if let Some(refused) = refused {
+                    <p class={Callout::WARNING} role="alert">
+                        {match refused {
+                            Refused::NothingPicked => p.ebay_labels_nothing_picked(),
+                            Refused::Changed => p.ebay_labels_refused_changed(),
+                            Refused::Unconfirmed => p.ebay_labels_unconfirmed(),
+                        }}
+                    </p>
+                }
+                if labels.needs.is_some() {
+                    <div class={Callout::INFO} role="status">
+                        <p>{p.ebay_labels_needs_access()}</p>
+                        <p>
+                            <a
+                                class={primary()}
+                                href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                            >
+                                {p.ebay_new_needs_access_action()}
+                            </a>
+                        </p>
+                    </div>
+                }
+                match (labels.stage.as_deref(), &labels.list) {
+                    (Some(stage @ ("reading" | "confirmed" | "sent")), _) => {
+                        <section class={Card}>
+                            <div role="status">
+                                match stage {
+                                    "reading" => { <h2 class={PartTitle {}}>{p.ebay_labels_reading()}</h2> }
+                                    // Nothing goes to eBay before the ticked listings were read again.
+                                    "confirmed" => {
+                                        <h2 class={PartTitle {}}>{p.ebay_labels_checking()}</h2>
+                                    }
+                                    _ => { <h2 class={PartTitle {}}>{p.ebay_labels_sending(labels.chosen)}</h2> }
+                                }
+                            </div>
+                            <p class={Muted}>
+                                {match stage {
+                                    "reading" => p.ebay_labels_reading_hint(),
+                                    "confirmed" => p.ebay_labels_checking_hint(),
+                                    _ => p.ebay_labels_sending_hint(),
+                                }}
+                            </p>
+                            <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
+                                <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
+                            </form>
+                        </section>
+                    }
+                    (Some("ready"), Some(list)) => {
+                        <EbayLabelChoices t={t} p={p} id={id} list={list} all={all} />
+                        if labels.needs.is_none() { <EbayLabelsRead p={p} id={id} again={true} /> }
+                    }
+                    (stage, _) => {
+                        if stage == Some("failed") {
+                            <p class={Callout::WARNING} role="status">
+                                {match labels.reason.as_deref() {
+                                    Some("access") => p.ebay_labels_failed_access(),
+                                    Some("unreadable") => p.ebay_labels_failed_unreadable(),
+                                    Some("seller-daily") => p.ebay_labels_failed_seller_daily(),
+                                    Some("app-daily") => p.ebay_labels_failed_app_daily(),
+                                    _ => p.ebay_labels_failed_incomplete(),
+                                }}
+                            </p>
+                        }
+                        if labels.needs.is_none() { <EbayLabelsRead p={p} id={id} again={stage == Some("done")} /> }
+                    }
+                }
+                if !labels.labels.is_empty() { <EbayLabelResults t={t} p={p} id={id} labels={labels} /> }
+            } else if labels.is_some() {
+                <p class={Callout::INFO} role="status">{p.ebay_labels_off()}</p>
+            } else {
+                <div class={Callout::WARNING} role="alert"><p>{p.ebay_labels_failed()}</p></div>
+                <p class={Row}><a class={primary()} href={&here}>{p.ebay_new_retry()}</a></p>
+            }
+        </section>
+    }
+}
+
+fn labels_url(id: &str, all: bool) -> url::EbayLabels<'_> {
+    url::EbayLabels { id, place: crate::ebay_labels::Place { pick: all.then(|| "all".to_owned()) } }
+}
+
+/// Asks Channels to read which listings can get a label.
+#[component(css = ChannelsPage)]
+fn EbayLabelsRead<'a>(p: Pilot, id: &'a str, again: bool) -> impl Render {
+    html! {
+        <form method="post" action={labels_url(id, false)} data-patch>
+            <input type="hidden" name={LabelsForm::FIELDS.intent} value={READ}>
+            if again {
+                <button type="submit" class={outline()}>{p.ebay_labels_read_again()}</button>
+            } else {
+                <button type="submit" class={primary()}>{p.ebay_labels_read()}</button>
+            }
+        </form>
+    }
+}
+
+/// The listings that can get a label, none ticked until the seller does, and why the others cannot.
+#[component(css = ChannelsPage)]
+fn EbayLabelChoices<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, list: &'a crate::ebay_labels::List, all: bool) -> impl Render {
+    let f = LabelsForm::FIELDS;
+    let skipped: usize = list.skipped.iter().map(|group| group.count).sum();
+    let others = p.ebay_labels_skipped(skipped).to_string();
+    html! {
+        if list.choices.is_empty() {
+            <EmptyState title={p.ebay_labels_empty()}><p>{p.ebay_labels_empty_hint()}</p></EmptyState>
+        } else {
+            <form class={Section} method="post" action={labels_url(id, false)} data-patch>
+                <h2 class={PartTitle {}}>{p.ebay_labels_ready(list.total)}</h2>
+                <p class={Muted}>{p.ebay_labels_ready_hint()}</p>
+                <input type="hidden" name={f.intent} value={CONFIRM}>
+                <input type="hidden" name={f.proof} value={&list.proof}>
+                if list.choices.len() > 1 {
+                    <p>
+                        <a href={labels_url(id, !all)}>
+                            {if all { p.ebay_labels_pick_none().to_owned() } else { p.ebay_labels_pick_all(list.choices.len()).to_string() }}
+                        </a>
+                    </p>
+                }
+                for choice in &list.choices {
+                    <label class={(Card, Check)}>
+                        <input type="checkbox" name={f.listings} value={&choice.key} checked={all}>
+                        <span class={OfferWords}>
+                            <span class={Strong}>{choice.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                            <span class={Row}>
+                                if let Some(price) = offer_price(t, choice.price_usd.as_deref()) { <strong>{price}</strong> }
+                                if let Some(quantity) = choice.quantity { <span>{t.ebay_matches_quantity(quantity)}</span> }
+                                <span class={Muted}>{p.ebay_labels_listing(&choice.listing_id)}</span>
+                            </span>
+                            <span>
+                                {p.ebay_labels_item(&choice.item_title)}
+                                if let Some(subtitle) = &choice.item_subtitle { " · " {subtitle} }
+                            </span>
+                            <span class={Strong}>{p.ebay_labels_label(&choice.label)}</span>
+                        </span>
+                    </label>
+                }
+                if list.total > list.choices.len() { <p class={Muted}>{p.ebay_labels_first(list.choices.len())}</p> }
+                <p class={Muted}>{p.ebay_labels_confirm_hint()}</p>
+                <p class={Row}><button type="submit" class={primary()}>{p.ebay_labels_confirm()}</button></p>
+            </form>
+        }
+        if skipped > 0 {
+            <Fold title={&others} note={None} open={false}>
+                <div class={FoldBody}>
+                    for group in &list.skipped {
+                        <section class={Card}>
+                            <span class={Strong}>{p.ebay_labels_skipped_count(group.count)}</span>
+                            <p>{skip_words(t, p, &group.reason)}</p>
+                            <ul>
+                                for title in &group.titles { <li class={Muted}>{title}</li> }
+                            </ul>
+                            if group.count > group.titles.len() && !group.titles.is_empty() {
+                                <p class={Muted}>{p.ebay_new_first(group.titles.len())}</p>
+                            }
+                        </section>
+                    }
+                </div>
+            </Fold>
+        }
+    }
+}
+
+/// Why a listing gets no label from here.
+fn skip_words(t: ChannelsMsg, p: Pilot, reason: &str) -> &str {
+    match reason {
+        "labelled" => p.ebay_labels_skip_labelled(),
+        "several-items" => p.ebay_labels_skip_several_items(),
+        "waiting" => p.ebay_labels_skip_waiting(),
+        "format" => p.ebay_labels_skip_format(),
+        "variations" => p.ebay_labels_skip_variations(),
+        blocker => blocker_words(t, blocker),
+    }
+}
+
+/// What became of every label the seller asked for, and what to do once they are there.
+#[component(css = ChannelsPage)]
+fn EbayLabelResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, labels: &'a Labels) -> impl Render {
+    let asked: usize = labels.counts.iter().map(|group| group.count).sum();
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle {}}>{p.ebay_labels_results()}</h2>
+            <div class={Row}>
+                for group in &labels.counts {
+                    <span class={Badge { tone: label_tone(&group.status), emphasis: BadgeEmphasis::Soft }}>
+                        {label_word(p, &group.status)} ": " {group.count}
+                    </span>
+                }
+            </div>
+            if labels.labels.iter().any(|label| label.status == "set") {
+                <div class={Callout::SUCCESS}>
+                    <p>{p.ebay_labels_next()}</p>
+                    <p>{p.ebay_labels_next_needs()}</p>
+                    <p><a href={matches_url(id, false)}>{p.ebay_labels_next_action()}</a></p>
+                </div>
+            }
+            <ul class={Cards} role="list">
+                for label in &labels.labels {
+                    <li class={Card}>
+                        <span class={Row}>
+                            <span class={Badge { tone: label_tone(&label.status), emphasis: BadgeEmphasis::Soft }}>
+                                {label_word(p, &label.status)}
+                            </span>
+                            <span class={Muted}>{p.ebay_labels_listing(&label.listing_id)}</span>
+                        </span>
+                        <span class={Strong}>{label.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                        <span>{p.ebay_labels_asked(&label.label)}</span>
+                        match (label.status.as_str(), label.message.as_deref()) {
+                            ("refused", Some(message)) => { <p>{p.ebay_new_refused_by_ebay(message)}</p> }
+                            ("refused", None) => { <p>{p.ebay_labels_refused_unexplained()}</p> }
+                            ("accepted", _) => { <p class={Muted}>{p.ebay_labels_accepted_hint()}</p> }
+                            ("unknown", _) => { <p class={Muted}>{p.ebay_labels_unknown_hint()}</p> }
+                            ("changed", _) => { <p class={Muted}>{p.ebay_labels_changed_hint()}</p> }
+                            ("not-sent", _) => { <p class={Muted}>{p.ebay_labels_not_sent_hint()}</p> }
+                            ("not-set", _) => { <p class={Muted}>{p.ebay_labels_not_set_hint()}</p> }
+                            ("replaced", _) => { <p class={Muted}>{p.ebay_labels_replaced_hint()}</p> }
+                            _ => {}
+                        }
+                    </li>
+                }
+            </ul>
+            if asked > labels.labels.len() { <p class={Muted}>{p.ebay_new_first(labels.labels.len())}</p> }
+        </section>
+    }
+}
+
+fn label_word(p: Pilot, status: &str) -> &'static str {
+    match status {
+        "sending" => p.ebay_labels_status_sending(),
+        "accepted" => p.ebay_labels_status_accepted(),
+        "set" => p.ebay_labels_status_set(),
+        "refused" => p.ebay_labels_status_refused(),
+        "changed" | "not-sent" => p.ebay_labels_status_not_sent(),
+        "not-set" => p.ebay_labels_status_not_set(),
+        "replaced" => p.ebay_labels_status_replaced(),
+        "ended" => p.ebay_labels_status_ended(),
+        _ => p.ebay_labels_status_unknown(),
+    }
+}
+
+fn label_tone(status: &str) -> BadgeTone {
+    match status {
+        "set" => BadgeTone::Success,
+        "sending" | "accepted" | "ended" => BadgeTone::Neutral,
+        _ => BadgeTone::Warning,
+    }
+}
+
 /// Why a listing made outside Chase Sets stays on eBay, and the one thing the seller can do.
 fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
     match blocker {
@@ -1878,6 +2153,7 @@ fn EbayLegacyPanel<'a>(
     screen: &'a crate::ebay_matches::Matches,
     legacy: &'a crate::ebay_matches::Legacy,
     adding: crate::ebay_matches::Adding<'a>,
+    labels: bool,
 ) -> impl Render {
     let model = matches_url(id, false);
     let f = crate::ebay_matches::Choices::FIELDS;
@@ -1950,6 +2226,12 @@ fn EbayLegacyPanel<'a>(
                         </label>
                         <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_legacy_move()}</button></p>
                     </form>
+                }
+                if labels {
+                    <div class={Callout::INFO}>
+                        <p>{p.ebay_labels_offer()}</p>
+                        <p><a href={url::EbayLabels { id, place: Default::default() }}>{p.ebay_labels_open()}</a></p>
+                    </div>
                 }
                 if staying > 0 {
                     <Fold title={t.ebay_matches_legacy_staying()} note={None} open={false}>

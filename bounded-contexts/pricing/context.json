@@ -883,7 +883,7 @@
         ],
         "command": "Pricing repricing policy pause, resume and delete commands",
         "helperUses": [
-          "navigateAfterWriteWithPlatformPostWriteToken"
+          "navigateAfterWrite"
         ]
       },
       "destination": {
@@ -924,7 +924,7 @@
         ],
         "command": "Pricing repricing policy pause, resume and delete commands",
         "helperUses": [
-          "navigateAfterWriteWithPlatformPostWriteToken"
+          "navigateAfterWrite"
         ]
       },
       "destination": {

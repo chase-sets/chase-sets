@@ -16,6 +16,7 @@ import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-po
 import type { InventoryCurrentItemAuthority, InventoryItemGradedCardAuthority, ListingPhotoStorage } from "./index";
 import { createMarketplaceCommercialTermsResolver, type CommercialTermsResolver } from "../../api";
 import { createMarketplaceListingRuntime } from "../../features/listings/api/runtime";
+import type { ListingPhotoImageWork } from "../../features/listings/api/listing-photo-line";
 import type { ListingTargetAuthority } from "../../features/listings/api/target-contracts";
 import {
   createInventoryDraftListingConsumer,
@@ -60,6 +61,8 @@ export type MarketplaceServiceOptions = Readonly<{
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
   commercialTermsResolver?: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
+  /** Absent, Marketplace still works on one photo at a time, but shares no limit with other contexts. */
+  listingPhotoImageWork?: ListingPhotoImageWork;
   rateLimitPolicyResolver?: RateLimitRuleResolver;
   /** Post-delivery review nudges (m108) ride this outbox. */
   notificationOutbox?: NotificationOutbox;
@@ -167,6 +170,7 @@ export function createMarketplaceServices(
     ...(options.managedOfferPricing ? { managedOfferPricing: options.managedOfferPricing } : {}),
     ...(options.offerLifecycleAdmission ? { offerLifecycleAdmission: options.offerLifecycleAdmission } : {}),
     ...(options.listingPhotoStorage ? { listingPhotoStorage: options.listingPhotoStorage } : {}),
+    ...(options.listingPhotoImageWork ? { listingPhotoImageWork: options.listingPhotoImageWork } : {}),
   } as const;
   const listings = createMarketplaceListingRuntime(deps);
   const offers = createMarketplaceOfferRuntime(deps);

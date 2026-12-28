@@ -11,7 +11,7 @@ use std::{
 
 use bytes::BytesMut;
 use chase_sets_discovery_search_paging::lexical::{
-    LexicalPlan, LexicalReadError, LexicalReadOptions, LexicalRequest,
+    LexicalPlan, LexicalReadError, LexicalReadOptions, LexicalRequest, card_variant_column,
     correction::lookup_statement, read_lexical_page,
 };
 use postgres_types::{FromSql, ToSql};
@@ -175,8 +175,13 @@ impl SearchReadCapability for PagingFixture {
     async fn prepare(&self, statement: &Statement) -> Result<PagingRead, io::Error> {
         let (kind, parameters, columns) = if statement.sql() == self.plan.list.sql() {
             assert_eq!(statement.bindings(), self.plan.list.bindings());
-            let projection = statement
-                .sql()
+            // The printing is a nested select with its own commas and FROM.
+            let sql = statement.sql().replacen(
+                &card_variant_column("discovery_search_items.catalog_item_id"),
+                "card_variant",
+                1,
+            );
+            let projection = sql
                 .strip_prefix("SELECT ")
                 .unwrap()
                 .split_once(" FROM ")

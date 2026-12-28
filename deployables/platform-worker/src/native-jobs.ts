@@ -208,6 +208,12 @@ export const NATIVE_JOBS = Object.freeze({
     asksStripe: true,
     long: true,
   }),
+  // Payments: decides the refunds that had to wait until Payments had read their order or payment.
+  "payments.refund-decisions": Object.freeze({
+    targetContextName: "payments",
+    intervalKey: "paymentReconciliationIntervalMs",
+    long: true,
+  }),
   // Payments: settles with Stripe whatever nobody has finished: payments that were announced, asked for or wait
   // for their buyer, refunds that were reserved, and cards an agent may not use any more.
   "payments.reconciliation": Object.freeze({

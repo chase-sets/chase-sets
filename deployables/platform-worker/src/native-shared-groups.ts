@@ -488,6 +488,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "payments",
     signals: true,
   }),
+  // Signals: money added by card becomes Prepaid Balance on the account's wallet.
+  "funding-source": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-wallet-funding-source-projection",
+    sourceContextName: "payments",
+    signals: true,
+    readsPrepaidSetting: true,
+  }),
   // Signals: a buyer's saved payment methods are mirrored, and the mirror tells the offers that name one.
   "buyer-instrument": Object.freeze({
     targetContextName: "marketplace",
@@ -1281,6 +1289,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["channels", "identity"] as const),
     furtherContextNames: Object.freeze(["channels"] as const),
   }),
+  // Signals: a cancelled order's refund is reserved here, and payments.reconciliation asks Stripe for it.
+  "cancel-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-order-cancellation-refund-effect",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+    signals: true,
+  }),
+  // Signals: so is the refund a support request ends in, once any return it waits for allows it.
+  "support-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-support-refund-effect",
+    sourceContextNames: Object.freeze(["platform-operations", "fulfillment"] as const),
+    signals: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -1320,6 +1342,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether this group works by whether the worker holds added funds as Prepaid Balance. */
+export function sharedGroupReadsPrepaidSetting(name: NativeSharedGroupName) {
+  return "readsPrepaidSetting" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether a registered group's runner creates orders that carry no sales tax. */

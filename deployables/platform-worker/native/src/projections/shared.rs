@@ -376,6 +376,9 @@ groups! {
     "payment-source" => chase_sets_settlement_payment_source_runner,
         signals: PaymentSources,
         streams: &[];
+    "funding-source" => chase_sets_settlement_wallet_funding_source_runner,
+        signals: FundingSource,
+        streams: &[];
     "buyer-instrument" => chase_sets_marketplace_payment_instrument_runner,
         group: Mirror, replay: MIRROR_REPLAY,
         signals: InstrumentMirror,
@@ -719,11 +722,23 @@ macro_rules! sources {
 /// A multi-source runner's leased entry point. A runner that takes the indexing
 /// decision names its sources in its own `Sources` struct and takes the
 /// decision after the owner. One that takes no decision either names them the
-/// same way (`named`) or takes each source in member order.
+/// same way (`named`), takes each source in member order, or serves several groups
+/// (`group`) and takes which one first and its sources together.
 macro_rules! group_call {
     ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [], [] $(, $arg:expr)*) => {{
         let _ = $indexing;
         $runner::postgres::$f($($source,)+ $s.target, $s.control, $owner $(, $arg)*)
+    }};
+    ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [group $group:ident], [] $(, $arg:expr)*) => {{
+        let _ = $indexing;
+        $runner::postgres::$f(
+            $runner::postgres::Group::$group,
+            [$($source),+],
+            $s.target,
+            $s.control,
+            $owner
+            $(, $arg)*
+        )
     }};
     ($runner:ident, $f:ident, [$($source:ident),+], $s:ident, $owner:ident, $indexing:ident, [$named:ident], [] $(, $arg:expr)*) => {{
         let _ = $indexing;
@@ -748,23 +763,23 @@ macro_rules! group_call {
 }
 
 macro_rules! multi_groups {
-    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(named: $named:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? $(signals: $signals:ident,)? $(reads: $reads:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
+    ($($name:literal => $runner:ident, sources: [$($source:ident),+], $(group: $group:ident,)? $(named: $named:ident,)? $(indexing: $ty:ident,)? $(reaction: $reaction:ident,)? $(signals: $signals:ident,)? $(reads: $reads:ident,)? members: [$(($replay:ident, $order:ident, $streams:expr)),+];)*) => {
         pub const MULTI_GROUPS: &[MultiGroup] = &[$({
             use $runner as runner;
             #[inline(never)]
             fn run<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool) -> Boxed<'a, GroupApplied> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?]))
+                Box::pin(group_call!(runner, run_group_fenced, [$($source),+], s, owner, indexing, [$(group $group)? $($named)?], [$($ty)?]))
             }
             #[inline(never)]
             fn recover<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, request: Request) -> Boxed<'a, GroupRecovered> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], request))
+                Box::pin(group_call!(runner, recover_group_fenced, [$($source),+], s, owner, indexing, [$(group $group)? $($named)?], [$($ty)?], request))
             }
             #[inline(never)]
             fn retry<'a>(s: &'a Sources<'a>, owner: &'a str, indexing: bool, checkpoint: &'a str, stream: &'a str) -> Boxed<'a, Retried> {
                 sources!(s, [$($source),+]);
-                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$($named)?], [$($ty)?], checkpoint, stream))
+                Box::pin(group_call!(runner, retry_group_fenced, [$($source),+], s, owner, indexing, [$(group $group)? $($named)?], [$($ty)?], checkpoint, stream))
             }
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
             const REACTION: &[bool] = &[$(<runner::postgres::$reaction as Projection>::REACTION)?];
@@ -1022,6 +1037,22 @@ multi_groups! {
         members: [
             (CHANNELS, CHANNELS_ORDER, &[]),
             (IDENTITY, IDENTITY_ORDER, &[])
+        ];
+    "cancel-refund" => chase_sets_payments_refund_effect_runner,
+        sources: [ordering, payments],
+        group: Cancellation,
+        signals: Cancellations,
+        members: [
+            (CANCELLED_REPLAY, CANCELLED_ORDER, &[]),
+            (CAPTURED_REPLAY, CAPTURED_ORDER, &[])
+        ];
+    "support-refund" => chase_sets_payments_refund_effect_runner,
+        sources: [platform_operations, fulfillment],
+        group: Support,
+        signals: Requests,
+        members: [
+            (REQUESTS_REPLAY, REQUESTS_ORDER, &[]),
+            (LABELS_REPLAY, LABELS_ORDER, &[])
         ];
 }
 

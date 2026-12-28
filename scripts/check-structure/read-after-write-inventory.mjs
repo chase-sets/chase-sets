@@ -17,10 +17,6 @@ const freshWriteHelperNames = new Set([
   "loadAfterWrite",
   "loadFreshlyWrittenResource",
   "navigateAfterWrite",
-  "navigateAfterWriteFromSourcesWithCompactToken",
-  "navigateAfterWriteFromSourcesWithPlatformPostWriteToken",
-  "navigateAfterWriteWithCompactToken",
-  "navigateAfterWriteWithPlatformPostWriteToken",
   "readPostWriteHandoff",
   "readPostWriteHandoffState",
 ]);
@@ -35,10 +31,6 @@ const receiptProducingFreshWriteHelperNames = new Set([
   "appendFreshWriteTokenFromSources",
   "appendPostWriteHandoff",
   "navigateAfterWrite",
-  "navigateAfterWriteFromSourcesWithCompactToken",
-  "navigateAfterWriteFromSourcesWithPlatformPostWriteToken",
-  "navigateAfterWriteWithCompactToken",
-  "navigateAfterWriteWithPlatformPostWriteToken",
   "formActionRedirect",
 ]);
 const routeRuntimeContractHelperNames = new Set(["defineResourceRoute", "formActionRedirect"]);
@@ -59,8 +51,7 @@ function helperUsageIsCovered(usedHelper, coveredHelpers) {
   }
   return false;
 }
-const helperImportPattern =
-  /from\s+["']@chase-sets\/(?:http\/responses|platform-runtime\/http|platform-runtime\/post-write-tokens)["']/;
+const helperImportPattern = /from\s+["']@chase-sets\/(?:http\/responses|platform-runtime\/http)["']/;
 const rawPostWriteHandoffMetadataPattern =
   /\bsearchParams\.(?:set|append)\(\s*["']postWriteHandoff["']|[?&]postWriteHandoff=|new\s+URLSearchParams\(\s*\{[^}]*\bpostWriteHandoff\b/s;
 const supportedRiskClassifications = new Set(["critical", "important", "internal", "informational"]);

@@ -2681,6 +2681,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-refund-effect-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-payments-refund-email-runner"
 version = "0.1.0"
 dependencies = [
@@ -2979,6 +2989,7 @@ dependencies = [
  "chase-sets-payments-payment-email-runner",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-payment-runner",
+ "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-refund-email-runner",
  "chase-sets-payments-refund-runner",
  "chase-sets-payments-wallet-funding-outcome-runner",
@@ -3027,6 +3038,7 @@ dependencies = [
  "chase-sets-settlement-protection-coverage-runner",
  "chase-sets-settlement-support-hold-facts-runner",
  "chase-sets-settlement-support-hold-runner",
+ "chase-sets-settlement-wallet-funding-source-runner",
  "chase-sets-settlement-wallet-runner",
  "chase-sets-settlement-wallet-sweeps-runner",
  "chase-sets-stripe",
@@ -3599,6 +3611,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-funding-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
  "url",
 ]
 

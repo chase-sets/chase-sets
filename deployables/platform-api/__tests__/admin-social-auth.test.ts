@@ -495,8 +495,7 @@ describe("mounted admin social authentication", () => {
     },
   );
 
-  it("keeps Reference Lookup platform-only without displacing scoped Support Requests", async () => {
-    const path = "/support/reference-lookup";
+  it.each(["/support/reference-lookup", "/support/requests"])("keeps %s platform-only", async (path) => {
     const f = fixture([seller("acc_seller"), admin("acc_platform")]);
     const response = await social(f, ADMIN_START, path);
     expect(response.headers.get("Location")).toBe(path);
@@ -506,8 +505,10 @@ describe("mounted admin social authentication", () => {
     ).toMatchObject({ accountId: "acc_platform" });
 
     const scoped = fixture([seller("acc_seller")]);
-    const requests = "/support/requests";
-    expect((await social(scoped, ADMIN_START, requests)).headers.get("Location")).toBe(requests);
+    expect((await social(scoped, ADMIN_START, path)).headers.get("Location")).toBe(
+      "/access/sign-in?socialLoginError=admin_permission_required",
+    );
+    expectNoStart(scoped);
   });
 
   it("allows a scoped seller on the existing membership route and lands unrecognized paths on guarded root", async () => {

@@ -46,6 +46,19 @@ function invalidRoleKey() {
   };
 }
 
+function invalidExpiry() {
+  return {
+    error: {
+      code: "validation_failed",
+      message: t("identity.features.invitations.api.route.expires.at.invalid"),
+    },
+  };
+}
+
+function isExpiry(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
 function actorRoleKey(actor: IdentityApiEnv["Variables"]["actor"]): RoleKey | null {
   return actor ? parseRoleKey(actor.roleKey) : null;
 }
@@ -88,6 +101,9 @@ export function invitationRoutes(
     if (c.var.actor && (!roleKeyForActor || !canAssignRole(roleKeyForActor, roleKey))) {
       return c.json(forbidden(), 403);
     }
+    if (!isExpiry(body.expiresAt)) {
+      return c.json(invalidExpiry(), 400);
+    }
     const account = await accounts.getAccountForRead(accountId);
     if (!account) {
       return c.json(accountNotFound(), 404);
@@ -122,6 +138,9 @@ export function invitationRoutes(
     }
     if (!canManageInvitation(c.var.actor, invitation)) {
       return c.json(forbidden(), 403);
+    }
+    if (!isExpiry(body.expiresAt)) {
+      return c.json(invalidExpiry(), 400);
     }
     const result = await services.commandHandler({
       streamId: `identity.invitation-${invitationId}`,

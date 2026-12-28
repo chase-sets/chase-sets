@@ -32,7 +32,11 @@ function required(args: Readonly<Record<string, unknown>>, key: string): string 
 export function createReferenceDataMcpHandlers(services: ReferenceDataServices): ReferenceDataMcpHandlers {
   const create: McpToolHandler = async ({ actor, arguments: args }) => {
     const scoped = operator(actor);
-    const result = await createReferenceRecord(services, args, createActorEventStoreContext(scoped));
+    const result = await createReferenceRecord(
+      { ...services, referenceRecordCommandHandler: services.operatorReferenceRecordCommandHandler },
+      args,
+      createActorEventStoreContext(scoped),
+    );
     return { referenceRecordId: result.referenceRecordId, ...result.result };
   };
   const publish: McpToolHandler = async ({ actor, arguments: args }) => {

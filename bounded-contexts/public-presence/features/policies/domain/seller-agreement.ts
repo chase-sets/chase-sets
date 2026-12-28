@@ -97,8 +97,8 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts:535-646 (photo requirements for top raw conditions and graded listings; seller-trust price gating)",
           "bounded-contexts/marketplace/features/listings/domain/listing-evidence-readiness.test.ts (publication blocked until evidence/seller-trust requirements are satisfied)",
-          'bounded-contexts/marketplace/features/listings/api/runtime.ts:2127-2130 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
-          "bounded-contexts/marketplace/features/listings/api/runtime.ts:1878-1908 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
+          'bounded-contexts/marketplace/features/listings/api/runtime.ts:2165-2168 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
+          "bounded-contexts/marketplace/features/listings/api/runtime.ts:1915-1945 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
           "bounded-contexts/public-presence/features/help/domain/articles/condition-and-photo-standards.en.md",
         ],
         openQuestions: [],
@@ -106,7 +106,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           {
             assertion:
               "Listings can only be created against an existing catalog entry; there is no free-text or off-catalog listing path.",
-            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:2127-2130,1878-1908",
+            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:2165-2168,1915-1945",
           },
           {
             assertion:
@@ -203,8 +203,8 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/help/domain/articles/getting-paid.en.md",
-          "infrastructure/stripe-payments/index.ts:2068-2088",
-          "infrastructure/stripe-connect/index.ts:1100-1156",
+          "infrastructure/stripe-payments/index.ts:1979-1999",
+          "infrastructure/stripe-connect/index.ts:997-1053",
           "bounded-contexts/public-presence/features/help/domain/articles/order-protection.en.md",
           "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout requests blocked while readiness is not ready)",
           'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1571 ("blocks payout requests until payout readiness is ready")',

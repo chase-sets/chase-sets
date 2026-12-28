@@ -173,6 +173,7 @@ const HISTORY: &[(&str, &[&str])] = &[
         "payment-source",
         &["settlement.wallet-", "settlement.protection-reserve-"],
     ),
+    ("funding-source", &["settlement.wallet-"]),
     (
         "buyer-instrument",
         &["marketplace.buyer-payment-instrument-mirror-"],
@@ -183,6 +184,10 @@ const HISTORY: &[(&str, &[&str])] = &[
         "instrument-check",
         &["marketplace.offer-payment-authorization-"],
     ),
+    // They read the payment pages and the orders, so payment-page and payment-orders go
+    // first. A decision that misses either waits, and is no failure.
+    ("cancel-refund", &["payments.payment-", "payments.refund-"]),
+    ("support-refund", &["payments.payment-", "payments.refund-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {

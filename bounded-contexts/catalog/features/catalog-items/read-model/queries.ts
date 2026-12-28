@@ -646,6 +646,9 @@ function buildCatalogItemConditions(params: CatalogItemListParams): { where: str
     conditions.push(`item.status = $${paramIndex}`);
     values.push(params.status);
     paramIndex++;
+  } else {
+    // Archived records stay out of the list until someone filters for them.
+    conditions.push("item.status <> 'archived'");
   }
 
   if (params.search) {

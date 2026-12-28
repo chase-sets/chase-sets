@@ -65,7 +65,9 @@ const migrationIds = [
 // their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
 // additive wallet read-model columns with boot expansions and a migration,
 // the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
-// liability sum.
+// liability sum. The shared durable job work units gain an index of each job's open units. The shared bootstrap runs
+// the event store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted
+// index build; no Settlement statement or its order changes.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "1fc4bb2c0e4dc96e4e30f5e2d676d4ee5dfdc6241f0fc09e2f800e428e19d9ba",
@@ -96,15 +98,15 @@ const composedSources = {
   "bounded-contexts/settlement/features/payout-readiness/read-model/schema.ts":
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",
-  "infrastructure/event-core-postgres/schema.ts": "8fb05cb27f304dc5c43b0992f3b3ad1e98e2891407d15abec8139c63048551dc",
+  "infrastructure/event-core-postgres/schema.ts": "4b4cad979615a6d930b1e4ac7b1679c349256c95c63b24e78880a5cc618674f6",
   "infrastructure/notification-outbox/index.ts": "ddadf606f9bb6d8f12dd30f7b8247ca0fd8e0544364c2ae7060f40881a23ff29",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
     "51dabbce483a122308ce884ff628ea50c681e48063524b8fa183ddc99cba8b84",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "7c14f1f7f8ed7d94bfb2d5d47eeef5a6c9c5203fd4ce8cf0b5fbacdc1f8df93b",
+    "012a1431d9cbdb9f6463cdda9bbae79284c7362f30186bd1ea4d71ebc212197b",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "35cdc05f72a98c8fed1c9a3c852174a9572434c080b0460400dac875d26fc87b",
+    "b2fb05660e40432e11e8d5fb7a7f7708d5f43da69a6917d057299bdc08753ba5",
 } as const;
 
 function declarations(text: string) {

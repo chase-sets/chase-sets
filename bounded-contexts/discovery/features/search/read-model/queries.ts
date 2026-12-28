@@ -1,5 +1,6 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { getApplicableProductSelectionOptions } from "@chase-sets/product-selection";
 import type { DiscoveryDisplayBadge } from "../../../support/client-support/contracts";
 import {
   buildSimpleSearchQuery,
@@ -17,12 +18,13 @@ import {
   type SearchCorrectionTerms,
 } from "../domain/spelling-correction";
 import type { SearchInterpretationVocabulary } from "../domain/search-interpretation";
-import type { ProductSchema } from "../../../support/client-support/contracts";
+import type { ProductApplicabilityClause, ProductSchema } from "../../../support/client-support/contracts";
 import {
   buyerVisibleListingPredicateSql,
   buyerVisibleListingQuantitySql,
   buyerVisibleOfferPredicateSql,
 } from "../../../support/market-support/listing-visibility";
+import { cardVariantColumnSql } from "./card-variant";
 import { dimensionFacetValueOrderSql, facetGroupDecisionPriority, fieldFacetValueOrderSql } from "./facet-ordering";
 
 const FACET_VALUE_LIMIT = 50;
@@ -146,6 +148,7 @@ export type DiscoverySearchItemRow = Readonly<{
   subtitle_i18n: unknown;
   subtitle: string | null;
   display_badges: readonly DiscoveryDisplayBadge[];
+  card_variant: string | null;
   description_i18n: unknown;
   description: string;
   blueprint_id: string | null;
@@ -840,7 +843,7 @@ export async function searchDiscoveryItems(
           baseFilter.values,
         )
       : Promise.resolve({ rows: [] });
-  const listSql = `${candidateSql ? `SELECT * FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)} FROM ${baseFilter.from}`}
+  const listSql = `${candidateSql ? `SELECT *, ${cardVariantColumnSql("candidate.catalog_item_id")} FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)}, ${cardVariantColumnSql("discovery_search_items.catalog_item_id")} FROM ${baseFilter.from}`}
     ${listWhere}
     ORDER BY ${orderBy}
     ${listLimitSql}`;
@@ -1047,7 +1050,7 @@ export async function searchDiscoveryItemsByNaturalKey(
   const limit = clampLimit(params.limit);
   const listValues = [...values, limit];
 
-  const listSql = `SELECT catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, updated_at
+  const listSql = `SELECT catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, updated_at, ${cardVariantColumnSql("discovery_search_items.catalog_item_id")}
     FROM ${filter.from}
     WHERE ${conditions.join(" AND ")}
     ORDER BY title ASC, catalog_item_id ASC
@@ -1154,7 +1157,8 @@ export async function searchDiscoverySemanticItems(
             item.display_badges,
             item.blueprint_id, item.blueprint_name, item.status, item.category_names,
             item.category_slugs, item.tags, item.image_urls, item.product_asset_sets,
-            item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity
+            item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity,
+            ${cardVariantColumnSql("item.catalog_item_id")}
      FROM ${filter.from}
      WHERE ${conditions.join(" AND ")}
      ORDER BY ${distanceExpression} ASC, item.title ASC, item.catalog_item_id ASC
@@ -1189,6 +1193,7 @@ type ProductSchemaRow = Readonly<{
   option_label: string | null;
   option_display_order: number | null;
   numeric_value: string | number | null;
+  option_applies_when: unknown;
 }>;
 
 function jsonArray<T>(value: unknown): T[] {
@@ -1277,7 +1282,8 @@ async function loadProductSchemasForBlueprints(
        option.code AS option_code,
        option.label AS option_label,
        option.display_order AS option_display_order,
-       option.numeric_value
+       option.numeric_value,
+       option.applies_when AS option_applies_when
      FROM discovery_search_catalog_blueprint_dimensions AS rule
      INNER JOIN discovery_search_catalog_dimensions AS dimension
        ON dimension.dimension_id = rule.dimension_id
@@ -1302,6 +1308,7 @@ async function loadProductSchemasForBlueprints(
     const byDimension = new Map<string, ProductSchema["dimensions"][number]>();
     for (const row of rows) {
       const existing = byDimension.get(row.dimension_id);
+      const optionAppliesWhen = jsonArray<ProductApplicabilityClause>(row.option_applies_when);
       const allowedOptions =
         row.option_id && row.option_label
           ? [
@@ -1311,6 +1318,7 @@ async function loadProductSchemasForBlueprints(
                 label: row.option_label,
                 displayOrder: row.option_display_order ?? 0,
                 numericValue: row.numeric_value === null ? null : Number(row.numeric_value),
+                ...(optionAppliesWhen.length > 0 ? { appliesWhen: optionAppliesWhen } : {}),
               },
             ]
           : [];
@@ -1319,7 +1327,7 @@ async function loadProductSchemasForBlueprints(
         dimensionName: row.dimension_name,
         valueKind: row.value_kind,
         required: row.required,
-        appliesWhen: jsonArray<{ dimensionId: string; optionIds: string[] }>(row.applies_when),
+        appliesWhen: jsonArray<ProductApplicabilityClause>(row.applies_when),
         allowedOptions: [...(existing?.allowedOptions ?? []), ...allowedOptions],
       });
     }
@@ -1383,6 +1391,13 @@ function resolvePreviewLine(
     };
   }
 
+  const doesNotMatch = (dimension: ProductSchema["dimensions"][number]): DiscoveryBulkCartPreviewSkippedItem => ({
+    catalog_item_id: item.catalog_item_id,
+    slug: item.slug,
+    title: item.title,
+    reason: "invalid-product-selection",
+    message: `${dimension.dimensionName} does not match this item.`,
+  });
   const selectedOptions: { dimensionId: string; optionId: string }[] = [];
   const productSummaryParts: string[] = [];
   for (const order of schema.canonicalDimensionOrder) {
@@ -1407,13 +1422,7 @@ function resolvePreviewLine(
 
     const option = dimension.allowedOptions.find((candidate) => candidate.optionId === selectedOptionId);
     if (!option) {
-      return {
-        catalog_item_id: item.catalog_item_id,
-        slug: item.slug,
-        title: item.title,
-        reason: "invalid-product-selection",
-        message: `${dimension.dimensionName} does not match this item.`,
-      };
+      return doesNotMatch(dimension);
     }
 
     selectedOptions.push({ dimensionId: dimension.dimensionId, optionId: option.optionId });
@@ -1421,6 +1430,16 @@ function resolvePreviewLine(
   }
 
   const selectedRecord = Object.fromEntries(selectedOptions.map((entry) => [entry.dimensionId, entry.optionId]));
+  const inapplicable = schema.dimensions.find((dimension) => {
+    const optionId = selectedRecord[dimension.dimensionId];
+    return (
+      optionId !== undefined &&
+      !getApplicableProductSelectionOptions(dimension, selectedRecord).some((option) => option.optionId === optionId)
+    );
+  });
+  if (inapplicable) {
+    return doesNotMatch(inapplicable);
+  }
 
   return {
     catalog_item_id: item.catalog_item_id,

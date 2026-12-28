@@ -69,6 +69,7 @@ import {
   sharedGroupCreatesZeroTaxOrders,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
+  sharedGroupReadsPrepaidSetting,
   sharedGroupSocketVariable,
   sharedGroupSources,
   sharedGroupWakesVariable,
@@ -715,8 +716,9 @@ export function categoryHostEnvironment(
     if (!ebay || !validNativeEbay(ebay)) refused();
     Object.assign(env, nativeEbayEnvironment(ebay));
   }
-  // Whether this worker holds added funds as Prepaid Balance, with the job that settles wallet fundings.
-  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name))) {
+  // Whether this worker holds added funds as Prepaid Balance, with the job that settles wallet
+  // fundings and the group that turns them into it.
+  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || groups.some(sharedGroupReadsPrepaidSetting)) {
     if (prepaidBalance === undefined) refused();
     env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
   }
@@ -919,7 +921,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
   if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
-  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) && prepaidBalance === undefined) refused();
+  if (
+    prepaidBalance === undefined &&
+    (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || shared.some(sharedGroupReadsPrepaidSetting))
+  )
+    refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -2161,7 +2167,7 @@ export async function startDiscoveryCategoryNative(
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
     ebay?: NativeEbay;
-    /** Whether this worker holds added funds as Prepaid Balance, for the host of the job that works by it. */
+    /** Whether this worker holds added funds as Prepaid Balance, for the host of the job and the group that work by it. */
     prepaidBalance?: boolean;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
@@ -2217,6 +2223,15 @@ export async function startDiscoveryCategoryNative(
         stage: "host",
       });
     shared = shared.filter((name) => !sharedGroupAppends(name));
+  }
+  // So is the group that turns added funds into Prepaid Balance only with whether this worker holds them.
+  if (input.prepaidBalance === undefined && shared.some(sharedGroupReadsPrepaidSetting)) {
+    for (const name of shared.filter(sharedGroupReadsPrepaidSetting))
+      input.logger.error("Native group prepaid setting missing at boot; the TypeScript runner keeps the group.", {
+        type: `discovery-${name}-host.boot_refused`,
+        stage: "host",
+      });
+    shared = shared.filter((name) => !sharedGroupReadsPrepaidSetting(name));
   }
   // A group whose runner creates untaxed orders is served only while this
   // worker's own commands would create them too.

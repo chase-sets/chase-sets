@@ -316,6 +316,36 @@ describe("fresh checkout read-model schemas", () => {
     );
   });
 
+  it("waits only for the projections a Sell List review reads", () => {
+    const manifest = JSON.parse(readText(join(checkoutRoot, "context.json"))) as {
+      projectionGroups: Array<{ projectionName: string; ownedTables?: string[] }>;
+      apiMounts: Array<{
+        mountPath: string;
+        readFreshnessRoutes?: Array<{ routePath: string; dependencies: Array<{ readModelTable: string }> }>;
+      }>;
+    };
+    const waitsFor = (routePath: string) => {
+      const route = manifest.apiMounts
+        .find((mount) => mount.mountPath === "/api/marketplace")
+        ?.readFreshnessRoutes?.find((candidate) => candidate.routePath === routePath);
+      const owners = (route?.dependencies ?? []).map(
+        ({ readModelTable }) =>
+          manifest.projectionGroups.find((group) => group.ownedTables?.includes(readModelTable))?.projectionName,
+      );
+      return [...new Set(owners)].sort();
+    };
+
+    expect(waitsFor("/account/sell-list/composite-review")).toEqual([
+      "checkout-catalog-item-projection",
+      "checkout-inventory-supply-projection",
+      "checkout-marketplace-listing-options-projection",
+      "checkout-seller-accounts-projection",
+      "checkout.offer-standing-projection",
+      "checkout.sell-list-projection",
+    ]);
+    expect(waitsFor("/guest/sell-list/composite-review")).toEqual(["checkout.sell-list-projection"]);
+  });
+
   it("keeps the local Checkout Session projection group valid without a manifest subscription", () => {
     const manifest = JSON.parse(readText(join(checkoutRoot, "context.json"))) as {
       eventSubscriptions?: Array<{

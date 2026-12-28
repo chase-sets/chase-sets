@@ -37,7 +37,7 @@ function discoveryDatabase() {
               updated_at: "2026-07-01T00:00:00.000Z",
             },
           ]
-        : sql.startsWith("SELECT * FROM (")
+        : sql.startsWith("SELECT *, (")
           ? [{ catalog_item_id: "cat_squirtle" }]
           : [];
     return { rows, rowCount: rows.length };

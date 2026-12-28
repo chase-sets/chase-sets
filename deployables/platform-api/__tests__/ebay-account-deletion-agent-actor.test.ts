@@ -72,7 +72,7 @@ describe("staging receipt lookup service actor AC1", () => {
       accountId: "account",
       membershipId: "member",
       roleKey: "staff",
-      permissions: ["support.manage"],
+      permissions: ["support.manage", "support.platform.manage"],
     });
     const response = await h.request(h.compose(), {
       headers: {
@@ -80,7 +80,7 @@ describe("staging receipt lookup service actor AC1", () => {
         cookie: "chase_sets_session=synthetic",
         "x-user-id": "user",
         "x-account-id": "account",
-        "x-permissions": "support.manage",
+        "x-permissions": "support.platform.manage",
       },
     });
     expect(response.status).toBe(401);

@@ -16,7 +16,7 @@ import {
   decodeCommitReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
-import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import { ROLE_PERMISSIONS, type ResolvedActor } from "@chase-sets/auth-context";
 import { createAuthServicesFake } from "../auth-support/test-support";
 import type { AuthServices } from "../runtime-support/services";
 import { passkeyMatchesChallengeUser, registerPasskeyRoutes, resolvePasskeyRegistrationUserId } from "./passkey-routes";
@@ -50,9 +50,9 @@ vi.mock("@simplewebauthn/server", () => ({
   verifyRegistrationResponse: mockVerifyRegistrationResponse,
 }));
 
-function buildApp(services: AuthServices) {
+function buildApp(services: AuthServices, actor: ResolvedActor | null = createAnonymousTestActor()) {
   return createTestApp<AuthApiEnv>({
-    actor: createAnonymousTestActor(),
+    actor,
     context: createTestEventStoreContext(createInternalSystemTestActor(), {
       tenantId: "ten_test",
       trace: { traceId: "trc_test" as never },
@@ -445,6 +445,215 @@ describe("passkey route security", () => {
         requireUserVerification: true,
       }),
     );
+  });
+
+  describe("adding a passkey to the person signed in", () => {
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+    function signedIn(overrides: Partial<ResolvedActor> = {}): ResolvedActor {
+      return {
+        sessionId: "ses_this_browser",
+        sessionProvenance: "auth-session",
+        tenantId: "tnt_identity",
+        userId: "usr_owner",
+        accountId: "acc_owner",
+        membershipId: "mbr_owner",
+        roleKey: "owner",
+        permissions: ["security.manage"],
+        authenticatedAt: minutesAgo(1),
+        ...overrides,
+      };
+    }
+
+    async function add(actor: ResolvedActor | null, headers: Record<string, string> = {}) {
+      const services = createServices();
+      vi.mocked(services.db.query).mockResolvedValueOnce({
+        rows: [
+          {
+            challenge_id: "cmd_add",
+            purpose: "passkey-register",
+            email: "owner@chasesets.test",
+            user_id: "usr_owner",
+            challenge_value: "challenge_value",
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            consumed_at: new Date().toISOString(),
+          },
+        ],
+      });
+      mockVerifiedRegistration();
+      mockRegisterPasskeyCredential.mockResolvedValue({ ok: true });
+      mockCreateIdentityAuthRequestClient.mockReturnValue({
+        registerPasskeyCredential: mockRegisterPasskeyCredential,
+      });
+      const response = await buildApp(services, actor).request("/passkeys/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          addToSignedInUser: true,
+          challengeId: "cmd_add",
+          challenge: "challenge_value",
+          externalCredentialId: "external_credential",
+          label: "Passkey",
+          webauthnResponse: registrationResponse,
+        }),
+      });
+      return { services, response };
+    }
+
+    it("asks somebody whose session ended to sign in, and creates nobody", async () => {
+      const { services, response } = await add(null);
+
+      expect(response.status).toBe(409);
+      expect(services.db.query).not.toHaveBeenCalled();
+      expect(mockCreatePersonalIdentity).not.toHaveBeenCalled();
+      expect(mockRegisterPasskeyCredential).not.toHaveBeenCalled();
+    });
+
+    it("adds it right after they signed in, without starting another session", async () => {
+      const { services, response } = await add(signedIn(), {
+        Origin: "http://localhost",
+        "Sec-Fetch-Site": "same-origin",
+      });
+
+      expect(response.status).toBe(201);
+      await expect(response.json()).resolves.toMatchObject({ userId: "usr_owner", authResult: null });
+      expect(mockRegisterPasskeyCredential).toHaveBeenCalledWith({
+        userId: "usr_owner",
+        credentialId: expect.stringMatching(/^crd_/),
+      });
+      expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+    });
+
+    it.each<{ name: string; actor: Partial<ResolvedActor>; headers?: Record<string, string>; code: string }>([
+      {
+        name: "a guest",
+        actor: { sessionId: "guest:tok_1", sessionProvenance: "guest-checkout" },
+        code: "session_required",
+      },
+      {
+        name: "a linked agent",
+        actor: { sessionId: "ucp:lpa_1", sessionProvenance: "linked-platform" },
+        code: "session_required",
+      },
+      {
+        name: "an agent grant on the person's own session",
+        actor: { agentGrant: {} as ResolvedActor["agentGrant"] },
+        code: "session_required",
+      },
+      { name: "an old sign-in", actor: { authenticatedAt: minutesAgo(11) }, code: "recent_sign_in_required" },
+      {
+        name: "another origin",
+        actor: {},
+        headers: { Origin: "https://evil.example" },
+        code: "cross_site_request",
+      },
+      {
+        name: "a cross-site fetch",
+        actor: {},
+        headers: { "Sec-Fetch-Site": "cross-site" },
+        code: "cross_site_request",
+      },
+    ])("refuses $name before using the challenge", async ({ actor, headers, code }) => {
+      const { services, response } = await add(signedIn(actor), headers);
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ error: { code } });
+      expect(services.db.query).not.toHaveBeenCalled();
+      expect(mockRegisterPasskeyCredential).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("registering in a browser that already carries an actor", () => {
+    const guest: ResolvedActor = {
+      sessionId: "guest:tok_1",
+      sessionProvenance: "guest-checkout",
+      tenantId: "tnt_identity",
+      userId: "usr_guest_checkout",
+      accountId: "acc_guest",
+      membershipId: "guest:tok_1",
+      roleKey: "guest-buyer",
+      permissions: ["guest-checkout.manage"],
+    };
+    const person: ResolvedActor = {
+      ...guest,
+      sessionId: "ses_this_browser",
+      sessionProvenance: "auth-session",
+      userId: "usr_owner",
+      accountId: "acc_owner",
+      membershipId: "mbr_owner",
+      roleKey: "owner",
+      permissions: ["security.manage"],
+      authenticatedAt: new Date().toISOString(),
+    };
+
+    async function register(actor: ResolvedActor, knownUserId: string | null) {
+      const services = createServices();
+      vi.mocked(services.db.query).mockResolvedValueOnce({
+        rows: [
+          {
+            challenge_id: "cmd_new",
+            purpose: "passkey-register",
+            email: "new@chasesets.test",
+            user_id: knownUserId,
+            challenge_value: "challenge_value",
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            consumed_at: new Date().toISOString(),
+          },
+        ],
+      });
+      mockCreatePersonalIdentity.mockResolvedValue({
+        userId: "usr_new",
+        accountId: "acc_new",
+        membershipId: "mbr_new",
+      });
+      mockRegisterPasskeyCredential.mockResolvedValue({ ok: true });
+      mockCreateIdentityAuthRequestClient.mockReturnValue({
+        createPersonalIdentity: mockCreatePersonalIdentity,
+        registerPasskeyCredential: mockRegisterPasskeyCredential,
+      });
+      const response = await buildApp(services, actor).request("/passkeys/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challengeId: "cmd_new",
+          challenge: "challenge_value",
+          email: "new@chasesets.test",
+          externalCredentialId: "external_credential",
+          label: "Passkey",
+          webauthnResponse: registrationResponse,
+        }),
+      });
+      return { services, response };
+    }
+
+    it.each([
+      ["a guest checkout", guest],
+      ["a person signed in", person],
+    ])("makes a new person of %s, who starts the session and owns the passkey", async (_, actor) => {
+      const { services, response } = await register(actor, null);
+
+      expect(response.status).toBe(201);
+      await expect(response.json()).resolves.toMatchObject({
+        userId: "usr_new",
+        authResult: { type: "session-started", session: { user_id: "usr_new", account_id: "acc_new" } },
+      });
+      expect(mockRegisterPasskeyCredential.mock.calls).toEqual([
+        [{ userId: "usr_new", credentialId: expect.stringMatching(/^crd_/) }],
+      ]);
+      expect(JSON.stringify(vi.mocked(services.db.query).mock.calls)).not.toContain(actor.userId);
+    });
+
+    it.each([
+      ["a guest checkout", guest],
+      ["the person with that email, signed in", person],
+    ])("answers %s for an email with an account as it answers anybody", async (_, actor) => {
+      const { services, response } = await register(actor, "usr_owner");
+
+      expect(response.status).toBe(409);
+      expect(mockCreatePersonalIdentity).not.toHaveBeenCalled();
+      expect(mockRegisterPasskeyCredential).not.toHaveBeenCalled();
+      expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+    });
   });
 
   it("rejects passkey sign-in when the WebAuthn assertion is missing", async () => {

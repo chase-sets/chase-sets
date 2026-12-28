@@ -1433,6 +1433,30 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         members("seller-evidence"),
         expect(&captures::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
     );
+    use chase_sets_payments_refund_effect_runner as refund_effects;
+    assert_eq!(
+        members("cancel-refund"),
+        expect(&[
+            (
+                &refund_effects::CANCELLED_REPLAY,
+                refund_effects::CANCELLED_ORDER
+            ),
+            (
+                &refund_effects::CAPTURED_REPLAY,
+                refund_effects::CAPTURED_ORDER
+            ),
+        ])
+    );
+    assert_eq!(
+        members("support-refund"),
+        expect(&[
+            (
+                &refund_effects::REQUESTS_REPLAY,
+                refund_effects::REQUESTS_ORDER
+            ),
+            (&refund_effects::LABELS_REPLAY, refund_effects::LABELS_ORDER),
+        ])
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -1858,6 +1882,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
             "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
             _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
             _ if s == decision => return wakes.map(String::from),
+            jobs::PREPAID_BALANCE if name == jobs::FUNDING_GROUP => return Some("off".into()),
             _ => {}
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
@@ -1894,6 +1919,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_settlement_payment_source_runner as payments;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
+    use chase_sets_settlement_wallet_funding_source_runner as fundings;
     use chase_sets_support_shipment_source_runner as shipments;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
@@ -2026,6 +2052,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         (
             "payment-source",
             &payments::REPLAY,
+            &[][..],
+            &["PAYMENTS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "funding-source",
+            &fundings::REPLAY,
             &[][..],
             &["PAYMENTS", "SETTLEMENT"][..],
             "",
@@ -2491,7 +2524,14 @@ fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
         .filter(|g| g.signals)
         .map(|g| (g.name, g.members[0].replay.target, g.indexing))
         .collect();
-    assert_eq!(signalling, [("listing-supply", "ordering", false)]);
+    assert_eq!(
+        signalling,
+        [
+            ("listing-supply", "ordering", false),
+            ("cancel-refund", "payments", false),
+            ("support-refund", "payments", false)
+        ]
+    );
     let contexts = &["MARKETPLACE", "ORDERING"][..];
     let on = signalling_config("listing-supply", contexts, Some("on")).unwrap();
     assert_eq!(
@@ -3209,6 +3249,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_payments_payment_outcome_runner::postgres as payments;
+    use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
@@ -3282,6 +3323,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
                 "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                refund_effects::RefundDecisions::SCHEDULE.name,
+                "payments.refund-decisions.run"
             ),
             (
                 payments::PaymentReconciliation::SCHEDULE.name,
@@ -3684,7 +3729,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
 }
 
 #[test]
-fn only_the_job_that_settles_wallet_fundings_comes_with_the_prepaid_setting() {
+fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_setting() {
     let said = |text| {
         let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
         config.prepaid_balance
@@ -3702,6 +3747,19 @@ fn only_the_job_that_settles_wallet_fundings_comes_with_the_prepaid_setting() {
     let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
     let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
+    let (socket, wakes) = (
+        shared::socket_variable(jobs::FUNDING_GROUP),
+        shared::wakes_variable(jobs::FUNDING_GROUP),
+    );
+    let mut group = edits.clone();
+    group.extend([
+        (socket.as_str(), Some("/run/funding.sock")),
+        (wakes.as_str(), Some("off")),
+    ]);
+    group.push((jobs::PREPAID_BALANCE, Some("on")));
+    assert_eq!(job_config(&group).unwrap().prepaid_balance, Some(true));
+    group.last_mut().unwrap().1 = None;
+    assert!(job_config(&group).is_none());
     edits.push((jobs::PREPAID_BALANCE, None));
     assert_eq!(job_config(&edits).unwrap().prepaid_balance, None);
 }

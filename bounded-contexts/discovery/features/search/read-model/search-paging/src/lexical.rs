@@ -318,14 +318,15 @@ impl LexicalPlan {
             let english = format!("{query}('english', ${english})");
             let simple = format!("{query}('simple', ${simple})");
             conditions.clear();
+            let printing = card_variant_column("candidate.catalog_item_id");
             let projection = match rank_transport {
-                LexicalRankTransport::Incumbent => "*".into(),
+                LexicalRankTransport::Incumbent => format!("*, {printing}"),
                 LexicalRankTransport::PostgresText => {
                     // ORDER BY prefers the projected alias, so qualify the real
                     // column to keep numeric ordering; WHERE sees the input column.
                     page.order_by = page.ordering.order_by("candidate.search_rank");
                     format!(
-                        "{ITEM_COLUMNS}, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, candidate.search_rank::text AS search_rank, search_base_match, search_title_identity, search_exact_tier"
+                        "{ITEM_COLUMNS}, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, candidate.search_rank::text AS search_rank, search_base_match, search_title_identity, search_exact_tier, {printing}"
                     )
                 }
             };
@@ -344,7 +345,11 @@ impl LexicalPlan {
             (select, LexicalListProjection::Ranked(rank_transport))
         } else {
             (
-                format!("SELECT {columns} FROM {}", filters.from),
+                format!(
+                    "SELECT {columns}, {} FROM {}",
+                    card_variant_column("discovery_search_items.catalog_item_id"),
+                    filters.from,
+                ),
                 LexicalListProjection::Ordinary,
             )
         };
@@ -402,6 +407,14 @@ fn market_summary_for_transport(
 }
 
 const ITEM_COLUMNS: &str = "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback";
+
+// The same text as `read-model/card-variant.ts`, which explains the Blueprints and the second lookup.
+const CARD_VARIANT: &str = r#"(SELECT CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END FROM discovery_search_items AS printed WHERE printed.catalog_item_id = "#;
+
+/// The printing of each listed item. Every item read selects it last.
+pub fn card_variant_column(catalog_item_id: &str) -> String {
+    format!("{CARD_VARIANT}{catalog_item_id}) AS card_variant")
+}
 
 fn search_item_columns(selected_price: bool) -> String {
     let (market, quantity) = if selected_price {
@@ -654,7 +667,7 @@ mod tests {
                 LexicalListProjection::Ranked(LexicalRankTransport::PostgresText)
             );
             assert_eq!(native.count.is_none(), continuation);
-            assert!(incumbent.list.sql.starts_with("SELECT * FROM ("));
+            assert!(incumbent.list.sql.starts_with("SELECT *, (SELECT CASE "));
             assert!(
                 native
                     .list

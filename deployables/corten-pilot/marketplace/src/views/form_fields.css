@@ -4,6 +4,10 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   align-items: start;
 }
+/* What was wrong is under the field, after its hint: both come into view with it, clear of a phone's bottom bar. */
+.fields [aria-invalid="true"] {
+  scroll-margin-block-end: calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 9rem);
+}
 .refusal {
   margin-block-end: var(--space-4);
 }

@@ -4,7 +4,9 @@ use std::{
 };
 
 use bytes::BytesMut;
-use chase_sets_discovery_search_paging::lexical::{LexicalPlan, LexicalRequest, Statement};
+use chase_sets_discovery_search_paging::lexical::{
+    LexicalPlan, LexicalRequest, Statement, card_variant_column,
+};
 use chase_sets_discovery_search_postgres_parameters::{
     Parameter, items::ItemCell, read_port::ResultColumn,
 };
@@ -88,8 +90,10 @@ impl SearchReadCapability for Fixture {
         ];
         if statement.sql() == plan.list.sql() {
             assert_eq!(statement.bindings(), plan.list.bindings());
-            let select = statement
-                .sql()
+            // The printing is a nested select with its own FROM.
+            let printing = card_variant_column("discovery_search_items.catalog_item_id");
+            let sql = statement.sql().replacen(&printing, "card_variant", 1);
+            let select = sql
                 .strip_prefix("SELECT ")
                 .unwrap()
                 .split_once(" FROM ")

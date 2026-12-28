@@ -481,6 +481,88 @@ describe("platform runtime Postgres concurrency guards", () => {
     ).toHaveLength(1);
   });
 
+  it("claims every unit of a long job in order, turn by turn with other jobs, and a lost claim's first", async () => {
+    const jobStore = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(
+      pools.platform,
+      durableJobTables,
+    );
+    const unitStore = createPostgresDurableJobWorkUnitStore<
+      JobPayload,
+      JobProgress,
+      JobResult,
+      UnitPayload,
+      UnitResult
+    >(pools.platform, durableWorkUnitTables, { workflowName: "catalog-import" });
+    const long = Array.from({ length: 70 }, (_, index) => `unit_${String(index + 1).padStart(2, "0")}`);
+    for (const [jobId, unitIds] of [
+      ["job_long", long],
+      ["job_short", ["unit_short"]],
+    ] as const) {
+      await jobStore.enqueue({ jobId, jobKind: "import", payload: { task: "sync" }, progress: { completed: 0 } });
+      await unitStore.enqueue({ jobId, units: unitIds.map((unitId) => ({ unitId, payload: { item: unitId } })) });
+    }
+    const next = async (jobMaxActiveClaims = 100) => {
+      const { claim, outcome } = await unitStore.claimNext({
+        claimOwnerId: "worker_a",
+        claimTtlMs: 600_000,
+        workflowMaxActiveClaims: 100,
+        jobMaxActiveClaims,
+      });
+      return claim?.unit.unitId ?? outcome.reason;
+    };
+
+    expect([await next(), await next(), await next()]).toEqual(["unit_01", "unit_short", "unit_02"]);
+    expect(await next(1)).toBe("job_budget_exhausted");
+    await pools.platform.query(
+      "UPDATE test_durable_job_work_units SET claimed_until = now() - interval '1 second' WHERE unit_id = 'unit_01'",
+    );
+    const rest: string[] = [];
+    while (rest.length < long.length - 1) rest.push(await next());
+    expect(rest).toEqual(long.filter((unitId) => unitId !== "unit_02"));
+    expect(await next()).toBe("none_available");
+  });
+
+  it("claims past the units that other transactions hold", async () => {
+    const jobStore = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(
+      pools.platform,
+      durableJobTables,
+    );
+    const unitStore = createPostgresDurableJobWorkUnitStore<
+      JobPayload,
+      JobProgress,
+      JobResult,
+      UnitPayload,
+      UnitResult
+    >(pools.platform, durableWorkUnitTables, { workflowName: "catalog-import" });
+    await jobStore.enqueue({
+      jobId: "job_held_units",
+      jobKind: "import",
+      payload: { task: "sync" },
+      progress: { completed: 0 },
+    });
+    await unitStore.enqueue({
+      jobId: "job_held_units",
+      units: ["unit_1", "unit_2", "unit_3"].map((unitId) => ({ unitId, payload: { item: unitId } })),
+    });
+    const other = await pools.platform.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query(
+        "SELECT unit_id FROM test_durable_job_work_units WHERE unit_id IN ('unit_1', 'unit_2') FOR UPDATE",
+      );
+      const { claim } = await unitStore.claimNext({
+        claimOwnerId: "worker_a",
+        claimTtlMs: 30_000,
+        workflowMaxActiveClaims: 10,
+        jobMaxActiveClaims: 10,
+      });
+      expect(claim?.unit.unitId).toBe("unit_3");
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+  });
+
   it("serializes platform lease acquisition and preserves fencing across steals", async () => {
     const controlPlane = createPostgresPlatformControlPlane(pools.platform);
 
@@ -3897,7 +3979,11 @@ describe("projection-group-recovery-marker Postgres", () => {
         await pools.marker.query(
           "ALTER TABLE event_projection_group_generations DROP COLUMN target_projection_revision",
         );
-        await pools.marker.query(eventSubscriptionSchemaSql);
+        // Upgrade it the way a release does, from the migration ledger.
+        await pools.marker.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+          "20261228_event_store_table_upgrades",
+        ]);
+        await bootstrapContextDatabase({ contextName: "marker", schemaSql: "" }, pools.marker);
       } else {
         await pools.marker.query("UPDATE event_projection_group_generations SET target_projection_revision = $1", [
           target,

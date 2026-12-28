@@ -397,7 +397,7 @@ Not yet written; see #7700 phase 2 and #7037.
 ### Account-deletion receipts
 
 Weekly, and immediately before the #8618 Production Save, a staff operator with
-`support.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
+`support.platform.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
 operator-held eBay user ID separately. The page does not list or export subjects;
 an empty result means only that no unexpired receipt matches that identity.
 For every matching receipt, delete the corresponding tokens and usernames from
@@ -478,6 +478,88 @@ so an item sold elsewhere can still sell there. Tell sellers before turning it o
 release from before the switch does the same. Connections stay stored. A seller who disconnects
 while it is off is disconnected here only: tell them to remove access on eBay too.
 Account-deletion notices are still received and handled.
+
+### Custom labels for listings made on eBay
+
+`EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
+(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. The API and the worker
+each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and takes their confirmations.
+- The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
+  a confirmed one is never sent.
+
+To turn it on, set the worker's first and then the API's. To stop, set the worker's to `"false"`
+first, then the API's. A switch takes effect when its process restarts, so sending has stopped once
+no worker with the old setting runs any more.
+
+The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
+eBay and stock again, leaves out what changed, and uploads one file through eBay's
+[Sell Feed API](https://developer.ebay.com/api-docs/sell/feed/overview.html). The file holds only
+listing numbers and labels, so it cannot change a price, quantity or policy. A file is uploaded at
+most once. If eBay's answer is lost, the job asks eBay about the task, and then looks at the listings.
+
+Limits:
+
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch usually uses up to 6:
+  the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
+  look adds one. These reads do not use up the seller's own 24 listing checks, but count toward the
+  daily limit for all sellers together.
+- A look that fails is tried again after 1, 2 and 4 hours and then once a day.
+- If a try stops after the check and before the upload, the next one goes by that check's full read
+  of eBay when it is at most 5 minutes old. That happens when making the task fails, when the
+  seller's eBay access can't be used at that moment, or when a hold on changes to eBay appears. Stock
+  and the seller's setup are always looked at again. A label the seller types on eBay in those
+  minutes is not noticed, and ours replaces it.
+- A confirmation older than an hour is not sent.
+- The connection is looked at in the transaction right before the upload. A seller who disconnects
+  in the moment between that and the upload may still get the labels they confirmed.
+
+#### The trial on one listing
+
+This has never run against eBay. The setting is for a whole environment, so do this while only one
+seller has eBay connected there. It must have passed before a second seller connects, or before the
+setting is on anywhere with more than one:
+
+1. Choose a connected seller who agreed to it, and one listing on their eBay without a custom label.
+   Note its title, price, quantity, photos, shipping and policies.
+2. On the seller's **eBay listings** page, open **Add custom labels**, read the list, tick only that
+   listing and confirm.
+3. Wait until the page says the label is on eBay. That can take a few minutes after eBay accepts it.
+4. Compare the listing in Seller Hub with the notes. Only the custom label may differ.
+5. Check eBay listings again in Chase Sets. The listing must now show the item it was matched to.
+
+The trial has to confirm what eBay's documentation leaves open. Write down each answer on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data:
+
+- **The file.** eBay takes a file without a `Header` and `SiteID`. If it does not, the page says the
+  label was not sent or was refused, and the listing is unchanged.
+- **The task statuses.** Each `eBay's status for a label file` log line gives the status and the
+  seconds since the task was made and the upload began. Expect `QUEUED` or `IN_PROCESS`, then
+  `COMPLETED`, and then **Accepted by eBay** or **On eBay** on the page. `CREATED` after an upload
+  means that eBay has no file yet.
+- **The upload window.** The same line shows that the file followed its task within seconds and was
+  taken. That eBay takes no file more than an hour after the task was made comes from its
+  documentation alone, and the job relies on it: it calls a file that has not arrived after 65 minutes
+  not sent. A trial that works cannot show this, so note it as not confirmed.
+- **Only the label changed.** The comparison in step 4 found no other difference.
+
+If anything else changed, or an answer other than that last part of the window is missing, stop as
+described above. Never upload a file again by hand because its outcome is unknown: read the listing in
+Seller Hub first.
+
+With both switches off, sellers no longer see the page and nothing new is sent. The worker still
+follows files eBay already has. Labels already set stay on eBay, and the seller can change them in
+Seller Hub.
+
+A warning named `a step of an eBay label file did not work` gives the connection, the task, the step
+and eBay's error numbers. It never contains a token or eBay's full answer.
+
+Note of 2026-12-28: eBay will end the Trading API call this file is built on,
+[ReviseFixedPriceItem](https://developer.ebay.com/devzone/xml/docs/reference/ebay/ReviseFixedPriceItem.html),
+on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
+the feed itself. Check that page again before relying on this after that date.
 
 ### Closed Chase Sets accounts
 

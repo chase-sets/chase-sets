@@ -373,8 +373,12 @@ async function contents(pools: Pools) {
       "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name",
     );
     for (const { table_name: table } of tables) {
-      // An expired batch says when it expired.
-      const moments = table === "inventory_import_batches" ? [...MOMENTS, "updated_at"] : MOMENTS;
+      // An expired batch says when it expired, and a check a newer export replaced when it ended.
+      const written: Readonly<Record<string, readonly string[]>> = {
+        inventory_import_batches: ["updated_at"],
+        inventory_import_batch_jobs: ["completed_at", "updated_at"],
+      };
+      const moments = [...MOMENTS, ...(written[String(table)] ?? [])];
       const [row] = await all(
         db,
         `SELECT count(*)::int AS rows,md5(string_agg(row,E'\\n' ORDER BY row COLLATE "C")) AS digest
@@ -549,6 +553,13 @@ it.skipIf(!config)(
             "unversioned",
           ].map((name) => "create:" + name),
         );
+        // A check a newer export replaced ended just now, so it is still there.
+        expect(
+          await ids(
+            inventory,
+            "SELECT job_id || ' ' || status || ' ' || error_message FROM inventory_import_batch_jobs WHERE error_message IS NOT NULL",
+          ),
+        ).toEqual(["create:shadow-running failed import_check_replaced_by_newer_export"]);
         expect(
           await ids(inventory, 'SELECT input_id FROM inventory_import_batch_job_inputs ORDER BY input_id COLLATE "C"'),
         ).toEqual(
