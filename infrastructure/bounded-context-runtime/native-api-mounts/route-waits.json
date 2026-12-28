@@ -2,7 +2,11 @@
   { "path": "/api/marketplace/account/cart", "timeoutMs": 900, "pollIntervalMs": 50 },
   { "path": "/api/marketplace/guest/cart", "timeoutMs": 900, "pollIntervalMs": 50 },
   { "path": "/api/marketplace/account/sell-list", "timeoutMs": 900, "pollIntervalMs": 50 },
-  { "path": "/api/marketplace/account/sell-list/confirmations/:confirmationId", "timeoutMs": 900, "pollIntervalMs": 50 },
+  {
+    "path": "/api/marketplace/account/sell-list/confirmations/:confirmationId",
+    "timeoutMs": 900,
+    "pollIntervalMs": 50
+  },
   { "path": "/api/marketplace/guest/sell-list", "timeoutMs": 900, "pollIntervalMs": 50 },
   { "path": "/api/marketplace/account/checkout-sessions/:sessionId", "timeoutMs": 900, "pollIntervalMs": 50 },
   { "path": "/api/settlement/payouts/:id", "timeoutMs": 900, "pollIntervalMs": 50 },
