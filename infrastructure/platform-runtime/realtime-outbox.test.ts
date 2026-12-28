@@ -853,7 +853,7 @@ describe("realtime outbox", () => {
     const client = {
       query: async (sql: string) => {
         statements.push(sql);
-        if (sql.includes("SELECT counter_key, active_count")) {
+        if (sql.includes("SELECT counter.counter_key")) {
           return {
             rows: [
               { counter_key: "global", active_count: "1" },
@@ -909,7 +909,7 @@ describe("realtime outbox", () => {
     try {
       const client = {
         query: async (sql: string) => {
-          if (sql.includes("SELECT counter_key, active_count")) {
+          if (sql.includes("SELECT counter.counter_key")) {
             return {
               rows: [
                 { counter_key: "global", active_count: "0" },
