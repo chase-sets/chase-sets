@@ -194,7 +194,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINTS,
             "export const decideBlueprint:",
             "",
-            0x34a4_33a1_53d3_e417,
+            0xc658_fdfb_3bc4_679a,
         ),
         (
             BLUEPRINT_ROUTES,
@@ -206,13 +206,13 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINT_RUNTIME,
             bulk,
             "\n  return {",
-            0x8844_aa98_1290_3311,
+            0x2336_5ff8_39f5_4efc,
         ),
         (
             BLUEPRINT_QUERIES,
             "function blueprintListQuery(",
             "\nexport async function getBlueprintProductResolutionRules(",
-            0x2a7e_950a_fae9_2e08,
+            0x716d_9b26_4167_ba5c,
         ),
         (
             CATEGORIES,
@@ -220,7 +220,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n};",
             0xa9c5_28bb_692d_fd94,
         ),
-        (CATEGORIES, "const INT32_MIN", "", 0xf131_d78f_8431_a8ec),
+        (CATEGORIES, "const INT32_MIN", "", 0xe427_228c_6d8f_dac3),
         (
             CATEGORY_ROUTES,
             "export function categoryRoutes(",
@@ -231,13 +231,13 @@ fn the_typescript_is_the_one_this_follows() {
             CATEGORY_RUNTIME,
             bulk,
             "\n  return {",
-            0x02fe_9d1c_4141_0f4a,
+            0xf7a1_a0df_67b7_a1d1,
         ),
         (
             CATEGORY_QUERIES,
             "function categoryListQuery(",
             "\nexport async function getCategoryItemCounts(",
-            0xc734_c3c2_5449_c81b,
+            0x1497_f456_aa82_0bbf,
         ),
         (
             ITEMS,
@@ -249,7 +249,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0x4cd6_c3db_03e2_2a2d,
+            0xce51_b304_1e40_f12c,
         ),
         (
             ITEM_ROUTES,
@@ -267,7 +267,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x1cbb_b95f_4a87_d82d,
+            0xd46a_aee9_14dd_4278,
         ),
         (
             ITEM_RUNTIME,
@@ -285,7 +285,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0x02a8_6d5b_7298_8131,
+            0x2938_37c9_e02d_e876,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (
@@ -384,7 +384,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xa32d_dff0_c056_acd2,
         ),
-        (DRAFTS, "const publishedUses", "", 0),
+        (DRAFTS, "const publishedUses", "", 0xea97_98b0_2629_dad9),
         (
             RESPONSE,
             "export function commandSnapshotResponse<",

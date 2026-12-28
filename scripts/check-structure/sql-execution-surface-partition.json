@@ -107,6 +107,7 @@
     "bounded-contexts/catalog/features/source-observations/read-model/projection.ts",
     "bounded-contexts/catalog/features/source-observations/read-model/queries.ts",
     "bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs.ts",
+    "bounded-contexts/catalog/support/authoring-support/draft-archive.ts",
     "bounded-contexts/catalog/support/authoring-support/seed.ts",
     "bounded-contexts/catalog/support/authoring-support/services.ts",
     "bounded-contexts/catalog/support/projection-support/read-model-support.ts",
