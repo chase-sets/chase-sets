@@ -193,6 +193,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
                 <p>{t.picks_summary(pilot::PicksSummary{label:t.picks_selected(),value:input.order.len()})}</p>
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
             }
+            <p class={Muted}>{t.picks_scope()}</p>
             if page.items.is_empty() {
                 <p>{t.picks_empty()}</p>
             } else {

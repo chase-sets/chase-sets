@@ -31,8 +31,11 @@ use super::access_page::when;
 use crate::{
     access::{
         self,
-        account::{self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, Tab},
-        api::{self, ApiKey, Hub, Invitation, Membership, Unshipped, User},
+        account::{
+            self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES, SHIPPING_REASON_MAX,
+            START_SHIPPING, Tab,
+        },
+        api::{self, ApiKey, Hub, Invitation, Membership, Shipping, Unshipped, User},
         people,
         sessions::{self, SessionForm, SessionScreen},
         url,
@@ -105,7 +108,7 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             Tab::ApiAccess => format!("{} ({keys})", tab_label(t, tab)),
             _ => tab_label(t, tab).to_owned(),
         });
-        let overview = html! { <Overview t={t} p={p} viewer={viewer} hub={hub} unshipped={screen.unshipped.as_ref()} /> };
+        let overview = html! { <Overview t={t} p={p} viewer={viewer} screen={screen} /> };
         let team_panel = html! { <Team t={t} p={p} viewer={viewer} hub={hub} /> };
         let api = html! { <ApiAccess t={t} p={p} viewer={viewer} hub={hub} secret={screen.secret.as_ref()} /> };
         let audit = html! { <Audit t={t} hub={hub} /> };
@@ -288,9 +291,83 @@ fn Act<'a>(
     }
 }
 
+/// Whether the account can ship what it sells, and the form that changes it. Before an admin first
+/// turns shipping on there is one thing to do; after that each label choice is changed by itself.
 #[component(css = AccountPage)]
-fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: Option<&'a Unshipped>) -> impl Render {
-    let account = &hub.account;
+fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Shipping>, reason: &'a str) -> impl Render {
+    let f = HubForm::FIELDS;
+    let choice = |key: &str| if key == "prepaid-label" { p.access_shipping_prepaid() } else { p.access_shipping_later() };
+    let operation = crate::catalog::form::new_id("ssp");
+    html! {
+        <section class={Card}>
+            <h2 class={PartTitle {}}>{p.access_shipping()}</h2>
+            <p class={Muted}>{p.access_shipping_about()}</p>
+            if let Some(shipping) = shipping {
+                let saved = shipping.label_preference.as_deref();
+                match saved {
+                    None => {
+                        <p>
+                            {p.access_shipping_no_setup()}
+                            if !closed && shipping.support.is_none() { {" "}{p.access_shipping_no_setup_start()} }
+                        </p>
+                    },
+                    Some(saved) if !closed && !shipping.is_on(saved) => {
+                        <p class={(Callout::WARNING, CalloutApart {})}>{p.access_shipping_waiting()}</p>
+                    }
+                    Some(_) => {}
+                }
+                <dl class={Facts}>
+                    <div>
+                        <dt>{p.access_shipping_choice()}</dt>
+                        <dd>{saved.map_or(p.access_shipping_choice_none(), choice)}</dd>
+                    </div>
+                    for key in LABEL_CHOICES {
+                        <div>
+                            <dt>{choice(key)}</dt>
+                            <dd>{if shipping.is_on(key) { p.access_shipping_on() } else { p.access_shipping_off() }}</dd>
+                        </div>
+                    }
+                </dl>
+                if !closed {
+                    <form class={Row} method="post" action={action(id)}>
+                        <input type="hidden" name={f.intent} value="change-shipping">
+                        <input type="hidden" name={f.operation_id} value={&operation}>
+                        if shipping.support.is_none() {
+                            <input type="hidden" name={f.shipping_change} value={START_SHIPPING}>
+                        } else {
+                            <label class={Field}>
+                                <span>{p.access_shipping_change()}</span>
+                                <select name={f.shipping_change} required>
+                                    for key in LABEL_CHOICES.into_iter().filter(|key| !shipping.is_on(key)) {
+                                        <option value={format!("enable:{key}")}>{p.access_shipping_turn_on(choice(key))}</option>
+                                    }
+                                    for key in LABEL_CHOICES.into_iter().filter(|key| shipping.is_on(key)) {
+                                        <option value={format!("revoke:{key}")}>{p.access_shipping_turn_off(choice(key))}</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                        <label class={Field}>
+                            <span>{p.access_shipping_reason()}</span>
+                            <input name={f.reason} value={reason} maxlength={SHIPPING_REASON_MAX} required>
+                        </label>
+                        if shipping.support.is_none() {
+                            <button type="submit" class={primary()}>{p.access_shipping_start()}</button>
+                        } else {
+                            <button type="submit" class={outline()}>{p.access_shipping_save()}</button>
+                        }
+                    </form>
+                }
+            } else {
+                <p class={(Callout::WARNING, CalloutApart {})}>{p.access_shipping_unread()}</p>
+            }
+        </section>
+    }
+}
+
+#[component(css = AccountPage)]
+fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> impl Render {
+    let account = &screen.hub.account;
     let id = account.account_id.as_str();
     let manage = viewer.can("accounts.manage");
     let admin = viewer.role_key == "platform-admin";
@@ -303,7 +380,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
     } else {
         t.account_detail_assign_account_badge(t.badges_trusted_seller()).to_string()
     };
-    let to_ship = html! { <ToShip p={p} orders={unshipped} /> };
+    let to_ship = html! { <ToShip p={p} orders={screen.unshipped.as_ref()} /> };
     html! {
         <section class={Card}>
             <h2 class={PartTitle {}}>{t.account_overview_profile()}</h2>
@@ -409,6 +486,15 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
                 </div>
             }
         </section>
+        if admin {
+            <ShippingCard
+                p={p}
+                id={id}
+                closed={account.status == "closed"}
+                shipping={screen.shipping.as_ref()}
+                reason={&screen.reason}
+            />
+        }
     }
 }
 

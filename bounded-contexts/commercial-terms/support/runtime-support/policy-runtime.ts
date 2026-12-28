@@ -91,6 +91,11 @@ function policyDocumentStreamId(documentId: string): string {
   return `${POLICY_DOCUMENT_STREAM_PREFIX}${documentId}`;
 }
 
+const SCHEDULE_OVERLAP =
+  "Another active schedule already covers this account type on some of these dates. Change the dates, or end that schedule first.";
+const AGREEMENT_OVERLAP =
+  "Another active agreement already covers this account on some of these dates. Change the dates, or end that agreement first.";
+
 export function scheduleStreamId(scheduleId: string): string {
   return `${SCHEDULE_STREAM_PREFIX}${scheduleId}`;
 }
@@ -453,8 +458,7 @@ export function createCommercialTermsPolicyRuntime(
         documentStreamId: scheduleStreamId(scheduleId),
         command,
         context,
-        overlapMessage: (overlapId) =>
-          `Active schedule ${overlapId} already covers that account type and effective window.`,
+        overlapMessage: () => SCHEDULE_OVERLAP,
       });
       return { scheduleId, version };
     },
@@ -466,8 +470,7 @@ export function createCommercialTermsPolicyRuntime(
         documentStreamId: scheduleStreamId(scheduleId),
         command,
         context,
-        overlapMessage: (overlapId) =>
-          `Active schedule ${overlapId} already covers that account type and effective window.`,
+        overlapMessage: () => SCHEDULE_OVERLAP,
       });
       return { scheduleId, version };
     },
@@ -487,8 +490,7 @@ export function createCommercialTermsPolicyRuntime(
         documentStreamId: streamId,
         command,
         context,
-        overlapMessage: (overlapId) =>
-          `Active agreement ${overlapId} already covers that account and effective window.`,
+        overlapMessage: () => AGREEMENT_OVERLAP,
       });
       return { agreementId, version };
     },
@@ -500,8 +502,7 @@ export function createCommercialTermsPolicyRuntime(
         documentStreamId: agreementStreamId(agreementId),
         command,
         context,
-        overlapMessage: (overlapId) =>
-          `Active agreement ${overlapId} already covers that account and effective window.`,
+        overlapMessage: () => AGREEMENT_OVERLAP,
       });
       return { agreementId, version };
     },

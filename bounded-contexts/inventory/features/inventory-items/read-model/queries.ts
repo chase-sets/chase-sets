@@ -394,6 +394,30 @@ export async function listNativeInventoryExportItems(
   }));
 }
 
+/** A certification number as it is compared: without spaces, a leading # or a difference of case. */
+const certificationKeySql = (value: string) =>
+  `regexp_replace(regexp_replace(upper(normalize(${value}, NFKC)), '\\s', '', 'g'), '^#', '')`;
+
+/** Whether the account already has this slab in stock: one card carries each company's certification number. */
+export async function hasSlabInStock(
+  db: PgQueryable,
+  params: Readonly<{ accountId: string; gradingCompany: string; certificationNumber: string }>,
+) {
+  // Text such as "N/A" or "000" names no card.
+  if (!/[1-9]/.test(params.certificationNumber)) return false;
+  const result = await db.query(
+    `SELECT 1
+     FROM inventory_items AS item
+     WHERE item.account_id = $1
+       AND item.total_quantity > 0
+       AND upper(item.graded_card->>'gradingCompany') = upper($2::text)
+       AND ${certificationKeySql("item.graded_card->>'certificationNumber'")} = ${certificationKeySql("$3::text")}
+     LIMIT 1`,
+    [params.accountId, params.gradingCompany, params.certificationNumber],
+  );
+  return result.rows.length > 0;
+}
+
 export async function getInventoryItem(db: PgQueryable, itemId: string, accountId: string) {
   const result = await db.query<BaseInventoryItemRow>(
     `SELECT
