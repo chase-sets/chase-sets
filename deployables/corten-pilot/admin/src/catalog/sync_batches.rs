@@ -103,6 +103,8 @@ pub struct BatchInput {
     pub scrydex_request_limit: String,
     pub provider_failure_threshold: String,
     pub count_cap: String,
+    /// `true` to import again the scopes that are already imported.
+    pub import_again: String,
     pub plan_fingerprint: String,
     pub quote_id: String,
     pub count_fingerprint: String,
@@ -169,6 +171,19 @@ impl BatchInput {
             "creditedProviderRequestLimits": { "scrydex": number(&self.scrydex_request_limit, 0) },
             "providerFailureThreshold": number(&self.provider_failure_threshold, 3),
         })
+    }
+
+    pub fn imports_again(&self) -> bool {
+        self.import_again.trim() == "true"
+    }
+
+    /// What Preview sends, and Confirm with its plan. Importing again is named only when chosen.
+    fn request(&self) -> Value {
+        let mut body = json!({ "selection": self.selection(), "budget": self.budget() });
+        if self.imports_again() {
+            body["importAgain"] = json!(true);
+        }
+        body
     }
 }
 
@@ -287,6 +302,11 @@ pub struct ExcludedScope {
 pub struct Preview {
     pub selection: Selection,
     pub budget: Budget,
+    #[serde(default)]
+    pub import_again: bool,
+    /// Scopes whose every provider unit is already imported; absent from an API that does not say.
+    #[serde(default)]
+    pub already_imported_scopes: Option<u64>,
     pub plan_fingerprint: String,
     #[serde(default)]
     pub confirm_allowed: bool,
@@ -325,6 +345,7 @@ impl Preview {
             scrydex_rate_request_limit: of(&b.provider_request_limits, "scrydex", 0),
             scrydex_request_limit: of(&b.credited_provider_request_limits, "scrydex", 0),
             provider_failure_threshold: b.provider_failure_threshold.to_string(),
+            import_again: if self.import_again { "true".into() } else { String::new() },
             ..Default::default()
         };
         match &self.selection {
@@ -365,6 +386,11 @@ pub struct Unit {
     /// The support-safe reason the unit's last attempt ended, if it failed or was cancelled.
     #[serde(default)]
     pub error_message: Option<String>,
+    /// Provider units its sync covered, and those already imported, whose provider was not asked.
+    #[serde(default)]
+    pub provider_unit_count: u64,
+    #[serde(default)]
+    pub skipped_provider_unit_count: u64,
 }
 
 /// A batch and its units (`ScopeSyncBatchSnapshot`).
@@ -675,8 +701,7 @@ pub(crate) async fn act(
             }
         }
         "preview" => {
-            let body = json!({ "selection": input.selection(), "budget": input.budget() });
-            match post::<Preview>(&caller, &headers, "/preview", Some(body)).await {
+            match post::<Preview>(&caller, &headers, "/preview", Some(input.request())).await {
                 Ok(preview) => {
                     let mut screen = Screen::with(form());
                     screen.preview = Some(preview);
@@ -689,7 +714,8 @@ pub(crate) async fn act(
             let Some(plan) = required(&input.plan_fingerprint) else {
                 return incomplete(&req, viewer, form(), p.sync_plan_required());
             };
-            let body = json!({ "selection": input.selection(), "budget": input.budget(), "planFingerprint": plan });
+            let mut body = input.request();
+            body["planFingerprint"] = json!(plan);
             match post::<Batch>(&caller, &headers, "/confirm", Some(body)).await {
                 Ok(batch) => req.redirect(&url::SyncBatches::batch(&batch.batch_id)),
                 Err(error) => refused(&req, viewer, form(), error),

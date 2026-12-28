@@ -11,6 +11,7 @@ import type { CatalogSyncRun, SourceObservationIntegrationJob } from "../../sour
 import { cardRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
 import { catalogScopesHoldConflictedMergeCandidates } from "../../source-observations/read-model/queries";
+import { countCatalogSyncScopesAlreadyImported } from "../../source-observations/api/source-observation-settled-sync-units";
 import type {
   ScopeSyncBatchBudget,
   ScopeSyncBatchPlannedScope,
@@ -58,18 +59,33 @@ export function createScopeSyncBatchRuntime(deps: {
   async function preview(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchPreview> {
-    return (await planner.resolve(input)).preview;
+    const { preview: planned, plans } = await planner.resolve(input);
+    return {
+      ...planned,
+      alreadyImportedScopes: await countCatalogSyncScopesAlreadyImported(
+        deps.db,
+        plans.map((plan) => plan.participationPreview),
+      ),
+    };
   }
 
   async function confirm(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
     planFingerprint: string;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchSnapshot> {
     const current = await confirmation.resolveConfirmation(input);
+    if (input.importAgain) {
+      // A finished batch does not answer a choice to import again. One still under way does, so a repeated confirm
+      // does not ask the providers, or spend credits, twice.
+      const active = await store.findActiveByFingerprint(current.preview.planFingerprint, input.context);
+      return active ?? create(current, input.context);
+    }
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
         (unit) =>
@@ -85,11 +101,18 @@ export function createScopeSyncBatchRuntime(deps: {
       : await store.findCompletedByFingerprint(current.preview.planFingerprint, input.context);
     if (settled && (await remainsSettled(settled, input.context)) && !(await holdsRecheckableConflicts(current.plans)))
       return settled;
+    return create(current, input.context);
+  }
+
+  function create(
+    current: Awaited<ReturnType<typeof confirmation.resolveConfirmation>>,
+    context: EventStoreContext,
+  ): Promise<ScopeSyncBatchSnapshot> {
     return (deps.counts?.reserveBatch ?? store.create)({
       batchId: createId("job"),
       preview: current.preview,
       plans: current.plans,
-      context: input.context,
+      context,
     });
   }
 

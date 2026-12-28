@@ -602,12 +602,18 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let sync = &model.catalog_sync;
     let scope = &sync.scope;
     let none = || p.integrations_sync_not_selected().to_owned();
+    // A set that names no form syncs the units of every form it has.
+    let form = match (&scope.product_form, &scope.product_domain) {
+        (Some(form), _) => form.clone(),
+        (None, Some(_)) => p.integrations_sync_form_any().to_owned(),
+        (None, None) => none(),
+    };
     let start = manage && sync_startable(model);
     let selected = sync.preview.units.iter().filter(|u| u.selected && u.eligibility == "eligible").count();
     let left = [
         (p.integrations_sync_scope(), scope.label.clone()),
         (p.integrations_sync_domain(), scope.product_domain.clone().unwrap_or_else(none)),
-        (p.integrations_sync_form(), scope.product_form.clone().unwrap_or_else(none)),
+        (p.integrations_sync_form(), form),
         (p.integrations_sync_language(), scope.language_code.clone().unwrap_or_else(none)),
     ];
     let right = [
@@ -743,6 +749,10 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                             </table>
                         </Table>
                     </div>
+                    <Checkbox label={p.integrations_sync_import_again()}>
+                        <input type="checkbox" name={f.import_again} value="true" disabled={!start}>
+                    </Checkbox>
+                    <small class={Muted}>{p.integrations_sync_import_again_note()}</small>
                 }
                 <div class={Row}>
                     <button
@@ -802,7 +812,12 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
                         <tbody>
                             for child in &run.child_jobs {
                                 let state = state_label(&child.status);
-                                let link = state_label(&child.sync_run_link_state);
+                                // The job named here is the earlier import: this run asked nobody.
+                                let link = if child.sync_run_link_state == "reused-settled-child-job" {
+                                    p.integrations_sync_run_skipped().to_owned()
+                                } else {
+                                    state_label(&child.sync_run_link_state)
+                                };
                                 let job = child.child_job_id.as_deref().unwrap_or(p.integrations_sync_run_no_child());
                                 <tr data-catalog-sync-run-child={&child.unit_key}>
                                     <td>

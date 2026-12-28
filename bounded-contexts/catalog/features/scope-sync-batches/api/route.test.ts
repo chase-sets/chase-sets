@@ -651,6 +651,27 @@ describe("Scope Sync Batch routes", () => {
     );
   });
 
+  it("passes the choice to import again to preview and confirm", async () => {
+    const preview = vi.fn().mockResolvedValue({ status: "ready" });
+    const confirm = vi.fn().mockResolvedValue({ batchId: "batch-1" });
+    const body = { selection: { mode: "ids", scopeRecordIds: ["scope-1"] }, planFingerprint: "plan" };
+    const post = (path: string, value: unknown) =>
+      app({ preview, confirm }).request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(value),
+      });
+
+    for (const [path, service] of [
+      ["/preview", preview],
+      ["/confirm", confirm],
+    ] as const) {
+      await post(path, body);
+      await post(path, { ...body, importAgain: true });
+      expect(service.mock.calls.map(([input]) => input.importAgain)).toEqual([false, true]);
+    }
+  });
+
   it("fails confirm closed with the current preview when evidence is stale", async () => {
     const currentPreview = { planFingerprint: "current", confirmAllowed: true } as never;
     const confirm = vi.fn().mockRejectedValue(new ScopeSyncBatchStalePreviewError(currentPreview));

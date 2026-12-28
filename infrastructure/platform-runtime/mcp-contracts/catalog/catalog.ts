@@ -37,6 +37,10 @@ const opRead = (
   ),
   availability: "available" as const,
 });
+// The same choice on preview and confirm: the plan fingerprint covers it.
+const importAgainProperty = booleanProperty(
+  "True to ask the providers again for sets that are already imported. Without it those sets are skipped and no provider is called. Scrydex spends credits for each set it is asked for again, so check the preview's estimates first.",
+);
 const writeFields = {
   idempotencyKey: idempotencyKeyProperty(),
   confirmationText: stringProperty("Confirmation text."),
@@ -903,7 +907,11 @@ const tools: readonly McpToolDescriptor[] = [
     "preview-scope-sync-batch",
     "Preview Scope Sync Batch",
     "catalog.manage",
-    { selection: unknownObject("Scope Sync selection."), budget: unknownObject("Scope Sync budget.") },
+    {
+      selection: unknownObject("Scope Sync selection."),
+      budget: unknownObject("Scope Sync budget."),
+      importAgain: importAgainProperty,
+    },
     ["selection"],
     "scope-sync-batch-preview",
   ),
@@ -915,6 +923,7 @@ const tools: readonly McpToolDescriptor[] = [
       {
         selection: unknownObject("Scope Sync selection."),
         budget: unknownObject("Scope Sync budget."),
+        importAgain: importAgainProperty,
         planFingerprint: stringProperty("Exact preview plan fingerprint."),
         ...writeFields,
         confirmationText: stringProperty("Must equal planFingerprint."),

@@ -20,6 +20,10 @@ export type ScopeSyncBatchUnitSnapshot = Readonly<{
   attemptCount: number;
   errorMessage: string | null;
   updatedAt: string;
+  /** Provider units the scope's sync run covered, once it has one. */
+  providerUnitCount: number;
+  /** Of those, the units already imported, so their provider was not asked. */
+  skippedProviderUnitCount: number;
 }>;
 
 export type ScopeSyncBatchSnapshot = Readonly<{
@@ -65,6 +69,10 @@ type UnitRow = Readonly<{
   updated_at: string | Date;
   budget?: unknown;
   event_context?: unknown;
+  /** The batch's own time stands for the operator's choice, so every attempt of the batch shares it. */
+  import_again_since?: string | Date | null;
+  provider_unit_count?: number | null;
+  skipped_provider_unit_count?: number | null;
 }>;
 
 export function createScopeSyncBatchStore(db: PgQueryable) {
@@ -146,9 +154,37 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     return row ? hydrateBatch({ ...row, fast_no_op: true }) : null;
   }
 
+  async function findActiveByFingerprint(
+    fingerprint: string,
+    context: EventStoreContext,
+  ): Promise<ScopeSyncBatchSnapshot | null> {
+    const result = await db.query<BatchRow>(
+      `SELECT *
+       FROM catalog_scope_sync_batches
+       WHERE plan_fingerprint = $1
+         AND status IN ('queued', 'running')
+         AND event_context->'audit'->>'forAccountId' = $2
+         AND event_context->'audit'->>'performedByUserId' = $3
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [fingerprint, context.audit.forAccountId, context.audit.performedByUserId],
+    );
+    const row = result.rows[0];
+    return row ? hydrateBatch(row) : null;
+  }
+
   async function listUnits(batchId: string): Promise<readonly ScopeSyncBatchUnitSnapshot[]> {
     const result = await db.query<UnitRow>(
-      `SELECT * FROM catalog_scope_sync_batch_units WHERE batch_id = $1 ORDER BY ordinal ASC`,
+      `SELECT u.*,
+              jsonb_array_length(run.result->'childJobs') AS provider_unit_count,
+              jsonb_array_length(jsonb_path_query_array(
+                run.result, '$.childJobs[*] ? (@.syncRunLinkState == "reused-settled-child-job")'
+              )) AS skipped_provider_unit_count
+       FROM catalog_scope_sync_batch_units u
+       LEFT JOIN catalog_source_observation_integration_durable_jobs run
+         ON run.job_id = u.sync_run_id AND run.job_kind = 'catalog-sync-scope'
+       WHERE u.batch_id = $1
+       ORDER BY u.ordinal ASC`,
       [batchId],
     );
     return result.rows.map(unitSnapshot);
@@ -188,7 +224,8 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     claimTtlMs: number;
   }): Promise<ClaimedScopeSyncBatchUnit | null> {
     const candidates = await db.query<UnitRow>(
-      `SELECT u.*, b.budget, b.event_context
+      `SELECT u.*, b.budget, b.event_context,
+              CASE WHEN b.preview->>'importAgain' = 'true' THEN b.created_at END AS import_again_since
        FROM catalog_scope_sync_batch_units u
        JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
        WHERE u.state = 'queued'
@@ -237,7 +274,12 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
       const row = claimed.rows[0];
       if (row) {
         await markBatchRunning(row.batch_id);
-        return claimedUnit({ ...row, budget: candidate.budget, event_context: candidate.event_context });
+        return claimedUnit({
+          ...row,
+          budget: candidate.budget,
+          event_context: candidate.event_context,
+          import_again_since: candidate.import_again_since,
+        });
       }
     }
     const running = await claimCandidate(db, input, "running");
@@ -351,7 +393,17 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
   }
 
   const repository: ScopeSyncBatchWorkerRepository = { claimNext, recordRunning, recordTerminal };
-  return { create, get, findCompletedByFingerprint, listUnits, cancel, resume, retryUnit, repository };
+  return {
+    create,
+    get,
+    findCompletedByFingerprint,
+    findActiveByFingerprint,
+    listUnits,
+    cancel,
+    resume,
+    retryUnit,
+    repository,
+  };
 }
 
 async function claimCandidate(
@@ -377,7 +429,8 @@ async function claimCandidate(
      FROM candidate, catalog_scope_sync_batches b
      WHERE u.batch_id = candidate.batch_id AND u.scope_record_id = candidate.scope_record_id
        AND b.batch_id = u.batch_id
-     RETURNING u.*, b.budget, b.event_context`,
+     RETURNING u.*, b.budget, b.event_context,
+       CASE WHEN b.preview->>'importAgain' = 'true' THEN b.created_at END AS import_again_since`,
     [state, input.claimOwnerId, input.claimTtlMs],
   );
   return result.rows[0] ?? null;
@@ -393,6 +446,7 @@ function claimedUnit(row: UnitRow): ClaimedScopeSyncBatchUnit {
     budget: parseJson<ScopeSyncBatchBudget>(row.budget),
     context: parseJson<EventStoreContext>(row.event_context),
     attemptCount: Number(row.attempt_count),
+    ...(row.import_again_since ? { importAgainSince: timestamp(row.import_again_since) } : {}),
   };
 }
 
@@ -405,6 +459,8 @@ function unitSnapshot(row: UnitRow): ScopeSyncBatchUnitSnapshot {
     attemptCount: Number(row.attempt_count),
     errorMessage: row.error_message,
     updatedAt: timestamp(row.updated_at),
+    providerUnitCount: Number(row.provider_unit_count ?? 0),
+    skippedProviderUnitCount: Number(row.skipped_provider_unit_count ?? 0),
   };
 }
 

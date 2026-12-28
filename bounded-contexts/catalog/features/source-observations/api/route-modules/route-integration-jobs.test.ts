@@ -413,6 +413,40 @@ describe("source observation routes: integration and bulk review jobs", () => {
     });
   });
 
+  it("starts a sync that imports a settled set again only when the caller asks for it", async () => {
+    const enqueueCatalogSyncRun = vi.fn(async () => ({ syncRunId: "job_run" }));
+    const app = buildApp({ enqueueCatalogSyncRun } as unknown as SourceObservationRouteServices);
+    const start = (importAgain?: unknown) =>
+      app.request("/source-observations/catalog-sync-scope/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          scope: {
+            productDomain: "pokemon",
+            reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" },
+          },
+          importAgain,
+        }),
+        headers: { "content-type": "application/json" },
+      });
+    const before = Date.now();
+
+    expect((await start()).status).toBe(202);
+    expect((await start(false)).status).toBe(202);
+    expect((await start(true)).status).toBe(202);
+    const inputs = (enqueueCatalogSyncRun.mock.calls as unknown as [{ importAgainSince?: string }][]).map(
+      ([input]) => input.importAgainSince,
+    );
+    expect(inputs.slice(0, 2)).toEqual([undefined, undefined]);
+    expect(Date.parse(inputs[2]!)).toBeGreaterThanOrEqual(before);
+
+    const refused = await start("true");
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: { code: "invalid_import_again", message: "importAgain must be true or false." },
+    });
+    expect(enqueueCatalogSyncRun).toHaveBeenCalledTimes(3);
+  });
+
   it("tells callers to retry a busy sync without exposing the lease table", async () => {
     const app = buildApp({
       enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new RowLeaseWaitTimeoutError("internal_lease_table")),

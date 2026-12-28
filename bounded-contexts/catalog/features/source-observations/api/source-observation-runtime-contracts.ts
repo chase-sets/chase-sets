@@ -1165,6 +1165,8 @@ export type IntegrationJobServices = Readonly<{
     scope: CatalogSyncScope;
     context: EventStoreContext;
     dispatchKey?: string;
+    /** The operator chose to import again at this time: nothing a unit settled before it is reused. */
+    importAgainSince?: string;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {

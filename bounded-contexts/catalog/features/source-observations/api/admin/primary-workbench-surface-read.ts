@@ -511,7 +511,6 @@ export function catalogSyncScopeFromReadModel(
 
   if (
     !catalogSync.scope.productDomain ||
-    !catalogSync.scope.productForm ||
     !catalogSync.scope.languageCode ||
     !catalogSync.scope.reference.kind ||
     !catalogSync.scope.reference.scopeRecordId
@@ -522,7 +521,7 @@ export function catalogSyncScopeFromReadModel(
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: catalogSync.scope.productDomain,
-    productForm: catalogSync.scope.productForm,
+    ...(catalogSync.scope.productForm ? { productForm: catalogSync.scope.productForm } : {}),
     languageCode: catalogSync.scope.languageCode,
     reference: {
       kind: catalogSync.scope.reference.kind,

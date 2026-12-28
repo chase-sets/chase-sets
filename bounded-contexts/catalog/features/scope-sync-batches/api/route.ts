@@ -321,11 +321,15 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
 export function parsePreviewRequest(input: unknown): {
   selection: ScopeSyncBatchSelection;
   budget?: Partial<ScopeSyncBatchBudget> | null;
+  importAgain: boolean;
 } {
   const body = record(input, t("catalog.features.scopeSyncBatches.api.route.request.body.required"));
+  if (body.importAgain !== undefined && typeof body.importAgain !== "boolean")
+    throw new Error(t("catalog.features.scopeSyncBatches.api.route.import.again.invalid"));
   return {
     selection: parseSelection(body.selection),
     budget: optionalRecord(body.budget) as Partial<ScopeSyncBatchBudget>,
+    importAgain: body.importAgain === true,
   };
 }
 

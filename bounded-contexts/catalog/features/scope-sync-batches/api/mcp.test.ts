@@ -206,6 +206,29 @@ describe("Scope Sync Batch MCP handlers", () => {
     expect(runtime.confirm).toHaveBeenCalledWith(expect.objectContaining({ planFingerprint: "a".repeat(64) }));
   });
 
+  it.each([
+    ["catalog.preview-scope-sync-batch", "preview"],
+    ["catalog.confirm-scope-sync-batch", "confirm"],
+  ] as const)("%s imports a set again only when it is asked to", async (name, serviceKey) => {
+    const runtime = services();
+    const handler = createScopeSyncBatchMcpHandlers(runtime).toolHandlers[name]!;
+    const args = { selection: { mode: "ids", scopeRecordIds: ["scope_1"] }, planFingerprint: "a".repeat(64) };
+    const call = (importAgain?: unknown) =>
+      handler({ actor: operator, arguments: { ...args, importAgain } } as never) as Promise<unknown>;
+
+    await call();
+    await call(false);
+    await call(true);
+    const sent = (runtime[serviceKey] as unknown as ReturnType<typeof vi.fn>).mock.calls.map(
+      ([input]) => (input as { importAgain: boolean }).importAgain,
+    );
+    expect(sent).toEqual([false, false, true]);
+    await expect(call("true")).rejects.toThrow("importAgain must be true or false.");
+    expect(flattenAvailableMcpTools().find((tool) => tool.name === name)?.inputSchema.properties).toHaveProperty(
+      "importAgain",
+    );
+  });
+
   it("does not expose batch actions to an owner actor", async () => {
     const handlers = createScopeSyncBatchMcpHandlers(services()).toolHandlers;
     await expect(

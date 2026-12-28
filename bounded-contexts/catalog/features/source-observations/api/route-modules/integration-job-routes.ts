@@ -206,12 +206,25 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
 
     const body = (await c.req.json().catch(() => ({}))) as {
       scope?: unknown;
+      importAgain?: unknown;
     };
+    if (body.importAgain !== undefined && typeof body.importAgain !== "boolean") {
+      return c.json(
+        {
+          error: {
+            code: "invalid_import_again",
+            message: t("catalog.features.sourceObservations.api.route.import.again.invalid"),
+          },
+        },
+        400,
+      );
+    }
 
     try {
       const run = await services.enqueueCatalogSyncRun({
         scope: parseCatalogSyncScope(body.scope),
         context: c.get("context"),
+        ...(body.importAgain ? { importAgainSince: new Date().toISOString() } : {}),
       });
       return c.json(run, 202);
     } catch (error) {

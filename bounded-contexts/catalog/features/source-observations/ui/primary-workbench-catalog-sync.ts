@@ -31,7 +31,7 @@ export function catalogSyncFor(input: {
   const selectedEligibleUnits = units.filter((unit) => unit.selected && unit.eligibility === "eligible");
   const baseBlockers = catalogSyncBlockers({
     canManage: input.canManage,
-    scopeReady: scope.hasConcreteScope && Boolean(scope.productDomain && scope.productForm && scope.languageCode),
+    scopeReady: scope.hasConcreteScope && Boolean(scope.productDomain && scope.languageCode),
     selectedEligibleUnitCount: selectedEligibleUnits.length,
     readinessBlockers: input.readinessBlockers,
   });
@@ -146,7 +146,9 @@ function catalogSyncScope(
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: firstUnit?.productDomain ?? null,
-    productForm: firstUnit?.productForm ?? null,
+    // A set reference unit describes the set and imports no cards. Naming its
+    // form would hide the card units of the same set, so the page names none.
+    productForm: firstUnit && firstUnit.productForm !== "set" ? firstUnit.productForm : null,
     languageCode: routeScope.languageCode,
     reference,
     label: sourceScopeWorkset.selectedScope.hasConcreteScope
