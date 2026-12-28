@@ -24,26 +24,33 @@ const conditionalDimensionsSql = `SELECT DISTINCT substr(stream_id, length('cata
          AND payload -> 'appliesWhen' <> '[]'::jsonb`;
 
 /**
- * The last rebuild of those rows, or null for a Blueprint without such a Dimension. An item event during the rebuild
- * resolves from what the rows are then, and they can end as they were before it, so only the rebuild shows that the
- * items need a check. It changes twice: when the rebuild ends, and two minutes later, when a reaction that read the
- * rows before the end has appended, because one pass of it ends within 40 seconds.
+ * The last rebuild of a projection's rows. An item event during the rebuild resolves from what the rows are then, and
+ * they can end as they were before it, so only the rebuild shows that the items need a check. It changes twice: when
+ * the rebuild ends, and two minutes later, when a reaction that read the rows before the end has appended, because one
+ * pass of it ends within 40 seconds.
  */
-const optionsRebuildSql = `CASE WHEN EXISTS (
-         SELECT 1 FROM conditional_dimensions AS dimension
-         WHERE blueprint.dimension_rules @> jsonb_build_array(jsonb_build_object('dimensionId', dimension.dimension_id))
-       ) THEN COALESCE((
+const lastRebuildSql = (projectionName: string) => `(
          SELECT generation.active_generation::text
            || CASE WHEN generation.cutover_at < now() - interval '2 minutes' THEN '' ELSE ' recent' END
          FROM event_projection_group_generations AS generation
          WHERE generation.target_context_name = 'catalog'
-           AND generation.projection_name = 'catalog-dimension-projection'
-       ), 'none') END AS options_rebuild`;
+           AND generation.projection_name = '${projectionName}'
+       )`;
+
+/**
+ * Every Blueprint has the first, also one whose rules never changed: a reaction reads the row again after it saw the
+ * Blueprint as published, and can find it missing. The second is null for a Blueprint without a conditional Dimension.
+ */
+const rebuildsSql = `${lastRebuildSql("catalog-blueprint-projection")} AS blueprints_rebuild,
+       CASE WHEN EXISTS (
+         SELECT 1 FROM conditional_dimensions AS dimension
+         WHERE blueprint.dimension_rules @> jsonb_build_array(jsonb_build_object('dimensionId', dimension.dimension_id))
+       ) THEN ${lastRebuildSql("catalog-dimension-projection")} END AS options_rebuild`;
 
 /**
  * The first Blueprint whose items are not all checked against its rules, the Options that only apply with certain other
- * Options, and the profiles that can match it. A change to any of them, or a rebuild of those Options' rows, starts its
- * items from the beginning, and items that failed are tried again after an hour.
+ * Options, and the profiles that can match it. A change to any of them, or a rebuild of the Blueprints' or those
+ * Options' rows, starts its items from the beginning, and items that failed are tried again after an hour.
  */
 export async function nextProductMeasureSweep(
   db: PgQueryable,
@@ -54,6 +61,7 @@ export async function nextProductMeasureSweep(
     dimension_rules: unknown;
     canonical_dimension_order: unknown;
     option_applicability: readonly unknown[];
+    blueprints_rebuild: string | null;
     options_rebuild: string | null;
     fingerprint: string | null;
     after_item_id: string;
@@ -69,7 +77,7 @@ export async function nextProductMeasureSweep(
        blueprint.dimension_rules,
        blueprint.canonical_dimension_order,
        ${optionApplicabilitySql},
-       ${optionsRebuildSql},
+       ${rebuildsSql},
        sweep.fingerprint,
        sweep.after_item_id,
        sweep.failed_items,
@@ -100,6 +108,7 @@ export async function nextProductMeasureSweep(
         ]),
       // Left out when empty, so that a Blueprint whose Options always apply is not checked again for nothing.
       ...(row.option_applicability.length > 0 ? [row.option_applicability] : []),
+      ...(row.blueprints_rebuild === null ? [] : [{ blueprintsRebuild: row.blueprints_rebuild }]),
       ...(row.options_rebuild === null ? [] : [{ optionsRebuild: row.options_rebuild }]),
     ];
     const fingerprint = createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
