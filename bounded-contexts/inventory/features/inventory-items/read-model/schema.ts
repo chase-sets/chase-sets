@@ -10,7 +10,7 @@ const certificateHoldersTableSql = `CREATE TABLE IF NOT EXISTS inventory_certifi
   certificate text NOT NULL,
   item_id text NOT NULL,
   PRIMARY KEY (account_id, grading_company, certificate)
-)`;
+);`;
 
 export const inventoryItemSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_items (
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS inventory_item_adjustment_idempotency (
 CREATE INDEX IF NOT EXISTS inventory_item_adjustment_idempotency_item_idx
   ON inventory_item_adjustment_idempotency (account_id, item_id, created_at DESC);
 
-${certificateHoldersTableSql};
+${certificateHoldersTableSql}
 `;
 
 export const inventoryItemSchemaMigrations: readonly BcSchemaMigration[] = [
