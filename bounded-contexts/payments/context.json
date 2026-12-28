@@ -495,7 +495,7 @@
         ],
         "command": "Identity Terms of Service acceptance command",
         "helperUses": [
-          "navigateAfterWriteWithPlatformPostWriteToken"
+          "navigateAfterWrite"
         ]
       },
       "destination": {
@@ -535,7 +535,7 @@
         ],
         "command": "Payments payment creation command",
         "helperUses": [
-          "navigateAfterWriteWithPlatformPostWriteToken"
+          "navigateAfterWrite"
         ]
       },
       "destination": {
@@ -609,7 +609,7 @@
         ],
         "command": "Payments detail commands",
         "helperUses": [
-          "navigateAfterWriteWithPlatformPostWriteToken",
+          "navigateAfterWrite",
           "loadAfterWrite"
         ]
       },

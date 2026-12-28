@@ -7,12 +7,14 @@ import { EbaySetupError } from "../domain/setup-material";
 import { ChannelConnectionError } from "../../connections/domain/contracts";
 import type { EbayOrderServices } from "../../ebay-orders/api/runtime";
 import type { EbayNewListingServices } from "../../ebay-publication/api/new-listings";
+import type { EbayListingLabelServices } from "../../ebay-listing-labels/api/runtime";
 
 export function createEbayConnectionRoutes(
   service: EbayConnectionServices,
   setup?: EbaySellerSetupServices,
   orders?: EbayOrderServices,
   listings?: EbayNewListingServices,
+  labels?: EbayListingLabelServices,
 ) {
   const app = new Hono<ChannelsApiEnv>();
   app.use("*", async (c, next) => {
@@ -156,6 +158,31 @@ export function createEbayConnectionRoutes(
       if (!listings) throw new EbayConnectionError("unavailable");
       return c.json(
         await listings.newListings(
+          { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
+          { value: await c.req.json(), context: c.get("context") },
+        ),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.get("/connections/:id/listing-labels", async (c) => {
+    if (!c.get("actor").permissions.includes("channels.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!labels) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await labels.listingLabels({ accountId: c.get("actor").accountId, connectionId: c.req.param("id") }),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/connections/:id/listing-labels", async (c) => {
+    try {
+      if (!labels) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await labels.listingLabels(
           { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
           { value: await c.req.json(), context: c.get("context") },
         ),
