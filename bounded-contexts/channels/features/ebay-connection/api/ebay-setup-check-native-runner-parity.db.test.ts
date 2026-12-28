@@ -31,6 +31,7 @@ import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
 import { policyTypes, type PolicyType } from "../domain/setup-material";
 import { ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
+import { checkSetupAgain } from "../read-model/setup-problems";
 import { createEbaySellerSetupReconciliationProjector } from "../read-model/setup-reconciliation-projection";
 import { startEbayStandIn } from "../tests/ebay-stand-in";
 import { choice, location, policy } from "../tests/setup-fixtures";
@@ -195,9 +196,12 @@ const shop: Shop = {
   return: [policy("return")],
   locations: [location()],
 };
-/** What a request is for: one of the lists, or one location by its key. */
-type About = keyof Shop | "location";
+/** What a request is for: one of the lists, or one location or policy by its id. */
+type About = keyof Shop | "location" | "policy";
 const absent = { errors: [{ errorId: 25805, domain: "API_INVENTORY", category: "REQUEST" }] };
+const noPolicy = { errors: [{ errorId: 20404, domain: "API_ACCOUNT", category: "REQUEST" }] };
+/** A shop where one thing the seller chose is gone. */
+const broken: Shop = { ...shop, return: [] };
 
 /** eBay as these jobs know it: it says what a seller has there. */
 async function startEbay() {
@@ -207,6 +211,12 @@ async function startEbay() {
     if (type) {
       const { [type]: items } = has;
       return [type, { gives: { total: items.length, ...(items.length ? { [`${type}Policies`]: items } : {}) } }];
+    }
+    const one = policyTypes.find((type) => url.pathname.startsWith(`/sell/account/v1/${type}_policy/`));
+    if (one) {
+      const id = decodeURIComponent(url.pathname.slice(`/sell/account/v1/${one}_policy/`.length));
+      const policy = has[one].find((item) => (item as Record<string, unknown>)[`${one}PolicyId`] === id);
+      return ["policy", policy ? { gives: policy } : { status: 400, gives: noPolicy }];
     }
     const key = /^\/sell\/inventory\/v1\/location\/(.+)$/u.exec(url.pathname)?.[1];
     if (key !== undefined) {
@@ -229,14 +239,10 @@ async function startEbay() {
 }
 type Ebay = Awaited<ReturnType<typeof startEbay>>;
 
-/** What a deployment has: the Connection native checks, and unless it lacks them an application and a keyring. */
-type Host = Readonly<{
-  admission: Readonly<{ environment: ChannelEnvironment; connectionId: string; accountId: string }> | null;
-  application?: false;
-  keyring?: false;
-}>;
+/** What a deployment lacks. Without it it has an application and a keyring. */
+type Host = Readonly<{ application?: false; keyring?: false }>;
 
-function services({ db }: Side, host: Host = { admission: null }, environment: ChannelEnvironment = "sandbox") {
+function services({ db }: Side, host: Host = {}, environment: ChannelEnvironment = "sandbox") {
   const { id, secret, ruName } = application;
   return channels.createServices(createProjectionAwarePool(db), {
     channelSaleRecorder: async () => {
@@ -264,8 +270,8 @@ async function leased<T>(
   return result.result;
 }
 
-/** One run of the incumbent's job. */
-async function incumbent(side: Side, host: Host) {
+/** Runs of the incumbent's job by one worker. */
+async function incumbent(side: Side, host: Host, times = 1) {
   const runners = channels.workerJobFactories.createChannelsEbaySellerSetupReconciliationRunners({
     services: { channels: services(side, host) },
   });
@@ -274,8 +280,9 @@ async function incumbent(side: Side, host: Host) {
   ]);
   try {
     return await leased(side.control, "job:" + job, "setup-incumbent", async () => {
-      const { processed } = await runners[0]!.runOnce({} as never);
-      return `processed ${processed}`;
+      const processed: number[] = [];
+      while (processed.length < times) processed.push((await runners[0]!.runOnce({} as never)).processed);
+      return "processed " + processed.join(", ");
     });
   } catch {
     return "failed";
@@ -330,18 +337,20 @@ async function kept(side: Side, passes: readonly Pass[]) {
 const waits: readonly number[] = [...rules.retryBackoffSeconds, rules.cadenceSeconds];
 /**
  * How each setup of a Connection stands: which one, which check of it and which attempt, the policy, what the last
- * attempt found, and when another is due.
+ * attempt found, what is wrong, and when another is due.
  */
 async function standing(side: Side, connectionId: string) {
   const found = await all(
     side.db,
     `SELECT concat_ws('.',setup_generation,schedule_generation,attempt) AS at,policy_revision,retired,
-        eligibility->>'result' AS result,eligibility->>'observedAt' AS observed,due_at,lease_id IS NOT NULL AS held
+        eligibility->>'result' AS result,eligibility->>'observedAt' AS observed,
+        (SELECT string_agg(concat_ws(' ',problem->>'item',problem->>'key',problem->>'reason'),', ' ORDER BY at)
+          FROM jsonb_array_elements(eligibility->'problems') WITH ORDINALITY problems(problem,at)) AS problems,due_at,lease_id IS NOT NULL AS held
       FROM channels_ebay_setup_cycles WHERE connection_id=$1 ORDER BY setup_generation`,
     [connectionId],
   );
   return found
-    .map(({ at, policy_revision, retired, result, observed, due_at, held }) => {
+    .map(({ at, policy_revision, retired, result, observed, problems, due_at, held }) => {
       const revision = String(policy_revision);
       const due = due_at instanceof Date ? due_at.getTime() : null;
       const when = () => {
@@ -356,6 +365,7 @@ async function standing(side: Side, connectionId: string) {
         String(at),
         ...(revision === "fallback" ? [] : ["by " + (JSON.parse(revision) as string[]).join(" ")]),
         result ?? "unseen",
+        ...(problems ? [`(${String(problems)})`] : []),
         ...(held ? ["held"] : []),
         when(),
       ].join(" ");
@@ -376,7 +386,7 @@ const schedule = async (db: PgQueryable) => {
     .join();
 };
 
-type Probe = (host: Host, interval?: number) => Promise<string>;
+type Probe = (host: Host, interval?: number, passes?: number) => Promise<string>;
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -410,7 +420,7 @@ async function withProbe(
         keys: [...keyring.keys].map(([keyId, bytes]) => ({ keyId, keyBase64: bytes.toString("base64") })),
       });
       let running: ChildProcess | undefined;
-      const probe: Probe = async (host, interval = intervalMs) => {
+      const probe: Probe = async (host, interval = intervalMs, passes = 1) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "pipe"],
@@ -433,7 +443,6 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        const { admission } = host;
         proc.stdin.end(
           JSON.stringify({
             target,
@@ -442,13 +451,7 @@ async function withProbe(
             interval,
             owner: "setup-native",
             base: ebay.base,
-            ...(admission && {
-              admission: {
-                environment: admission.environment,
-                connection: admission.connectionId,
-                account: admission.accountId,
-              },
-            }),
+            passes,
             ...(host.application === false
               ? {}
               : { client: application.id, secret: application.secret, ruName: application.ruName }),
@@ -458,14 +461,14 @@ async function withProbe(
         if (!(await done)) throw new Error("channels ebay setup check runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
         // Counts and fixed codes only: nothing of a seller's.
-        if (complained || typeof receipt !== "string" || !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt))
+        const pass = "(?:[a-z ]+|ran \\d+ \\d+ \\d+(?: with \\d+ refused)?)";
+        if (complained || typeof receipt !== "string" || !new RegExp(`^${pass}(?:, ${pass})*$`, "u").test(receipt))
           throw new Error("invalid runner receipt");
         return receipt;
       };
       // An endpoint signed by an untrusted authority is refused before any session.
       await copyFile(cert.caB, fixtureCaPath(dir));
-      const nobody = { environment: "sandbox", connectionId: "chn_nobody", accountId: "acc_nobody" } as const;
-      expect(await probe({ admission: nobody })).toBe("pass refused");
+      expect(await probe({})).toBe("pass refused");
       await copyFile(cert.caA, fixtureCaPath(dir));
       await work(probe, () => running?.kill("SIGKILL"));
     } finally {
@@ -503,7 +506,10 @@ it.skipIf(!config)(
       const { ours, theirs, passwords } = await setup(pools.admin, config.marker, config.major);
       const sides = [ours, theirs] as const;
       const passes = new Map<Side, Pass[]>(sides.map((side) => [side, []]));
+      /** The side whose pass it is. */
+      let busy = ours;
       const timed = async <T>(side: Side, work: () => Promise<T>) => {
+        busy = side;
         const start = Date.now();
         try {
           return await work();
@@ -595,12 +601,12 @@ it.skipIf(!config)(
         passes.set(ours, [...passes.get(theirs)!]);
       };
       /** Whatever check of this seller's setup comes next is due. */
-      const ripen = (seller: string) =>
+      const ripen = (seller: string, hours = 1) =>
         onBoth(
           "UPDATE channels_ebay_setup_cycles SET due_at=$2,lease_id=NULL,lease_until=NULL WHERE account_id=$1 AND due_at IS NOT NULL",
-          ["acc_" + seller, new Date(Date.now() - 3_600_000)],
+          ["acc_" + seller, new Date(Date.now() - hours * 3_600_000)],
         );
-      /** A seller who chose these locations, whose setup is due to be checked. */
+      /** A seller who chose these locations, whose setup alone is due to be checked: both jobs look for any that is. */
       const begin = async (
         seller: string,
         keys: readonly string[] = ["warehouse-1"],
@@ -612,6 +618,10 @@ it.skipIf(!config)(
         await connect(seller, environment);
         await choose(theirs, seller, 0, keys, environment);
         await follow(theirs, seller);
+        await theirs.db.query(
+          "UPDATE channels_ebay_setup_cycles SET due_at=now()+interval '1 day',lease_id=NULL,lease_until=NULL WHERE account_id<>$1 AND due_at IS NOT NULL",
+          ["acc_" + seller],
+        );
         await copy();
         await ripen(seller);
       };
@@ -685,15 +695,10 @@ it.skipIf(!config)(
       await withProbe(config, passwords, ebay, async (probe, kill) => {
         // An endpoint it could not trust kept it from asking anything.
         expect(ebay.asked()).toEqual([]);
-        const hostOf = (seller: string, more: Partial<Host> = {}): Host => ({
-          admission: { environment: "sandbox", ...targetOf(seller) },
-          ...more,
-        });
         const standingOf = (side: Side, seller: string) => standing(side, targetOf(seller).connectionId);
         /** The native job and the incumbent's over the same seller. */
-        const apart = async (tag: string, seller: string, more: Partial<Host> = {}) => {
+        const apart = async (tag: string, seller: string, host: Host = {}) => {
           await comeDue();
-          const host = hostOf(seller, more);
           const ran = await timed(ours, () => probe(host));
           const asked = ebay.asked();
           const processed = await timed(theirs, () => incumbent(theirs, host));
@@ -711,7 +716,7 @@ it.skipIf(!config)(
         };
         const alone = async (tag: string, seller: string) => {
           await comeDue();
-          const ran = await timed(ours, () => probe(hostOf(seller)));
+          const ran = await timed(ours, () => probe({}));
           const asked = ebay.asked();
           note(tag, ran, await schedule(ours.control), sought(asked), await standingOf(ours, seller));
           return asked;
@@ -726,24 +731,13 @@ it.skipIf(!config)(
         // The job's one lease, and an interval claimed once. The setup is not due for an hour.
         await begin("early");
         await later("early");
-        await leased(ours.control, "job:" + job, "another-worker", async () =>
-          note("a-contended", await probe(hostOf("early"))),
-        );
+        await leased(ours.control, "job:" + job, "another-worker", async () => note("a-contended", await probe({})));
         await both("a-early", "early");
-        note("a-again", await probe(hostOf("early")));
-        note("a-shorter", await probe(hostOf("early"), 1000));
-        // Without an application or a Connection to check there is nothing to do, nor for one that is not as it is named.
+        note("a-again", await probe({}));
+        note("a-shorter", await probe({}, 1000));
+        // Without an application there is nothing to do.
         await ripen("early");
-        const { accountId, connectionId } = targetOf("early");
         await both("a-no-application", "early", { application: false });
-        await both("a-nobody", "early", { admission: null });
-        await both("a-elsewhere", "early", { admission: { environment: "production", accountId, connectionId } });
-        await both("a-another", "early", {
-          admission: { environment: "sandbox", accountId: "acc_another", connectionId },
-        });
-        await both("a-unknown", "early", {
-          admission: { environment: "sandbox", accountId, connectionId: "chn_unknown" },
-        });
         console.info("a: when");
 
         // eBay is asked for each list once, as the seller whose setup it is.
@@ -756,7 +750,8 @@ it.skipIf(!config)(
             "GET /sell/inventory/v1/location?offset=0&limit=100",
           ].map((about) => ({ about, headers, body: "" })),
         );
-        // Whatever else a seller has there is no matter. What they chose has to be as it was.
+        // Whatever else a seller has there or changes is no matter. What they chose has to be there and work for cards.
+        const motors = { ...policy("payment"), categoryTypes: [{ name: "MOTORS_VEHICLES", default: true }] };
         const looks: Readonly<Record<string, Shop>> = {
           more: {
             ...shop,
@@ -766,8 +761,10 @@ it.skipIf(!config)(
           },
           paged: stocked(...Array.from({ length: 100 }, (_, n) => "other-" + n), "warehouse-1"),
           renamed,
-          gone: { ...shop, return: [] },
+          gone: broken,
+          motors: { ...shop, payment: [motors] },
           closed: { ...shop, locations: [{ ...location(), merchantLocationStatus: "DISABLED" }] },
+          all: { ...stocked("another"), fulfillment: [], payment: [motors], return: [] },
           mended: shop,
         };
         for (const [tag, has] of Object.entries(looks)) {
@@ -792,6 +789,33 @@ it.skipIf(!config)(
           await ripen("moved");
           await both("b-" + tag, "moved");
         }
+        // So it is with a policy, for which eBay has a word of its own too and another status.
+        const gone = noPolicy.errors[0]!;
+        const lists = { return: [{ gives: { total: 0 } }] };
+        await begin("policies");
+        for (const [tag, has, replies] of [
+          ["missing", broken, { policy: [{ status: 404, gives: noPolicy }] }],
+          ["otherwise", broken, { policy: [{ status: 404, gives: absent }] }],
+          ["left-out", shop, lists],
+          ["wordless", broken, { policy: [{ status: 404, gives: "" }] }],
+          ["other-word", broken, { policy: [{ status: 400, gives: { errors: [{ ...gone, errorId: 20403 }] } }] }],
+          ["other-status", broken, { policy: [{ status: 409, gives: noPolicy }] }],
+        ] as const) {
+          ebay.has(has);
+          ebay.says(replies);
+          await ripen("policies");
+          await both("b-policy-" + tag, "policies");
+        }
+        // Problems are named, and asked about, in the order in which the seller chose.
+        await begin("ordered", ["warehouse-2", "warehouse-1"]);
+        await onBoth(
+          `UPDATE channels_ebay_seller_setup SET selection=jsonb_set(selection,'{policies}',
+            (SELECT jsonb_agg(policy ORDER BY at DESC) FROM jsonb_array_elements(selection->'policies') WITH ORDINALITY chosen(policy,at)))
+            WHERE account_id=$1`,
+          ["acc_ordered"],
+        );
+        ebay.has({ fulfillment: [], payment: [], return: [], locations: [] });
+        await both("b-ordered", "ordered");
         await begin("dot", ["."]);
         ebay.has(stocked());
         await both("b-dot", "dot");
@@ -830,8 +854,8 @@ it.skipIf(!config)(
           await ripen("unusable");
           await both("c-" + tag, "unusable");
         }
-        // Nor does what changed count, unless eBay says all of it.
-        ebay.has(renamed);
+        // Nor does what is gone count, unless eBay says all of it.
+        ebay.has(broken);
         ebay.says({ locations: [{ status: 503 }] });
         await ripen("unusable");
         await both("c-half", "unusable");
@@ -853,12 +877,37 @@ it.skipIf(!config)(
           return `${health.state}, told of ${reasons.join() || "nothing"}`;
         };
         await begin("warned");
-        for (const [n, has] of [renamed, shop].entries()) {
+        const heard = async ({ db }: Side) =>
+          (
+            await all(
+              db,
+              "SELECT outcome,fingerprint FROM channel_health_observations WHERE connection_id=$1 ORDER BY occurred_at",
+              [targetOf("warned").connectionId],
+            )
+          ).map(({ outcome, fingerprint }) => ({ outcome, fingerprint }));
+        // Health hears of a problem when it starts and when it is over. eBay not answering is not one, nor its end.
+        const course: readonly (readonly [Shop, Parameters<Ebay["says"]>[0]])[] = [
+          [broken, {}],
+          [{ ...broken, payment: [motors] }, {}],
+          [shop, { payment: [{ status: 500 }] }],
+          [shop, {}],
+          [shop, {}],
+          [broken, {}],
+          [shop, {}],
+        ];
+        for (const [n, [has, replies]] of course.entries()) {
           ebay.has(has);
+          ebay.says(replies);
           await ripen("warned");
           await both("d-warned-" + n, "warned");
-          expect(await told(ours, "warned")).toBe(await told(theirs, "warned"));
+          const [here, there] = [await told(ours, "warned"), await told(theirs, "warned")];
+          expect(here).toBe(there);
+          const observed = await heard(ours);
+          expect(observed).toEqual(await heard(theirs));
+          note("d-told-" + n, here, observed.map(({ outcome }) => String(outcome)).join());
         }
+        const failures = (await heard(ours)).filter(({ outcome }) => outcome === "failure");
+        expect(new Set(failures.map(({ fingerprint }) => fingerprint)).size).toBe(failures.length);
         console.info("d: attention");
 
         // What a seller did not allow is not asked for, nor anything as a seller whose grant or choice cannot be read.
@@ -893,7 +942,7 @@ it.skipIf(!config)(
         // A paused Connection is checked all the same, though its health does not hear of it.
         await begin("paused");
         await everywhere((side) => tell(side, "paused", "paused"));
-        ebay.has(renamed);
+        ebay.has(broken);
         await both("f-paused", "paused");
         await everywhere((side) => tell(side, "paused", "resumed"));
         await ripen("paused");
@@ -928,14 +977,17 @@ it.skipIf(!config)(
         await both("g-worn", "worn");
         console.info("g: claims");
 
-        // Another policy makes it another check, due when the one before was, with its attempts counted on.
+        // Another policy makes it another check, due when the one before was, with its attempts counted on and what was
+        // wrong still wrong.
         const setupRules = "ebay-seller-setup-reconciliation";
         await begin("ruled");
         await later("ruled");
         await govern(sides, setupRules, rules, 1);
         await both("h-ahead", "ruled");
+        ebay.has(broken);
         await ripen("ruled");
         await both("h-ruled", "ruled");
+        ebay.has(shop);
         ebay.says({ fulfillment: [{ status: 500 }] });
         for (const revision of [2, 3]) {
           await govern(sides, setupRules, rules, revision);
@@ -970,7 +1022,7 @@ it.skipIf(!config)(
         );
         await copy();
         await ripen("strict");
-        ebay.has(renamed);
+        ebay.has(broken);
         await both("h-strict", "strict");
         await govern(sides, "connection-health", { windowSeconds: 0 }, 3);
         await ripen("strict");
@@ -1022,7 +1074,7 @@ it.skipIf(!config)(
           await begin(seller);
           await comeDue();
           ebay.says({ payment: [{ first: async () => kill() }] });
-          await expect(timed(ours, () => probe(hostOf(seller)))).rejects.toThrow("exited without receipt");
+          await expect(timed(ours, () => probe({}))).rejects.toThrow("exited without receipt");
           await freed();
           note("j-" + seller, sought(ebay.asked()), await standingOf(ours, seller));
           ebay.says({});
@@ -1080,20 +1132,100 @@ it.skipIf(!config)(
         await begin("together");
         await comeDue();
         ebay.says({ fulfillment: [{ first: () => sleep(200) }] });
-        const host = hostOf("together");
-        await timed(ours, () => Promise.all([probe(host), incumbent({ ...ours, control: theirs.control }, host)]));
+        await timed(ours, () => Promise.all([probe({}), incumbent({ ...ours, control: theirs.control }, {})]));
         note("k-together", sought(ebay.asked()), await standingOf(ours, "together"));
 
         // Each ends what the other began, and goes on from there.
         await killed("handed");
         await lapse();
-        const handed = await timed(ours, () => incumbent(ours, hostOf("handed")));
+        const handed = await timed(ours, () => incumbent(ours, {}));
         note("l-incumbent", handed, sought(ebay.asked()), await standingOf(ours, "handed"));
         await ripen("handed");
         await alone("l-native", "handed");
         await ripen("handed");
-        const back = await timed(ours, () => incumbent(ours, hostOf("handed")));
+        const back = await timed(ours, () => incumbent(ours, {}));
         note("l-handback", back, sought(ebay.asked()), await standingOf(ours, "handed"));
+
+        // Someone looks at a problem that eBay shows no longer while its check runs, which may have asked before that. One
+        // more follows a minute after it, whatever the running one comes to.
+        const again = () => checkSetupAgain(busy.db, targetOf("asked"), 1, new Date());
+        await begin("asked");
+        ebay.has(broken);
+        await both("m-broken", "asked");
+        ebay.says({ policy: [{ first: again }] });
+        await ripen("asked");
+        await both("m-asked", "asked");
+        ebay.says({ payment: [{ first: again }] });
+        ebay.has(shop);
+        await ripen("asked");
+        await both("m-asked-mended", "asked");
+        // It is asked for as the end of the claim. One that lapses then comes to nothing, and hands that on to the next.
+        for (const attempt of [3, 5]) {
+          await claimed("asked", attempt, -2000);
+          await onBoth("UPDATE channels_ebay_setup_cycles SET due_at=lease_until WHERE lease_id IS NOT NULL");
+          await both("m-asked-lapsed-" + attempt, "asked");
+        }
+        await claimed("asked", 3, -2000);
+        await both("m-lapsed", "asked");
+        // What the last check recorded has to be read where eBay does not answer, and only there.
+        await begin("unreadable");
+        await onBoth(`UPDATE channels_ebay_setup_cycles SET eligibility='{"result":"current"}' WHERE account_id=$1`, [
+          "acc_unreadable",
+        ]);
+        await both("m-unreadable", "unreadable");
+        await onBoth(`UPDATE channels_ebay_setup_cycles SET eligibility='{"result":"current"}' WHERE account_id=$1`, [
+          "acc_unreadable",
+        ]);
+        ebay.says({ payment: [{ status: 500 }] });
+        await ripen("unreadable");
+        await both("m-unreadable-unanswered", "unreadable");
+        console.info("m: again");
+
+        // Of several sellers the one who has waited longest is checked, one in a pass.
+        for (const seller of ["third", "second", "first"]) await begin(seller);
+        const queue = async (tag: string, passes: number, ...sellers: readonly string[]) => {
+          await comeDue();
+          const ran = await timed(ours, () => probe({}, 1, passes));
+          const asked = ebay.asked();
+          const processed = await timed(theirs, () => incumbent(theirs, {}, passes));
+          expect(ebay.asked(), tag).toEqual(asked);
+          await parity(tag);
+          note(
+            tag,
+            ran,
+            await schedule(ours.control),
+            processed,
+            ...(await Promise.all(sellers.map((seller) => standingOf(ours, seller)))),
+          );
+        };
+        const line = async () => {
+          await ripen("first", 3);
+          await ripen("second", 2);
+          await ripen("third", 1);
+        };
+        await line();
+        await queue("n-longest", 1, "first", "second", "third");
+        await queue("n-next", 1, "first", "second", "third");
+        // One who cannot be checked does not keep the next from it, whether the claim is refused or fails.
+        await line();
+        await onBoth("UPDATE channels_ebay_setup_cycles SET attempt=5 WHERE account_id='acc_first'");
+        await everywhere((side) => disconnect(side, "second"));
+        await queue("n-refused", 1, "first", "second", "third");
+        // Nor do many. A pass tries fifty of them, and the worker's next goes on behind the last.
+        await onBoth(
+          `WITH known AS (SELECT * FROM channels_ebay_seller_bindings WHERE account_id='acc_third'),
+              strangers AS (SELECT 'chn_stranger_'||lpad(n::text,2,'0') AS id,md5(n::text) AS subject,n FROM generate_series(1,60) n),
+              started AS (INSERT INTO channels_ebay_setup_lifecycle (connection_id) SELECT id FROM strangers RETURNING connection_id),
+              bound AS (INSERT INTO channels_ebay_seller_bindings SELECT made.* FROM known,strangers,
+                jsonb_populate_record(NULL::channels_ebay_seller_bindings,to_jsonb(known)||jsonb_build_object('binding_id','bnd_'||id,
+                  'account_id','acc_'||id,'current_connection_id',id,'subject_fingerprint','v1:ebay-subject-root-v1:'||subject||subject)) made)
+            INSERT INTO channels_ebay_setup_cycles (connection_id,setup_generation,account_id,selected_at,policy_revision,due_at)
+            SELECT id,1,'acc_'||id,'2026-12-02T00:00:00Z','fallback','2026-12-02T00:00:00Z'::timestamptz+(n/20)*interval '1.000001 second'
+            FROM strangers,started WHERE connection_id=id`,
+        );
+        await ripen("third");
+        await queue("n-many", 4, "third");
+        console.info("n: several sellers");
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
@@ -1113,23 +1245,28 @@ const RECEIPTS: readonly string[] = [
   "a-again=not due",
   "a-shorter=not due",
   "a-no-application=not due | interval completed |  | processed 0 |  | 1.1.0 unseen due",
-  "a-nobody=not due | interval completed |  | processed 0 |  | 1.1.0 unseen due",
-  "a-elsewhere=not due | interval completed |  | processed 0 |  | 1.1.0 unseen due",
-  "a-another=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
-  "a-unknown=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
   "b-same=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.2.0 current again after 86400 s",
   "b-more=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 current again after 86400 s",
   "b-paged=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, locations from 100 | processed 1 | fulfillment, payment, return, locations from 0, locations from 100 | 1.4.0 current again after 86400 s",
-  "b-renamed=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.5.0 attention-required again after 86400 s",
-  "b-gone=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.6.0 attention-required again after 86400 s",
-  "b-closed=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.7.0 attention-required again after 86400 s",
-  "b-mended=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.8.0 current again after 86400 s",
-  "b-deleted=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.0 attention-required again after 86400 s",
-  "b-unlisted=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.1 unknown again after 60 s",
-  "b-unsaid=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.2 unknown again after 300 s",
-  "b-unanswered=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.3 unknown again after 1800 s",
+  "b-renamed=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.5.0 current again after 86400 s",
+  "b-gone=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.6.0 attention-required (return return-1 missing) again after 86400 s",
+  "b-motors=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.7.0 attention-required (payment payment-1 unusable) again after 86400 s",
+  "b-closed=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.8.0 attention-required (location warehouse-1 unusable) again after 86400 s",
+  "b-all=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, fulfillment_policy/fulfillment-1, return_policy/return-1, location/warehouse-1 | processed 1 | fulfillment, payment, return, locations from 0, fulfillment_policy/fulfillment-1, return_policy/return-1, location/warehouse-1 | 1.9.0 attention-required (fulfillment fulfillment-1 missing, payment payment-1 unusable, return return-1 missing, location warehouse-1 missing) again after 86400 s",
+  "b-mended=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.10.0 current again after 86400 s",
+  "b-deleted=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.0 attention-required (location b c/d?e&f=é'()*!~% missing) again after 86400 s",
+  "b-unlisted=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.1 unknown (location b c/d?e&f=é'()*!~% missing) again after 60 s",
+  "b-unsaid=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.2 unknown (location b c/d?e&f=é'()*!~% missing) again after 300 s",
+  "b-unanswered=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.3 unknown (location b c/d?e&f=é'()*!~% missing) again after 1800 s",
+  "b-policy-missing=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.2.0 attention-required (return return-1 missing) again after 86400 s",
+  "b-policy-otherwise=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.0 attention-required (return return-1 missing) again after 86400 s",
+  "b-policy-left-out=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.1 unknown (return return-1 missing) again after 60 s",
+  "b-policy-wordless=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.2 unknown (return return-1 missing) again after 300 s",
+  "b-policy-other-word=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.3 unknown (return return-1 missing) again after 1800 s",
+  "b-policy-other-status=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.4 unknown (return return-1 missing) again after 7200 s",
+  "b-ordered=ran 1 1 1 | interval completed | 9 requests | processed 1 | 9 requests | 1.2.0 attention-required (return return-1 missing, payment payment-1 missing, fulfillment fulfillment-1 missing, location warehouse-2 missing, location warehouse-1 missing) again after 86400 s",
   "b-dot=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.1.1 unknown again after 60 s",
-  "b-none=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, location/warehouse-1 | processed 1 | fulfillment, payment, return, locations from 0, location/warehouse-1 | 1.2.0 attention-required again after 86400 s",
+  "b-none=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, location/warehouse-1 | processed 1 | fulfillment, payment, return, locations from 0, location/warehouse-1 | 1.2.0 attention-required (location warehouse-1 missing) again after 86400 s",
   "b-vast=ran 1 1 0 | interval completed | 50 requests | processed 1 | 50 requests | 1.1.1 unknown again after 60 s",
   "b-full=ran 1 1 0 | interval completed | 50 requests | processed 1 | 50 requests | 1.1.2 unknown again after 300 s",
   "c-failing=ran 1 1 0 | interval completed | fulfillment | processed 1 | fulfillment, payment, return, locations from 0 | 1.1.1 unknown again after 60 s",
@@ -1144,10 +1281,22 @@ const RECEIPTS: readonly string[] = [
   "c-half=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 unknown again after 86400 s",
   "c-silent=ran 1 1 0 | interval completed | fulfillment, payment, return | processed 1 | fulfillment, payment, return | 1.1.1 unknown again after 60 s",
   "c-short=ran 1 1 0 | interval completed | fulfillment, payment | processed 1 | fulfillment, payment, return, locations from 0 | 1.1.1 unknown again after 60 s | 1.2.0 current again after 86400 s",
-  "d-warned-0=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.2.0 attention-required again after 86400 s",
-  "d-warned-1=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 current again after 86400 s",
+  "d-warned-0=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.2.0 attention-required (return return-1 missing) again after 86400 s",
+  "d-told-0=degraded, told of seller-setup | failure",
+  "d-warned-1=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.0 attention-required (payment payment-1 unusable, return return-1 missing) again after 86400 s",
+  "d-told-1=degraded, told of seller-setup | failure",
+  "d-warned-2=ran 1 1 0 | interval completed | fulfillment, payment | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.1 unknown (payment payment-1 unusable, return return-1 missing) again after 60 s",
+  "d-told-2=degraded, told of seller-setup | failure",
+  "d-warned-3=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.4.0 current again after 86400 s",
+  "d-told-3=unknown, told of nothing | failure,success",
+  "d-warned-4=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.5.0 current again after 86400 s",
+  "d-told-4=unknown, told of nothing | failure,success,success",
+  "d-warned-5=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.6.0 attention-required (return return-1 missing) again after 86400 s",
+  "d-told-5=degraded, told of seller-setup | failure,success,success,failure",
+  "d-warned-6=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.7.0 current again after 86400 s",
+  "d-told-6=unknown, told of nothing | failure,success,success,failure,success",
   "e-incapable=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
-  "e-unbound=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
+  "e-unbound=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
   "e-lost-key=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
   "e-spoiled=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
   "e-unchosen=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
@@ -1155,26 +1304,26 @@ const RECEIPTS: readonly string[] = [
   "e-misread=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
   "e-expired=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
   "e-keyless=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
-  "e-elsewhere=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.1 unknown again after 60 s",
-  "f-paused=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.2.0 attention-required again after 86400 s",
-  "f-resumed=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 attention-required again after 86400 s",
+  "e-elsewhere=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
+  "f-paused=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.2.0 attention-required (return return-1 missing) again after 86400 s",
+  "f-resumed=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.0 attention-required (return return-1 missing) again after 86400 s",
   "f-ended=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
   "f-ended-since=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen retired",
-  "f-replaced=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
+  "f-replaced=ran 1 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due",
   "f-replaced-since=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.1.0 unseen retired; 2.2.0 current again after 86400 s",
   "g-lapsed=ran 1 1 0 | interval completed |  | processed 1 |  | 1.1.2 unknown again after 300 s",
   "g-held=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.1 unseen held due",
-  "g-worn=item refused | interval unfinished |  | failed |  | 1.1.5 unseen due",
-  "h-ahead=ran 0 0 0 | interval completed |  | processed 0 |  | 1.2.0 by pol_ebay-seller-setup-reconciliation 1 unseen due later",
-  "h-ruled=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 by pol_ebay-seller-setup-reconciliation 1 current again after 86400 s",
-  "h-revised-2=ran 1 1 0 | interval completed | fulfillment | processed 1 | fulfillment, payment, return, locations from 0 | 1.4.1 by pol_ebay-seller-setup-reconciliation 2 unknown again after 60 s",
-  "h-revised-3=ran 1 1 0 | interval completed | fulfillment | processed 1 | fulfillment, payment, return, locations from 0 | 1.5.2 by pol_ebay-seller-setup-reconciliation 3 unknown again after 300 s",
+  "g-worn=ran 1 0 0 with 1 refused | interval unfinished |  | failed |  | 1.1.5 unseen due",
+  "h-ahead=ran 0 0 0 | interval completed |  | processed 0 |  | 1.1.0 unseen due later",
+  "h-ruled=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.0 by pol_ebay-seller-setup-reconciliation 1 attention-required (return return-1 missing) again after 86400 s",
+  "h-revised-2=ran 1 1 0 | interval completed | fulfillment | processed 1 | fulfillment, payment, return, locations from 0 | 1.4.1 by pol_ebay-seller-setup-reconciliation 2 unknown (return return-1 missing) again after 60 s",
+  "h-revised-3=ran 1 1 0 | interval completed | fulfillment | processed 1 | fulfillment, payment, return, locations from 0 | 1.5.2 by pol_ebay-seller-setup-reconciliation 3 unknown (return return-1 missing) again after 300 s",
   "h-over=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.7.0 current again after 86400 s",
-  "h-unnumbered=item refused | interval unfinished |  | failed |  | 1.7.0 current due",
-  "h-other-rules=item refused | interval unfinished |  | failed |  | 1.7.0 current due",
-  "h-strict=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.2.0 attention-required again after 86400 s",
-  "h-unjudged=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 attention-required again after 86400 s",
-  "h-unheard=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.4.0 attention-required again after 86400 s",
+  "h-unnumbered=ran 1 0 0 with 1 refused | interval unfinished |  | failed |  | 1.7.0 current due",
+  "h-other-rules=ran 1 0 0 with 1 refused | interval unfinished |  | failed |  | 1.7.0 current due",
+  "h-strict=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.2.0 attention-required (return return-1 missing) again after 86400 s",
+  "h-unjudged=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.0 attention-required (return return-1 missing) again after 86400 s",
+  "h-unheard=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.4.0 attention-required (return return-1 missing) again after 86400 s",
   "h-unheard-healths=0 | 1",
   "i-pausing=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | 1.2.0 current again after 86400 s",
   "i-choosing=ran 1 0 0 | interval completed | fulfillment, payment | 1.1.1 unseen held due",
@@ -1182,7 +1331,7 @@ const RECEIPTS: readonly string[] = [
   "i-ending=ran 1 0 0 | interval completed | fulfillment, payment | 1.1.1 unseen held due",
   "i-ending-since=1.1.1 unseen retired",
   "i-ruling=ran 1 0 0 | interval completed | fulfillment, payment | 1.1.1 unseen held due",
-  "i-ruling-held=ran 0 0 0 | interval completed |  | 1.2.1 by pol_ebay-seller-setup-reconciliation 1 unseen held due",
+  "i-ruling-held=ran 0 0 0 | interval completed |  | 1.1.1 unseen held due",
   "i-ruling-lapsed=ran 1 1 0 | interval completed |  | 1.2.1 by pol_ebay-seller-setup-reconciliation 1 unknown again after 60 s",
   "i-renewing=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | 1.2.0 current again after 86400 s",
   "i-expiring=ran 1 1 0 | interval completed | fulfillment, payment | 1.1.1 unknown again after 60 s",
@@ -1204,4 +1353,16 @@ const RECEIPTS: readonly string[] = [
   "l-incumbent=processed 1 |  | 1.1.1 unknown again after 60 s",
   "l-native=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | 1.2.0 current again after 86400 s",
   "l-handback=processed 1 | fulfillment, payment, return, locations from 0 | 1.3.0 current again after 86400 s",
+  "m-broken=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.2.0 attention-required (return return-1 missing) again after 86400 s",
+  "m-asked=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, return_policy/return-1 | processed 1 | fulfillment, payment, return, locations from 0, return_policy/return-1 | 1.3.0 attention-required (return return-1 missing) again after 60 s",
+  "m-asked-mended=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.4.0 current again after 60 s",
+  "m-asked-lapsed-3=ran 1 1 0 | interval completed |  | processed 1 |  | 1.4.3 unknown again after 60 s",
+  "m-asked-lapsed-5=ran 1 1 0 | interval completed |  | processed 1 |  | 1.5.0 unknown again after 60 s",
+  "m-lapsed=ran 1 1 0 | interval completed |  | processed 1 |  | 1.5.3 unknown again after 1800 s",
+  "m-unreadable=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.2.0 current again after 86400 s",
+  "m-unreadable-unanswered=item refused | interval unfinished | fulfillment, payment | failed | fulfillment, payment, return, locations from 0 | 1.2.1 current held due",
+  "n-longest=ran 1 1 1 | interval completed | processed 1 | 1.2.0 current again after 86400 s | 1.1.0 unseen due | 1.1.0 unseen due",
+  "n-next=ran 1 1 1 | interval completed | processed 1 | 1.2.0 current again after 86400 s | 1.2.0 current again after 86400 s | 1.1.0 unseen due",
+  "n-refused=ran 2 1 1 with 1 refused | interval completed | processed 1 | 1.2.5 current due | 1.2.0 current due | 1.2.0 current again after 86400 s",
+  "n-many=ran 50 0 0, ran 12 1 1 with 1 refused, ran 50 0 0, ran 11 0 0 with 1 refused | interval unfinished | failed | 1.3.0 current again after 86400 s",
 ];

@@ -1,15 +1,26 @@
 # eBay setup check
 
 The opt-in `native-postgres` feature runs the worker's
-`channels.ebay-seller-setup-reconciliation` job. Once a day it compares what a seller chose
-when they connected eBay, three business policies and the locations stock ships from, with
-what eBay says of them now. It records whether the setup still stands and tells the
-Connection's health.
+`channels.ebay-seller-setup-reconciliation` job. Once a day for every connected seller it
+looks at eBay for what they chose there: three business policies and the locations stock ships
+from. It records what is wrong with them and tells the Connection's health when a problem
+starts and when it is over.
+
+Something is wrong when a policy or location is gone, a policy covers only motor vehicles, or
+a location is turned off. Any other change at eBay does not matter. A list that leaves
+something out does not say that it is gone, so eBay is then asked for that one policy or
+location by its id. While eBay does not say, what it last said stands.
+
+One pass checks one seller, the one who has waited longest. One whose check cannot be claimed
+does not keep the next from theirs: a pass tries up to 50, and the worker's next pass goes on
+behind them.
 
 This crate selects nothing, and the worker's native host does not run the job yet. A host
 that runs it names the eBay application and the credential keyring with
-`chase_sets_channels_ebay::keep` before the first pass, and gives each pass the one
-Connection to check. Without an application or a Connection there is nothing to do.
+`chase_sets_channels_ebay::keep` before the first pass. Without an application there is
+nothing to do.
+
+`problems` tells the listing check what is wrong with a seller's setup.
 
 ## When a pass ends early
 
@@ -29,6 +40,10 @@ steps:
 
 After the fifth attempt that found nothing out, the next check is due in a day.
 
+When a seller mends something at eBay while their check runs, that check may have asked too
+early. Their page then makes the check due as its claim ends, which asks for one more. It
+follows within a minute after the running one, whatever that one comes to.
+
 ## What it decides
 
 - Nothing is locked while eBay is asked. This job looks again before each request instead.
@@ -37,9 +52,12 @@ After the fifth attempt that found nothing out, the next check is due in a day.
 - The first answer that cannot be used ends the attempt. The incumbent also logs which list it
   was, why, and the names of the answer's fields. This job does not.
 - An answer that has half a surrogate pair in a text, or is nested more than 128 deep,
-  cannot be used. The incumbent reads both. Such a seller's checks find nothing out here,
-  and health pauses their Connection after enough of them.
-- A Connection's history that cannot be read ends the run before anything is claimed.
+  cannot be used. The incumbent reads both. Such a seller's checks find nothing out here.
+- A pass that is 10 seconds old tries no further Connection, so that a check always has its
+  time. The incumbent tries all 50 however long that takes.
+- A Connection whose check could not be claimed for an error is named among the pass's
+  failures, also where another was checked after it. The incumbent then says nothing of it.
+  Where none was checked, the run is not recorded as completed, and the incumbent throws.
 - With a health policy that cannot be read, what was found is recorded and health is left as
   it is.
 - Whether the policy is in force is decided for the time that is recorded.
@@ -55,7 +73,8 @@ After the fifth attempt that found nothing out, the next check is due in a day.
 `../ebay-setup-check-native-runner-parity.db.test.ts` runs the job against the incumbent on
 two copies of the deployed Channels schema, with one stand-in for eBay on the same machine.
 It compares the requests eBay gets, every column of every table except ids the store decides,
-and when each check is due. It ends the process and its sessions while eBay answers, takes
+when each check is due and what a seller is told. Several sellers wait at once in some cases,
+60 of them with a check that cannot be claimed. It ends the process and its sessions while eBay answers, takes
 its lease away and locks the schedule for longer than a statement waits.
 
 The host binds Channels and the control plane. The Channels role needs:
@@ -69,6 +88,7 @@ The host binds Channels and the control plane. The Channels role needs:
   and `event_store_streams`;
 - USAGE on `event_store_events_global_position_seq`.
 
-Before the cutover, give the host the Connection to check. Confirm that the worker's pods
-reach eBay directly, and that the host has the application, keyring and environment the
-TypeScript worker has.
+Before the cutover, confirm that the worker's pods reach eBay directly, and that the host has
+the application, keyring and environment the TypeScript worker has. A pass checks every seller
+of that environment in turn. How many sellers wait does not matter to the switch, since both
+runtimes keep the same rows and the same schedule of checks.
