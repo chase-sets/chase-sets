@@ -4257,6 +4257,24 @@ async fn mobile_buyer_interactions() {
     assert!(status.success(), "mobile buyer smoke: {status}");
 }
 
+/// Pictures whose files do not load, on every kind of page that draws one.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    let (_stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-lost-pictures.mjs", &origin, "marketplace"]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "lost pictures: {status}");
+}
+
 /// The routes and states every release keeps pictures of (`scripts/capture-routes.mjs`).
 const ROUTE_CONTRACT: &str = include_str!("../../../../packages/design-system/ROUTE_VISUAL_CONTRACT.json");
 
@@ -4667,7 +4685,7 @@ const INTAKE_API: &str = "/api/inventory/stock-intake";
 /// and the fourth has none to make. `intake_none` has no location, `intake_two` two, and
 /// `intake_lost`'s cards are added without an answer. 13 copies of anything are refused. The market value
 /// of card N is N dollars, but `cat_4` has none; `intake_dark`'s costs cannot be worked out. The
-/// words `printings` find that search's six cards.
+/// words `printings` find that search's six cards, and `orbit`'s cards have a picture.
 fn stock_intake_api(
     stand: &Stand,
     session: &str,
@@ -4712,6 +4730,9 @@ fn stock_intake_api(
                     card["card_variant"] = json!(printing);
                     card["display_badges"] =
                         json!([{ "kind": "variant", "label": printing.unwrap_or("Sealed") }, { "kind": "rarity", "label": "Rare" }]);
+                }
+                if words == "orbit" {
+                    card["image_urls"] = json!(["/fake-cdn/orbit.svg"]);
                 }
                 card
             })
@@ -19119,9 +19140,33 @@ async fn a_listing_whose_read_is_catching_up_says_it_is_preparing_and_reads_agai
     assert_eq!(post_write_outcomes(), [("read_pending", "refreshable-catching-up", "fresh-write-read-transient", String::new())]);
     let page = text(&html);
     assert!(page.contains("Preparing listing") && page.contains("Refresh listing"), "{page}");
-    assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
+    assert!(html.contains(r#"data-corten-read-again="1""#), "{html}");
     let refresh = hrefs(&html, "Refresh listing");
     assert!(refresh[0].starts_with("/account/listings/lst_draft?evidenceEvent=upload_completed&amp;afterWrite="), "{refresh:?}");
+}
+
+#[tokio::test]
+async fn a_saved_change_whose_listing_is_catching_up_is_preparing_too_and_reads_again() {
+    let pilot = Pilot::new().await;
+    let body = format!("intent=pause&attempt={}", new_attempt());
+    let (_, headers, _) = pilot.send(post("/account/listings/lst_active", "lister", &body, false)).await;
+    let reference: Value = serde_json::from_str(&query(headers[header::LOCATION].to_str().unwrap())["listingRecovery"]).unwrap();
+    let late =
+        |reference: &Value| format!("{}&afterWrite={}", naming("/account/listings/lst_active", reference), receipt_at("43"));
+    let (status, _, html) = pilot.send(get(&late(&reference), Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Preparing listing") && page.contains("Refresh listing"), "{page}");
+    assert!(!page.contains("Make another change"), "{page}");
+    assert!(html.contains("data-corten-read-again"), "{html}");
+    let refresh = hrefs(&html, "Refresh listing");
+    assert!(refresh[0].contains("listingRecovery=") && refresh[0].contains("afterWrite="), "{refresh:?}");
+    // A change nobody can confirm is not called saved: the page says that, as before.
+    let mut unknown = reference;
+    unknown["batchId"] = json!(format!("{}_pauseListing", new_attempt()));
+    let (_, _, html) = pilot.send(get(&late(&unknown), Some("lister"))).await;
+    assert!(!text(&html).contains("Preparing listing"), "{html}");
+    assert!(!html.contains("data-corten-read-again"), "{html}");
 }
 
 #[tokio::test]
