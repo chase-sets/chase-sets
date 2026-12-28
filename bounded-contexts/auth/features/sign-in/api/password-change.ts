@@ -18,7 +18,8 @@ import { SessionRefusalError } from "../../sessions/domain/domain";
 
 /**
  * How recent a sign-in must be to stand in for the current password. It is the
- * window Auth already uses before an operator grants an agent access.
+ * window Auth already uses before an operator grants an agent access. The
+ * marketplace Security page says the number in its words (`security_password_*`).
  */
 export const PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES = 10;
 

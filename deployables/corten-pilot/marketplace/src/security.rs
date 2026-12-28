@@ -1,9 +1,13 @@
-//! The user's security page (Identity's marketplace `account-security` route): how they sign in,
-//! their names, and the API keys they already have, each with Replace and Revoke. Every rule is the
-//! API's. The page offers no new key, since nothing signs in with one; the write stays for the forms
-//! that send it.
+//! The user's security page (Identity's marketplace `account-security` route): how they sign in, with
+//! the form that sets or changes their password, their names, and the API keys they already have, each
+//! with Replace and Revoke. Every rule is the API's. The page offers no new key, since nothing signs in
+//! with one; the write stays for the forms that send it.
 //!
-//! Each write is an Identity account-management attempt, as the shipping addresses' are: the
+//! The password is Auth's (`POST /api/auth/password`), which keeps no attempt: it takes the same
+//! passwords again as the same change. What was typed is sent once and never drawn, kept or put in an
+//! address.
+//!
+//! Every other write is an Identity account-management attempt, as the shipping addresses' are: the
 //! form's `SubmitKey` is the `Idempotency-Key`, an answer the pilot did not get is asked about at
 //! once, and one the lookup cannot settle sends the page to ask again (`?check=`) with that form
 //! off (see `addresses`).
@@ -19,9 +23,10 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/security?<place>` | the page, read after the write whose receipt it carries |
-//! | `POST /account/security` | update the user's names, or create, rotate or revoke a key (`intent`) |
+//! | `POST /account/security` | set the password, update the user's names, or create, rotate or revoke a key (`intent`) |
 use crate::recovery::attempt_text;
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
@@ -38,21 +43,32 @@ use crate::{
     views::{self, Layout},
 };
 
+/// The password form's `intent`.
+pub const SET_PASSWORD: &str = "set-password";
+
+/// A write of Auth's that the page says is done, in its own words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, corten::UrlValue)]
+#[serde(rename_all = "kebab-case")]
+pub enum Done {
+    Password,
+}
+
 /// What the page's address carries: the last write's receipt (`after_write`), the attempt that
-/// answer settles (`saved`), and an attempt to ask the API about (`check`, its `action` and
-/// `target`).
+/// answer settles (`saved`) or what it did (`done`), and an attempt to ask the API about (`check`,
+/// its `action` and `target`).
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Place {
     pub after_write: Option<String>,
     pub saved: Option<String>,
+    pub done: Option<Done>,
     pub check: Option<String>,
     pub action: Option<AccountAction>,
     pub target: Option<String>,
 }
 
 /// Every form's fields: which write (`intent`, marketplace's), the attempt it was drawn with, the
-/// user's names, a new key's name and purpose, and the key a rotate or revoke is for.
+/// user's names, a new key's name and purpose, the key a rotate or revoke is for, and the passwords.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct SecurityInput {
@@ -64,6 +80,8 @@ pub struct SecurityInput {
     pub name: String,
     pub purpose: String,
     pub api_key_id: String,
+    pub current_password: String,
+    pub new_password: String,
 }
 
 impl SecurityInput {
@@ -76,7 +94,7 @@ impl SecurityInput {
         }
     }
 
-    /// The write `intent` names: one of the page's four.
+    /// The Identity write `intent` names: one of the page's four.
     pub fn action(&self) -> Option<AccountAction> {
         Some(match self.intent.as_str() {
             "update-user" => AccountAction::UpdateUser,
@@ -112,6 +130,7 @@ pub struct SecurityScreen {
     pub keys: Vec<ApiKey>,
     pub pending: bool,
     pub said: Said,
+    pub done: Option<Done>,
     /// The write the secret is from: a create or a rotate.
     pub issued_by: Option<AccountAction>,
     pub secret: KeySecret,
@@ -119,9 +138,19 @@ pub struct SecurityScreen {
     pub refused: Option<&'static str>,
     #[serde(skip)]
     pub posted: Option<Draft>,
+    /// What was wrong with the password form.
+    #[serde(skip)]
+    pub password: Errors,
 }
 
 impl SecurityScreen {
+    /// Whether the form asks for the current password: the user has one, or Auth asked for it before
+    /// Identity's list said so.
+    pub fn asks_current(&self) -> bool {
+        self.user.auth_methods.iter().any(|method| method == "password")
+            || self.password.get(SecurityInput::FIELDS.current_password).is_some()
+    }
+
     /// The names form: a refused one as it was sent, else the user's names.
     pub fn draft(&self) -> Draft {
         self.posted.clone().unwrap_or_else(|| Draft { input: SecurityInput::of(&self.user), errors: Errors::new() })
@@ -145,7 +174,7 @@ pub(crate) async fn page(
         (None, _) if place.saved.is_some() => (Said::Saved, KeySecret::None),
         (None, _) => (Said::Editing, KeySecret::None),
     };
-    let shown = Shown { said, secret, issued_by: place.action, refused: None };
+    let shown = Shown { done: place.done, secret, issued_by: place.action, ..Shown::said(said) };
     render(&req, &viewer, &config, &headers, place.after_write.as_deref(), shown, None, StatusCode::OK).await
 }
 
@@ -169,17 +198,19 @@ async fn check(caller: &crate::api::Caller<'_>, action: AccountAction, target: O
 }
 
 /// What the page says about the last write: the state, a secret it issued or lost, and a refusal's own
-/// words when it has no form to say them in.
+/// words when it has no form to say them in, or what was wrong with the password form.
 struct Shown {
     said: Said,
+    done: Option<Done>,
     secret: KeySecret,
     issued_by: Option<AccountAction>,
     refused: Option<&'static str>,
+    password: Errors,
 }
 
 impl Shown {
     fn said(said: Said) -> Self {
-        Shown { said, secret: KeySecret::None, issued_by: None, refused: None }
+        Shown { said, done: None, secret: KeySecret::None, issued_by: None, refused: None, password: Errors::new() }
     }
 }
 
@@ -215,9 +246,9 @@ async fn render(
         }
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let Shown { said, secret, issued_by, refused } = shown;
+    let Shown { said, done, secret, issued_by, refused, password } = shown;
     let issued_by = issued_by.filter(|_| matches!(secret, KeySecret::Issued { .. }));
-    let screen = SecurityScreen { user, keys, pending, said, issued_by, secret, refused, posted };
+    let screen = SecurityScreen { user, keys, pending, said, done, issued_by, secret, refused, posted, password };
     let t: SecurityMsg = req.t();
     // Reading the page again would lose a secret it shows: then the page says to reload instead.
     let again = pending && !matches!(screen.secret, KeySecret::Issued { .. });
@@ -240,9 +271,13 @@ pub(crate) async fn write(
     Caller(SecurityOwner(viewer)): Caller<SecurityOwner>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(input): Form<SecurityInput>,
 ) -> HtmlResult {
     let (req, viewer, config, headers) = (&req, &viewer, &config, &headers);
+    if input.intent == SET_PASSWORD {
+        return set_password(req, viewer, config, headers, client, &input).await;
+    }
     let (t, p): (SecurityMsg, Pilot) = (req.t(), req.t());
     let action = input.action();
     let names = action == Some(AccountAction::UpdateUser);
@@ -312,7 +347,7 @@ pub(crate) async fn write(
             }
             // The secret, or that it is lost: this answer is the only place either is said.
             secret => {
-                let shown = Shown { said: Said::Saved, secret, issued_by: Some(action), refused: None };
+                let shown = Shown { secret, issued_by: Some(action), ..Shown::said(Said::Saved) };
                 render(req, viewer, config, headers, after_write.as_deref(), shown, None, StatusCode::OK).await
             }
         },
@@ -336,6 +371,56 @@ pub(crate) async fn write(
         }
         AccountAnswer::Indeterminate => unreachable!("asked about above"),
     }
+}
+
+/// Set or change the password. Auth names what it refused; the form says it on the field it is about.
+async fn set_password(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    input: &SecurityInput,
+) -> HtmlResult {
+    let caller = config.platform.caller(headers, config.proto, None).client(client);
+    let error = match caller.set_password(headers, &input.current_password, &input.new_password).await {
+        Ok(receipt) => {
+            let after_write = receipt.map(|receipt| receipt.param());
+            return req.redirect(&url::Security { place: Place { after_write, done: Some(Done::Password), ..Place::default() } });
+        }
+        Err(error) => error,
+    };
+    let p: Pilot = req.t();
+    let f = SecurityInput::FIELDS;
+    let mut password = Errors::new();
+    let mut status = StatusCode::UNPROCESSABLE_ENTITY;
+    match (error.status(), error.code()) {
+        (Some(StatusCode::UNAUTHORIZED), _) => return sign_in(req),
+        (_, Some("current_password_incorrect")) => password.add(f.current_password, p.account_pages_security_password_wrong()),
+        (_, Some("current_password_required")) => password.add(f.current_password, p.account_pages_security_password_ask()),
+        (_, Some("new_password_required")) => password.add(f.new_password, p.account_pages_security_password_empty()),
+        (_, Some("new_password_unchanged")) => password.add(f.new_password, p.account_pages_security_password_same()),
+        (_, Some("recent_sign_in_required")) => password.add_form(p.account_pages_security_password_stale()),
+        (_, Some("password_change_conflict")) => {
+            status = StatusCode::CONFLICT;
+            password.add_form(p.account_pages_security_password_elsewhere());
+        }
+        (Some(StatusCode::TOO_MANY_REQUESTS), _) => {
+            status = StatusCode::TOO_MANY_REQUESTS;
+            password.add_form(p.account_pages_security_password_limited());
+        }
+        (Some(refused), _) if refused.is_client_error() => {
+            tracing::warn!("a password change was refused: {error}");
+            password.add_form(p.account_pages_security_password_refused());
+        }
+        // It may have been saved: the same passwords sent again finish it.
+        _ => {
+            tracing::warn!("a password change was not confirmed: {error}");
+            status = StatusCode::BAD_GATEWAY;
+            password.add_form(p.account_pages_security_password_unsure());
+        }
+    }
+    render(req, viewer, config, headers, None, Shown { password, ..Shown::said(Said::Editing) }, None, status).await
 }
 
 /// A write the API refused for who is asking: sign in again, or the page saying they may not.

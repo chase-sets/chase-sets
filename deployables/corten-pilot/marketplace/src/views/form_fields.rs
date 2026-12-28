@@ -43,6 +43,8 @@ pub enum Kind {
     Email,
     Tel,
     Area,
+    /// Always drawn empty: what was typed never comes back with a refused form.
+    Password,
 }
 
 /// A labelled input with its hint and its error, drawn by the kit's `Field`.
@@ -60,8 +62,10 @@ pub fn FormField<'a, I: Id>(
     let input = match kind {
         Kind::Email => "email",
         Kind::Tel => "tel",
+        Kind::Password => "password",
         Kind::Text | Kind::Area => "text",
     };
+    let value = if matches!(kind, Kind::Password) { "" } else { value };
     html! {
         <Field id={errors.id(name)} label={label} hint={hint.unwrap_or_default()} error={errors.message(name)}>
             if matches!(kind, Kind::Area) {

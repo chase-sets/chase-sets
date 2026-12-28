@@ -3,10 +3,10 @@
 //! Types hold only the fields the screen reads; they are also the screen's JSON for data clients.
 use std::collections::BTreeMap;
 
-use corten::http::StatusCode;
+use corten::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 
-pub use platform::api::{ApiError, Caller, Identity, Method, Platform, segment};
+pub use platform::api::{ApiError, Caller, Identity, Method, Platform, RequestBuilder, segment};
 use platform::receipt::Receipt;
 
 const INVENTORY: &str = "inventory";
@@ -6181,8 +6181,28 @@ fn key_secret(action: AccountAction, answer: AccountAnswer, body: &str, lookup: 
     }
 }
 
+/// The request with the browser's `Host`, as the ingress passes it on: the API reads its public
+/// origin from `Host` where it does not trust `X-Forwarded-Host` (locally).
+pub fn as_sent(sent: RequestBuilder, headers: &HeaderMap) -> RequestBuilder {
+    match headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        Some(host) => sent.header(header::HOST.as_str(), host),
+        None => sent,
+    }
+}
+
+/// The same with the browser's `Origin` and `Sec-Fetch-Site`, for a write the API takes only from its
+/// own origin.
+pub fn as_posted(sent: RequestBuilder, headers: &HeaderMap) -> RequestBuilder {
+    [header::ORIGIN.as_str(), "sec-fetch-site"].into_iter().fold(as_sent(sent, headers), |sent, name| {
+        match headers.get(name).and_then(|v| v.to_str().ok()) {
+            Some(value) => sent.header(name, value),
+            None => sent,
+        }
+    })
+}
+
 /// The security page (Identity's `users/{user}` and `api-keys`), as the signed-in user, and its
-/// writes, account-management attempts like the address book's.
+/// writes: account-management attempts like the address book's, but for the password, which is Auth's.
 pub trait SecurityCalls {
     async fn user(&self, user: &str) -> Result<SecurityUser, ApiError>;
     /// The signed-in user's keys: Identity lists only the caller's own keys to a user.
@@ -6206,9 +6226,18 @@ pub trait SecurityCalls {
         target: Option<&str>,
         attempt: &str,
     ) -> Result<(AccountAnswer, KeySecret), ApiError>;
+    /// Set the signed-in user's password to `new`, with their `current` one or none, for the browser
+    /// that sent `headers`. The write's receipt when there is one.
+    async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl SecurityCalls for Caller<'_> {
+    async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError> {
+        let body = serde_json::json!({ "currentPassword": current, "newPassword": new });
+        let req = as_posted(self.request(Method::POST, "/api/auth/password", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
     async fn user(&self, user: &str) -> Result<SecurityUser, ApiError> {
         self.read(&format!("/api/identity/users/{}", segment(user)), IDENTITY).await
     }
