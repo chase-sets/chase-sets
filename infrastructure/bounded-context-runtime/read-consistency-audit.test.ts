@@ -122,7 +122,7 @@ describe("bounded context read consistency audit", () => {
               sourceContextName: "checkout",
               checkpointKey: "sessions:checkout:v1",
               eventTypes: ["checkout.session-started"],
-              sourcePool: pool,
+              getSourcePool: () => pool,
               refreshStatus: async () => ({
                 lastGlobalPosition: "4",
                 sourceHeadGlobalPosition: "5",

@@ -20,7 +20,7 @@ describe("freshness by handled events", () => {
       checkpointKey: "orders:ordering:v1",
       eventTypes: ["ordering.order-placed"] as readonly string[] | undefined,
       streamPrefixes: ["ordering."] as readonly string[] | undefined,
-      sourcePool: pool,
+      getSourcePool: () => pool,
       refreshStatus: async () => ({
         lastGlobalPosition: "8",
         sourceHeadGlobalPosition: "9",
@@ -73,7 +73,7 @@ describe("freshness by handled events", () => {
     ["its event types are unknown", { eventTypes: undefined }],
     ["it selects no event type", { eventTypes: [] }],
     ["it selects no stream", { streamPrefixes: [] }],
-    ["its source is unknown", { sourcePool: undefined }],
+    ["its source is unknown", { getSourcePool: undefined }],
     ["its checkpoint has a name that code would not give it", { checkpointKey: "orders:ordering:v1') --" }],
   ])("keeps the checkpoint rule, unasked, when %s", async (_why, change) => {
     const { input, runner, query } = fixture();

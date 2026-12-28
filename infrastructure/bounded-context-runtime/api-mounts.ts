@@ -78,7 +78,7 @@ type ReadConsistencySubscriptionRunner = Readonly<{
   errorPolicy?: string;
   eventTypes?: readonly string[];
   streamPrefixes?: readonly string[];
-  sourcePool?: HandledEventCandidate["sourcePool"];
+  getSourcePool?: () => HandledEventCandidate["sourcePool"];
   areReceiptEventsApplied?: (eventIds: readonly string[]) => Promise<boolean>;
   readReceiptApplicationOutputs?: ContextProjectionGroup["subscriptionRunners"][number]["readReceiptApplicationOutputs"];
   readOutputApplicationStatus?: ContextProjectionGroup["subscriptionRunners"][number]["readOutputApplicationStatus"];
@@ -885,7 +885,7 @@ async function findPendingProjectionFreshness(
             eventTypes: runner.eventTypes,
             streamPrefixes: runner.streamPrefixes,
             targetPool: group.targetPool,
-            sourcePool: runner.sourcePool,
+            sourcePool: runner.getSourcePool?.(),
             receiptPosition: source.maxGlobalPosition,
             sourceHeadPosition: item.sourceHeadGlobalPosition,
           });
