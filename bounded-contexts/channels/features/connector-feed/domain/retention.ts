@@ -107,18 +107,6 @@ export function resolveConnectorInboundRetentionClasses(
   });
 }
 
-export const connectorInboundRetentionClasses = Object.freeze(
-  Object.fromEntries(
-    resolveConnectorInboundRetentionClasses(connectorInboundKindRetention).flatMap(
-      ({ retentionClass, windowSeconds, inboundKinds }) =>
-        inboundKinds.map((kind) => [kind, Object.freeze({ retentionClass, windowSeconds })]),
-    ),
-  ) as Record<
-    ConnectorInboundKind,
-    Readonly<{ retentionClass: ConnectorInboundRetentionClass; windowSeconds: number }>
-  >,
-);
-
 function refuse(code: ConnectorInboundRetentionRegistryError["code"]): never {
   throw new ConnectorInboundRetentionRegistryError(code);
 }
