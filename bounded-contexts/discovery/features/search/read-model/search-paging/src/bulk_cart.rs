@@ -31,6 +31,7 @@ struct Identity {
     catalog_item_id: String,
     slug: String,
     title: String,
+    card_variant: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

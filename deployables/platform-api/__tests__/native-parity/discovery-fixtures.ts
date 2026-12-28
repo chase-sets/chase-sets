@@ -514,6 +514,19 @@ async function seedTables(db: PgTransactionalPool) {
     ["discovery_market_accounts", accountRows],
     ["discovery_item_detail_pages", itemRows],
     [
+      "discovery_search_items",
+      [
+        {
+          catalog_item_id: item(items.rich),
+          slug: "charizard",
+          title: "Charizard",
+          status: "active",
+          blueprint_id: "bpr_seed_pokemon_card_single",
+          field_filter_values: [{ fieldId: "fld_seed_card_variant", valueLabel: "Parallel Set - Reverse Foil" }],
+        },
+      ],
+    ],
+    [
       "discovery_item_detail_product_contents",
       numbered(contents, "line_id", "lin").map((row) => ({
         content_type_id: "card",
