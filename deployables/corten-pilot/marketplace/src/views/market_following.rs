@@ -27,7 +27,7 @@ use super::{
     account_frame::{AskFirst, ConfirmDialog, Fact, FactList, RecordActions},
     form_fields::{FormBody, FormFields},
     record_card::{RecordCard, RecordCards},
-    submitted_offers_page::money,
+    submitted_offers_page::{item, money},
 };
 use crate::{
     api::{OfferPolicy, PolicyOutcome, PolicyPreview, PolicyTerms, SubmittedOffer},
@@ -85,8 +85,8 @@ impl On<'_> {
 }
 
 /// The item an offer is for, or that it is another of the buyer's.
-fn title<'a>(p: Pilot, offers: &'a [SubmittedOffer], id: &str) -> &'a str {
-    offers.iter().find(|o| o.offer_id == id).map_or(p.automatic_prices_unnamed_offer(), |o| o.item_title.as_str())
+fn title(p: Pilot, offers: &[SubmittedOffer], id: &str) -> String {
+    offers.iter().find(|o| o.offer_id == id).map_or_else(|| p.automatic_prices_unnamed_offer().to_owned(), item)
 }
 
 /// How the price is set against the market.
@@ -352,7 +352,7 @@ fn PolicyCard<'a>(
     let stopped = !matches!(status, "active" | "paused");
     let terms = policy.authority.as_ref();
     let name = terms.map_or_else(|| p.automatic_prices_title().to_owned(), |terms| rule(p, terms.adjustment_bps));
-    let limits: Vec<(&str, String)> = terms
+    let limits: Vec<(String, String)> = terms
         .iter()
         .flat_map(|terms| {
             terms.offers.iter().map(|o| {
@@ -454,7 +454,7 @@ fn PolicyForm<'a>(p: Pilot, setup: &'a Setup<'a>, on: On<'a>, held: bool) -> imp
                             <input type="hidden" name={mf::OFFER} value={*id}>
                         } else {
                             <Checkbox
-                                label={&p.automatic_prices_include(pilot::AutomaticPricesInclude { title: &offer.item_title, amount: now }).to_string()}
+                                label={&p.automatic_prices_include(pilot::AutomaticPricesInclude { title: &item(offer), amount: now }).to_string()}
                             >
                                 <input
                                     type="checkbox"
@@ -467,7 +467,7 @@ fn PolicyForm<'a>(p: Pilot, setup: &'a Setup<'a>, on: On<'a>, held: bool) -> imp
                         <div class={Limit}>
                             <Field
                                 id={LimitId(key)}
-                                label={&p.automatic_prices_limit_label(&offer.item_title).to_string()}
+                                label={&p.automatic_prices_limit_label(&item(offer)).to_string()}
                                 hint={p.automatic_prices_limit_hint(now)}
                                 error=""
                             >

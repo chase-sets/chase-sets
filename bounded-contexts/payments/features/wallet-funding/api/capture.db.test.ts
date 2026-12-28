@@ -667,6 +667,219 @@ describe("wallet-funding-capture-once", () => {
     await setRefunds({ wfr_late: { ...refunds.wfr_late, unverifiedSuccess: null } });
     expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
   });
+  describe("wallet-funding-returned-money-check", () => {
+    type Disputes = Awaited<ReturnType<NonNullable<PaymentProcessorGateway["retrievePaymentDisputes"]>>>;
+    const id = (index: number): WalletFundingId => `wfp_synthetic_${String(index).padStart(2, "0")}`;
+    const lost = {
+      providerDisputeId: "dp_synthetic",
+      amount: quote.processor_amount,
+      currencyCode: "usd",
+      feeAmount: "15.00",
+      lifecycleState: "lost",
+    } as const;
+    /** Captured fundings, `wfp_synthetic_00` the oldest, and a processor whose disputes the test says. */
+    async function capturedFundings(count: number, disputes: (reference: string) => Promise<Disputes>) {
+      const retrievePaymentDisputes = vi.fn(async (input: Readonly<{ processorPaymentReference: string }>) =>
+        disputes(input.processorPaymentReference.replace("pi_synthetic_", "")),
+      );
+      const runtime = services(undefined, undefined, undefined, { retrievePaymentDisputes });
+      for (let index = 0; index < count; index += 1) {
+        await captured(runtime, id(index));
+        await project(id(index));
+        await pools.payments.query(
+          `UPDATE payments_wallet_funding_creation_reservations
+           SET created_at = now() - interval '2 hours' + $2 * interval '1 minute' WHERE funding_id = $1`,
+          [id(index), index],
+        );
+      }
+      const asked = () => {
+        const references = retrievePaymentDisputes.mock.calls.map(([{ processorPaymentReference }]) =>
+          processorPaymentReference.replace("pi_synthetic_", ""),
+        );
+        retrievePaymentDisputes.mockClear();
+        return references;
+      };
+      return { runtime, asked };
+    }
+    /** The hours until each funding is asked about again. */
+    const waits = async () =>
+      (
+        await pools.payments.query<{ hours: number | null }>(
+          `SELECT round(extract(epoch FROM returned_money_check_at - now()) / 3600)::int AS hours
+           FROM payments_wallet_funding_creation_reservations ORDER BY funding_id`,
+        )
+      ).rows.map(({ hours }) => hours);
+    const disputeFacts = async () =>
+      (
+        await pools.payments.query<{ lifecycle: string }>(
+          `SELECT payload->>'lifecycle' AS lifecycle FROM event_store_events
+           WHERE event_type = 'payments.wallet-funding-dispute-recorded' ORDER BY global_position`,
+        )
+      ).rows.map(({ lifecycle }) => lifecycle);
+
+    it("asks about each captured funding once a day, the longest waiting first and no more than 25 a pass", async () => {
+      const { runtime, asked } = await capturedFundings(27, async () => []);
+      const unpaid: WalletFundingId = "wfp_synthetic_unpaid";
+      await create(runtime, unpaid);
+      await project(unpaid);
+
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        returnedMoney: { checked: 25, unanswered: 0, found: [] },
+      });
+      expect(asked()).toEqual(Array.from({ length: 25 }, (_, index) => id(index)));
+      expect((await runtime.walletFunding.reconcile(context)).returnedMoney.checked).toBe(2);
+      expect(asked()).toEqual([id(25), id(26)]);
+      expect((await runtime.walletFunding.reconcile(context)).returnedMoney.checked).toBe(0);
+      expect(await waits()).toEqual([...Array.from({ length: 27 }, () => 24), null]);
+
+      // The next day those that waited longest go first, whichever was added first.
+      await pools.payments.query(
+        `UPDATE payments_wallet_funding_creation_reservations SET returned_money_check_at = now() - CASE funding_id
+           WHEN $1 THEN interval '1 minute' ELSE interval '2 minutes' END WHERE funding_id IN ($1, $2)`,
+        [id(3), id(9)],
+      );
+      // Nothing was recorded about this one for longer than a card payment can be disputed.
+      await pools.payments.query(
+        "UPDATE payments_wallet_funding_creation_reservations SET returned_money_check_at = now() WHERE funding_id = $1",
+        [id(1)],
+      );
+      await pools.payments.query(
+        "UPDATE payments_wallet_funding_pages SET updated_at = now() - interval '541 days' WHERE funding_id = $1",
+        [id(1)],
+      );
+      expect((await runtime.walletFunding.reconcile(context)).returnedMoney.checked).toBe(2);
+      expect(asked()).toEqual([id(9), id(3)]);
+    }, 60_000);
+
+    it("stops after three payments the processor does not answer for and asks about them again in an hour", async () => {
+      const { runtime, asked } = await capturedFundings(5, async (fundingId) => {
+        if (fundingId === id(4)) return [lost];
+        throw new Error("synthetic outage");
+      });
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        checked: 0,
+        returnedMoney: { checked: 3, unanswered: 3, found: [] },
+        attention: [0, 1, 2].map((index) => ({
+          fundingId: id(index),
+          classification: "funding-returned-money-unknown",
+        })),
+      });
+      expect(asked()).toEqual([id(0), id(1), id(2)]);
+      expect(await waits()).toEqual([1, 1, 1, null, null]);
+      expect((await runtime.walletFunding.reconcile(context)).returnedMoney).toEqual({
+        checked: 2,
+        unanswered: 1,
+        found: [{ fundingId: id(4), report: "dispute-lost" }],
+      });
+      expect(await waits()).toEqual([1, 1, 1, 1, 24]);
+    });
+
+    it.each([
+      ["the answer comes last", "answered", 1],
+      ["the answer comes first", "unanswered", 24],
+    ] as const)("keeps the first word of two passes that overlap when %s", async (_case, held, hours) => {
+      const asking = { count: 0, release: () => {} };
+      const wait = new Promise<void>((resolve) => (asking.release = resolve));
+      const { runtime } = await capturedFundings(1, async () => {
+        asking.count += 1;
+        const outcome = asking.count === 1 ? held : held === "answered" ? "unanswered" : "answered";
+        if (asking.count === 1) await wait;
+        if (outcome === "unanswered") throw new Error("synthetic outage");
+        return [];
+      });
+      const slow = runtime.walletFunding.reconcile(context);
+      await vi.waitFor(() => expect(asking.count).toBe(1));
+      await runtime.walletFunding.reconcile(context);
+      expect(asking.count).toBe(2);
+      asking.release();
+      expect((await slow).returnedMoney.checked).toBe(1);
+      expect(await waits()).toEqual([hours]);
+    });
+
+    it("shows an operator a payment the processor does not answer for in six hours, until it does", async () => {
+      const answer: { disputes: Disputes } = { disputes: null };
+      const { runtime } = await capturedFundings(1, async () => answer.disputes);
+      const shift = (hours: number) =>
+        pools.payments.query(
+          `UPDATE payments_wallet_funding_creation_reservations SET returned_money_check_at = now(),
+             returned_money_unanswered_since = returned_money_unanswered_since - make_interval(hours => $1)`,
+          [hours],
+        );
+      expect((await runtime.walletFunding.reconcile(context)).operatorAttentionCount).toBe(0);
+      await shift(5);
+      expect((await runtime.walletFunding.reconcile(context)).operatorAttentionCount).toBe(0);
+      await shift(1);
+      // Asking goes on for it however long ago anything was recorded about it.
+      await pools.payments.query("UPDATE payments_wallet_funding_pages SET updated_at = now() - interval '541 days'");
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        returnedMoney: { checked: 1, unanswered: 1 },
+        operatorAttentionCount: 1,
+        recordedAttentionCount: 0,
+        operatorAttention: [{ kind: "waiting", fundingId: id(0), reason: "funding-returned-money-unknown" }],
+      });
+      expect((await runtime.walletFunding.listRefundAttention()).items).toEqual([
+        {
+          kind: "waiting",
+          fundingId: id(0),
+          accountId: "acc_synthetic",
+          refundId: null,
+          reason: "funding-returned-money-unknown",
+          processorRefundReference: null,
+          status: null,
+          operationStatus: null,
+          at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+          attentionIndex: null,
+          acknowledgement: null,
+          foreignRefunds: null,
+          liveRefundTotal: null,
+        },
+      ]);
+      answer.disputes = [];
+      await shift(0);
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        returnedMoney: { checked: 1, unanswered: 0 },
+        operatorAttentionCount: 0,
+      });
+    });
+
+    it.each(["before", "after"] as const)(
+      "records a lost dispute once when its signed report comes %s the processor is asked",
+      async (order) => {
+        const { runtime } = await capturedFundings(1, async () => [lost]);
+        const timestamp = Math.floor(Date.now() / 1000);
+        const raw = JSON.stringify({
+          id: "evt_synthetic_dispute_closed",
+          type: "charge.dispute.closed",
+          created: timestamp,
+          data: {
+            object: {
+              id: "dp_synthetic",
+              status: "lost",
+              amount: Math.round(Number(quote.processor_amount) * 100),
+              currency: "usd",
+              payment_intent: `pi_synthetic_${id(0)}`,
+              balance_transactions: [{ fee: 1500, currency: "usd" }],
+            },
+          },
+        });
+        const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+        const deliver = async () => {
+          const response = await createPaymentProcessorWebhookRoutes(runtime.payments).request("/webhooks", {
+            method: "POST",
+            headers: { "stripe-signature": signature, "content-type": "application/json" },
+            body: raw,
+          });
+          expect(await response.json()).toEqual({ received: true, ignored: false });
+        };
+        if (order === "before") await deliver();
+        expect((await runtime.walletFunding.reconcile(context)).returnedMoney.found).toEqual(
+          order === "before" ? [] : [{ fundingId: id(0), report: "dispute-lost" }],
+        );
+        if (order === "after") await deliver();
+        expect(await disputeFacts()).toEqual(["lost"]);
+      },
+    );
+  });
   it("commits a signed cancellation, quota release and inbox receipt once on one connection", async () => {
     const single = createPgPool(paymentsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
     onTestFinished(() => closeMultiContextTestPools({ payments: single }));

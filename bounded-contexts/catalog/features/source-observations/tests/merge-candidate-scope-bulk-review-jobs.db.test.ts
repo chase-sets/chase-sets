@@ -1951,7 +1951,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       recordedResult,
     ]);
 
-    await record("obs_asset", "90", { imageBaseUrl: "https://synthetic.invalid/images/obs_asset" });
+    await record("obs_asset", "90", { imageBaseUrl: "https://assets.tcgdex.net/synthetic/obs_asset" });
     const assetCandidate = await candidateFrom(["obs_asset"]);
     const creations = await itemCreations();
     const assetJob = await submit();

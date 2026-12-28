@@ -55,6 +55,7 @@ use crate::{
     email_verification,
     items::Raw,
     market_following::{self, Following, Problem},
+    printing::Printings,
     text::{Pilot, SubmittedOffersMsg},
     views::{self, Layout},
 };
@@ -148,8 +149,8 @@ pub struct OffersScreen {
     pub time_away: bool,
     /// What the change before did to each offer.
     pub outcomes: Option<Vec<LifecycleOutcome>>,
-    /// The items of changed offers the list does not show: a change can move one out of its status.
-    pub elsewhere: BTreeMap<String, String>,
+    /// The changed offers the list does not show: a change can move one out of its status.
+    pub elsewhere: Vec<SubmittedOffer>,
     /// Why a change was refused as a whole.
     pub refusal: Option<&'static str>,
     /// The status of the automatic price each offer is bound to ([`market_following::managed`]).
@@ -185,26 +186,24 @@ async fn read(
     }
 }
 
-/// The items of the changed offers that `offers` does not show, read from the whole list. An offer it
-/// cannot name is left out: the change is still reported, without its item.
+/// The changed offers that `offers` does not show, read from the whole list. One it does not have is
+/// left out: the change is still reported, without its item.
 async fn elsewhere(
     config: &Shared,
     headers: &HeaderMap,
     offers: &[SubmittedOffer],
     outcomes: &[LifecycleOutcome],
-) -> BTreeMap<String, String> {
+) -> Vec<SubmittedOffer> {
     let missing: Vec<&str> =
         outcomes.iter().map(|o| o.offer_id.as_str()).filter(|id| offers.iter().all(|o| o.offer_id != *id)).collect();
     if missing.is_empty() {
-        return BTreeMap::new();
+        return Vec::new();
     }
     match read(config, headers, None, None).await {
-        Ok(all) => {
-            all.items.into_iter().filter(|o| missing.contains(&o.offer_id.as_str())).map(|o| (o.offer_id, o.item_title)).collect()
-        }
+        Ok(all) => all.items.into_iter().filter(|o| missing.contains(&o.offer_id.as_str())).collect(),
         Err(error) => {
             tracing::warn!("the changed offers' items could not be read: {error}");
-            BTreeMap::new()
+            Vec::new()
         }
     }
 }
@@ -319,10 +318,14 @@ async fn render(
     if let Some(outcomes) = &outcomes {
         overlay(&mut offers, outcomes);
     }
-    let (following, orders) = tokio::join!(
+    let mut elsewhere = elsewhere(config, headers, &offers.items, outcomes.as_deref().unwrap_or_default()).await;
+    let (following, orders, printings) = tokio::join!(
         following(config, headers, &offers.items, place.policy.as_deref(), step),
         orders_of(config, headers, viewer.actor.can(ORDERS_VIEW), &offers.items),
+        Printings::of(config, offers.items.iter().chain(&elsewhere)),
     );
+    printings.fill(&mut offers.items);
+    printings.fill(&mut elsewhere);
     let following = match following {
         Followed::Section(following) => *following,
         Followed::Opened(policy) => {
@@ -333,7 +336,6 @@ async fn render(
         Followed::ReadFailed(error) => return read_failed(req, Some(viewer), error, None),
     };
     let status = step_status(status, step, &following);
-    let elsewhere = elsewhere(config, headers, &offers.items, outcomes.as_deref().unwrap_or_default()).await;
     let managed = market_following::managed(&following.policies);
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
     let time_away = viewer.actor.can(LISTINGS_VIEW);
@@ -480,7 +482,7 @@ pub(crate) async fn live(
         .then(move |cursor| {
             let (config, headers, place) = (config.clone(), headers.clone(), place.clone());
             async move {
-                let offers = match read(&config, &headers, place.status(), None).await {
+                let mut offers = match read(&config, &headers, place.status(), None).await {
                     Ok(offers) => offers,
                     Err(error) => {
                         tracing::warn!("the submitted offers' read for a change failed: {error}");
@@ -499,7 +501,9 @@ pub(crate) async fn live(
                         }
                     }
                 };
-                let orders = orders_of(&config, &headers, may_open, &offers.items).await;
+                let (orders, printings) =
+                    tokio::join!(orders_of(&config, &headers, may_open, &offers.items), Printings::of(&config, &offers.items),);
+                printings.fill(&mut offers.items);
                 let screen = OffersScreen {
                     offers,
                     place,
@@ -507,7 +511,7 @@ pub(crate) async fn live(
                     change,
                     time_away,
                     outcomes: None,
-                    elsewhere: BTreeMap::new(),
+                    elsewhere: Vec::new(),
                     refusal: None,
                     managed: market_following::managed(&policies),
                     orders,
@@ -600,10 +604,12 @@ async fn render_offer(
         overlay(&mut list, outcomes);
         offer = list.items.remove(0);
     }
-    let (following, mut orders) = tokio::join!(
+    let (following, mut orders, printings) = tokio::join!(
         following(config, headers, std::slice::from_ref(&offer), opened, step),
         orders_of(config, headers, viewer.actor.can(ORDERS_VIEW), std::slice::from_ref(&offer)),
+        Printings::of(config, [&offer]),
     );
+    printings.fill(std::slice::from_mut(&mut offer));
     let following = match following {
         Followed::Section(following) => *following,
         Followed::Opened(policy) => {

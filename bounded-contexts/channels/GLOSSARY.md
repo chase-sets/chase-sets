@@ -310,12 +310,25 @@ serializes issuance, binding, history settlement, disconnect and closure.
 
 Requests are issued from the Connector's idle claim, never on a seller click.
 Once the seller grants TCGplayer read access (one browser prompt shared with
-order history), each claim may receive one request for up to three in-stock
-items linked to a TCGplayer product and SKU, least recently requested first,
-at most one every fifteen minutes and never while an earlier request is still
-answerable. The Connector reads the signed-in seller from TCGplayer, stops if
-it is not the bound seller, then reads recent sales and the cheapest live asks
-without the TCGplayer session; price history is never requested.
+order history), a claim with nothing else to do may receive one request for
+in-stock items linked to a TCGplayer product and SKU, never while an earlier
+request is still answerable. A **full read** takes one item with up to 100 of
+its latest sales; it is an item's first read, and is repeated every 90 days or
+when sales may have been missed. A **later read** takes up to three items with
+only the newest page of 25 sales each. The two take turns while both are due, so
+new items never hold up known ones. First reads start with items on sale, then
+the most recent stock change; later reads start with items whose stock changed
+since their last read, as a sale changes it, then the longest unread, each no
+sooner than 20 hours after its last read. The wait for the next request counts
+from the answer, not from the request: twice the time its pages take at the
+Connector's starting pace, or fifteen minutes when any item's read failed or
+contradicts itself, which also leaves that item unread. A request without an
+answer expires fifteen minutes after it was issued. All these numbers are in
+`connector-feed/domain/seller-market-evidence-pace.ts`. The Connector reads the
+signed-in seller from TCGplayer, stops if it is not the bound seller, then reads
+recent sales and the cheapest live asks without the TCGplayer session; price
+history is never requested. Its own spacing, limits and stop on a refusal or
+slow-down apply on top.
 
 ## External Order Reference
 
