@@ -2469,6 +2469,29 @@ describe("Stripe payment processor gateway", () => {
     }
   });
 
+  it("sends the same idempotency key each time a payment method is detached without a caller's key", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ id: "pm_synthetic_removed", type: "card", customer: null }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const gateway = createStripePaymentProcessorGateway({
+        secretKey: "sk_test",
+        publishableKey: "pk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+      });
+      await gateway.detachSavedPaymentMethod("pm_synthetic_removed");
+      await gateway.detachSavedPaymentMethod(" pm_synthetic_removed ");
+      expect(fetchMock.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"))).toEqual([
+        "payments:payment-method:pm_synthetic_removed:detach",
+        "payments:payment-method:pm_synthetic_removed:detach",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uses the local refund id for Stripe refund idempotency", async () => {
     const fetchMock = vi.fn(
       async () =>
@@ -2842,6 +2865,60 @@ describe("Stripe payment processor gateway", () => {
         processorStatus: "failed",
         failureCode: null,
       });
+    });
+  });
+
+  it.each([
+    [
+      "setup",
+      {
+        kind: "saved-payment-setup-failed",
+        processorSetupReference: "cs_expired",
+        internalPaymentId: null,
+        processorStatus: "expired",
+        failureMessage: "Payment method setup expired before confirmation.",
+        savedPaymentConsentId: "consent_expired",
+        savedPaymentMethod: null,
+      },
+    ],
+    [
+      "payment",
+      {
+        kind: "payment-cancelled",
+        internalPaymentId: "pay_expired",
+        processorStatus: "unpaid",
+        failureMessage: "Payment session expired before confirmation.",
+      },
+    ],
+  ])("reports an expired Checkout Session in %s mode as what it was for", async (mode, expected) => {
+    const now = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_expired",
+      type: "checkout.session.expired",
+      created: now,
+      data: {
+        object: {
+          id: "cs_expired",
+          mode,
+          status: "expired",
+          payment_status: mode === "setup" ? "no_payment_required" : "unpaid",
+          metadata: mode === "setup" ? { saved_payment_consent_id: "consent_expired" } : { payment_id: "pay_expired" },
+        },
+      },
+    });
+    const gateway = createStripePaymentProcessorGateway({
+      secretKey: "sk_test",
+      publishableKey: "pk_test",
+      webhookSecret: "whsec_test",
+    });
+
+    await expect(
+      gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", now) }),
+    ).resolves.toMatchObject({
+      eventId: "evt_expired",
+      processorPaymentKind: "checkout-session",
+      processorPaymentReference: "cs_expired",
+      ...expected,
     });
   });
 
