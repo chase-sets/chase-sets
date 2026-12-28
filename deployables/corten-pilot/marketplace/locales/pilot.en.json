@@ -1162,7 +1162,7 @@
     "use_inventory": "Use this inventory",
     "choose_options": "Choose every product option to list this item.",
     "choose_option": "Choose the {name}.",
-    "stock_changed": "You changed which stock to sell from. Check the item, then try again.",
+    "stock_unseen": "Nothing was saved. Check that this is what you want to sell, then try again.",
     "photo_type": "Each photo must be a JPEG, PNG or WebP image.",
     "photo_size": "Each photo must be 10 MB or smaller.",
     "photo_count": "Choose at most 24 photos.",

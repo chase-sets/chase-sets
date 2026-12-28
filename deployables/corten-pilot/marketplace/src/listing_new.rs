@@ -335,7 +335,8 @@ pub fn resolve(schema: &Schema, given: &Picks, chosen: bool) -> (Picks, bool) {
     if chosen {
         return (with_only_choices(schema, &Picks::new()), false);
     }
-    let kept = items::normalize(schema, given);
+    let mut kept = items::normalize(schema, given);
+    kept.retain(|id, _| schema.dimensions.iter().any(|d| &d.dimension_id == id));
     let gone = |id: &String| {
         let dimension = schema.dimensions.iter().find(|d| &d.dimension_id == id);
         dimension.is_none_or(|d| items::applies(&d.applies_when, &kept))
@@ -766,12 +767,11 @@ pub(crate) async fn create(
         }
         None => {}
     }
-    // Without the script the stock can be changed under an item the page still shows, and an item
-    // left on the page is sent with the stock: what the page had not shown is not listed.
-    let says_shown = raw.contains_key(f.stock_shown.as_str()) || !draft.catalog_item_id.is_empty();
-    let unseen = says_shown && first(raw, f.stock_shown.as_str()) != draft.inventory_item_id;
+    // Without the script the stock can be changed under what the page still shows, and a page drawn
+    // before `stockShown` cannot say what it showed: stock it did not show is not listed.
+    let unseen = first(raw, f.stock_shown.as_str()) != draft.inventory_item_id;
     if unseen {
-        errors.add_form(p.listing_new_stock_changed());
+        errors.add_form(p.listing_new_stock_unseen());
     }
     // The product: the inventory item, or the catalog item read again with every option chosen.
     let product = match draft.inventory_item_id.is_empty() && !unseen {
