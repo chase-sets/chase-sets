@@ -2,6 +2,8 @@
 //! here depends on it, and then take the hash the failure names.
 
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const HANDLED: &str = include_str!("../../handled-event-waits.ts");
+const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
 const RESPONSES: &str = include_str!("../../../../contracts/http/responses.ts");
 const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts");
@@ -37,7 +39,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",
             ),
-            0x29b7_a36f_e89e_ce3a,
+            0xa860_ef87_8835_60c7,
         ),
         (
             part(
@@ -45,7 +47,24 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0x8f1d_e92b_c097_64cb,
+            0xf85c_797a_5b46_0a03,
+        ),
+        (
+            part(HANDLED, "function isKnown(", "\n}\n"),
+            0,
+        ),
+        (
+            part(
+                HANDLED,
+                "export async function findHandledEventRequirements<",
+                "\nasync function readHealthyCheckpoints<",
+            ),
+            0,
+        ),
+        (part(HANDLED, "function selects(", "\n}\n"), 0),
+        (
+            part(EVENT_STORE, "function gapSafeHeadSql(", "\n}\n"),
+            0,
         ),
         (
             part(
