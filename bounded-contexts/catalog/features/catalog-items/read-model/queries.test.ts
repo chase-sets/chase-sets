@@ -23,6 +23,20 @@ describe("catalog item read-model queries", () => {
     ]);
   });
 
+  it("leaves archived items out of a list until they are asked for", async () => {
+    const statement = async (status?: string) => {
+      const db = queryableSequence([[{ count: "0" }], []]);
+      await listCatalogItems(db, { status });
+      return vi.mocked(db.query).mock.calls.map(([sql, values]) => [String(sql), values?.[0]] as const);
+    };
+
+    for (const [sql] of await statement()) expect(sql).toContain("WHERE item.status <> 'archived'");
+    for (const [sql, first] of await statement("archived")) {
+      expect(sql).not.toContain("<> 'archived'");
+      expect(first).toBe("archived");
+    }
+  });
+
   it("normalizes the input GTIN before querying the lookup table", async () => {
     const db = queryableSequence([[{ gtin: "00307418529636", catalog_item_id: "cat_1", product_form: null }]]);
 
