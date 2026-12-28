@@ -809,7 +809,9 @@ it.skipIf(!config)(
           "i-blocked",
           JSON.stringify((await quarantine(native)).blocked.map((b) => [b.projection_key, b.deferred_event_count])),
         );
-        console.info("e, i: Marketplace's and Identity's refusals quarantine their streams and hold back no other member");
+        console.info(
+          "e, i: Marketplace's and Identity's refusals quarantine their streams and hold back no other member",
+        );
 
         // An operator's retry of a blocked stream of each member re-applies the same fact, which still fails; retry
         // counts match. A stream with nothing blocked, and a checkpoint outside the group, too.
