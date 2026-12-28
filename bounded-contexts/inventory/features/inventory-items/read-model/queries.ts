@@ -7,6 +7,8 @@ import type {
 import type { GradedCardDetails } from "../domain/domain";
 import type { InventoryHoldRow } from "../../holds/read-model/queries";
 import {
+  readStoredSchema,
+  readStoredSelectedOptions,
   summarizeSelectedOptions,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
@@ -158,9 +160,7 @@ function enrichInventoryItemRows(
   return rows.map((row) => {
     const { total_count: _totalCount, ...itemRow } = row;
     const catalogItem = catalogItems.get(row.catalog_catalog_item_id);
-    const selectedOptions = Array.isArray(row.selected_options)
-      ? (row.selected_options as InventorySelectedOptionEntry[])
-      : [];
+    const selectedOptions = readStoredSelectedOptions(row.selected_options);
     const productSchema =
       typeof catalogItem?.product_schema === "object" && catalogItem.product_schema !== null
         ? (catalogItem.product_schema as InventoryProductSchema)
@@ -172,7 +172,7 @@ function enrichInventoryItemRows(
       item_title: catalogItem?.title ?? null,
       item_subtitle: catalogItem?.subtitle ?? null,
       selected_options: selectedOptions,
-      product_summary: summarizeSelectedOptions(productSchema, selectedOptions) || null,
+      product_summary: readStoredSchema(() => summarizeSelectedOptions(productSchema, selectedOptions)) || null,
       graded_card:
         typeof row.graded_card === "object" && row.graded_card !== null ? (row.graded_card as GradedCardDetails) : null,
       ship_from_address:
@@ -343,8 +343,8 @@ export async function listInventoryItems(
     ]);
 
   const itemsResult = await read(limit, offset);
-  // The count comes with the rows, so a page past the last match has none: ask the first match for it.
-  const counted = searching && offset > 0 && itemsResult.rows.length === 0 ? await read(1, 0) : itemsResult;
+  // The count comes with the rows, so a page past the last item has none: ask the first item for it.
+  const counted = offset > 0 && itemsResult.rows.length === 0 ? await read(1, 0) : itemsResult;
 
   const catalogItems = await loadCatalogItemSummaries(db, [
     ...new Set(itemsResult.rows.map((row) => row.catalog_catalog_item_id)),
@@ -388,9 +388,7 @@ export async function listNativeInventoryExportItems(
 
   return result.rows.map((row) => ({
     ...row,
-    selected_options: Array.isArray(row.selected_options)
-      ? (row.selected_options as InventorySelectedOptionEntry[])
-      : [],
+    selected_options: readStoredSelectedOptions(row.selected_options),
   }));
 }
 

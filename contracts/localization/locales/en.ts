@@ -8425,6 +8425,7 @@ export const englishTranslations = {
   "inventory.import.resume.title": "Resume an import",
   "inventory.import.rows.next": "Next 100 rows",
   "inventory.import.rows.previous": "Previous 100 rows",
+  "inventory.page.invalid": "Ask for a page in whole numbers.",
   "inventory.recovery.ambiguous": "We couldn't confirm your last change. Check it, or contact support, before you make another.",
   "inventory.recovery.check": "Check again",
   "inventory.recovery.confirming": "Checking whether your change was saved. We won't send it again.",

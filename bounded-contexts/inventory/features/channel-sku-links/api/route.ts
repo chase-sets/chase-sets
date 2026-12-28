@@ -21,6 +21,7 @@ export function inventoryChannelSkuLinkRoutes(services: InventoryChannelSkuLinkS
     const group = c.req.query("group");
     if (group !== "needs-you" && group !== "awaiting-form" && group !== "excluded") return c.json(refused, 400);
     const limit = c.req.query("limit");
+    if (Number.isNaN(Number(limit ?? 0))) return c.json({ error: { code: "invalid_query" } }, 400);
     return c.json(
       await services.readReviewItems({
         accountId: c.get("actor").accountId,

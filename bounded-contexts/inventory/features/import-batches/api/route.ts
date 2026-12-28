@@ -18,6 +18,7 @@ import {
 } from "../../inventory-items/integrations/catalog/versioning";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
+import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 
@@ -84,11 +85,14 @@ function errorMessage(error: unknown) {
 }
 
 function canReadJob(job: InventoryImportBatchJob | null, context: EventStoreContext): job is InventoryImportBatchJob {
+  // A stored job may lack the part that says who asked for it. Then it is nobody's to read.
+  const askedBy = job?.eventContext?.audit?.performedByUserId;
   return Boolean(
     job &&
+    askedBy &&
     job.payload.accountId === context.audit.forAccountId &&
     job.eventContext?.tenantId === context.tenantId &&
-    job.eventContext.audit.performedByUserId === context.audit.performedByUserId,
+    askedBy === context.audit.performedByUserId,
   );
 }
 
@@ -256,8 +260,11 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
 
   app.get("/", async (c) => {
     const actor = c.get("actor");
-    const limit = Number(c.req.query("limit") ?? 25);
-    const offset = Number(c.req.query("offset") ?? 0);
+    const limit = pageNumber(c.req.query("limit"), 25, 1, 100);
+    const offset = pageNumber(c.req.query("offset"), 0, 0);
+    if (limit === null || offset === null) {
+      return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
+    }
     const result = await services.listBatches({
       accountId: actor.accountId,
       limit,
