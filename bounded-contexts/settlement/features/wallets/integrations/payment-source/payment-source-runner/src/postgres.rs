@@ -103,6 +103,8 @@ async fn paid(handler: &mut Handler<'_>, payment: &Payment<'_>) -> Result<(), Er
             let refund = Refund::read(*payment).map_err(stopped)?;
             let source = source(handler, payment).await?;
             write(handler, refund.row(&source)).await?;
+            let returned = refund.returned().map_err(stopped)?;
+            wallets.settle(handler, returned).await?;
             refunded(handler, &mut wallets, &refund, &source).await?;
             let reversals = refund.reversals(&source.payouts).map_err(stopped)?;
             run_all(handler, reversals).await
@@ -223,7 +225,7 @@ impl Wallets {
     }
 
     /// Runs the commands in order. A posting and a capture open a wallet nobody
-    /// has opened, and a release does not.
+    /// has opened. A release and a return do not.
     async fn settle<'m>(
         &mut self,
         handler: &mut Handler<'_>,
@@ -252,6 +254,18 @@ impl Wallets {
                     let loaded = self.of(handler, &account).await?;
                     let released = loaded.wallet.release(&hold, reason, Some(at));
                     loaded.append(handler, released.map_err(stopped)?).await?;
+                }
+                Move::Return {
+                    account,
+                    payment,
+                    refund,
+                    cents,
+                    at,
+                } => {
+                    let loaded = self.of(handler, account).await?;
+                    let wallet = &loaded.wallet;
+                    let returned = wallet.return_applied(payment, refund, cents, Some(at));
+                    loaded.append(handler, returned.map_err(stopped)?).await?;
                 }
             }
         }

@@ -280,6 +280,28 @@ describe("tcgplayer set-name post guard", () => {
     await expectRefusal(await handler(request(`\uFEFF${body}`)), 400, "invalid-body");
     expect(answer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: body }));
   });
+
+  it("admits an extension that broke before it had a result as a failed answer, and no other text", async () => {
+    const answer = vi.fn(async () => ({ observationCount: 0, newObservationCount: 0, mappingsProposed: 0 }));
+    const handler = createTcgplayerSetNameObservationPost({
+      authorizeObservationGrant: async () => provenance,
+      record: vi.fn(),
+      serializeWrites: async (work) => work(),
+      answer,
+    });
+    const request = (failure: string) =>
+      new Request(operatorOrigins.staging, {
+        method: "POST",
+        headers: { [setNameRequestHeader]: "00000000-0000-4000-8000-000000000001" },
+        body: JSON.stringify({ failure }),
+      });
+    expect((await handler(request("extension-unavailable"))).status).toBe(200);
+    await expectRefusal(await handler(request("TypeError: Failed to fetch")), 400, "invalid-body");
+    expect(answer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "failure", failure: "extension-unavailable" }),
+    );
+  });
+
   it("records Lorcana product line 71 under the Lorcana unit with grant provenance", async () => {
     const h = harness();
     const sets = [setNameEntry(71, 1)];

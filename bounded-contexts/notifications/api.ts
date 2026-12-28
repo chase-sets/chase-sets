@@ -1,4 +1,5 @@
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { Hono } from "hono";
 import {
   isNotificationPreferenceKey,
@@ -6,7 +7,10 @@ import {
   type NotificationsServices,
 } from "./features/notification-center/api/services";
 import { t } from "./features/notification-center/ui/localization/translator";
-import { invalidNotificationPreferenceMessage } from "./features/preferences/ui/localization/translator";
+import {
+  invalidNotificationPreferenceMessage,
+  unreadableNotificationPreferenceMessage,
+} from "./features/preferences/ui/localization/translator";
 
 export type NotificationsApiEnv = AuthenticatedApiEnv;
 
@@ -61,6 +65,29 @@ function parsePreferenceKey(value: string): NotificationPreferenceKey | null {
   return isNotificationPreferenceKey(value) ? value : null;
 }
 
+/** What a query asks for, or null when it is no number or an offset that no BIGINT holds. */
+function parsePage(limitParam: string | undefined, offsetParam: string | undefined) {
+  const limit = Number(limitParam ?? defaultFeedSnapshotQuery.limit);
+  const offset = Number(offsetParam ?? defaultFeedSnapshotQuery.offset);
+  return Number.isNaN(limit) || Number.isNaN(offset) || offset >= 2 ** 63 ? null : { limit, offset };
+}
+
+/** Null unless the whole body arrived and says on or off, so that a save cut short changes nothing. */
+async function readPreferenceEnabled(request: { json(): Promise<unknown> }): Promise<boolean | null> {
+  const body = await request.json().catch(() => null);
+  const enabled = (body as { enabled?: unknown } | null)?.enabled;
+  return typeof enabled === "boolean" ? enabled : null;
+}
+
+/**
+ * The address a provider called and signed. The proxy ends TLS, so the request's own address can say
+ * http where the provider signed https.
+ */
+function publicRequestUrl(request: Request): string {
+  const { pathname, search } = new URL(request.url);
+  return `${resolvePublicRequestOrigin(request)}${pathname}${search}`;
+}
+
 async function loadFeedSnapshot(services: NotificationsServices, accountId: string) {
   const items = await services.feed.listWebNotifications({
     accountId,
@@ -81,14 +108,15 @@ export function buildNotificationsApi(services: NotificationsServices) {
     const access = requireAccountAccess(c);
     if (access.response) return access.response;
 
-    const limit = Number(c.req.query("limit") ?? 25);
-    const offset = Number(c.req.query("offset") ?? 0);
+    const page = parsePage(c.req.query("limit"), c.req.query("offset"));
+    if (!page) {
+      return c.json({ error: { code: "invalid_query", message: t("notifications.api.page.invalid") } }, 400);
+    }
     const includeRead = c.req.query("includeRead") !== "false";
     const items = await services.feed.listWebNotifications({
       accountId: access.actor.accountId,
       includeRead,
-      limit,
-      offset,
+      ...page,
     });
 
     return c.json({
@@ -166,11 +194,14 @@ export function buildNotificationsApi(services: NotificationsServices) {
       );
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const enabled = await readPreferenceEnabled(c.req);
+    if (enabled === null) {
+      return c.json({ error: { code: "invalid_request", message: unreadableNotificationPreferenceMessage() } }, 400);
+    }
     const preference = await services.preferences.setPreference({
       accountId: access.actor.accountId,
       key,
-      enabled: Boolean((body as { enabled?: unknown }).enabled),
+      enabled,
     });
 
     return c.json({ item: preference });
@@ -219,7 +250,7 @@ export function buildNotificationsProviderWebhookApi(services: NotificationsServ
       const rawBody = await c.req.raw.text();
       const event = await services.mobileMessageWebhookGateway.processMobileMessageWebhook({
         rawBody,
-        url: c.req.url,
+        url: publicRequestUrl(c.req.raw),
         contentType: c.req.header("Content-Type") ?? null,
         signatureHeader: c.req.header("X-Twilio-Signature") ?? null,
       });

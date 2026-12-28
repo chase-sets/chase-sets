@@ -135,7 +135,16 @@ describe("canonical role-to-permission table", () => {
 
   it("declares the guest checkout cookie name only in this contract", () => {
     expect(
-      gitGrep(["-F", '= "chase_sets_guest_checkout"', "--", "bounded-contexts/*.ts", "contracts/*.ts", ":!*.test.*"]),
+      gitGrep([
+        "-F",
+        '= "chase_sets_guest_checkout"',
+        "--",
+        "bounded-contexts/*.ts",
+        "contracts/*.ts",
+        ":!*.test.*",
+        // The privacy policy quotes the declaration as its source.
+        ":!bounded-contexts/public-presence/features/policies/domain/privacy-policy-product-truth.ts",
+      ]),
     ).toEqual([
       'contracts/auth-context/index.ts:export const AUTH_GUEST_CHECKOUT_COOKIE_NAME = "chase_sets_guest_checkout";',
     ]);

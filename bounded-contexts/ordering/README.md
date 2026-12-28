@@ -52,7 +52,7 @@ Buyer and seller self-service cancellation are documented in [Self-Service Purch
 ## Incoming Dependencies
 
 - Identity for transaction-party account references
-- Marketplace for active product supply and accepted offer decisions
+- Marketplace for active product supply and accepted offer decisions, and Checkout for Sell List sales that ended with part of an acceptance batch
 - Inventory reservation outcome events for post-commitment hold execution and release
 - Payments for refund progress and actual per-order refunded amounts
 - Platform Operations for support case resolution context
@@ -78,6 +78,7 @@ Buyer and seller self-service cancellation are documented in [Self-Service Purch
 10. One durable Order Source Claim owns the complete order-id set for each checkout source identity, so retries never depend on order-page projection freshness.
 11. Order creation validates line multiplication, item-subtotal summation, buyer-charge summation, and Marketplace fee/seller-net splits with integer-cent arithmetic before recording an order.
 12. Order detail owns fulfillment and cancellation status but serves Marketplace's canonical directional Review facts from an Ordering-owned projection; it does not duplicate review eligibility, hold, reveal, or response policy.
+13. Offers accepted together carry one acceptance batch, and Ordering waits for the whole batch so that Offers with the same buyer, destination, seller and origin share one order and one shipping quote. When Checkout records that the sale ended with part of a batch accepted, Ordering records how many Offers that was and orders them as soon as it has that many. Neither fact waits for the other. An Offer accepted beyond that number gets its own order.
 
 ## Order Outcome
 

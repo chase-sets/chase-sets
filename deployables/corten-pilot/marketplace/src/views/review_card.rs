@@ -5,6 +5,7 @@
 use corten::{form::HintId, prelude::*};
 use platform::{
     buttons::{ghost, primary},
+    heading::SubTitle,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -18,7 +19,7 @@ use platform::{
     },
 };
 
-use super::on_marketplace;
+use super::on_public;
 use crate::{
     accounts::{MOST_DETAILS, REASONS, ReviewNotice, Role},
     api::{AccountReview, PublicAccount, ReviewItem, ReviewSummary},
@@ -192,7 +193,7 @@ pub fn ReviewHead<'a, B: Render>(name: &'a str, about: &'a str, badges: B) -> im
     html! {
         <div class={Head}>
             <div class={Who}>
-                <h3 class={Name}>{name}</h3>
+                <h3 class={SubTitle {}}>{name}</h3>
                 <p class={About}>{about}</p>
             </div>
             {badges}
@@ -257,7 +258,7 @@ pub fn RatingPanel<'a>(p: Pilot, title: &'a str, side: Side) -> impl Render {
     let most = side.ratings.to_string();
     html! {
         <div class={(CardPanel { size: CardSize::Md, surface: CardSurface::Outline }, Scores)}>
-            <h3 class={Name}>{title}</h3>
+            <h3 class={SubTitle {}}>{title}</h3>
             if let Some(average) = side.average() {
                 <p class={Average}>
                     <span class={AverageStar} aria-hidden="true">"\u{2605}"</span>
@@ -331,8 +332,8 @@ pub fn Guidance(t: ReviewsMsg) -> impl Render {
     html! {
         <div class={Guidance}>
             <p>{t.guidance_description()}</p>
-            <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>{t.guidance_community_guidelines()}</a>
-            <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
+            <a href={&on_public("/help/buying/community-guidelines-and-enforcement")}>{t.guidance_community_guidelines()}</a>
+            <a href={&on_public("/contact")}>{t.guidance_contact_support()}</a>
         </div>
     }
 }

@@ -331,6 +331,37 @@ describe("issue-7169-ac8-atomic-restock: complete retained decision history", ()
     });
     expect(adjustItem).not.toHaveBeenCalled();
   });
+  it.each([
+    ["the seller's account", context.audit.forAccountId, true],
+    ["another account", "acc_foreign_synthetic", false],
+  ] as const)("reads an item with a channel sale stored under Channels for %s", async (_name, forAccountId, reads) => {
+    const fixture = await harness(undefined, false, [
+      {
+        eventType: "inventory.item.adjusted",
+        payload: { itemId: pending.itemId, quantityDelta: -1, reason: "External channel sale" },
+      },
+    ]);
+    const read = fixture.deps.eventStore.readStream.bind(fixture.deps.eventStore);
+    const services = createRestockDecisionRuntime(
+      {
+        ...fixture.deps,
+        eventStore: {
+          ...fixture.deps.eventStore,
+          readStream: async (input) =>
+            (await read(input)).map((event) =>
+              event.eventType === "inventory.item.adjusted"
+                ? { ...event, tenantId: "tnt_channels_worker", forAccountId }
+                : event,
+            ),
+        },
+      },
+      { adjustItem: fixture.adjustItem },
+    );
+    const decision = services.recordDecision({ ...fixture.params, outcome: "written-off" }, context);
+    if (reads) await expect(decision).resolves.toEqual({ decisionId: pending.decisionId, version: 2 });
+    else await expect(decision).rejects.toThrow("reconciliation");
+    expect(fixture.adjustItem).not.toHaveBeenCalled();
+  });
   it("finds decisive retained stock after a complete event-store page", async () => {
     const facts: { eventType: string; payload: JsonObject }[] = Array.from({ length: 500 }, () => ({
       eventType: "inventory.item.adjusted",

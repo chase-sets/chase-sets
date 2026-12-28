@@ -43,7 +43,9 @@ import {
   type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
+import type { ProjectionIdleCheck, ProjectionRest } from "./projection-idle-check";
 import type { RecoveryRequest, RetryReply } from "./projection-socket";
+export { createProjectionIdleCheck, type ProjectionIdleCheck } from "./projection-idle-check";
 export {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
@@ -58,12 +60,14 @@ export {
   categoryHostFingerprint,
   createCategoryProjectionSocket,
   createGroupProjectionSocket,
+  createIdleSocket,
   createJobSocket,
   createProjectionSocket,
   groupHostFingerprint,
   HOST_CASCADE_BUDGET,
   hostCascadeBudget,
   hostProjectionName,
+  idleHostFingerprint,
   jobHostFingerprint,
   ProjectionRequestNotRunError,
   type CategoryHostDatabase,
@@ -72,9 +76,11 @@ export {
   type GroupHostSetting,
   type GroupRecoveryReply,
   type HostDatabases,
+  type HostPool,
   type HostProjection,
   type HostSource,
   type HostSetting,
+  type IdlePort,
   type JobPort,
   type JobReply,
   type ProjectionPort,
@@ -803,7 +809,9 @@ export function createNativeProjectionDispatchRetry(
 // group each second. So once a pass confirms a group caught up, a poll first compares the
 // shared source heads with the positions it confirmed, and passes only when one moved.
 // A pass still runs this often, since only it sees a group that needs recovery or that
-// another build changed while its sources are quiet.
+// another build changed while its sources are quiet. The native host's idle check sees
+// those too: while it answers that all a pass read of the group is still so, the group
+// goes without a pass until its host is due one.
 const IDLE_PASS_INTERVAL_MS = 5_000;
 // A head read that takes longer leaves the poll to a pass, which has its own time limit.
 const IDLE_HEAD_READ_LIMIT_MS = 5_000;
@@ -833,6 +841,8 @@ export function startProjectionDispatchPump(
     onPass?: (step: "completed" | "failed") => void;
     /** The group's status as last read here, for the blocked-stream alert; repeated while a pass takes long. */
     onStatus?: (status: ContextProjectionGroupStatus) => void;
+    /** The native host's idle check, asked about a caught-up group before anything else reads it. */
+    idle?: Pick<ProjectionIdleCheck, "unchanged">;
     /** Spreads the idle passes of groups that went quiet together; defaults to Math.random. */
     random?: () => number;
     /** Monotonic milliseconds; defaults to performance.now(). */
@@ -847,7 +857,9 @@ export function startProjectionDispatchPump(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   // Where the last pass confirmed every subscription caught up, and until when a poll may rely on it.
-  let caughtUp: Readonly<{ positions: readonly bigint[]; until: number }> | undefined;
+  let caughtUp:
+    | Readonly<{ positions: readonly bigint[]; until: number; rest?: ProjectionRest; due: number }>
+    | undefined;
   // Whether a blocked stream held the group's rebuild open when a recovery last ended here.
   let blocked = false;
   let current: Promise<void>;
@@ -867,10 +879,28 @@ export function startProjectionDispatchPump(
       limit.clear();
     }
   }
-  function restAt(status: ContextProjectionGroupStatus) {
+  // The idle check paces itself. Whatever it cannot vouch for is read here as without it.
+  async function unchanged(rest: ProjectionRest | undefined): Promise<boolean> {
+    if (!rest || !options.idle) return false;
+    try {
+      return await raceAbort(
+        options.idle.unchanged(rest),
+        controller.signal,
+        () => new Error("Projection dispatch pump stopped."),
+      );
+    } catch {
+      return false;
+    }
+  }
+  function idleUntil() {
+    return clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4);
+  }
+  function restAt(status: ContextProjectionGroupStatus, rest?: ProjectionRest) {
     caughtUp = {
       positions: status.subscriptions.map((member) => BigInt(member.lastGlobalPosition)),
-      until: clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4),
+      until: idleUntil(),
+      rest,
+      due: clock() + (rest?.forMs ?? 0),
     };
   }
   function report(step: "completed" | "failed") {
@@ -904,9 +934,20 @@ export function startProjectionDispatchPump(
   async function tick() {
     let delay = Math.max(1, options.pollIntervalMs);
     if (caughtUp && clock() < caughtUp.until) {
+      const askedAt = clock();
+      const same = await unchanged(caughtUp.rest);
+      if (controller.signal.aborted) return;
+      if (same) {
+        caughtUp = { ...caughtUp, until: Math.min(idleUntil(), caughtUp.due) };
+        // The counts last read are among what is still so.
+        if (observed) observed = { ...observed, until: clock() + STATUS_REPEAT_LIMIT_MS };
+        return schedule(1);
+      }
+      delay = Math.max(1, delay - (clock() - askedAt));
       const unmoved = await sourcesUnmoved(caughtUp.positions);
       if (controller.signal.aborted) return;
       if (unmoved) return schedule(delay);
+      delay = Math.max(1, options.pollIntervalMs);
     }
     caughtUp = undefined;
     let passed = false;
@@ -935,7 +976,7 @@ export function startProjectionDispatchPump(
       } else if (result.kind === "satisfied") {
         // A poll is satisfied only when no source head is past its checkpoint.
         failures = 0;
-        restAt(result.after.snapshot);
+        restAt(result.after.snapshot, result.rest);
       }
       // Contended: another owner holds the group or the host's admission. That is not
       // a failure, so the poll keeps its cadence. Groups that fell behind together and

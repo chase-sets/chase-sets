@@ -108,24 +108,16 @@ to the absolute path of the `market_projection_runner_parity` example built
 with `native-postgres`. Destroy the cluster afterward. This does not prove
 managed authority or live cutover.
 
-## Decode census
+## Payload reads
 
 Every payload read that can stop a handler lives in `src/decode.rs`, and the
 handlers take their payload-derived values from it. The read-only
-[Discovery Market Decode Census](../../../../../.github/workflows/discovery-market-decode-census.yml)
-workflow (`pnpm run ops discovery:market-decode-census`) reads each source's
-subscribed facts in the group's member order, in one read-only snapshot per
-context, and plans them with `examples/market_decode_census.rs` through
-`decode::check`. It stages Product Measure Publication parts in memory and
-assembles each completion with the shared runner's `measures::assemble`. Its
-artifact holds counts by event type and class only. `stalls:<field>` are the
-facts the native group would stop at where the incumbent applies them;
-`poisons:`, `refused:` and `deferred` are quarantines both runners share.
-An offer update with a non-string offer id is counted as a stall although it
-stalls only when its offer row exists. Stops that depend on stored target rows
-rather than payloads are not classified here; the feed row refresh's item
-pages are read by the
-[Discovery Feed Row Decode Census](../../../../../.github/workflows/discovery-feed-row-decode-census.yml).
+[Native Group Census](../../../../../.github/workflows/native-group-census.yml)
+with group `market` and the environment's `indexing` input rebuilds the group
+from stored facts into an empty disposable target, and reports a stall and what
+is quarantined. Alone it does not cover stops that depend on rows other groups
+write, such as the feed row refresh's item pages. `item-detail,market` fills
+those pages first.
 
 ## Before cutover
 

@@ -410,7 +410,6 @@ describe("fresh checkout read-model schemas", () => {
   it("keeps customer-facing checkout surfaces free of dense old-flow and repair copy", () => {
     const customerFacingFiles = [
       ...collectFiles(join(checkoutRoot, "features", "cart", "ui")),
-      ...collectFiles(join(checkoutRoot, "features", "sell-list", "ui")),
       ...collectFiles(join(checkoutRoot, "features", "sessions", "ui")),
       ...collectFiles(join(checkoutRoot, "routes")),
       ...collectFiles(join(repoRoot, "bounded-contexts", "discovery", "routes")),

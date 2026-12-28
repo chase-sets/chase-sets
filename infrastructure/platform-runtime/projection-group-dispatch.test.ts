@@ -242,13 +242,16 @@ describe("multi-source group dispatch", () => {
     expect(read(["marketplace"])).toBe(
       f.fingerprint.replace(" control=", " marketplace=marketplace.public.r@db:5432 control="),
     );
-    // Not one it already binds, one named twice, or one the worker did not configure.
+    // One that is a member's source is attested once, as that source, whatever is read beside it.
+    expect(read(["ordering"])).toBe(f.fingerprint);
+    expect(read(["payments", "marketplace", "ordering"])).toBe(read(["marketplace"]));
+    // Not the target, one every host binds, one named twice, or one the worker did not configure.
     for (const names of [
-      ["ordering"],
       ["platform-operations"],
       ["discovery"],
       ["control"],
       ["marketplace", "marketplace"],
+      ["ordering", "ordering"],
       ["catalog"],
       ["Marketplace"],
     ])
@@ -318,6 +321,8 @@ describe("multi-source group dispatch", () => {
       initialized: true,
       lastGlobalPosition: String(state[i]!.position),
       sourceHeadGlobalPosition: String(state[i]!.head),
+      blockedStreamCount: 0,
+      poisonEventCount: 0,
     });
     const runners = members.map((m, i) => ({
       handlerKind: "projection" as const,
@@ -438,6 +443,25 @@ describe("multi-source group dispatch", () => {
     expect(f.port.run).toHaveBeenCalledTimes(1);
     // A checkpoint that is not one of the group's members is refused.
     await expect(f.dispatch.pass({ checkpointKey: "other:ordering:v1" })).rejects.toThrow("handback");
+  });
+
+  it("tells what the host reads of a caught-up group, and for how long it may go without a pass", async () => {
+    const f = fixture();
+    expect(await f.dispatch.pass()).not.toHaveProperty("rest");
+    expect(await f.dispatch.pass()).toMatchObject({
+      kind: "satisfied",
+      rest: {
+        lines: [
+          "group platform-operations support-affected-line-amount-projection 1 active 1 -",
+          "head ordering 9",
+          `member platform-operations ${members[0]!.checkpointKey} 9 9 2 0 0`,
+          "head payments 9",
+          `member platform-operations ${members[1]!.checkpointKey} 9 9 2 0 0`,
+        ],
+      },
+    });
+    // A wake's pass stops at the position it names, past which the group may be behind.
+    expect(await f.dispatch.pass({ requiredPosition: 9n })).not.toHaveProperty("rest");
   });
 
   it("explains a failed pass by its step and a fixed cause, never the error's text", async () => {

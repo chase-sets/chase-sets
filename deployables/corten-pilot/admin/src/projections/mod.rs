@@ -299,6 +299,7 @@ async fn live(
     _: Caller<Staff<OperationsView>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<crate::projections::url::ProjectionsLive>,
 ) -> LiveResponse {
     let filters = route.filters;
@@ -307,7 +308,7 @@ async fn live(
     let followed: Vec<&Operation> = first.console.operations.iter().filter(|o| o.live()).collect();
     let mut known: HashMap<String, (String, String)> =
         followed.iter().map(|o| (o.operation_id.clone(), (o.state.clone(), o.updated_at.clone()))).collect();
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let streams: Vec<_> = followed
         .iter()
         .map(|o| {

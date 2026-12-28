@@ -5,8 +5,17 @@ import type { EbayOrderTotals } from "../../ebay-orders/domain/totals";
 import type { ChannelSale, SaleChannel, SoldLine } from "../domain/earnings";
 
 /** A sale, and the stock each of its lines took: null for a line whose sale was not recorded here. */
-export type SoldOrder = Readonly<{ sale: ChannelSale; lines: readonly (SoldLine | null)[] }>;
+export type SoldOrder = Readonly<{
+  sale: ChannelSale;
+  lines: readonly (SoldLine | null)[];
+  /** The channel says the seller sent it. */
+  shipped: boolean;
+  /** What its labels cost, for a sale whose own record says. Null while that is not settled. */
+  postage?: number | null;
+}>;
 type Connections = Readonly<Record<SaleChannel, readonly string[]>>;
+
+const shippedStatuses: ReadonlySet<HistoricalOrder["status"]> = new Set(["shipped", "delivered", "completed"]);
 
 /** Every connection the account ever had: an old one still holds the sales it recorded. */
 export async function readSaleConnections(db: PgQueryable, accountId: string): Promise<Connections> {
@@ -17,10 +26,10 @@ export async function readSaleConnections(db: PgQueryable, accountId: string): P
   );
   const of = (channel: SaleChannel) =>
     rows.filter((row) => row.provider_key === channel).map((row) => row.connection_id);
-  return { tcgplayer: of("tcgplayer"), ebay: of("ebay") };
+  return { tcgplayer: of("tcgplayer"), ebay: of("ebay"), "chase-sets": [] };
 }
 
-/** The seller's orders sold in the last `days` days and not cancelled, newest first. */
+/** The newest orders each connected channel sold in the last `days` days and did not cancel, at most `limit` of each. */
 export async function readSoldOrders(
   db: PgQueryable,
   accountId: string,
@@ -42,11 +51,10 @@ export async function readSoldOrders(
         refund: order.refund ?? 0,
       },
       lines: lines[index]!,
+      shipped: shippedStatuses.has(order.status),
     }),
   );
-  return [...tcgplayer, ...(await readEbayOrders(db, accountId, connections.ebay, days, limit))]
-    .sort((left, right) => Date.parse(right.sale.soldAt) - Date.parse(left.sale.soldAt))
-    .slice(0, limit);
+  return [...tcgplayer, ...(await readEbayOrders(db, accountId, connections.ebay, days, limit))];
 }
 
 type EbayRow = {
@@ -55,6 +63,7 @@ type EbayRow = {
   quantity: number;
   totals: EbayOrderTotals | null;
   lines: readonly (SoldLine | null)[];
+  left_open_list: boolean;
 };
 
 /** eBay orders that sold stock managed here. A line eBay changed since took another count than the order says. */
@@ -73,14 +82,17 @@ async function readEbayOrders(
               'itemId',committed_sale->>'inventoryItemId',
               'eventId',committed_sale->>'inventoryAdjustmentEventId',
               'complete',committed_sale->'appliedQuantity' = committed_sale->'requestedQuantity'
-                AND detail IS DISTINCT FROM 'quantity-changed') END ORDER BY line_item_id) AS lines
+                AND detail IS DISTINCT FROM 'quantity-changed') END ORDER BY line_item_id) AS lines,
+            EXISTS (SELECT 1 FROM channel_fulfillment_orders listed
+              WHERE listed.connection_id=channels_ebay_order_lines.connection_id AND listed.order_reference=order_id
+                AND listed.status='active' AND listed.provider_order_status->>'value'='closed') AS left_open_list
        FROM channels_ebay_order_lines
       WHERE connection_id=ANY($4::text[]) AND account_id=$1 AND sold_at >= now() - make_interval(days => $2)
       GROUP BY connection_id,order_id HAVING NOT bool_or(cancelled)
       ORDER BY min(sold_at) DESC,order_id LIMIT $3`,
     [accountId, days, limit, connections],
   );
-  return rows.map(({ order_id, sold_at, quantity, totals, lines }) => ({
+  return rows.map(({ order_id, sold_at, quantity, totals, lines, left_open_list }) => ({
     sale: {
       channel: "ebay",
       orderNumber: order_id,
@@ -92,6 +104,8 @@ async function readEbayOrders(
     },
     // The order sold units these lines do not hold, from stock kept elsewhere, so its whole cost is not known.
     lines: totals?.quantity === quantity ? lines : [...lines, null],
+    // An order also leaves eBay's open list when it is refunded in full before it ships.
+    shipped: left_open_list && (totals?.refund ?? 0) < (totals?.gross ?? 0),
   }));
 }
 

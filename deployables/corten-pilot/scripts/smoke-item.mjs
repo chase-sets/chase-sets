@@ -183,17 +183,17 @@ let id = "";
   check(new URL(page.url()).pathname === `/catalog/catalog-items/${id}`, "the list's View opens the pilot's page");
   check((await page.locator("h1").textContent()) === id, "the draft's title is its id");
 
-  // Publish without a blueprint: the API refuses; Recheck draws the form again.
+  // Publish without a blueprint: the API refuses; Check again draws the form again.
   const publish = await dialog(page, "item-publish-dialog", "Publish", [], "Publish");
   await publish.locator(".form-error").waitFor();
   check(await publish.isVisible(), "a refused publish stays in its open dialog");
   // The API decides which precondition it names first (a new draft's display identity is outdated).
   const reason = (await publish.locator(".form-error").textContent()) ?? "";
   check(reason.trim().length > 0, `with the API's reason (${reason})`);
-  check(await publish.getByText("Display identity readiness").isVisible(), "and the display identity's readiness");
-  await publish.getByRole("button", { name: "Recheck display identity" }).click();
+  check(await publish.getByText("Name buyers see", { exact: true }).isVisible(), "and whether its name is ready");
+  await publish.getByRole("button", { name: "Check again" }).click();
   await page.waitForFunction(() => !document.querySelector("#item-publish .form-error"));
-  check(new URL(page.url()).pathname.endsWith(id), "Recheck is a patch: the address stays");
+  check(new URL(page.url()).pathname.endsWith(id), "Check again is a patch: the address stays");
   await publish.getByRole("button", { name: "Close" }).click();
 
   // A blueprint: an unknown id is refused, then the model's.
@@ -215,21 +215,20 @@ let id = "";
   await landed(page, "the new description", () => page.getByText(`Smoke ${stamp} described`).isVisible());
 
   // Tags, and image URLs on two lines.
-  await page.locator("summary", { hasText: "Tags" }).click();
   await dialog(page, "item-tags-dialog", "Set Tags", [["Tags", ` smoke , ${stamp} `]], "Save");
   await done(page, "tags_updated");
   // The API keeps tags sorted.
-  await landed(page, "the tags, in their open fold", () =>
-    page.getByText(["smoke", stamp].sort().join(", ")).isVisible(),
-  );
-  await page.locator("summary", { hasText: "Image URLs" }).click();
+  await landed(page, "the tags", () => page.getByText(["smoke", stamp].sort().join(", ")).isVisible());
   const urls = [`https://example.com/${stamp}/a.png`, `https://example.com/${stamp}/b.png`];
   await dialog(page, "item-image-urls-dialog", "Set Image URLs", [["Image URLs", urls.join("\n")]], "Save");
   await done(page, "image_urls_updated");
-  await landed(page, "both image URLs", async () => (await page.locator("li", { hasText: stamp }).count()) === 2);
+  await landed(
+    page,
+    "both image URLs, in their open fold",
+    async () => (await page.locator("li:visible", { hasText: stamp }).count()) === 2,
+  );
 
   // An image fallback: variants that are not an object are the field's error.
-  await page.locator("summary", { hasText: "Image fallback" }).click();
   const fb = await dialog(
     page,
     "item-fallback-dialog",
@@ -246,11 +245,7 @@ let id = "";
   await labelled(fb, "Usage").selectOption("loading-only");
   await fb.getByRole("button", { name: "Save", exact: true }).click();
   await done(page, "fallback_updated");
-  if (
-    await landed(page, "the fallback, its usage in the summary", () =>
-      page.getByText("loading-only fallback").isVisible(),
-    )
-  ) {
+  if (await landed(page, "the fallback's usage", () => page.locator("dd", { hasText: "loading-only" }).isVisible())) {
     await page.getByRole("button", { name: "Clear image fallback" }).click();
     await done(page, "fallback_cleared");
     await landed(page, "the fallback is cleared", () => page.getByText("No image fallback.").first().isVisible());
@@ -259,7 +254,6 @@ let id = "";
   // External references: a catalog item reference (the origin section follows it), then a product
   // reference with options.
   const provider = `smoke-${stamp}`;
-  await page.locator("summary", { hasText: "External Catalog Item References" }).click();
   await dialog(
     page,
     "item-catalog-ref-dialog",
@@ -284,7 +278,6 @@ let id = "";
     await done(page, "catalog_ref_unlinked");
     await landed(page, "unlinked", () => page.getByText("No external catalog item references").first().isVisible());
   }
-  await page.locator("summary", { hasText: "External Product References" }).click();
   const pr = await dialog(
     page,
     "item-product-ref-dialog",
@@ -350,7 +343,6 @@ let id = "";
   }
 
   // A content line: the model item inside the draft.
-  await page.locator("summary", { hasText: /^Contents/ }).click();
   await page.getByRole("button", { name: "Add content line" }).click();
   const cl = page.locator("#item-content-dialog");
   await cl.waitFor({ state: "visible" });
@@ -387,7 +379,6 @@ let id = "";
   await fv.getByRole("button", { name: "Set", exact: true }).click();
   await done(page, "field_set");
   await landed(page, "set without the script", () => page.getByRole("cell", { name: `plain ${stamp}` }).isVisible());
-  await page.locator("summary", { hasText: "Image fallback" }).click();
   await page.getByRole("button", { name: "Set image fallback" }).click();
   const fb = page.locator("#item-fallback-dialog");
   await labelled(fb, "Variants JSON").fill("nope");

@@ -14,7 +14,7 @@ Five surfaces were born as compiled constants and have been migrated onto the sh
 
 These surfaces read a `createPolicyBackedRateLimiter` instance instead of a static `createInMemoryRateLimiter`. Platform Operations owns the single `platform-operations.rate-limits` policy document (see `bounded-contexts/platform-operations/features/rate-limit-policy`), admin-managed via `POST`/`PUT /api/platform/rate-limit-policy` (gated by the `security.manage` permission). Its value carries:
 
-- **Per-surface overrides** (`surfaces.<key>.max` / `.windowMs` / `.disabled`) -- tune or kill-switch one surface without touching any other.
+- **Per-surface overrides** (`surfaces.<key>.max` / `.windowMs` / `.disabled`) -- tune one surface, or turn its limiter off, without touching any other. `disabled: true` removes that surface's limit; it does not close the surface.
 - **`incidentMultiplier`** (0.1-10, default 1) -- a single dial that divides every resolved surface's `max` at once (clamped to a minimum of 1 request). Set it above 1 during a launch wave or abuse spike to tighten everything; below 1 to loosen a specific rollout.
 
 An unset policy resolves every surface to its compiled fallback byte-for-byte, so an empty policy table never breaks the hot path.

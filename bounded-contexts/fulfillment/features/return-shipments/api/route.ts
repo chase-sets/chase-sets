@@ -1,3 +1,4 @@
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { Hono } from "hono";
@@ -137,6 +138,8 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
     if (resolved.outcome !== "resolved") {
       return jsonError("not_found", "Return shipment is not expected at this facility.", 404);
     }
+    const { key: idempotencyKey, error: keyError } = readCommandKey(body.idempotencyKey);
+    if (keyError !== null) return jsonError("validation_failed", keyError, 400);
     try {
       const evidence = (Array.isArray(body.evidence) ? body.evidence : []) as readonly ReturnIntakeEvidenceAttachment[];
       await services.verifyEvidence(facilityId, evidence);
@@ -160,12 +163,12 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
               : []) as readonly ReturnIntakeDiscrepancy[],
             disposition: String(body.disposition ?? "") as never,
             custodyIdentifier: String(body.custodyIdentifier ?? ""),
-            idempotencyKey: String(body.idempotencyKey ?? ""),
+            idempotencyKey,
           },
           metadata: {
             correlationRemedyId: resolved.shipment.remedy_id as never,
             causationId: null,
-            idempotencyKey: String(body.idempotencyKey ?? ""),
+            idempotencyKey,
             policyVersion: "return-intake-v1",
           },
         },
@@ -197,8 +200,11 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
     const facilityId = requiredFacilityId(body.facilityId);
     const resolved = await services.resolveForIntake(c.req.param("returnShipmentId"), facilityId);
     if (resolved.outcome !== "resolved") return jsonError("not_found", "Return shipment was not found.", 404);
+    const { key: correctionId, error: keyError } = readCommandKey(body.correctionId ?? createId("ric"), {
+      name: "The correction id",
+    });
+    if (keyError !== null) return jsonError("validation_failed", keyError, 400);
     try {
-      const correctionId = String(body.correctionId ?? createId("ric"));
       const result = await services.commandHandler({
         streamId: services.streamIdFor(resolved.shipment.return_shipment_id),
         context,

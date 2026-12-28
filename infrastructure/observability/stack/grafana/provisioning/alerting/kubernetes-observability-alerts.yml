@@ -36,6 +36,8 @@ groups:
               refId: C
               type: classic_conditions
         for: 5m
+        # absent() returns nothing while telemetry arrives, so an empty result is the healthy one.
+        noDataState: OK
         labels:
           severity: critical
           environment: staging
@@ -70,6 +72,8 @@ groups:
               refId: C
               type: classic_conditions
         for: 5m
+        # absent() returns nothing while telemetry arrives, so an empty result is the healthy one.
+        noDataState: OK
         labels:
           severity: critical
           environment: production

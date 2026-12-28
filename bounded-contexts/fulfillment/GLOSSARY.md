@@ -16,6 +16,41 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Unshipped Orders
+
+**Unshipped Orders** are counts of what a seller still has to ship: each channel's orders that the channel shows as not shipped and that were not marked shipped here, and Shipments of Chase Sets orders that have not left. An operator sees them before closing the account. Orders that cannot be counted are never shown as none.
+
+## Corrected Ship-To Address
+
+A **Corrected Ship-To Address** is where a seller says a channel order really ships, kept beside the marketplace's address and never in place of it. It exists only for an order whose address Chase Sets holds from the seller's own read and whose label is bought here, and only until that label is bought: a label that is bought, being bought or not yet known keeps the address it was reviewed with.
+
+Notes:
+
+- The marketplace's address is the original. It is read again each time and is never changed or copied; the correction keeps a hash of the address it corrects.
+- A correction applies only while the marketplace still gives the address that was corrected. When the marketplace gives another one, the order gets no label until the seller chooses the marketplace's new address or keeps their own. When the address it gives is the corrected address itself, nothing is left to choose and the order ships to it.
+- Saving, changing or taking back a correction voids any review that held the order, and an order whose address no longer matches the others leaves their combined package.
+- Each change records who made it, when and which parts changed. The address itself is never put in an event.
+- A change names the marketplace address the seller was shown. One made while the marketplace gives another is refused, so a seller corrects, keeps or chooses only against an address they have seen.
+- A correction is kept no longer than the marketplace's own read of the address it stands beside: its row is deleted 90 days after Chase Sets received the latest read of that address, or once the seller's account is closed. It is shown only beside that address.
+- The record of a change outlives the row. An order whose last recorded change gave an address that is no longer kept gets no label until the seller enters it again or chooses the marketplace's address: the marketplace's address is never used in place of the one the seller last chose.
+
+## Another Label
+
+**Another Label** is one more label a seller buys for a channel order whose label is already bought here: a replacement for it (lost or damaged) or a label for a second box. It is a purchase of its own and never a retry of the first. The seller asks for it from the bought label, says why, sees its price on a review of its own and confirms that review.
+
+Notes:
+
+- It is offered only for an order that is not marked shipped, whose bought labels each hold that order alone, and while no purchase or void for the order is unsettled. A replacement needs exactly one standing label, which it names.
+- A confirmed purchase that never started is bought only while its price is at most 15 minutes old, and only when the seller asks again: its page never continues by itself. Until it starts the seller can drop it. Dropping it and starting it take the same claim, so only one of them happens. An older one is not bought: the seller sees the price again on a new review, and the worker closes it. Either way nothing was charged, and the label it would have replaced can ship again.
+- It goes to the order's address. An address cannot be corrected while a label stands, so a wrong address is fixed by voiding the label and buying a first label again.
+- The confirmed intent identifies the purchase. It names why the label is bought and the labels the order had when it was reviewed, and its purchase holds a label target made from those labels. The same confirmation sent again returns the same label, of every confirmation made from the same labels one buys, and one made from labels that have changed since buys nothing and gets a new review.
+- Every purchase, a first label or another, reads the labels of every order in its package again once it is claimed and fenced, before the carrier is asked. It buys only if what stands is what its review saw: a first label when no other label of those orders is held or stands, another label when the labels are the ones it names and no void was asked for. Otherwise it closes without buying.
+- Another label ships as a Channel Package of its own. The order's first label keeps the package the order names. Each package sends its own tracking number to the sales channel when it is marked shipped. The order is marked shipped once, and at most one shipped message goes to the buyer.
+- A label is replaced from the moment a purchase that names it is recorded, until that purchase closes without buying or its label is given up. A replaced label does not ship, so its tracking number is never sent, and its batch's label sheet leaves it out. Marking a label shipped and buying its replacement take turns on the label's ledger row: a replacement is not bought for a label already marked shipped. The replaced label stays bought until the seller voids it. A void is always a separate action on one label.
+- A second box is bought without knowing which cards are in it. Its label buys no insurance, its packing slip lists no cards, and its price is for the whole order's weight unless the seller weighs the box.
+- An eBay order is not offered a second box. What eBay is sent for a shipped order names every line of it, and a second number sent that way takes the place of the first. With replacements only, exactly one label of an eBay order can be marked shipped, so one number is ever sent.
+- Each label is one purchase in the postage ledger, so its charge, its refund and the order's postage cost count it once.
+
 ## Channel Shipping Preferences
 
 **Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
@@ -67,10 +102,12 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 
 Notes:
 
-- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later.
+- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how the refund of a `void-label` or `orphan-label-void` stands before it requests one, and closes one whose postage account has not been the configured one for 48 hours.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one, and a label the provider sold without the insurance the purchase asked for. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
+- The labels support asks for on a Return Shipment have a ledger of their own. A purchase whose answer was lost stays open for 30 minutes after it was started while its label is looked for. One that another postage account started, or that names a label nobody can look up, stays open for 48 hours and then closes as `failed`, and the Return Shipment records `label-purchase-unconfirmed` for support to check. The ledger's `orphan-label-void` gives back a label found for a return that closed without it or already has another one. The purchase stays `succeeded`, because the label was bought. The void is asked about once a day until the provider decides, and a refused refund is recorded on the Return Shipment as `unused-label-refund-refused`. When another postage account is configured and the one that bought the label has not touched the void for 48 hours, the void closes unasked and the Return Shipment records `unused-label-account-changed`. A Return Shipment that has a label of its own, in use or voided, records none of these reasons. The row keeps the reason, and the job also logs one that has to be checked in another account.
 
 ## Package Plan
 

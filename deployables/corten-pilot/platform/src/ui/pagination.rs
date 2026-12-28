@@ -1,4 +1,4 @@
-// corten ui 0.1.0: pagination c1b40bb05edff1a0
+// corten ui 0.7.0: pagination c1b40bb05edff1a0
 //! Links to the pages of a list. `link` builds a page's typed route (the list's route with its
 //! page), so every link is a plain link that works without JavaScript and cannot point at a page
 //! that does not exist. The labels are the app's, in its language:

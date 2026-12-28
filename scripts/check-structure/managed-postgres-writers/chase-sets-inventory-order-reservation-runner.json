@@ -4,10 +4,10 @@
   "manifest": "f7f802eef7463d2809208d7fd28061d6762f4f889c3911bbc6e9ee5190e61cb9",
   "consumers": {
     "examples/inventory_order_reservation_runner_parity.rs": "4ec9b5ea87edfdc5efb83fd3a2bf38812d7b000864c5a86e59f1f2202afb8650",
-    "src/lib.rs": "2706652600ba4d0acd18667ba92b686ffd6b27e83435143509d1b7d9a54f3b56",
-    "src/postgres.rs": "d3d2699875d2e1a69af1f80b1cd6d60ec29e5218fc14bf7b81a5244a29689c6d",
-    "src/receipt.rs": "293e6dd7d98c13f45877b3e58670af39f01aebd30442fc56a9a18e433a2ac959",
-    "src/stock.rs": "991a60472015e26cbd8648b95573010a8c13da90f0c608178222be3194ef2213",
-    "src/tests.rs": "fecbb58a3add78f86910e4185e03f8fbb38c20c314282d50a9660c9eaf071c7b"
+    "src/lib.rs": "1f761f2a501b5afdbae6935393f637afc3bb159e143cda5bd15ec7dc7bf152d0",
+    "src/postgres.rs": "c8d5864936730fa6f904fcd1a9290c8beadecd17c7af45fe0f29aca5b06df6ef",
+    "src/receipt.rs": "91d7b6fcf52655a7e06f913366139ed0837eccaef21302e9e94519cf1f42a45d",
+    "src/stock.rs": "5db438f0306b2be9fe457c36da7cbfd666254caca70b11189ab3ebf5b3aa51e4",
+    "src/tests.rs": "9fb6b4c30886e82ecc4cb82161b31bf6f9f2b1b95e5bf66aad06e385727fbecb"
   }
 }

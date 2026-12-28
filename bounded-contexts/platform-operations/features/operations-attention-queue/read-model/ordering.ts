@@ -32,6 +32,7 @@ export type OperationsAttentionSourceId =
   | "wake-stalled-job"
   | "support-request-deadline"
   | "reported-content-response"
+  | "order-payment-overdue"
   | "platform-feedback-unreviewed";
 
 // The thing that needs an operator's attention.
@@ -41,6 +42,7 @@ export type OperationsAttentionEntity =
   | "wake-job"
   | "support-request"
   | "reported-content"
+  | "order"
   | "platform-feedback";
 
 // The existing admin surface an item routes to, opened in one click.
@@ -48,11 +50,13 @@ export type OperationsAttentionSurfaceId =
   | "projection-operations"
   | "support-operations"
   | "platform-feedback"
-  | "reported-content";
+  | "reported-content"
+  | "support-reference-lookup";
 
 export type OperationsAttentionSourceDescriptor = Readonly<{
   id: OperationsAttentionSourceId;
-  // The platform-operations slice that owns the underlying read model.
+  // The platform-operations slice that owns the underlying read model or, for
+  // another context's read, the slice that resolves the item.
   ownerSlice: string;
   entity: OperationsAttentionEntity;
   // The admin surface an item deep-links to.
@@ -119,6 +123,15 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
     buildHref: (entityId) => `/support/requests?requestId=${encodeURIComponent(entityId)}`,
   },
   {
+    id: "order-payment-overdue",
+    ownerSlice: "support-reference-lookup",
+    entity: "order",
+    surface: "support-reference-lookup",
+    peakSeverity: "critical",
+    requiredPermission: "support.platform.manage",
+    buildHref: (entityId) => `/support/reference-lookup?reference=${encodeURIComponent(entityId)}`,
+  },
+  {
     id: "platform-feedback-unreviewed",
     ownerSlice: "platform-feedback",
     entity: "platform-feedback",
@@ -133,11 +146,12 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
 // (a poisoned or blocked projection) and stalled wake work outrank an unreviewed
 // feedback note — the policy the operator surface presents.
 export const OPERATIONS_ATTENTION_SOURCE_PRIORITY: Readonly<Record<OperationsAttentionSourceId, number>> = {
-  "projection-poison-event": 6,
-  "projection-blocked-stream": 5,
-  "wake-stalled-job": 4,
-  "support-request-deadline": 2,
-  "reported-content-response": 3,
+  "projection-poison-event": 7,
+  "projection-blocked-stream": 6,
+  "wake-stalled-job": 5,
+  "reported-content-response": 4,
+  "support-request-deadline": 3,
+  "order-payment-overdue": 2,
   "platform-feedback-unreviewed": 1,
 };
 

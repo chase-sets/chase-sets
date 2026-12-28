@@ -690,16 +690,19 @@ it.skipIf(!config)(
         expect(await counts(native)).toEqual(await counts(inc));
       }
       // Settlement's facts from an index on: the account or reserve, the kind,
-      // and the direction, the amount and whether the funds are pending.
+      // the direction, the amount, whether the funds are pending and what came
+      // out of each lot of added funds.
       const moved = async (after = 0) =>
         (await events(native)).slice(after).map((event) => {
           const data = JSON.parse(event.payload) as Record<string, unknown>;
+          const portions = (data.prepaidPortions ?? []) as { fundingId: string; amount: string }[];
           return [
             event.stream_id.replace(/^settlement\.(wallet-acc_|protection-)/u, ""),
             event.event_type.split(".")[2],
             data.direction,
-            data.amount ?? data.balanceAmount,
+            data.amount ?? data.balanceAmount ?? data.availableAmount,
             data.fundsStatus === "pending" ? "pending" : undefined,
+            ...portions.map(({ fundingId, amount }) => fundingId + ":" + amount),
           ]
             .filter((said) => said !== undefined)
             .join(" ");
@@ -1089,6 +1092,152 @@ it.skipIf(!config)(
         await parity();
         console.info("j: a payment, its wallets and its ledger row commit together");
 
+        // A payment's credit spends exactly what its hold set aside, of money
+        // the buyer added by card and of earnings. A credit above its hold takes
+        // the rest from money nothing has set aside, and so does one whose hold
+        // is not there.
+        const buying = (account: string) => {
+          const buyer = { buyerAccountId: "acc_" + account };
+          const to = (type: string, data: object) =>
+            stored(wallet(account), "settlement.wallet." + type, { accountId: "acc_" + account, ...data });
+          const lot = (fundingId: string, requestedAmount: string, grossAmount: string, day: number) =>
+            to("prepaid-funded.v1", {
+              fundingId,
+              ledgerEntryId: "led_wallet_funding_" + fundingId,
+              requestedAmount,
+              feeAmount: "0.50",
+              grossAmount,
+              currencyCode: "usd",
+              capturedAt: at(day),
+            });
+          const setAside = (id: string, amount: string, portions: Record<string, string>) =>
+            to("spend-hold-placed", {
+              holdId: "hold_balance_credit_pay_" + id,
+              paymentId: "pay_" + id,
+              amount,
+              currencyCode: "usd",
+              placedAt: at(3),
+              expiresAt: null,
+              prepaidPortions: Object.entries(portions).map(([fundingId, part]) => ({ fundingId, amount: part })),
+            });
+          const credited = async (id: string, balanceCreditAmount: string) => {
+            const sellers = [payout(id, "v", 1000)];
+            await created(id, sellers, { ...buyer, balanceCreditAmount });
+            return sellers;
+          };
+          const pays = async (id: string, amount: string) =>
+            captured(id, await credited(id, amount), { ...buyer, balanceCreditAmount: amount });
+          const since = async (after: number) => (await moved(after)).filter((line) => line.startsWith(account + " "));
+          return { buyer, to, lot, setAside, credited, pays, since };
+        };
+        const payer = buying("payer");
+        await opened("payer");
+        await payer.to("ledger-entry-posted", entry("payer", { amount: "20.00" }));
+        await payer.lot("wfp_1", "3.00", "3.50", 1);
+        await payer.lot("wfp_2", "12.00", "12.50", 2);
+        await payer.setAside("p1", "12.00", { wfp_1: "3.00", wfp_2: "4.00" });
+        await payer.setAside("p2", "4.00", { wfp_2: "4.00" });
+        await payer.setAside("p3", "3.00", { wfp_2: "2.00" });
+        let spending = await size();
+        for (const [id, amount] of [
+          ["p1", "12.00"],
+          ["p2", "5.00"],
+          ["p4", "1.00"],
+        ] as const)
+          await payer.pays(id, amount);
+        note("p", await probe());
+        await ts();
+        await parity();
+        expect(await payer.since(spending)).toEqual([
+          "payer ledger-entry-posted debit 12.00 wfp_1:3.00 wfp_2:4.00",
+          "payer spend-hold-released 12.00",
+          "payer ledger-entry-posted debit 5.00 wfp_2:5.00",
+          "payer spend-hold-released 4.00",
+          "payer ledger-entry-posted debit 1.00 wfp_2:1.00",
+        ]);
+        // A lost card dispute waits for the last hold on its lot. The payment
+        // that ends the hold takes the money back, below zero with its fee.
+        await payer.to("prepaid-dispute-lost-recorded.v1", {
+          disputeId: "dp_2",
+          fundingId: "wfp_2",
+          disputeAmount: "12.00",
+          disputeFeeAmount: "15.00",
+          currencyCode: "usd",
+          recordedAt: at(6),
+        });
+        spending = await size();
+        await payer.credited("p3", "3.00");
+        await failed("p3", { ...payer.buyer, balanceCreditAmount: "3.00" });
+        note("p-disputed", await probe());
+        await ts();
+        await parity();
+        expect(await payer.since(spending)).toEqual([
+          "payer spend-hold-released 3.00",
+          "payer prepaid-clawed-back 10.00 wfp_2:2.00",
+          "payer ledger-entry-posted debit 10.00",
+          "payer ledger-entry-posted debit 15.00",
+          "payer negative-balance-entered -10.00",
+        ]);
+        console.info("p: added funds spent as they were set aside, and taken back for a lost dispute");
+
+        // A refund's wallet part goes back to the buyer once, however often the
+        // refund is told, and to the added funds it came from first.
+        const back = buying("back");
+        const returned = (id: string, of: string, amount: string) =>
+          completed(id, of, 1500, { ...back.buyer, balanceCreditRefundAmount: amount });
+        await opened("back");
+        await back.to("ledger-entry-posted", entry("back", { amount: "10.00" }));
+        await back.lot("wfp_3", "8.00", "8.50", 1);
+        await back.setAside("r1", "12.00", { wfp_3: "8.00" });
+        spending = await size();
+        await back.pays("r1", "12.00");
+        for (const [id, amount] of [
+          ["r1_a", "5.00"],
+          ["r1_a", "5.00"],
+          ["r1_b", "7.00"],
+        ] as const)
+          await returned(id, "r1", amount);
+        note("r", await probe());
+        await ts();
+        await parity();
+        expect(await back.since(spending)).toEqual([
+          "back ledger-entry-posted debit 12.00 wfp_3:8.00",
+          "back spend-hold-released 12.00",
+          "back ledger-entry-posted credit 5.00 wfp_3:5.00",
+          "back ledger-entry-posted credit 7.00 wfp_3:3.00",
+        ]);
+        // A capture is recorded after its hold ended and the balance went
+        // elsewhere, so the buyer owes the rest until a refund returns it.
+        await back.setAside("r2", "15.00", { wfp_3: "8.00" });
+        await back.to("spend-hold-released", {
+          holdId: "hold_balance_credit_pay_r2",
+          paymentId: "pay_r2",
+          amount: "15.00",
+          reason: "expired",
+          releasedAt: at(4),
+        });
+        const elsewhere = { ledgerEntryId: "led_elsewhere", kind: "payout", direction: "debit", amount: "9.00" };
+        await back.to("ledger-entry-posted", entry("back", elsewhere));
+        spending = await size();
+        await back.pays("r2", "15.00");
+        await returned("r2_a", "r2", "15.00");
+        // For the refunds that are refused below.
+        await paid("r3", [payout("r3", "v", 1000)], back.buyer);
+        await back.pays("r4", "2.00");
+        await returned("r4_a", "r4", "1.00");
+        note("r-short", await probe());
+        await ts();
+        await parity();
+        expect(await back.since(spending)).toEqual([
+          "back ledger-entry-posted debit 15.00 wfp_3:8.00",
+          "back negative-balance-entered -6.00",
+          "back ledger-entry-posted credit 15.00 wfp_3:8.00",
+          "back negative-balance-recovered 1.00",
+          "back ledger-entry-posted debit 2.00 wfp_3:2.00",
+          "back ledger-entry-posted credit 1.00 wfp_3:1.00",
+        ]);
+        console.info("r: applied balance returned once, and a capture its hold no longer covers");
+
         // Shapes this port leaves to the incumbent stall the group before the
         // fact until they are mended: a release without its time, an id and a
         // list of another type, a time only V8 reads and a payload that is no
@@ -1164,6 +1313,12 @@ it.skipIf(!config)(
         await created("q9", one("q9"));
         await disputed("q9", 500, { disputedAt: "infinity" });
         await paid("q10", one("q10", { marketplaceSalesFeeAmount: "9.00", marketplaceSalesFeeLines: [line] }));
+        // A wallet part of a refund without an id, above what its payment applied,
+        // of a payment that applied none, and told again with another amount.
+        await refunded("r1", 1500, { ...back.buyer, balanceCreditRefundAmount: "1.00" });
+        await returned("r2_b", "r2", "0.01");
+        await returned("r3_a", "r3", "1.00");
+        await returned("r4_a", "r4", "2.00");
         await paid("k1", [payout("k1", "k", 1000)]);
         // Last, because both sides spend positions before these are refused: a
         // reservation the reserve does not know, and an order whose contribution
@@ -1253,15 +1408,19 @@ it.skipIf(!config)(
         "i-again=applied 60 0",
         "j-refused=page refused",
         "j-again=applied 62 2",
+        "p=applied 68 6",
+        "p-disputed=applied 70 2",
+        "r=applied 75 5",
+        "r-short=applied 83 8",
         "s-untimed=page refused",
         "s-id=page refused",
         "s-list=page refused",
         "s-time=page refused",
         "s-data=source refused",
         "s-data-incumbent=stalled",
-        "s-mended=applied 69 1",
-        "d=applied 95 26",
-        'd-blocked=[["q1",0],["q10",0],["q11",0],["q12",0],["q2",1],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
+        "s-mended=applied 90 1",
+        "d=applied 120 30",
+        'd-blocked=[["q1",0],["q10",0],["q11",0],["q12",0],["q2",1],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0],["r1",0],["r2",0],["r3",0],["r4",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
         "d-retry-none=already resolved",

@@ -56,6 +56,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "shipping-measure-missing":
       case "certification-number-required":
       case "certification-number-invalid":
+      case "quantity-exceeds-stock":
       case "command-rejected":
         return error.code;
       default:

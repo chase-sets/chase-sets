@@ -534,6 +534,73 @@ describe("candidate promotion application versioning", () => {
     },
   );
 
+  it.each([
+    { name: "a passing append conflict", code: "concurrency_conflict", attemptCount: 1, retried: true },
+    { name: "a passing database lock timeout", code: "55P03", attemptCount: 4, retried: true },
+    { name: "an append conflict on its last attempt", code: "concurrency_conflict", attemptCount: 5, retried: false },
+    { name: "an error that will not pass", code: "infrastructure_failure", attemptCount: 1, retried: false },
+  ])("returns the unit to the queue only while a conflict can still pass: $name", async (input) => {
+    const candidateId = "cand_synthetic";
+    const jobKind = catalogMergeCandidatePromotionApplicationJobKind;
+    const job = {
+      ...record(jobKind, { promotionApplicationVersion: 1 }, []),
+      eventContext: context,
+      status: "running",
+    };
+    const releaseClaim = vi.fn(async () => true);
+    const recordTerminal = vi.fn(async () => "recorded" as const);
+    const recordBulkReviewWorkUnit = vi.fn();
+    const failure = Object.assign(new Error("Synthetic conflict."), { code: input.code });
+    const runtime = createSourceObservationMergeCandidateBulkJobRuntime({
+      deps: {
+        eventStore: { readStream: vi.fn().mockRejectedValue(failure) },
+        sourceObservationTelemetry: { recordBulkReviewWorkUnit },
+      },
+      workUnitStore: {
+        claimNext: async () => ({
+          claim: {
+            job,
+            unit: { unitId: candidateId, attemptCount: input.attemptCount, payload: { candidateId } },
+            claimOwnerId: "worker",
+            claimToken: "token",
+          },
+        }),
+        releaseClaim,
+        recordTerminal,
+      },
+      mergeCandidates: {},
+    } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
+
+    const processed = await runtime.processNextCatalogMergeCandidateBulkJob({
+      claimOwnerId: "worker",
+      claimTtlMs: 60_000,
+    });
+
+    if (input.retried) {
+      expect(processed).toBe(0);
+      expect(releaseClaim).toHaveBeenCalledExactlyOnceWith({
+        jobId: job.jobId,
+        unitId: candidateId,
+        claimOwnerId: "worker",
+        claimToken: "token",
+      });
+      expect(recordTerminal).not.toHaveBeenCalled();
+    } else {
+      expect(processed).toBe(1);
+      expect(releaseClaim).not.toHaveBeenCalled();
+      expect(recordTerminal).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          state: "failed",
+          errorMessage: "Synthetic conflict.",
+          unitResult: expect.objectContaining({ failureDiagnosticCode: "unexpected-promotion-error" }),
+        }),
+      );
+    }
+    expect(recordBulkReviewWorkUnit).toHaveBeenCalledExactlyOnceWith({
+      jobKind: "merge-candidate-promote",
+      result: input.retried ? "released" : "failed",
+    });
+  });
   it("keeps reference-only skipped outcomes readable and counted as skipped, beside results that omit disposition", () => {
     const outcomes = [
       unapplied("cand_omitted", "skipped-not-eligible"),

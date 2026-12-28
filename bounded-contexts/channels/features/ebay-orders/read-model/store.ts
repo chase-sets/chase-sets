@@ -101,14 +101,21 @@ export async function endEbayListingSales(
   );
 }
 
-/** Forgets a disconnected account's orders. Sales already in Inventory stay there. */
+/** Forgets a disconnected account's orders, finished or not. Sales already in Inventory stay there. */
 export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
-  for (const table of [
-    "channels_ebay_order_reads",
-    "channels_ebay_order_lines",
-    "channels_ebay_sale_links",
-    "channel_order_attention",
-  ])
+  // Ends a read in progress, so nothing changes after the count.
+  await db.query("DELETE FROM channels_ebay_order_reads WHERE connection_id=$1", [connectionId]);
+  const { rows } = await db.query<{ openOrders: number; unrecordedSales: number }>(
+    `SELECT (SELECT count(*)::int FROM channel_fulfillment_orders
+         WHERE connection_id=$1 AND ${openEbayOrderSql}) AS "openOrders",
+       (SELECT count(*)::int FROM channels_ebay_order_lines
+         WHERE connection_id=$1 AND checked_at IS NULL AND NOT cancelled AND state<>'recorded') AS "unrecordedSales"`,
+    [connectionId],
+  );
+  const unfinished = rows[0];
+  if (unfinished && (unfinished.openOrders || unfinished.unrecordedSales))
+    console.warn("[channels] a disconnect forgets unfinished eBay orders", { connectionId, ...unfinished });
+  for (const table of ["channels_ebay_order_lines", "channels_ebay_sale_links", "channel_order_attention"])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
   // Orders already handed to shipping keep their identity but are no longer work to do here.
   await db.query(

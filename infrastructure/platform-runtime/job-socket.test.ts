@@ -70,11 +70,16 @@ describe("scheduled job sockets", () => {
     expect(jobHostFingerprint({ ...input, furtherContextNames: ["discovery"] })).toBe(
       LINE.replace(" control=", " discovery=discovery_db.discovery.discovery_role@localhost:5433 control="),
     );
+    // A lane of durable work has its TypeScript runner's name, and so its lease.
+    const lane = "job:marketplace.example-jobs.lane-1";
+    expect(jobHostFingerprint({ ...input, job: lane })).toBe(LINE.replaceAll(JOB, lane));
     for (const bad of [
       { build: "not a build" },
       { job: "" },
       { job: "Marketplace.sweep" },
       { job: "marketplace sweep" },
+      { job: "job:" },
+      { job: "job:job:marketplace.example-jobs.lane-1" },
       { targetContextName: "control" },
       { targetContextName: "ordering" },
       { targetContextName: "toString" },

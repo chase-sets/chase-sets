@@ -95,12 +95,18 @@ impl Projection for MeasureResolution {
             return Err(Error::Source);
         }
         let id = item_id(&row.stream).map_err(stopped)?;
+        if ready(handler, id).await?.is_none() {
+            return Ok(());
+        }
+        let stream = publication_stream(id);
+        let history = handler.target_stream(&stream).await?;
+        // As the incumbent, the rows to resolve are read after the stream: a
+        // publication another writer makes from newer rows meanwhile then
+        // fails the append instead of being replaced with older measures.
         let Some(item) = ready(handler, id).await? else {
             return Ok(());
         };
         let products = resolve(&item, &profiles(handler).await?).map_err(stopped)?;
-        let stream = publication_stream(id);
-        let history = handler.target_stream(&stream).await?;
         let decided = publish(id, &history, products).map_err(stopped)?;
         if decided.is_empty() {
             return Ok(());

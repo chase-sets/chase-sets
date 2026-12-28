@@ -1,8 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile, execFileSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildProductionMarkerRecoveryReceipt, main } from "./production-marker-recovery-receipt.mjs";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
+import { buildProductionMarkerRecoveryReceipt, publishReceipt } from "./production-marker-recovery-receipt.mjs";
 import { admitPriorProductionJob } from "./production-release-marker.mjs";
 
 const run = {
@@ -287,10 +290,14 @@ describe("production marker recovery receipt for a cancelled job", () => {
         vi.stubEnv("GITHUB_REPOSITORY", "synthetic/receipt");
         vi.stubGlobal(
           "fetch",
-          vi.fn(async () => new Response(JSON.stringify({ jobs }), { status: 200 })),
+          vi.fn(async (url) => Response.json(url.includes("/jobs?") ? { jobs } : sourceRun)),
         );
-        await writeFile(join(root, "event.json"), JSON.stringify({ workflow_run: sourceRun }));
-        await main({ eventPath: join(root, "event.json"), outPath: join(root, "receipt.json"), token: "synthetic" });
+        await publishReceipt({
+          sourceRunId: sourceRun.id,
+          sourceAttempt: sourceRun.run_attempt,
+          outPath: join(root, "receipt.json"),
+          token: "synthetic",
+        });
         return JSON.parse(await readFile(join(root, "receipt.json"), "utf8"));
       } finally {
         await rm(root, { recursive: true, force: true });
@@ -313,5 +320,210 @@ describe("production marker recovery receipt for a cancelled job", () => {
         "marker-recovery-production-job-missing-or-duplicate",
       );
     });
+  });
+});
+
+const readWorkflow = async (name) => parse(await readFile(resolve(".github/workflows", name), "utf8"));
+const bash =
+  process.platform === "win32"
+    ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+    : "bash";
+
+function evaluate(expression, contexts) {
+  const names = ["github", "inputs", "matrix", "needs", "runner", "steps"];
+  const source = expression.replaceAll(/'[^']*'|\.(?=[a-zA-Z_])/g, (part) => (part === "." ? "?." : part));
+  const format = (text, ...values) => text.replaceAll(/\{(\d)\}/g, (_, index) => values[index]);
+  return new Function(...names, "format", "fromJSON", "always", `return (${source});`)(
+    ...names.map((name) => contexts[name]),
+    format,
+    JSON.parse,
+    () => true,
+  );
+}
+function interpolate(value, contexts) {
+  const whole = /^\$\{\{([^}]*)\}\}$/.exec(String(value).trim());
+  if (whole) return evaluate(whole[1], contexts);
+  return String(value).replaceAll(/\$\{\{([\s\S]*?)\}\}/g, (_, expression) => evaluate(expression, contexts) ?? "");
+}
+
+// Runs the workflow's own steps in order against a local GitHub API, as a runner would.
+describe("production marker recovery receipt workflow", () => {
+  const token = "synthetic-token";
+  let root, server, api, runs, artifacts, workflow, passes;
+
+  const failedRun = (id, patch = {}) => ({ ...run, id, updated_at: new Date().toISOString(), ...patch });
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "marker-receipt-workflow-"));
+    await mkdir(join(root, "scripts"));
+    await cp(
+      resolve("scripts/production-marker-recovery-receipt.mjs"),
+      join(root, "scripts/production-marker-recovery-receipt.mjs"),
+    );
+    workflow = await readWorkflow("platform-production-marker-recovery-receipt.yml");
+    [runs, artifacts, passes] = [[], [], 0];
+    server = createServer((request, response) => {
+      const url = new URL(request.url, "http://localhost");
+      const path = url.pathname.replace("/repos/synthetic/receipt/actions/", "");
+      const [, id, detail] = /^runs\/(\d+)(?:\/attempts\/1)?(\/jobs)?$/.exec(path) ?? [];
+      const found = runs.find((candidate) => String(candidate.id) === id);
+      let body;
+      if (request.headers.authorization !== `Bearer ${token}`) body = undefined;
+      else if (path === "workflows/platform-production.yml/runs")
+        body = {
+          workflow_runs: runs.filter((candidate) => candidate.conclusion === url.searchParams.get("status")),
+        };
+      else if (path === "artifacts")
+        body = { artifacts: artifacts.filter(({ name }) => name === url.searchParams.get("name")) };
+      else if (found) body = detail ? { jobs: [detailedJob("failure")] } : found;
+      response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+      response.end(JSON.stringify(body ?? {}));
+    });
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    api = `http://127.0.0.1:${server.address().port}`;
+  });
+  afterEach(async () => {
+    await new Promise((done) => server.close(done));
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function runStep(step, contexts, eventPath) {
+    const output = join(root, "output");
+    await writeFile(output, "");
+    const env = {
+      ...process.env,
+      ...Object.fromEntries(
+        Object.entries(step.env ?? {}).map(([name, value]) => [name, String(interpolate(value, contexts) ?? "")]),
+      ),
+      // GitHub sets these after a step's own env, so a step cannot replace them.
+      GITHUB_API_URL: api,
+      GITHUB_EVENT_NAME: contexts.github.event_name,
+      GITHUB_EVENT_PATH: eventPath,
+      GITHUB_OUTPUT: output,
+      GITHUB_REPOSITORY: "synthetic/receipt",
+      GITHUB_STEP_SUMMARY: join(root, "summary"),
+      RUNNER_TEMP: root,
+    };
+    await new Promise((done, fail) => {
+      execFile(bash, ["-e", "-c", interpolate(step.run, contexts)], { cwd: root, env }, (error, _out, stderr) =>
+        error ? fail(new Error(`${step.name}: ${stderr}`)) : done(),
+      );
+    });
+    const lines = (await readFile(output, "utf8")).split("\n").filter(Boolean);
+    return Object.fromEntries(
+      lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    );
+  }
+
+  // Returns the receipts one event publishes, by artifact name.
+  async function fire(eventName, event) {
+    const eventPath = join(root, "event.json");
+    await writeFile(eventPath, JSON.stringify(event));
+    passes += 1;
+    const contexts = {
+      github: { event_name: eventName, event, event_path: eventPath, token, run_id: passes, run_attempt: 1 },
+      inputs: event.inputs ?? {},
+      runner: { temp: root },
+      needs: {},
+    };
+    const published = {};
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if ([job.needs ?? []].flat().some((name) => !contexts.needs[name])) continue;
+      if (job.if && !evaluate(job.if, contexts)) continue;
+      const entries = job.strategy ? interpolate(job.strategy.matrix.source, contexts) : [undefined];
+      for (const source of entries) {
+        const scope = { ...contexts, matrix: { source }, steps: {} };
+        for (const step of job.steps) {
+          if (step.if && !evaluate(step.if, scope)) continue;
+          if (step.run) {
+            const outputs = await runStep(step, scope, eventPath);
+            if (step.id) scope.steps[step.id] = { outputs };
+          } else if (step.uses.startsWith("actions/upload-artifact@")) {
+            const name = interpolate(step.with.name, scope);
+            published[name] = JSON.parse(await readFile(join(root, step.with.path), "utf8"));
+            await rm(join(root, step.with.path));
+            artifacts.push(artifact(name));
+          }
+        }
+        contexts.needs[id] = {
+          outputs: Object.fromEntries(
+            Object.entries(job.outputs ?? {}).map(([name, value]) => [name, interpolate(value, scope)]),
+          ),
+        };
+      }
+    }
+    return published;
+  }
+  const artifact = (name, patch = {}) => ({
+    name,
+    expired: false,
+    workflow_run: { head_branch: "main", head_repository_id: 1, repository_id: 1, ...patch },
+  });
+  const finished = (name, event) => ({ workflow_run: { id: 9, name, event, conclusion: "success" } });
+  const mergeGroup = finished("Platform PR", "merge_group");
+
+  it("publishes the receipt an operator asks for", async () => {
+    runs = [failedRun(101), failedRun(102, { conclusion: "cancelled" })];
+    const receipts = await fire("workflow_dispatch", { inputs: { source_run_id: "101" } });
+    expect(Object.values(receipts).map(({ source }) => source.runId)).toEqual([101]);
+    expect(Object.values(receipts)[0].eligibility).toMatchObject({ eligible: true, admission: "marker-failure" });
+    const cancelled = await fire("workflow_dispatch", { inputs: { source_run_id: "102" } });
+    expect(Object.values(cancelled).map(({ source }) => source.runId)).toEqual([102]);
+  }, 30_000);
+
+  it("publishes a failed automatic deploy once, on the next merge group, without an event from that deploy", async () => {
+    runs = [failedRun(101), failedRun(102), failedRun(103, { conclusion: "success" })];
+    const receipts = await fire("workflow_run", mergeGroup);
+    expect(Object.keys(receipts)).toEqual(["production-marker-recovery-101-1", "production-marker-recovery-102-1"]);
+    expect(await fire("workflow_run", mergeGroup)).toEqual({});
+    runs.push(failedRun(104));
+    expect(Object.keys(await fire("schedule", {}))).toEqual(["production-marker-recovery-104-1"]);
+  }, 30_000);
+
+  it("ignores old failures, and receipts that main did not publish", async () => {
+    runs = [failedRun(101), failedRun(102), failedRun(103), failedRun(104, { updated_at: "2020-01-01T00:00:00Z" })];
+    artifacts = [
+      artifact("production-marker-recovery-101-1", { head_branch: "codex/other" }),
+      artifact("production-marker-recovery-102-1", { head_repository_id: 2 }),
+      { ...artifact("production-marker-recovery-103-1"), expired: true },
+    ];
+    expect(Object.keys(await fire("workflow_run", mergeGroup))).toEqual(
+      [101, 102, 103].map((id) => `production-marker-recovery-${id}-1`),
+    );
+  }, 30_000);
+
+  it("does nothing for an ordinary pull request, and never lets one replace a waiting pass", async () => {
+    runs = [failedRun(101)];
+    const pullRequest = finished("Platform PR", "pull_request");
+    expect(await fire("workflow_run", pullRequest)).toEqual({});
+    const group = (event_name, event) =>
+      interpolate(workflow.concurrency.group, {
+        github: { event_name, event, run_id: 7 },
+        inputs: event.inputs ?? {},
+      });
+    const prefix = "platform-production-marker-recovery-receipt-";
+    expect(group("workflow_run", pullRequest)).toBe(`${prefix}ignored-7`);
+    expect(group("workflow_run", mergeGroup)).toBe(`${prefix}automatic`);
+    expect(group("workflow_run", finished("Platform Deploy", "workflow_dispatch"))).toBe(`${prefix}automatic`);
+    expect(group("schedule", {})).toBe(`${prefix}automatic`);
+    expect(group("workflow_dispatch", { inputs: { source_run_id: "101" } })).toBe(`${prefix}101`);
+  }, 30_000);
+
+  it("refuses a run id that is not a number", async () => {
+    await expect(fire("workflow_dispatch", { inputs: { source_run_id: "101/../102" } })).rejects.toThrow(
+      "marker-recovery-run-id-invalid",
+    );
+  }, 30_000);
+
+  it("listens to an event GitHub sends while automatic deploys are dispatched with GITHUB_TOKEN", async () => {
+    const [deploy, pullRequests, candidate] = await Promise.all(
+      ["platform-production.yml", "platform-pr.yml", "platform-release-candidate.yml"].map(readWorkflow),
+    );
+    const dispatch = candidate.jobs["dispatch-release-candidate"].steps.at(-1);
+    expect(dispatch.run).toContain("gh workflow run platform-production.yml");
+    expect(dispatch.env.GH_TOKEN).toBe("${{ github.token }}");
+    expect(workflow.on.workflow_run.workflows).toEqual([deploy.name, pullRequests.name]);
+    expect(pullRequests.on).toHaveProperty("merge_group");
+    expect(workflow.on.schedule).toHaveLength(1);
   });
 });

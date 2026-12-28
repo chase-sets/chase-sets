@@ -278,6 +278,11 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
       },
       {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
+      },
+      {
         portName: "marketplaceChannelInboundClamp",
         providedBy: "platform-api, platform-worker",
         purpose:
@@ -336,6 +341,12 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         purpose:
           "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
       },
+      {
+        portName: "readChaseSetsSales",
+        providedBy: "platform-api",
+        purpose:
+          "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
+      },
     ])
   ) {
     violations.push("hostPorts");
@@ -363,6 +374,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
       "manual-sync",
       "reconciliation",
       "sale-earnings",
+      "account-closure",
     ])
   ) {
     violations.push("slices");
@@ -374,7 +386,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
     violations.push("allowedSupportDirectories");
   }
   if (candidate.eventSubscriptions?.length !== 7) violations.push("eventSubscriptions");
-  if (candidate.eventReactions?.length !== 7) violations.push("eventReactions");
+  if (candidate.eventReactions?.length !== 8) violations.push("eventReactions");
   if (candidate.deployableContributions?.[0]?.routes?.length !== 8) violations.push("deployableContributions");
   if (candidate.shellContributions?.[0]?.requiredPermissions?.[0] !== "channels.view")
     violations.push("shellContributions");
@@ -514,6 +526,7 @@ describe("channels-context-foundation", () => {
         "manual-sync",
         "reconciliation",
         "sale-earnings",
+        "account-closure",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
       publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
@@ -553,6 +566,11 @@ describe("channels-context-foundation", () => {
           portName: "connectorOAuth",
           providedBy: "platform-api",
           purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
+        },
+        {
+          portName: "connectorPairingRevocation",
+          providedBy: "platform-worker",
+          purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
         },
         {
           portName: "marketplaceChannelInboundClamp",
@@ -613,6 +631,12 @@ describe("channels-context-foundation", () => {
           purpose:
             "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
         },
+        {
+          portName: "readChaseSetsSales",
+          providedBy: "platform-api",
+          purpose:
+            "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
+        },
       ],
     });
     expect(manifest.eventSubscriptions.map((entry) => entry.order)).toEqual([31, 10, 20, 30, 40, 50, 55]);
@@ -625,7 +649,7 @@ describe("channels-context-foundation", () => {
       "channels",
       "fulfillment",
     ]);
-    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66]);
+    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66, 67]);
     expect(manifest.deployableContributions[0].routes.map((route) => route.authorization.requiredPermissions)).toEqual([
       ["channels.manage"],
       ["channels.manage"],
@@ -760,7 +784,6 @@ describe("channels-context-foundation", () => {
         "./server": "./server.ts",
       },
       dependencies: {
-        "@chase-sets/design-system": "workspace:*",
         "@chase-sets/http": "workspace:*",
         "@chase-sets/localization": "workspace:*",
         "@chase-sets/primitives": "workspace:*",
@@ -816,13 +839,10 @@ describe("channels-context-foundation", () => {
         "features/publication-port/domain/validation.ts",
         "features/outbound-sync/api/runtime.ts",
         "features/outbound-sync/read-model/schema.ts",
-        "features/outbound-sync/ui/operation-log-loader.ts",
         "features/outbound-sync/integrations/listing-composition.ts",
         "features/listing-composition/domain/compose.ts",
         "features/listing-composition/api/runtime.ts",
         "features/listing-composition/read-model/schema.ts",
-        "features/listing-composition/api/request-client.ts",
-        "support/request-support/api-client.ts",
         "features/manual-sync/api/runtime.ts",
         "features/manual-sync/read-model/schema.ts",
         "tests/vitest.config.mjs",

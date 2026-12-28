@@ -150,7 +150,7 @@ fn the_handlers_are_the_incumbent_text() {
   db: PgQueryable,
   params: Readonly<{{
     holdId: string;
-    status: "released" | "expired";
+    status: "released" | "expired" | "consumed";
     releasedAt: string;
     recordedAt: string;
     streamVersion: number;
@@ -264,6 +264,17 @@ export function buildOrderingInventorySupplyProjectionHandlers(db: PgQueryable):
         holdId: data.holdId,
         status: "expired",
         releasedAt: data.expiredAt,
+        recordedAt: event.timing.recordedAt,
+        streamVersion: event.streamVersion,
+      }});
+    }},
+    "inventory.hold.consumed": async (event) => {{
+      const data = event.data;
+
+      await markOrderingInventoryHoldTerminal(db, {{
+        holdId: data.holdId,
+        status: "consumed",
+        releasedAt: data.consumedAt,
         recordedAt: event.timing.recordedAt,
         streamVersion: event.streamVersion,
       }});
@@ -395,6 +406,22 @@ fn a_hold_is_placed_touched_and_ended() {
         one(
             HOLD_TERMINAL_SQL,
             vec![s("hld_1"), s("expired"), None, s(AT), s("4")]
+        )
+    );
+    assert_eq!(
+        planned(
+            HOLD_CONSUMED,
+            json!({ "holdId": "hld_1", "consumedAt": "2026-12-04T00:00:00Z", "releasedAt": "x" })
+        ),
+        one(
+            HOLD_TERMINAL_SQL,
+            vec![
+                s("hld_1"),
+                s("consumed"),
+                s("2026-12-04T00:00:00Z"),
+                s(AT),
+                s("4")
+            ]
         )
     );
 }

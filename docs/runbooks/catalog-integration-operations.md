@@ -150,7 +150,7 @@ Triage:
 
 Do not manually patch Catalog Items outside the engine-generated promotion/reapply plan unless the release lead records a break-glass exception.
 
-A failed promotion outcome carries an optional `diagnosticCode` beside its free-text `reason`. `asset-processing-failed` means the Catalog asset download, processing, or storage write failed ([Catalog Asset Storage](./catalog-asset-storage.md) Failure Policy); retry the promotion once storage is healthy. A failed outcome without a code has no classified cause.
+A failed promotion outcome carries an optional `diagnosticCode` beside its free-text `reason`. `asset-processing-failed` means the Catalog asset download, processing, or storage write failed ([Catalog Asset Storage](./catalog-asset-storage.md) Failure Policy); retry the promotion once storage is healthy. A skipped unit can carry it too: its application is already complete and its Item keeps the picture it has, but Catalog could not make that picture again from its stored source. A failed outcome without a code has no classified cause.
 
 ## Freeze Catalog Completion Manifest
 

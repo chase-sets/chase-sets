@@ -10,6 +10,7 @@ import {
 import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
+  mapOrdersPastPaymentDeadlineToItems,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -27,10 +28,16 @@ import type { PlatformOperationsServices } from "../../../support/runtime-suppor
 
 type OperationsAttentionServices = Pick<
   PlatformOperationsServices,
-  "supportRequests" | "platformFeedback" | "reportedContent" | "operationsAttentionRuntimeReads"
+  | "supportRequests"
+  | "platformFeedback"
+  | "reportedContent"
+  | "operationsAttentionRuntimeReads"
+  | "listOrdersPastPaymentDeadline"
 >;
 
 const QUEUE_READ_LIMIT = 100;
+// Ordering checks overdue orders every minute and settles most of them within a few passes.
+const ORDER_PAYMENT_SETTLING_MS = 15 * 60 * 1000;
 
 function collectPoisonEvents(
   snapshot: Readonly<{ blockedProjections: ProjectionOperationsSnapshot["blockedProjections"] }>,
@@ -170,6 +177,18 @@ function sourceFor(
           );
         },
       };
+    case "order-payment-overdue":
+      return {
+        id,
+        load: async (context) => {
+          if (!services.listOrdersPastPaymentDeadline) return notMounted();
+          const result = await services.listOrdersPastPaymentDeadline({
+            deadlineBefore: new Date(Date.parse(context.now) - ORDER_PAYMENT_SETTLING_MS).toISOString(),
+            limit: QUEUE_READ_LIMIT,
+          });
+          return loaded(mapOrdersPastPaymentDeadlineToItems(result.items, context), result.total);
+        },
+      };
     case "platform-feedback-unreviewed":
       return {
         id,
@@ -212,8 +231,11 @@ export function createOperationsAttentionRoutes(services: OperationsAttentionSer
       return wakeStatusPromise;
     };
 
-    const sources = OPERATIONS_ATTENTION_SOURCES.filter(({ id }) =>
-      canViewOperationsAttentionSource(id, actor.permissions),
+    const sources = OPERATIONS_ATTENTION_SOURCES.filter(
+      ({ id }) =>
+        canViewOperationsAttentionSource(id, actor.permissions) &&
+        // A host without Ordering has no orders to list.
+        (id !== "order-payment-overdue" || services.listOrdersPastPaymentDeadline !== undefined),
     ).map(({ id }) => sourceFor(id, services, blockedProjections, wakeStatus));
     const queue = await aggregateOperationsAttentionQueue(sources, { now } satisfies OperationsAttentionContext);
     return c.json(queue);

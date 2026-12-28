@@ -214,6 +214,11 @@ describe("channel-listing-composition-scope-fence", () => {
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
       },
       {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
+      },
+      {
         portName: "marketplaceChannelInboundClamp",
         providedBy: "platform-api, platform-worker",
         purpose:
@@ -271,6 +276,12 @@ describe("channel-listing-composition-scope-fence", () => {
         providedBy: "fulfillment",
         purpose:
           "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
+      },
+      {
+        portName: "readChaseSetsSales",
+        providedBy: "platform-api",
+        purpose:
+          "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
       },
     ]);
   });

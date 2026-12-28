@@ -1,7 +1,5 @@
-//! The item page's listing forms (marketplace's item action, `list-at-price` and
-//! `create-listing-stock-location` in bounded-contexts/discovery/support/route-support/item-detail/
-//! action.ts): list the product the Sell tab shows at a price, and the ship-from setup an
-//! account's quick listings need first.
+//! The item page's listing forms: list the product the Sell tab shows at a price, and the ship-from
+//! setup an account's quick listings need first.
 //!
 //! | Viewer | List this product | Then |
 //! |---|---|---|

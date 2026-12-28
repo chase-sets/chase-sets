@@ -48,9 +48,10 @@ use crate::{
     },
     app::{PRICING_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
+    clock::Clock,
     repricing::{self, DryRunView, Editor, EditorInput, RunEditor, Unsettled, ended, messages},
     repricing_body::{self, Op, Posted, RuleFields, Source, Tier},
-    text::RepricingMsg,
+    text::{Pilot, RepricingMsg},
     views::{self, Layout},
 };
 
@@ -295,6 +296,11 @@ impl Revise {
         self.preset.as_ref().is_none_or(Editor::complete)
     }
 
+    /// What the preset still needs ([`Editor::missing`]).
+    pub(crate) fn missing(&self, p: Pilot) -> Vec<String> {
+        self.preset.as_ref().map(|preset| preset.missing(p)).unwrap_or_default()
+    }
+
     /// Open up this preset, Open advanced editor, Return to simple controls (`openAdvanced`, and the
     /// intent's `setTier`), or a button that changes the rules' shape.
     pub(crate) fn change(&mut self, intent: &str, op: Option<Op>, facts: &RepricingPrerequisites) {
@@ -484,6 +490,7 @@ async fn render(
     revise: Option<Revise>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: RepricingMsg = req.t();
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let read = config.platform.caller(headers, config.proto, receipt.as_ref()).repricing_policy(id).await;
@@ -597,7 +604,7 @@ async fn render(
     };
     let content = html! {
         <div id={PolicyContentId}>
-            <views::RepricingPolicyPage t={t} p={req.t()} screen={&screen} />
+            <views::RepricingPolicyPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </div>
     };
     if let Some(script) = req.action() {
@@ -787,13 +794,13 @@ async fn editor(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     // Open up a preset only once it has what a preview needs, as marketplace's button is off until
     // then (`promptComplete`); without the script the post is how the pilot finds out.
     if matches!(form.intent.as_str(), "open-up" | "open-advanced") && !revise.complete() {
-        revise.errors = vec![t.editor_validation_failed().to_owned()];
+        revise.errors = revise.missing(req.t());
         return again(revise, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     revise.change(&form.intent, form.op.as_deref().and_then(Op::read), &facts);
     match form.intent.as_str() {
         "preview" | "revise-policy" if !revise.complete() => {
-            revise.errors = vec![t.editor_validation_failed().to_owned()];
+            revise.errors = revise.missing(req.t());
             again(revise, StatusCode::UNPROCESSABLE_ENTITY).await
         }
         "preview" => {
@@ -850,6 +857,7 @@ async fn answer(
     revise: Revise,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let Some(script) = req.action() else {
         return render(req, viewer, config, headers, id, &Place::edit(), None, None, Some(revise), status).await;
     };
@@ -857,8 +865,8 @@ async fn answer(
         Ok(part) => part,
         Err(_) => return sign_in(req),
     };
-    let (t, p): (RepricingMsg, crate::text::Pilot) = (req.t(), req.t());
-    script.patch_with_status(status, html! { <views::ReviseSection t={t} p={p} id={id} editor={&part} /> })
+    let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
+    script.patch_with_status(status, html! { <views::ReviseSection t={t} p={p} clock={clock} id={id} editor={&part} /> })
 }
 
 #[cfg(test)]

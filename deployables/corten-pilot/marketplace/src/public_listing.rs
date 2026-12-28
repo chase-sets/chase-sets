@@ -1,5 +1,5 @@
-//! A listing's public page (discovery's `routes/public-listing.tsx`), to anyone:
-//! `/listings/{slug}`, the listing, Buy this listing, its seller and a form to report it.
+//! A listing's public page, to anyone: `/listings/{slug}`, the listing, Buy this listing, its
+//! seller and a form to report it.
 //!
 //! | Form | Posts to | Then |
 //! |---|---|---|
@@ -108,13 +108,14 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::listings::PublicListingLive<'_>>,
 ) -> LiveResponse {
     let (t, p): (ListingMsg, Pilot) = (req.t(), req.t());
     let (slug, id) = (route.slug.to_owned(), route.id.to_owned());
     let topic = format!("listing:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
     let mut redraw = crate::items::MarketRedraw::default();
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
@@ -143,7 +144,7 @@ pub(crate) async fn live(
         .flat_map(|(part, ends)| futures_util::stream::iter(std::iter::once(Some(part)).chain(ends.then_some(None))))
         .take_while(|part| std::future::ready(part.is_some()))
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The page, with what happened to a form it was sent from.

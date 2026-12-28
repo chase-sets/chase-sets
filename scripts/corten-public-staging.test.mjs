@@ -16,6 +16,7 @@ import {
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
 import { collectPlatformSecretKeys } from "./platform-kubernetes-secret.mjs";
+import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -50,8 +51,9 @@ describe("Corten public staging, first slice", () => {
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      // Then for EasyPost's versioned API address (#13668), which production overrides for now.
-      "values.yaml": "e7598de8055a89eecb55b46f0b3c32cccd21a00f2f0731f0a00a0dab3d576d1e",
+      // Then for EasyPost's versioned API address (#13668).
+      // Then for more preview database connections, which the API's native host needs.
+      "values.yaml": "093fb8336f302ea76410bdd8acf1989817e2c1f13bf6b0a40e86888754ca6811",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -65,7 +67,11 @@ describe("Corten public staging, first slice", () => {
       // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
       // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
       // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
-      "values.production.yaml": "5a82604f7cc813a1f93565968ad130eeff67bdd5ef076f94596f830cc0e40d53",
+      // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
+      // Then for the native API host, which relays every production request to the TypeScript API.
+      // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
+      // Then for the marketplace's links to the public site: production names where that site is.
+      "values.production.yaml": "1a8939aea46b7413c653f1cae17cd707283d81f326112ab2a27a827790bb3658",
     })) {
       expect(
         createHash("sha256")
@@ -225,9 +231,7 @@ describe("Corten public staging, first slice", () => {
     expect(JSON.stringify(workflow.jobs["build-image"])).not.toContain("corten");
     const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
     expect(deploy.env.CORTEN_PUBLIC_IMAGE).toBe("${{ needs.build-corten-pilot-images.outputs.corten_public_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")\nelse\n',
-    );
+    expect(deploy.run).toContain('  --corten-public-image "$CORTEN_PUBLIC_IMAGE" \\\n');
     // Production takes only the image Deploy Staging deployed (corten-public-production.test.mjs), never the build's.
     expect(JSON.stringify(workflow.jobs["deploy-production"])).not.toContain("build-corten-pilot-images");
   });
@@ -238,12 +242,10 @@ describe("Corten public staging, first slice", () => {
     const wait = steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = steps.find(({ name }) => name === "Smoke check");
     // public-corten serves www.staging on every deploy, so neither check is gated.
-    expect(wait.run).toContain(`  "${url}"\n`);
-    expect(wait.run.split(url)).toHaveLength(2);
-    expect(smoke.run).toContain(
-      `node ./scripts/platform-ingress-wait.mjs \\\n  --attempts 1 \\\n  --expect-status 200 \\\n  --url "${url}"\n`,
-    );
-    expect(smoke.run.split(url)).toHaveLength(2);
+    // live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain(url);
+    expect(wait.run).toContain('node scripts/live-hosts.mjs staging wait "$GITHUB_WORKSPACE"');
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs staging smoke "$GITHUB_WORKSPACE"');
     for (const step of [wait, smoke]) {
       expect(step.env ?? {}).not.toHaveProperty("PUBLIC_APP");
       expect(step.run).not.toMatch(/PUBLIC_APP/);
@@ -316,8 +318,7 @@ describe("Corten public staging, first slice", () => {
     expect(workflowText).not.toMatch(/STAGING_PUBLIC_APP|STAGING_PUBLIC_PILOT/);
     const smoke = job.steps.find(({ name }) => name === "Smoke check");
     // The enforcing Smoke check walks the derived public routes on landing_domain (www.staging) in healthy mode.
-    expect(smoke.run).toContain('landing_domain="$(terraform output -raw landing_domain)"');
-    expect(smoke.run).toContain('"https://${landing_domain}"');
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs staging smoke "$GITHUB_WORKSPACE"');
     expect(smoke.env).not.toHaveProperty("SMOKE_REQUIRE_LANDING");
     const platformSmoke = read("scripts/platform-smoke.mjs");
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_LANDING", true)');

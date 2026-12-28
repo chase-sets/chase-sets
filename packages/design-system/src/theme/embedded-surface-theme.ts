@@ -52,6 +52,7 @@ function themeScope(scope?: Element | null) {
   return scope?.closest?.("[data-chase-theme], [data-chase-theme-scope]") ?? scope ?? document.documentElement;
 }
 
+/** The page's current token values in the shape an embedded surface is themed from. */
 export function resolveEmbeddedSurfaceTheme({ scope = null }: EmbeddedSurfaceThemeOptions = {}): EmbeddedSurfaceTheme {
   const root = themeScope(scope);
   const mode = root?.getAttribute("data-color-mode");
@@ -64,6 +65,7 @@ export function resolveEmbeddedSurfaceTheme({ scope = null }: EmbeddedSurfaceThe
   return { mode: mode === "dark" ? "dark" : "light", ...values };
 }
 
+/** The embedded surface theme as one string, to tell whether any of its values changed. */
 export function embeddedSurfaceThemeSnapshot(options: EmbeddedSurfaceThemeOptions = {}): string {
   const theme = resolveEmbeddedSurfaceTheme(options);
   return [
@@ -74,6 +76,7 @@ export function embeddedSurfaceThemeSnapshot(options: EmbeddedSurfaceThemeOption
   ].join("|");
 }
 
+/** Calls back when the attributes that set the theme around an embedded surface change, and returns the function that stops it. */
 export function observeEmbeddedSurfaceTheme({ scope = null }: EmbeddedSurfaceThemeOptions, onChange: () => void) {
   const root = themeScope(scope);
   if (!root || typeof MutationObserver === "undefined") return () => {};

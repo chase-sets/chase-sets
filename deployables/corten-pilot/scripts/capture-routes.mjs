@@ -9,10 +9,14 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { fixturePicture, stripeStandIn } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
-import { drawnStates, readRouteContract } from "./route-evidence.mjs";
+import { plainFigures } from "./figures.mjs";
+import { rivalActions } from "./leading-actions.mjs";
+import { drawnStates, readRouteContract, within } from "./route-evidence.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const PAGES_AT_ONCE = 4;
+// Well past every wait below added up. A page that takes this long has stopped answering.
+const PAGE_LIMIT = 120_000;
 const [host, origin, emptyOrigin] = process.argv.slice(2);
 const contract = readRouteContract();
 const routes = contract.routes.filter((route) => route.host === host);
@@ -67,13 +71,8 @@ async function settle(page) {
       return box.height > 0 && box.top < innerHeight && box.bottom > 0;
     });
     await Promise.allSettled(near.map((image) => image.decode()));
-    return true;
   });
-  let timer;
-  const late = new Promise((resolve) => (timer = setTimeout(resolve, 10_000, false)));
-  const settled = await Promise.race([drawn, late]).finally(() => clearTimeout(timer));
-  if (!settled) drawn.catch(() => {});
-  assert(settled, `fonts or pictures never finished loading on ${page.url()}`);
+  await within(10_000, drawn, `fonts or pictures never finished loading on ${page.url()}`);
 }
 
 async function visit(page, address, status = 200) {
@@ -88,6 +87,8 @@ async function checkFrame(page) {
   await expect(page.locator("h1:visible")).toHaveCount(1);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert(overflow <= 1, `scrolls sideways by ${overflow}px`);
+  assert.deepEqual(await plainFigures(page), [], "a figure on its own is in the design system's figure face");
+  assert.deepEqual(await rivalActions(page, "main"), [], "one filled button leads a page");
 }
 
 const control = (page, name) =>
@@ -251,7 +252,7 @@ async function worker() {
   for (let next = work.shift(); next; next = work.shift()) {
     const [name, run] = next;
     try {
-      await run();
+      await within(PAGE_LIMIT, run(), "the page stopped answering");
     } catch (error) {
       failures.push(name);
       console.error(`FAIL ${name}\n${error.message}\n`);
@@ -259,8 +260,9 @@ async function worker() {
   }
 }
 await Promise.all(Array.from({ length: PAGES_AT_ONCE }, worker));
-await browser.close();
-// No manifest without every page in order: the pictures alone are for finding out why.
+// No manifest without every page in order: the pictures alone are for finding out why. Before the browser
+// is closed, which would wait for a page that stopped answering; a failed run takes the browser with it.
 assert.deepEqual(failures, [], `${failures.length} of ${count} pages are not fit to show`);
+await browser.close();
 await evidence.write({ returns });
 console.log(`captured ${evidence.entries.length} pictures of ${host}`);

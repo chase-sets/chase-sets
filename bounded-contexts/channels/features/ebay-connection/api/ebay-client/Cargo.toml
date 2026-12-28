@@ -1,0 +1,26 @@
+[package]
+name = "chase-sets-channels-ebay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres"]
+
+[dependencies]
+chase-sets-channels-connection-runner = { path = "../../../connections/read-model/connection-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+base64 = "0.22"
+form_urlencoded = "1"
+percent-encoding = "2"
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["time"] }
+zeroize = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

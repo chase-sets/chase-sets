@@ -3,7 +3,10 @@
 //! context it reads (`Chase-Sets-Read-Target-Context`). Each app adds the calls its screens make.
 use std::{fmt, time::Duration};
 
-use corten::http::{HeaderMap, StatusCode, header};
+use corten::{
+    ClientIp,
+    http::{HeaderMap, StatusCode, header},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::receipt::Receipt;
@@ -48,6 +51,17 @@ impl fmt::Debug for InternalAuth {
     }
 }
 
+/// How long the API may take to answer: a whole call, or an event stream's start.
+const ANSWER: Duration = Duration::from_secs(10);
+
+/// An event stream's answer, or why there is none: it could not be sent, or did not start in time.
+pub(crate) async fn opened(stream: RequestBuilder) -> Result<reqwest::Response, String> {
+    match tokio::time::timeout(ANSWER, stream.send()).await {
+        Ok(answer) => answer.map_err(|error| error.to_string()),
+        Err(_) => Err(format!("no answer in {} s", ANSWER.as_secs())),
+    }
+}
+
 /// The platform API's address and an HTTP client for it.
 #[derive(Clone)]
 pub struct Platform {
@@ -56,6 +70,8 @@ pub struct Platform {
     /// The same, but a redirect the API answers is the answer: a relayed page passes it on to
     /// the browser instead of following it here.
     direct: reqwest::Client,
+    /// For an event stream, which stays open as long as its page: only connecting has a limit here.
+    streams: reqwest::Client,
     origin: String,
     /// The internal capability, for the calls only a host may make.
     internal: Option<InternalAuth>,
@@ -70,13 +86,15 @@ impl Platform {
     }
 
     pub fn new(origin: &str) -> Self {
-        let client = || reqwest::Client::builder().timeout(Duration::from_secs(10));
+        let client = || reqwest::Client::builder().timeout(ANSWER);
         let http = client().build().expect("an HTTP client");
         let direct = client().redirect(reqwest::redirect::Policy::none()).build().expect("an HTTP client");
+        let streams = reqwest::Client::builder().connect_timeout(ANSWER).build().expect("an HTTP client");
         Platform {
             preferences: Default::default(),
             http,
             direct,
+            streams,
             origin: origin.trim_end_matches('/').to_owned(),
             internal: None,
         }
@@ -104,6 +122,7 @@ impl Platform {
             host: text(header::HOST).unwrap_or_else(|| "localhost".into()),
             proto,
             receipt: receipt.map(Receipt::header),
+            client: None,
         }
     }
 
@@ -111,7 +130,7 @@ impl Platform {
     /// configured instead of the request's, for a handler that cannot read who is asking
     /// (`corten::Public`).
     pub fn anonymous(&self, host: &str, proto: &'static str) -> Caller<'_> {
-        Caller { platform: self, cookie: None, bearer: None, host: host.to_owned(), proto, receipt: None }
+        Caller { platform: self, cookie: None, bearer: None, host: host.to_owned(), proto, receipt: None, client: None }
     }
 }
 
@@ -130,9 +149,17 @@ pub struct Caller<'a> {
     host: String,
     proto: &'static str,
     receipt: Option<String>,
+    client: Option<ClientIp>,
 }
 
 impl Caller<'_> {
+    /// The same calls, naming the browser's address (`X-Forwarded-For`), for a call the API limits
+    /// by address.
+    pub fn client(mut self, client: Option<ClientIp>) -> Self {
+        self.client = client;
+        self
+    }
+
     pub(crate) fn session_preferences(&self) -> &crate::session::SessionPreferences {
         &self.platform.preferences
     }
@@ -158,6 +185,12 @@ impl Caller<'_> {
         self.prepare(&self.platform.direct, method, path, context)
     }
 
+    /// A `GET` of an event stream. Its body has no time limit, so whoever reads it bounds the wait
+    /// for the answer ([`opened`]) and for each event.
+    pub(crate) fn request_events(&self, path: &str, context: &str) -> RequestBuilder {
+        self.prepare(&self.platform.streams, Method::GET, path, context).header(header::ACCEPT, "text/event-stream")
+    }
+
     fn prepare(&self, http: &reqwest::Client, method: Method, path: &str, context: &str) -> RequestBuilder {
         let mut req = http
             .request(method, format!("{}{path}", self.platform.origin))
@@ -172,6 +205,9 @@ impl Caller<'_> {
         }
         if let Some(receipt) = &self.receipt {
             req = req.header("chase-sets-read-after-write", receipt);
+        }
+        if let Some(ClientIp(ip)) = self.client {
+            req = req.header("x-forwarded-for", ip.to_string());
         }
         #[cfg(feature = "otlp")]
         for (name, value) in crate::telemetry::inject() {

@@ -1,8 +1,8 @@
 //! `calculateBlendedMarketValueEstimate`, the policy it runs under and what
 //! `decideMarketPriceEstimate` publishes of it. The arithmetic is
-//! JavaScript's, on doubles, in its order. The powers are the platform's, so
-//! two builds can differ in a weight's last bits.
+//! JavaScript's, on doubles, in its order, and so are its powers.
 use crate::{ESTIMATED, js::to_number};
+use chase_sets_pricing_js_math::pow;
 use chase_sets_projection_runner::{
     js::{to_fixed_2, trim},
     time::{Parsed, iso, parse},
@@ -15,7 +15,7 @@ pub(crate) const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// `MarketEstimatePolicyValue`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Policy {
+pub struct Policy {
     pub half_life_days: f64,
     pub lookback_days: i64,
     pub percentile: f64,
@@ -186,7 +186,7 @@ pub(crate) fn estimate(
         // A sale after now has a negative age and weighs more than one, so
         // every weight moves by the same factor as time passes.
         let age_days = (now - sale.at) as f64 / DAY_MS as f64;
-        let decay = 0.5_f64.powf(age_days / policy.half_life_days);
+        let decay = pow(0.5, age_days / policy.half_life_days);
         let (source, buyer) = match &sale.source {
             Source::Platform {
                 verified: true,

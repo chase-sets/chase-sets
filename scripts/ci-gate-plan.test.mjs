@@ -323,7 +323,7 @@ const corpus = [
   { name: "workflow-only change", changedFiles: [".github/workflows/platform-pr.yml"] },
   {
     name: "added test-only provider path",
-    changedFiles: ["bounded-contexts/payments/tests/stripe-release-channel.test.ts"],
+    changedFiles: ["bounded-contexts/payments/tests/payments-api-error.test.ts"],
   },
   {
     name: "modified real provider runtime",
@@ -789,8 +789,9 @@ describe("shared CI gate plan", () => {
     // Three synthetic families named marketplace-web route paths and left with it; 28 more named the
     // bounded-context marketplace route modules deleted with marketplace-web, four the route modules deleted
     // with public-web, and two the feature UI only public-web rendered. Another 38 named the bounded-context
-    // admin route modules and admin-only feature UI deleted with admin-web. They keep their ownership patterns.
-    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(75);
+    // admin route modules and admin-only feature UI deleted with admin-web. The last three named contract files
+    // deleted with the request clients of Discovery and Identity. They keep their ownership patterns.
+    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(78);
   });
 
   it("selects identical executable E2E sets across modes, provenance and labels", () => {
@@ -1238,7 +1239,7 @@ describe("shared CI gate plan", () => {
   });
 
   it("keeps DB and marketplace browser coverage scope-gated without broadening the targeted-heavy lane", () => {
-    const scope = classifyChanges({ changedFiles: ["bounded-contexts/checkout/features/cart/ui/cart-page.tsx"] });
+    const scope = classifyChanges({ changedFiles: ["bounded-contexts/checkout/features/cart/api/route.ts"] });
     expect(scope.dbTestsRequired).toBe(true);
     // Checkout's browser coverage is the Corten Marketplace Browser Tests job, not an E2E matrix suite.
     expect(scope.e2eTestsRequired).toBe(false);

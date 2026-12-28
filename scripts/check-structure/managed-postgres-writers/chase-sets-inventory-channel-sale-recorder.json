@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/inventory/features/channel-sales/api/channel-sale-recorder",
+  "holds": "Records a sale made on another channel in Inventory on a calling job's sessions of the shared runner: its evidence first, then the item, the hold collision, the sale and its journal row in one transaction.",
+  "manifest": "ffe1ce981bacefb03ae7b96c56b49eb6f6dd8c3e9e564e9ebbf24e868ed733d0",
+  "consumers": {
+    "src/lib.rs": "b0d4e0dcd16bda1abf05b3e28d35857131429d1c443731a5415ee712e8353284",
+    "src/postgres.rs": "434719796d9f610d2ddccae1bef876ad2ebfa0f7d4056fe52cd8904a412e38d8",
+    "src/tests.rs": "1376c41de5ff94b7d97f1b36ca478de1c6edfd3290d674bc0286b65773b7ec9a"
+  }
+}

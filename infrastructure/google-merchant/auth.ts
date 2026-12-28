@@ -101,7 +101,7 @@ export function createServiceAccountJwt(
   return `${unsigned}.${signer.sign(normalizePrivateKey(input.privateKey), "base64url")}`;
 }
 
-function readServiceAccountCredentials(
+export function readServiceAccountCredentials(
   credentialSecretName: string,
   resolveSecret: (secretName: string) => string | null | undefined,
 ): ServiceAccountCredentials {
@@ -137,7 +137,8 @@ function base64UrlJson(value: unknown) {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 }
 
-function normalizePrivateKey(value: string) {
+/** A key's PEM lines, which a secret may hold with `\n` written out. */
+export function normalizePrivateKey(value: string) {
   return value.includes("\\n") ? value.replace(/\\n/g, "\n") : value;
 }
 

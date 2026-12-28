@@ -37,6 +37,8 @@ const eventTypes = [
   "catalog.catalog-item.published",
   "catalog.catalog-item.category-assigned",
   "catalog.catalog-item.category-removed",
+  "catalog.catalog-item.field-value-set",
+  "catalog.catalog-item.field-value-cleared",
 ];
 // The checkpoint the incumbent waits on before it reads an item's row.
 const itemKey = "catalog-item-projection:catalog:v1";
@@ -1027,6 +1029,22 @@ it.skipIf(!config)(
         note("d-left", await blockedNow());
         console.info("d: throws quarantine the same facts; a retry publishes");
 
+        // A Field value that is changed or cleared changes which profile the
+        // box matches; another fact on the same values publishes nothing.
+        await item("box", { blueprint: "bp_box", categories: [], fields: [form("booster-pack")] });
+        await happened("box", "field-value-set");
+        await both("v-set");
+        await item("box", { blueprint: "bp_box", categories: [] });
+        await happened("box", "field-value-cleared");
+        await happened("box", "field-value-set");
+        await both("v-cleared");
+        expect((await published("box")).slice(-3).map(({ products }) => products?.[0]?.measureVersion)).toEqual([
+          "mv_form2",
+          "mv_pack",
+          "mv_box",
+        ]);
+        console.info("v: a Field value that is set or cleared publishes the profile it now matches");
+
         // With a blocked stream neither side completes a rebuild.
         await profile("text", snapshot("mv_text"));
         await blueprint("bp_list", [], []);
@@ -1117,6 +1135,10 @@ const RECEIPTS: string[] = [
   "q1-retry=resolved",
   "q1-retry-incumbent=resolved",
   'd-left=[["catalog.item-q1",1,"resolved"],["catalog.item-q2",0,"blocked"],["catalog.items-q3",0,"blocked"]]',
+  "v-set=applied 157 1",
+  "v-set-incumbent=processed 1",
+  "v-cleared=applied 159 2",
+  "v-cleared-incumbent=processed 2",
   "e-steps=reset,recovery stalled",
   "e-incumbent=Projection group 'catalog.catalog-product-measure-resolution' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

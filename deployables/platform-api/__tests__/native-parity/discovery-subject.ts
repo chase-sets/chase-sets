@@ -1,0 +1,23 @@
+import type { Subject } from "./bench";
+import { seedDiscovery } from "./discovery-fixtures";
+
+export const discovery: Subject = {
+  context: "discovery",
+  prefix: "marketplace",
+  // What it follows: a TypeScript host asks them how far they are.
+  others: ["catalog", "marketplace", "checkout", "inventory", "ordering", "collections"],
+  grants: {
+    discovery: [
+      `SELECT ON discovery_item_detail_pages, discovery_item_detail_product_contents,
+        discovery_item_detail_sell_list_lines, discovery_slug_redirects, discovery_categories`,
+      `SELECT ON discovery_market_listings, discovery_market_accounts, discovery_market_account_reviews,
+        discovery_market_supply_items, discovery_market_supply_locations, discovery_market_supply_holds,
+        discovery_offer_demand_matches, discovery_buyer_offer_standing`,
+      `SELECT ON discovery_google_shopping_feed_rows, discovery_search_catalog_reference_records,
+        discovery_saved_list_picker, discovery_product_alert_pages`,
+      `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
+        event_projection_recovery_markers, event_subscription_checkpoints`,
+    ],
+  },
+  seed: seedDiscovery,
+};

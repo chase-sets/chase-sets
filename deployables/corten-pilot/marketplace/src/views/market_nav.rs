@@ -117,7 +117,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                     <HeaderSearch t={t} />
                     <div class={Ends}>
                         if viewer.is_some_and(Viewer::guest) {
-                            <form class={Exit} method="post" action={url::home::GuestCheckoutExit}>
+                            <form class={Exit} method="post" action={url::home::GuestCheckoutExit} data-patch>
                                 <button type="submit" class={Item}>{p.shell_exit_guest_checkout()}</button>
                             </form>
                         }
@@ -151,7 +151,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                                         </li>
                                     }
                                     <li>
-                                        <form method="post" action={url::sign_out::SignOut}>
+                                        <form method="post" action={url::sign_out::SignOut} data-patch>
                                             <button type="submit" class={(Item, Plain)}>{p.shell_sign_out()}</button>
                                         </form>
                                     </li>

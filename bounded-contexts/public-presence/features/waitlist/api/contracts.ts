@@ -114,7 +114,8 @@ export type WaitlistMetrics = Readonly<{
  * Referral progress + queue standing for the "move up the list" mechanic.
  * Eventually consistent; safe to show 0 counts while the projection catches
  * up, and `queuePosition` is null (never a fake number) until the signup's
- * own row is visible to the read model.
+ * own row is visible to the read model. A signup that was never recorded has
+ * no summary: the route answers 404.
  */
 export type WaitlistReferralSummary = Readonly<{
   referralCount: number;

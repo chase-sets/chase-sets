@@ -360,7 +360,8 @@ describe("render platform Helm values", () => {
         { name: requirement, value: "false" },
       ]);
     }
-    // The chart default is false, so the deploy has to pass the environment's own value.
+    // The chart default is false, so the deploy has to pass the environment's own value. deploy-runtime-env.test.mjs
+    // runs this step and checks what it passes.
     const { env, steps } = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs[
       "deploy-production"
     ];
@@ -369,12 +370,10 @@ describe("render platform Helm values", () => {
     );
     const deploy = steps.filter((step) => step.run?.includes("platform:kubernetes-deployment -- deploy"));
     expect(deploy).toHaveLength(1);
-    expect(deploy[0].run).toContain(
-      `--runtime-env "${requirement}=\${TF_VAR_tax_provider_backed_quotes_required:-false}"`,
-    );
+    expect(deploy[0].run).toContain("node scripts/deploy-runtime-env.mjs production ");
   });
 
-  it("uses EasyPost's versioned API, except in production until live postage is approved", () => {
+  it("uses EasyPost's versioned API in every environment", () => {
     const name = "EASYPOST_API_BASE_URL";
     const hosts = ["platform-api", "platform-worker"];
     const base = buildPlatformHelmValues({ repoRoot });
@@ -387,14 +386,10 @@ describe("render platform Helm values", () => {
       {},
       buildPlatformHelmStagingValues({ repoRoot }),
       buildPlatformHelmPreviewValues({ repoRoot }),
+      buildPlatformHelmProductionValues({ repoRoot }),
     ]) {
       expect(hosts.map((host) => address(overlay, host))).toEqual(hosts.map(() => "https://api.easypost.com/v2"));
     }
-    // Production runs a live key, and marketplace and return labels have no other purchase switch. EasyPost
-    // answers 404 at this address, so nothing is bought there until PRODUCTION_FULFILLMENT_POSTAGE_APPROVED
-    // is decided; removing this override is what turns live labels on.
-    const production = buildPlatformHelmProductionValues({ repoRoot });
-    expect(hosts.map((host) => address(production, host))).toEqual(hosts.map(() => "https://api.easypost.com"));
   });
 
   it("keeps generated values current", () => {
@@ -439,9 +434,10 @@ describe("render platform Helm values", () => {
     expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 3));
     const runtimeRequest = Object.entries(values.components)
       .filter(([name]) => name !== "platform-bootstrap")
-      .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 512);
-    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi.
-    expect(runtimeRequest).toBe(2880);
+      .flatMap(([, component]) => [component, ...(component.nativeHost ? [component.nativeHost] : [])])
+      .reduce((sum, { resources }) => sum + mebibytes(resources.requests.memory), 512);
+    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi, then 2880 without the API's native host.
+    expect(runtimeRequest).toBe(2912);
     expect(512 + mebibytes(values.components["platform-bootstrap"].resources.requests.memory)).toBe(1408);
   });
 
@@ -475,7 +471,6 @@ describe("render platform Helm values", () => {
       CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: lorcanaUnitKeys,
       CATALOG_INTEGRATION_REAPPLY_DISABLED: "tcgdex,ygoprodeck,ygojson",
       CHASE_SETS_PUBLIC_INDEXING: "true",
-      EASYPOST_API_BASE_URL: "https://api.easypost.com",
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
       PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "public-presence",
       REALTIME_BACKGROUND_MAINTENANCE_ENABLED: "true",
@@ -752,6 +747,12 @@ describe("render platform Helm values", () => {
       limits: { cpu: "1", memory: "2Gi" },
     });
     expect(stagingValues.components["platform-worker"].nodeSelector).toEqual({ "chase-sets.com/pool": "runtime-xl" });
+    // The node holds two workers, so a release that KEDA scales to two must drop the old one after one new one is ready.
+    // Kubernetes rounds the percentage down: one of two may be missing, and none of one.
+    expect(stagingValues.components["platform-worker"].strategy).toEqual({
+      type: "RollingUpdate",
+      rollingUpdate: { maxSurge: 1, maxUnavailable: "50%" },
+    });
     expect(baselineValues.components["platform-worker"]).not.toHaveProperty("nodeSelector");
     expect(stagingAutoscaling.pollingInterval).toBe(15);
     expect(stagingAutoscaling.cooldownPeriod).toBe(300);
@@ -864,6 +865,7 @@ describe("render platform Helm values", () => {
         secretKey: name,
       })),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
+      { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -885,21 +887,35 @@ describe("render platform Helm values", () => {
       },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST")).toBe(false);
-    const productionWorker = buildPlatformHelmProductionValues().components["platform-worker"];
+    const { "platform-api": productionApi, "platform-worker": productionWorker } =
+      buildPlatformHelmProductionValues().components;
+    // The API connects real eBay accounts and the worker refreshes them, so both read the consent address and the switch.
+    const productionEbayEnv = [
+      { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
+      { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
+    ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      ...productionEbayEnv,
+    ]);
+    expect(productionApi.env).toEqual([
+      ...buildPlatformHelmValues({ repoRoot }).components["platform-api"].env,
+      ...productionEbayEnv,
     ]);
     // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
-    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything.
+    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
+    // rests caught-up groups on the host's idle check.
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+      expect(env.filter(({ name }) => name === "WORKER_NATIVE_JOBS" || name === "WORKER_NATIVE_IDLE_CHECK")).toEqual(
+        [],
+      );
     expect(doksStagingNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -943,6 +959,9 @@ describe("render platform Helm values", () => {
       [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
+    // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
+    for (const name of required.map((binding) => binding.replace("BOOTSTRAP_", "")))
+      expect(env.find((entry) => entry.name === name)).toEqual({ name, secret: true, secretKey: name });
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {

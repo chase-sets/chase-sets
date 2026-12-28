@@ -94,6 +94,50 @@ describe("settlement payout routes", () => {
     expect(listPayouts).toHaveBeenCalledWith({ accountId: "acc_seller", limit: 2, offset: 1 });
   });
 
+  it("tells a seller why a payout failed without the provider's code or words", async () => {
+    const failed = {
+      payout_id: "pyo_test",
+      status: "failed",
+      provider_failure_code: "account_closed",
+      provider_failure_message: "Provider words for acct_123.",
+      failure_reason: "Provider words for acct_123.",
+      retry_reason: "Provider words for acct_123.",
+    };
+    const shown = {
+      payout_id: "pyo_test",
+      status: "failed",
+      provider_failure_code: null,
+      provider_failure_message: null,
+      failure_reason: "The bank account is closed.",
+      retry_reason: null,
+    };
+    const app = createAuthenticatedApp(
+      {
+        listPayouts: vi.fn(async () => ({ items: [failed], total: 1 })),
+        getPayoutSummary: vi.fn(async () => ({ blocked_payouts: [] })),
+        getPayout: vi.fn(async () => failed),
+      },
+      ["payouts.view"],
+    );
+
+    await expect((await app.request("/payouts")).json()).resolves.toMatchObject({ items: [shown] });
+    await expect((await app.request("/payouts/pyo_test")).json()).resolves.toEqual(shown);
+  });
+
+  it("keeps the provider's code and words for the people who reconcile payouts", async () => {
+    const failed = {
+      payout_id: "pyo_test",
+      status: "failed",
+      provider_failure_code: "account_closed",
+      provider_failure_message: "Provider words for acct_123.",
+    };
+    const app = createAuthenticatedApp({ listPayoutsNeedingReconciliation: vi.fn(async () => [failed]) }, [
+      "payouts.platform.view",
+    ]);
+
+    await expect((await app.request("/payouts/reconciliation")).json()).resolves.toMatchObject({ items: [failed] });
+  });
+
   it.each([
     { permissions: null, status: 401 },
     { permissions: ["payouts.request"] as const, status: 403 },
@@ -546,12 +590,15 @@ describe("platform payout read authority", () => {
     const forecast = { currency_code: "usd", available_amount: "200.00" };
     const provider = { provider_name: "fake", adapter_mode: "fake" };
     const balances = [{ account_id: "acc_seller" }, { account_id: "acc_other" }];
+    const shortfalls = [{ payment_id: "pay_late", account_id: "acc_other", applied_amount: "20.00" }];
     return {
       payouts,
       runs,
       forecast,
       provider,
       balances,
+      shortfalls,
+      listBalanceCreditShortfalls: vi.fn(async () => shortfalls),
       listPayoutsNeedingReconciliation: vi.fn(async ({ accountId }: { accountId: string | null }) =>
         payouts.filter((payout) => accountId === null || payout.account_id === accountId),
       ),
@@ -586,12 +633,14 @@ describe("platform payout read authority", () => {
         provider_health: s.provider,
         negative_balance_accounts: s.balances,
         negative_balance_total: 2,
+        balance_credit_shortfalls: s.shortfalls,
       });
       expect(s.listPayoutsNeedingReconciliation).toHaveBeenCalledExactlyOnceWith({ accountId, limit: 25 });
       expect(s.listReconciliationRuns).toHaveBeenCalledExactlyOnceWith({ limit: 10 });
       expect(s.getPlatformBalanceForecast).toHaveBeenCalledExactlyOnceWith({ currencyCode: "usd" });
       expect(s.getProviderHealth).toHaveBeenCalledExactlyOnceWith();
       expect(s.listNegativeBalanceAccounts).toHaveBeenCalledExactlyOnceWith({ limit: 25 });
+      expect(s.listBalanceCreditShortfalls).toHaveBeenCalledExactlyOnceWith({ limit: 25 });
       s.listPayoutsNeedingReconciliation.mockClear();
       const list = await app.request(`/payouts/reconciliation${query}&limit=7&filter=failed`);
       await expect(list.json()).resolves.toMatchObject({

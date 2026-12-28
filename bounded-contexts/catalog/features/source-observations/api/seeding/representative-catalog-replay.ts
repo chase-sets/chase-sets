@@ -30,9 +30,14 @@ import {
   type ObservationPackManifestV1,
   type ObservationPackObjectStorage,
 } from "./observation-pack";
-import { assertDecodableProductAssetSource } from "./product-asset-normalization";
+import {
+  assertDecodableProductAssetSource,
+  productAssetShape,
+  type ProductAssetShape,
+} from "./product-asset-normalization";
 import {
   createRepresentativeCatalogAssetPreparation,
+  preparedPictureKey,
   REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY,
 } from "./representative-catalog-asset-preparation";
 import { recoverObservationPackAssetReferences } from "./observation-pack-asset-references";
@@ -144,7 +149,7 @@ type PreflightAsset = RepresentativeCatalogProductAssetSource &
 type PreparedObservation = Readonly<{
   envelope: ObservationPackEnvelope;
   observation: CatalogProviderSourceObservationInput;
-  asset: PreflightAsset;
+  asset: PreflightAsset & Readonly<{ shape: ProductAssetShape }>;
   history: SourceObservationState | null;
 }>;
 
@@ -249,7 +254,10 @@ async function replayRepresentativeCatalogPack(input: {
       });
     for (const entry of batch) {
       input.signal?.throwIfAborted();
-      const productAssetSource = { ...entry.asset, preparedSource: normalizedSources.get(entry.asset.sourceHash) };
+      const productAssetSource = {
+        ...entry.asset,
+        preparedSource: normalizedSources.get(preparedPictureKey(entry.asset)),
+      };
       const detail = await input.services.sourceObservations.getSourceObservationDetail(
         entry.observation.observationId,
       );
@@ -536,7 +544,7 @@ async function prepareObservations(
       preferredSourceReferences.find((reference) => selectedAsset.sourceReferences.includes(reference)) ??
       selectedAsset.sourceReferences[0] ??
       null;
-    const asset = { ...selectedAsset, sourceUrl };
+    const asset = { ...selectedAsset, sourceUrl, shape: productAssetShape(observation.normalized.kind) };
     const history = await loadObservationHistory(services, observation);
     prepared.push({ envelope, observation, asset, history });
   }

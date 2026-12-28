@@ -103,10 +103,7 @@ let dimensionUrl = "";
 
   await wrote(page, () => page.getByRole("button", { name: "Activate" }).click(), "activated");
   check((await toast(page)) === "Dimension activated.", "Activate posts without asking, as admin-web's does");
-  check(
-    (await page.locator("#catalog-lifecycle .status-pill__pill").textContent()) === "active",
-    "the status is active",
-  );
+  check((await page.locator("#catalog-lifecycle .badge__badge").textContent()) === "active", "the status is active");
 
   // Add Label posts the form back with a row more; the dialog stays open on it.
   await page.getByRole("button", { name: "Add Option" }).click();
@@ -202,7 +199,7 @@ let dimensionUrl = "";
     () => page.locator("#catalog-lifecycle-archive").getByRole("button", { name: "Archive" }).click(),
     "archived",
   );
-  check((await page.locator("#catalog-lifecycle .status-pill__pill").textContent()) === "archived", "and archived");
+  check((await page.locator("#catalog-lifecycle .badge__badge").textContent()) === "archived", "and archived");
   check(!(await page.getByRole("button", { name: "Add Option" }).count()), "an archived dimension offers no edits");
 
   // A field.

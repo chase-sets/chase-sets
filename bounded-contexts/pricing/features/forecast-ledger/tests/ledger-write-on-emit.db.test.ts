@@ -127,8 +127,11 @@ describeDb("the Forecast Ledger records every emitted and every shadow price (#7
     const eventStore = createPostgresEventStore({ pool });
     const services = createRepricingEngineRuntime({ db: pool, eventStore, economics: economicsNeverResolved });
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(
-        async ({ updates }) => ({ items: updates.map((item) => ({ listingId: item.listingId, outcome: "applied" })) }),
+        async ({ updates }) => ({
+          items: updates.map((item) => ({ listingId: item.listingId, outcome: "applied", version: 3 })),
+        }),
       ),
       pauseListing: vi.fn(async () => undefined),
       publishListing: vi.fn(async () => undefined),

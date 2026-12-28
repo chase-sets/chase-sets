@@ -80,7 +80,13 @@ describe("staging eBay receipt actor configuration threading", () => {
     ).toContain(actorKey);
     const productionKeys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: "production" });
     expect(productionKeys).not.toContain(actorKey);
-    const productionEnv = Object.fromEntries(productionKeys.map((key) => [key, ""]));
+    const productionEnv = {
+      ...Object.fromEntries(productionKeys.map((key) => [key, ""])),
+      // Production connects real eBay accounts, so its Secret needs these three.
+      EBAY_APPLICATION_CLIENT_ID: "synthetic-app",
+      EBAY_APPLICATION_CLIENT_SECRET: "PRD-synthetic",
+      EBAY_PRODUCTION_RUNAME: "synthetic-runame",
+    };
     expect(
       buildPlatformSecretBundle({
         deploymentEnvironment: "production",

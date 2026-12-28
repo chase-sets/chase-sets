@@ -61,6 +61,7 @@ use crate::{
     },
     app::{PRICING_MANAGE, Shared, sign_in, url},
     auth::{PricingManager, Viewer},
+    clock::Clock,
     repricing_body::{Op, Source, body_key, distinct, number, recognize},
     repricing_policy::{Revise, ReviseEditor, ReviseScreen},
     text::{Pilot, RepricingMsg},
@@ -187,6 +188,16 @@ impl Editor {
             Floor::CostPlus { fallback, .. } => fallback,
         };
         !self.currency.is_empty() && !amount.is_empty()
+    }
+
+    /// What [`Editor::complete`] still needs, in the page's words.
+    pub fn missing(&self, p: Pilot) -> Vec<String> {
+        let amount = match &self.floor {
+            Floor::Absolute { amount } => amount,
+            Floor::CostPlus { fallback, .. } => fallback,
+        };
+        let needs = [(&self.currency, p.repricing_needs_currency()), (amount, p.repricing_needs_minimum())];
+        needs.into_iter().filter(|(value, _)| value.is_empty()).map(|(_, words)| words.to_owned()).collect()
     }
 
     /// The floor as the body says it (`RepricingFloor`).
@@ -617,6 +628,7 @@ async fn render(
     opened: Option<Revise>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let waiting = config.platform.caller(headers, config.proto, receipt.as_ref());
     let caller = config.platform.caller(headers, config.proto, None);
@@ -693,7 +705,7 @@ async fn render(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_meta_title()} head={head}>
-            <views::RepricingPage t={t} p={req.t()} screen={&screen} />
+            <views::RepricingPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -766,6 +778,7 @@ async fn answer_opened(
     revise: Revise,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let Some(script) = req.action() else {
         return render(req, viewer, config, headers, &Place::create(), None, Refused::None, Some(revise), status).await;
     };
@@ -774,7 +787,7 @@ async fn answer_opened(
         Err(_) => return sign_in(req),
     };
     let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
-    script.patch_with_status(status, html! { <views::RepricingEditorSection t={t} p={p} part={&part} /> })
+    script.patch_with_status(status, html! { <views::RepricingEditorSection t={t} p={p} clock={clock} part={&part} /> })
 }
 
 /// A post of the create editor opened up: its controls over the body it drew, then what it asked.
@@ -804,13 +817,16 @@ async fn opened(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
             Err(answer) => *answer,
         };
     }
-    let invalid = || vec![t.editor_validation_failed().to_owned()];
     if matches!(form.intent.as_str(), "open-up" | "open-advanced") && !revise.complete() {
-        return again(revise, StatusCode::UNPROCESSABLE_ENTITY, invalid()).await;
+        let missing = revise.missing(p);
+        return again(revise, StatusCode::UNPROCESSABLE_ENTITY, missing).await;
     }
     revise.change(&form.intent, form.op.as_deref().and_then(Op::read), &facts);
     match form.intent.as_str() {
-        "preview" | "create-policy" if !revise.complete() => again(revise, StatusCode::UNPROCESSABLE_ENTITY, invalid()).await,
+        "preview" | "create-policy" if !revise.complete() => {
+            let missing = revise.missing(p);
+            again(revise, StatusCode::UNPROCESSABLE_ENTITY, missing).await
+        }
         "preview" => match caller.start_repricing_dry_run(&revise.candidate()).await {
             Ok(run) => {
                 revise.dry_run = Some(run.dry_run_id);
@@ -923,7 +939,7 @@ pub(crate) async fn write(
             if intent != "create-policy" {
                 // Only a preset with what a preview needs previews or opens up (`promptComplete`).
                 if !editor.complete() {
-                    let errors = vec![t.editor_validation_failed().to_owned()];
+                    let errors = editor.missing(p);
                     return editor_refused(&req, &viewer, &config, &headers, editor.place(None), errors).await;
                 }
                 let body = match caller.compile_repricing_preset(&editor.request()).await {
@@ -1001,6 +1017,7 @@ pub(crate) async fn live(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::repricing::RepricingDryRunLive<'_>>,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let (id, place) = (route.id, route.place);
     let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
     let open = config
@@ -1053,7 +1070,7 @@ pub(crate) async fn live(
                     let current = editor.previewed_by(&run);
                     DryRunView { place: editor.place(Some(&run.dry_run_id)), run, traces, current, editor: RunEditor::Address }
                 };
-                let html = views::repricing_dry_run_part(t, p, &view).to_html();
+                let html = views::repricing_dry_run_part(clock, t, p, &view).to_html();
                 Some((corten::Fragment::new(html), finished))
             }
         })
@@ -1170,6 +1187,10 @@ mod tests {
         assert!(!fresh.complete(), "a floor's amount is still missing");
         let two = Editor::read(&EditorInput::default(), &facts(&["USD", "CAD"], false), en());
         assert_eq!((two.currency.as_str(), &two.floor), ("", &Floor::Absolute { amount: String::new() }));
+        let (currency, minimum) =
+            ("Enter the currency your listings are priced in, such as USD.", "Enter a minimum price under Price floor.");
+        assert_eq!(two.missing(Pilot::default()), [currency, minimum]);
+        assert_eq!(fresh.missing(Pilot::default()), [minimum]);
 
         let chosen = Editor::read(
             &input(&[("name", "Mine"), ("preset", "premium"), ("from", "track-market"), ("knob", "-20")]),

@@ -115,9 +115,9 @@ const secretEnvFallbacks = new Set([
 
 const databasePoolMaxByComponent = {
   "platform-api": "6",
-  // Must cover every worker runner group summed by the runtime capacity guard
-  // and the Terraform worker_runner_capacity check: 1 projection + 1 operations
-  // + 1 job + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
+  // Must cover every worker runner group summed by the worker's startup
+  // capacity assertion: 1 projection + 1 operations + 1 job
+  // + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
   "platform-worker": "8",
   "platform-bootstrap": "4",
 };
@@ -446,6 +446,8 @@ export const doksStagingWorkerNativeGroupsEnv = [
     secretKey: name,
   })),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
+  // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
+  { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -495,6 +497,79 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
   };
 }
 
+// The contexts the API's native host answers, each with the other contexts whose databases it reads
+// (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+export const nativeApiContexts = {
+  checkout: [],
+  collections: ["catalog"],
+  discovery: [],
+  notifications: [],
+  ordering: ["marketplace"],
+  payments: ["commercial-terms", "settlement"],
+  settlement: [],
+};
+
+// The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
+const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
+const nativeApiContextSettings = {
+  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  ordering: listingPhotoSettings,
+  payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+};
+
+/** The TypeScript API's settings the native host needs too, by name. */
+function nativeApiSettings(contexts) {
+  // Sessions, permissions and rate limits, whichever context answers.
+  const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
+  const own = new Set(Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []));
+  return [
+    "DEPLOYMENT_ENVIRONMENT",
+    "NODE_ENV",
+    "OBSERVABILITY_ENABLED",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+    "OTEL_RESOURCE_ATTRIBUTES",
+    "DATABASE_POOL_CONNECTION_TIMEOUT_MS",
+    "DATABASE_POOL_IDLE_TIMEOUT_MS",
+    "DATABASE_POOL_MAX",
+    "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
+    "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    ...[...own].sort(),
+    ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
+  ];
+}
+
+// The API's native host (deployables/platform-api/native) in front of the TypeScript API, in the same
+// pod. Named no context, as here, it relays every request and opens no database session. Taking this
+// away hands the port back to the TypeScript API.
+//
+// On a rollout the host stops taking requests after 5 s, once the Service has let go of the pod, and
+// the TypeScript API begins its own drain of up to 30 s 5 s later. Its command is `start:production`
+// with node in place of the container shell, as the worker's is: a shell or pnpm as the first process
+// never forwards SIGTERM, so the API would go on until it is killed.
+export const nativeApiRelay = {
+  command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js",
+  nativeHost: {
+    enabled: true,
+    command: "/usr/local/bin/chase-sets-platform-api",
+    upstreamPort: 8081,
+    drainDelaySeconds: 5,
+    upstreamDrainDelaySeconds: 10,
+    resources: { requests: { cpu: "25m", memory: "32Mi" }, limits: { cpu: "1", memory: "128Mi" } },
+  },
+  terminationGracePeriodSeconds: 60,
+};
+
+// The same host where it answers the contexts above itself: staging and previews.
+export const nativeApiHost = {
+  ...nativeApiRelay,
+  nativeHost: {
+    ...nativeApiRelay.nativeHost,
+    env: { PLATFORM_API_NATIVE_CONTEXTS: Object.keys(nativeApiContexts).join(",") },
+    componentEnv: nativeApiSettings(nativeApiContexts),
+  },
+};
+
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
@@ -530,6 +605,7 @@ export const doksStagingApiOverrides = {
     },
   },
   rollout: rolloutValues(true, true, "/health/ready"),
+  ...nativeApiHost,
 };
 
 // Staging workers had no request, so KEDA's extra pods landed on the small node
@@ -551,6 +627,13 @@ const doksStagingWorkerResources = {
   limits: { cpu: "1", memory: "2Gi" },
 };
 const doksStagingWorkerNodeSelector = { "chase-sets.com/pool": "runtime-xl" };
+// KEDA can ask for the second worker while a release replaces the first. The node has no room for a third, so the old
+// worker must leave once one new worker is ready; by default it waited for both, and the release waited for KEDA to
+// scale down again. Half of one worker rounds down to none, so a single worker is still replaced without a gap.
+const doksStagingWorkerStrategy = {
+  type: "RollingUpdate",
+  rollingUpdate: { maxSurge: 1, maxUnavailable: "50%" },
+};
 
 export function platformHelmFullname(options = {}) {
   const fullnameOverride = options.fullnameOverride ?? "";
@@ -654,6 +737,7 @@ export function buildPlatformHelmValues(options = {}) {
   const {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
+    productionEbayEnv,
     stagingEbayEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
@@ -689,6 +773,13 @@ export function buildPlatformHelmValues(options = {}) {
         ...hostEnv,
       ],
     };
+  }
+  if (options.deploymentEnvironment === "production") {
+    // The API connects real eBay accounts and the worker keeps their access current, so both carry
+    // the consent address and the switch beside the application keys every environment names.
+    for (const name of ["platform-api", "platform-worker"]) {
+      components[name] = { ...components[name], env: [...(components[name].env ?? []), ...productionEbayEnv] };
+    }
   }
   if (options.deploymentEnvironment === "staging") {
     // The API connects eBay test accounts and the worker keeps their access current, so both
@@ -818,6 +909,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
         autoscaling: doksStagingWorkerScalerAutoscaling,
         resources: doksStagingWorkerResources,
         nodeSelector: doksStagingWorkerNodeSelector,
+        strategy: doksStagingWorkerStrategy,
         terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,
@@ -934,12 +1026,18 @@ const productionHostnameSpread = [
 export function buildPlatformHelmProductionValues(options = {}) {
   const rootDir = path.resolve(options.repoRoot ?? repoRoot);
   const { productionEnvOverrides, productionComponents } = readPlatformRuntimeValues(rootDir);
+  // Helm replaces lists, so the overlay carries each whole env: the API's with production's eBay entries,
+  // and the worker's with those and the native host's.
+  const { components } = buildPlatformHelmValues({ repoRoot: rootDir, deploymentEnvironment: "production" });
+  const productionApi = {
+    env: components["platform-api"].env,
+    envOverrides: productionApiEnvOverrides,
+    // The API's native host only relays here: it answers no context yet.
+    ...nativeApiRelay,
+  };
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
-    // Helm replaces lists, so the overlay carries the whole worker env with the native host's entries.
-    env: buildPlatformHelmValues({ repoRoot: rootDir, deploymentEnvironment: "production" }).components[
-      "platform-worker"
-    ].env,
+    env: components["platform-worker"].env,
   };
 
   return {
@@ -964,7 +1062,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
           {
             resources: { requests, limits: productionAppComponentLimits },
             topologySpreadConstraints: productionHostnameSpread,
-            ...(name === "platform-api" ? { envOverrides: productionApiEnvOverrides } : {}),
+            ...(name === "platform-api" ? productionApi : {}),
             ...(name === "platform-worker" ? productionWorker : {}),
           },
         ]),
@@ -994,7 +1092,11 @@ export function buildPlatformHelmPreviewValues(options = {}) {
         .filter((name) => name !== "previewPostgres")
         .map((name) => [
           name,
-          { resources: previewResources(name), ...(name === "platform-worker" ? previewWorker : {}) },
+          {
+            resources: previewResources(name),
+            ...(name === "platform-api" ? nativeApiHost : {}),
+            ...(name === "platform-worker" ? previewWorker : {}),
+          },
         ]),
     ),
     previewPostgres: {

@@ -3,6 +3,7 @@ import {
   fetchTcgdexEnglishMirrorEntity,
   fetchTcgdexExpansionOptions,
   fetchTcgdexSeriesOptions,
+  fetchTcgdexSetFacts,
   fetchTcgdexSetObservationPayloads,
   listTcgdexLanguageOptions,
   normalizeTcgdexImageAsset,
@@ -35,6 +36,35 @@ describe("TCGdex client", () => {
     expect(listTcgdexLanguageOptions(tcgdexPokemonTcgProviderProfile)).toEqual(
       expect.arrayContaining([{ languageCode: "en" }, { languageCode: "ja" }, { languageCode: "zh-tw" }]),
     );
+  });
+
+  it("reads the series, code and release date its set list leaves out, and nothing it cannot use", async () => {
+    const read = (setId: string, set: unknown, status = 200) =>
+      fetchTcgdexSetFacts({
+        profile: tcgdexPokemonTcgProviderProfile,
+        languageCode: "EN",
+        setId,
+        fetch: async (input) => {
+          expect(String(input)).toBe(`https://api.tcgdex.net/v2/en/sets/${setId}`);
+          return new Response(JSON.stringify(set), { status });
+        },
+      });
+
+    await expect(
+      read("base2", {
+        id: "base2",
+        serie: { id: "base", name: "Base" },
+        abbreviation: { official: "JU" },
+        releaseDate: "1999-06-16",
+      }),
+    ).resolves.toEqual({ seriesId: "base", officialSetCode: "JU", releaseDate: "1999-06-16" });
+    await expect(read("basep", { id: "basep", tcgOnline: "PR", releaseDate: "July 1999" })).resolves.toEqual({
+      seriesId: null,
+      officialSetCode: "PR",
+      releaseDate: null,
+    });
+    await expect(read("base2", { id: "base3" })).rejects.toThrow("answered with another set");
+    await expect(read("base2", {}, 503)).rejects.toThrow("failed with 503");
   });
 
   it("normalizes TCGdex series and expansion metadata for import selection", async () => {
@@ -504,7 +534,7 @@ describe("TCGdex client", () => {
       const response = responses.get(String(input));
       return response ? new Response(JSON.stringify(response), { status: 200 }) : new Response(null, { status: 404 });
     };
-    const referencesFor = async (languageCode: string) =>
+    const observationsFor = async (languageCode: string) =>
       normalizeTcgdexObservationPayloads(
         await fetchTcgdexSetObservationPayloads({
           profile: tcgdexPokemonTcgProviderProfile,
@@ -512,18 +542,26 @@ describe("TCGdex client", () => {
           setId: "sv8",
           fetch: fetcher,
         }),
-      ).map((observation) => observation.normalized.externalCatalogItemReferences);
+      );
+    const references = (observation: { normalized: { externalCatalogItemReferences?: unknown } }) =>
+      observation.normalized.externalCatalogItemReferences;
 
-    expect(await referencesFor("ja")).toEqual([
+    const japanese = await observationsFor("ja");
+    expect(japanese.map(references)).toEqual([
       [
         { providerKey: "tcgplayer", externalKey: "product:587699" },
         { providerKey: "cardmarket", externalKey: "product:793597" },
       ],
     ]);
-    expect(await referencesFor("zh-tw")).toEqual([[]]);
+    // Its daily prices are no fact about the card, so they never make an Observation look changed.
+    expect(japanese[0]?.sourcePayload).toMatchObject({
+      variants_detailed: [{ type: "holo", thirdParty: { cardmarket: 793597, tcgplayer: 587699 } }],
+    });
+    expect(JSON.stringify(japanese[0]?.sourcePayload)).not.toContain("pricing");
+    expect((await observationsFor("zh-tw")).map(references)).toEqual([[]]);
   });
 
-  it("keeps each variant's own thirdParty product ids and skips ids repeated across variants", async () => {
+  it("keeps each variant's own thirdParty product ids and tells apart the variants of one TCGplayer product", async () => {
     const responses = new Map<string, unknown>([
       [
         "https://api.tcgdex.net/v2/en/sets/sv1",
@@ -560,7 +598,7 @@ describe("TCGdex client", () => {
           category: "Pokemon",
           set: { id: "sv1", name: "Scarlet & Violet" },
           variants: { normal: true, reverse: true },
-          // TCGdex gives both prints one TCGplayer and one Cardmarket product.
+          // Both prints are one TCGplayer and one Cardmarket product. Only TCGplayer's SKUs name the print.
           variants_detailed: [
             { type: "normal", thirdParty: { tcgplayer: 490003, cardmarket: 880003 } },
             { type: "reverse", thirdParty: { tcgplayer: 490003, cardmarket: 880003 } },
@@ -591,12 +629,110 @@ describe("TCGdex client", () => {
         { providerKey: "tcgplayer", externalKey: "product:490002" },
         { providerKey: "cardmarket", externalKey: "product:880002" },
       ],
-      [],
-      [],
+      [{ providerKey: "tcgplayer", externalKey: "product:490003" }],
+      [{ providerKey: "tcgplayer", externalKey: "product:490003:reverse-holofoil" }],
     ]);
   });
 
-  it("skips marketplace product ids that TCGdex repeats across variants", async () => {
+  describe("facts TCGdex records wrongly", () => {
+    const importCard = async (input: {
+      setId: string;
+      rarity?: string;
+      variants: Record<string, boolean>;
+      variantsDetailed?: readonly unknown[];
+    }) => {
+      const card = {
+        id: `${input.setId}-45`,
+        localId: "45",
+        name: "Rhydon",
+        category: "Pokemon",
+        rarity: input.rarity,
+        set: { id: input.setId, name: input.setId },
+        variants: input.variants,
+        variants_detailed: input.variantsDetailed,
+      };
+      const responses = new Map<string, unknown>([
+        [
+          `https://api.tcgdex.net/v2/en/sets/${input.setId}`,
+          { id: input.setId, name: input.setId, cards: [{ id: card.id, localId: card.localId, name: card.name }] },
+        ],
+        [`https://api.tcgdex.net/v2/en/cards/${card.id}`, card],
+      ]);
+      return normalizeTcgdexObservationPayloads(
+        await fetchTcgdexSetObservationPayloads({
+          profile: tcgdexPokemonTcgProviderProfile,
+          languageCode: "en",
+          setId: input.setId,
+          fetch: async (url) => {
+            const response = responses.get(String(url));
+            return response
+              ? new Response(JSON.stringify(response), { status: 200 })
+              : new Response(null, { status: 404 });
+          },
+        }),
+      );
+    };
+
+    it.each(["basep", "np", "dpp", "bwp", "swshp"])("gives a promo from %s the rarity Promo", async (setId) => {
+      const [observation, ...others] = await importCard({ setId, rarity: "Common", variants: { normal: true } });
+
+      expect(others).toEqual([]);
+      expect(observation?.normalized.rarity).toBe("Promo");
+      expect(observation?.sourcePayload).toMatchObject({ rarity: "Common" });
+    });
+
+    it("keeps the source's rarity outside the promo sets", async () => {
+      const [rated] = await importCard({ setId: "base2", rarity: "Uncommon", variants: { normal: true } });
+      const [unrated] = await importCard({ setId: "base2", variants: { normal: true } });
+
+      expect(rated?.normalized.rarity).toBe("Uncommon");
+      expect(unrated?.normalized.rarity ?? null).toBeNull();
+    });
+
+    it("leaves out a reverse foil from an expansion printed without them", async () => {
+      // TCGdex base2-45: the unlimited printing is recorded as a reverse foil.
+      const observations = await importCard({
+        setId: "base2",
+        rarity: "Uncommon",
+        variants: { firstEdition: true, holo: false, normal: true, reverse: true, wPromo: false },
+        variantsDetailed: [
+          { type: "normal", stamp: ["1st-edition"], thirdParty: { tcgplayer: 45148 } },
+          { type: "reverse", thirdParty: { tcgplayer: 45148 } },
+        ],
+      });
+
+      expect(observations.map((observation) => observation.externalKey)).toEqual(["base2-45", "base2-45:1st-edition"]);
+      expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual([
+        "Standard Set",
+        "1st Edition",
+      ]);
+      expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([
+        [{ providerKey: "tcgplayer", externalKey: "product:45148" }],
+        [{ providerKey: "tcgplayer", externalKey: "product:45148:1st-edition" }],
+      ]);
+      expect(observations[0]?.sourcePayload).toMatchObject({ variants: { reverse: true } });
+    });
+
+    it.each([
+      [{ reverse: true }, ["Standard Set"]],
+      [{ holo: true, reverse: true }, ["Standard Set Foil"]],
+      [{ firstEdition: true, reverse: true }, ["Standard Set", "1st Edition"]],
+    ])("keeps the card when its marks are %o", async (variants, labels) => {
+      const observations = await importCard({ setId: "neo4", variants });
+
+      expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual(labels);
+    });
+
+    it.each(["si1", "lc", "basep"])("keeps the reverse foil in %s", async (setId) => {
+      const observations = await importCard({ setId, variants: { reverse: true } });
+
+      expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual([
+        "Parallel Set - Reverse Foil",
+      ]);
+    });
+  });
+
+  it("tells variants with one priced TCGplayer product apart and skips a repeated Cardmarket one", async () => {
     const responses = new Map<string, unknown>([
       [
         "https://api.tcgdex.net/v2/en/sets/swsh3",
@@ -642,7 +778,10 @@ describe("TCGdex client", () => {
       }),
     );
 
-    expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([[], []]);
+    expect(observations.map((observation) => observation.normalized.externalCatalogItemReferences)).toEqual([
+      [{ providerKey: "tcgplayer", externalKey: "product:219333" }],
+      [{ providerKey: "tcgplayer", externalKey: "product:219333:reverse-holofoil" }],
+    ]);
   });
 
   it("reports set import progress while fetching cards", async () => {
@@ -800,22 +939,22 @@ describe("TCGdex client", () => {
     expect(storedAssets.map((asset) => asset.key)).toEqual([
       "catalog/items/cat_test/product-image/source-039058c6f2c0.webp",
       expect.stringMatching(
-        /^catalog\/items\/cat_test\/product-image\/thumbnail-96w-1x-039058c6f2c0-trim-alpha-v1-[a-f0-9]{12}\.webp$/,
+        /^catalog\/items\/cat_test\/product-image\/thumbnail-96w-1x-039058c6f2c0-card-shape-v1-[a-f0-9]{12}\.webp$/,
       ),
       expect.stringMatching(
-        /^catalog\/items\/cat_test\/product-image\/thumbnail-192w-2x-039058c6f2c0-trim-alpha-v1-[a-f0-9]{12}\.webp$/,
+        /^catalog\/items\/cat_test\/product-image\/thumbnail-192w-2x-039058c6f2c0-card-shape-v1-[a-f0-9]{12}\.webp$/,
       ),
       expect.stringMatching(
-        /^catalog\/items\/cat_test\/product-image\/search-card-224w-1x-039058c6f2c0-trim-alpha-v1-[a-f0-9]{12}\.webp$/,
+        /^catalog\/items\/cat_test\/product-image\/search-card-224w-1x-039058c6f2c0-card-shape-v1-[a-f0-9]{12}\.webp$/,
       ),
       expect.stringMatching(
-        /^catalog\/items\/cat_test\/product-image\/search-card-448w-2x-039058c6f2c0-trim-alpha-v1-[a-f0-9]{12}\.webp$/,
+        /^catalog\/items\/cat_test\/product-image\/search-card-448w-2x-039058c6f2c0-card-shape-v1-[a-f0-9]{12}\.webp$/,
       ),
       expect.stringMatching(
-        /^catalog\/items\/cat_test\/product-image\/catalog-detail-480w-1x-039058c6f2c0-trim-alpha-v1-[a-f0-9]{12}\.webp$/,
+        /^catalog\/items\/cat_test\/product-image\/catalog-detail-480w-1x-039058c6f2c0-card-shape-v1-[a-f0-9]{12}\.webp$/,
       ),
       expect.stringMatching(
-        /^catalog\/items\/cat_test\/product-image\/catalog-detail-960w-2x-039058c6f2c0-trim-alpha-v1-[a-f0-9]{12}\.webp$/,
+        /^catalog\/items\/cat_test\/product-image\/catalog-detail-960w-2x-039058c6f2c0-card-shape-v1-[a-f0-9]{12}\.webp$/,
       ),
     ]);
     expect(storedAssets).toEqual(

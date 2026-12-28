@@ -74,7 +74,7 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
     await page.waitForTimeout(2_000);
   }
   check((await page.getByRole("row", { name: new RegExp(prefix) }).count()) === 2, "the two new dimensions are listed");
-  check((await count(page)) === "2 matching Dimensions", "the bar counts what the filters match");
+  check((await count(page)) === "Matching Dimensions: 2", "the bar counts what the filters match");
   const preview = page.getByRole("button", { name: "Preview", exact: true });
   const clear = page.getByRole("button", { name: "Clear Selection" });
   const all = page.getByRole("checkbox", { name: "Select all rows" });
@@ -85,18 +85,18 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
   const counting = () => (requests += 1);
   page.on("request", counting);
   await box(page, `${prefix}_a`).check();
-  check((await count(page)) === "1 Dimensions selected", "a checked row is counted");
+  check((await count(page)) === "Selected Dimensions: 1", "a checked row is counted");
   check(await all.evaluate((b) => /** @type {HTMLInputElement} */ (b).indeterminate), "select-all is mixed");
   check(await preview.isEnabled(), "and Preview is enabled");
   await all.check();
   check(
-    (await box(page, `${prefix}_b`).isChecked()) && (await count(page)) === "2 Dimensions selected",
+    (await box(page, `${prefix}_b`).isChecked()) && (await count(page)) === "Selected Dimensions: 2",
     "select-all checks every row",
   );
   await page.getByLabel("Action").selectOption("deprecate");
   await clear.click();
   check(
-    !(await box(page, `${prefix}_a`).isChecked()) && (await count(page)) === "2 matching Dimensions",
+    !(await box(page, `${prefix}_a`).isChecked()) && (await count(page)) === "Matching Dimensions: 2",
     "Clear Selection clears the rows",
   );
   check((await page.getByLabel("Action").inputValue()) === "deprecate", "and keeps the action");
@@ -161,7 +161,7 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
     timeout: 60_000,
   });
   check(await box(page, `${prefix}_a`).isChecked(), "a checked box keeps its mark through a live redraw");
-  check((await count(page)) === "1 Dimensions selected", "and the count is taken again");
+  check((await count(page)) === "Selected Dimensions: 1", "and the count is taken again");
   check(
     await page
       .getByRole("checkbox", { name: "Select all rows" })
@@ -169,7 +169,7 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
     "select-all is mixed again",
   );
   await box(page, `${prefix}_a`).uncheck();
-  check((await count(page)) === "3 matching Dimensions", "the redrawn bar counts the new match");
+  check((await count(page)) === "Matching Dimensions: 3", "the redrawn bar counts the new match");
   // A "preparing" answer is a 503 the console reports; those were refreshed above.
   const real = problems.filter((p) => !(pending && p.includes("status of 503")));
   check(real.length === 0, `no script errors (${real.join(" | ")})`);

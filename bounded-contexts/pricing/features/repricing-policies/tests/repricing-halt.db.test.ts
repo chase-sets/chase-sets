@@ -92,9 +92,10 @@ describeDb("Repricing Halt steady-state lifecycle", () => {
     expect((await controls.loadOwnedRepricingPolicy("rpp_synthetic_paused", "acc_7910"))?.state.status).toBe("paused");
     expect(await engine.enqueueDailyDriftSweep({ now: "2026-09-15T12:00:00Z", limit: 10 })).toBe(1);
     const apply = vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(async ({ updates }) => ({
-      items: updates.map(({ listingId }) => ({ listingId, outcome: "applied" })),
+      items: updates.map(({ listingId }) => ({ listingId, outcome: "applied", version: 3 })),
     }));
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: apply,
       pauseListing: vi.fn(),
       publishListing: vi.fn(),

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { savedListFingerprint, savedListCanonicalPreimage } from "./anonymous-owner";
+import {
+  SavedListCanonicalError,
+  savedListCanonicalPreimage,
+  savedListCanonicalTitle,
+  savedListFingerprint,
+} from "./anonymous-owner";
 
 const product: unknown[] = ["item_test", "product_test", []];
 const intent: unknown[] = [
@@ -96,9 +101,10 @@ describe("saved-list-canonical-fingerprint-vectors", () => {
   });
 
   it("rejects null/undefined, holes, unknown fields, duplicate dimensions and unpaired surrogates", () => {
-    for (const value of [null, undefined, "", " x ", "x\ud800", "x\udc00"]) {
-      expect(() => savedListFingerprint(["collections.anonymous-owner.v1", value])).toThrow();
+    for (const value of [null, undefined, "", " x ", "x\ud800", "x\udc00", "x\u0000"]) {
+      expect(() => savedListFingerprint(["collections.anonymous-owner.v1", value])).toThrow(SavedListCanonicalError);
     }
+    expect(() => savedListCanonicalTitle("List\u0000")).toThrow(SavedListCanonicalError);
     const malformed = [
       [...intent, 1],
       [

@@ -1,0 +1,48 @@
+import { describeParity } from "./native-parity/spec";
+
+const reads = () => import("./native-parity/catalog-reads");
+const changes = () => import("./native-parity/catalog-changes");
+const authored = () => import("./native-parity/catalog-authored");
+const structure = () => import("./native-parity/catalog-structure");
+const contents = () => import("./native-parity/catalog-contents");
+const items = () => import("./native-parity/catalog-items");
+const publishing = () => import("./native-parity/catalog-publishing");
+
+describeParity(
+  "the native host answers for the Catalog",
+  async () => (await import("./native-parity/catalog-subject")).catalog,
+  {
+    "every caller on every route": async () => (await reads()).callers,
+    lists: async () => (await reads()).lists,
+    "one record": async () => (await reads()).details,
+    "what a change of many would do": async () => (await reads()).previews,
+    "what a change of many items would do": async () => (await items()).previews,
+    "an item and its texts": async () => (await items()).texts,
+    "what an item has": async () => (await items()).parts,
+    "what an item is known by": async () => (await items()).references,
+    "an item that is published": async () => (await publishing()).publishing,
+    "the end of an item": async () => (await items()).ends,
+    "an item changed twice at once": async () => (await items()).overtaken,
+    dimensions: async () => (await changes()).dimensions,
+    "options of a dimension": async () => (await changes()).options,
+    fields: async () => (await changes()).fields,
+    components: async () => (await structure()).components,
+    blueprints: async () => (await structure()).blueprints,
+    categories: async () => (await structure()).categories,
+    "what a sealed product is said to hold": async () => (await contents()).reads,
+    "what a sealed product holds": async () => (await contents()).changes,
+    "what a sealed product cannot hold": async () => (await contents()).refusals,
+    "two sayings at once of what a sealed product holds": async () => (await contents()).atOnce,
+    "a late saying of what a sealed product holds": async () => (await contents()).late,
+    "what a sealed product held under other rules": async () => (await contents()).outlived,
+    "display templates": async () => (await authored()).templates,
+    "reference types": async () => (await authored()).referenceTypes,
+    "reference records": async () => (await authored()).referenceRecords,
+    "localized text": async () => (await changes()).texts,
+    "reads after a write": async () => (await changes()).readAfterWrite,
+    "relayed requests": async () => (await changes()).relayed,
+    "everything stored": async () => (await changes()).stored,
+    "two changes at once": async () => (await changes()).overtaken,
+    "many changes at once": async () => (await changes()).races,
+  },
+);

@@ -123,7 +123,8 @@ export const tcgdexPokemonTcgProviderProfile = {
         displayName: "Standard Set",
         sortOrder: 0,
         parallelSet: false,
-        pricingKeys: ["normal", "standard"],
+        // Cards with a 1st Edition are priced by edition: their ordinary print is Unlimited.
+        pricingKeys: ["normal", "standard", "unlimited"],
       },
       {
         variantKey: "holofoil",
@@ -131,7 +132,21 @@ export const tcgdexPokemonTcgProviderProfile = {
         displayName: "Standard Set Foil",
         sortOrder: 10,
         parallelSet: false,
-        pricingKeys: ["holo", "holofoil"],
+        pricingKeys: ["holo", "holofoil", "unlimited-holofoil"],
+      },
+      {
+        variantKey: "shadowless",
+        sourceKeys: ["shadowless"],
+        displayName: "Shadowless",
+        sortOrder: 15,
+        parallelSet: false,
+      },
+      {
+        variantKey: "shadowless-red-cheeks",
+        sourceKeys: ["shadowless-red-cheek"],
+        displayName: "Shadowless - Red Cheeks",
+        sortOrder: 16,
+        parallelSet: false,
       },
       {
         variantKey: "1st-edition",
@@ -139,7 +154,7 @@ export const tcgdexPokemonTcgProviderProfile = {
         displayName: "1st Edition",
         sortOrder: 20,
         parallelSet: false,
-        pricingKeys: ["1st-edition", "firstEdition"],
+        pricingKeys: ["1st-edition", "firstEdition", "1st-edition-holofoil"],
       },
       {
         variantKey: "reverse-holo",

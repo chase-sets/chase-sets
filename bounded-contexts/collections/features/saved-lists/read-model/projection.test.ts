@@ -62,6 +62,7 @@ describe("Saved List projection", () => {
     expect(query).toHaveBeenCalledTimes(3);
     expect(query.mock.calls[0]![0]).toContain("INSERT INTO collections_saved_list_summaries");
     expect(query.mock.calls[1]![0]).toContain("INSERT INTO collections_saved_list_lines");
+    expect(query.mock.calls[1]![0]).toContain("ON CONFLICT (list_id, line_id) DO UPDATE");
     expect(query.mock.calls[1]![1]).toEqual([
       "sll_1",
       "svl_1",

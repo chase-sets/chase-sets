@@ -158,7 +158,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "async function resolveCatalogItemMeasures(",
             "type CatalogItemResolutionState",
-            0xe43a_d154_ac67_76e1,
+            0xdd46_6404_4ae6_97b6,
         ),
         (
             runtime,
@@ -174,15 +174,15 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             runtime,
-            "async function loadCatalogProductRow(",
+            "const catalogProductRowSql",
             "",
-            0x3bc7_31d9_f28f_9a7d,
+            0xabc4_d6e8_ab7d_9324,
         ),
         (
             publication,
             "const publicationPayloadBudgetBytes",
             "",
-            0x15c5_722c_88fe_f90d,
+            0x4539_6f12_3534_813a,
         ),
         (
             queries,

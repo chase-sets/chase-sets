@@ -71,10 +71,29 @@ Invariants, by design:
   A snapshot write failure is caught, reported to
   `snapshots.onSnapshotWriteFailed` if provided, and otherwise swallowed --
   it can never fail the command that triggered it.
-- **Threshold is stateless.** A snapshot is scheduled when the post-command
-  version crosses a multiple of `snapshots.everyNEvents`; there is no
-  "read the last snapshot version back" round trip on the write path, so the
-  policy is safe under concurrent writers and process restarts.
+- **Never on the caller's transaction.** A command that a projection handler
+  runs has only appended inside that handler's transaction. The Postgres store
+  then saves after its COMMIT on a connection of its own
+  (`PgTransactionalPool.runAfterCommit`), so a refused save cannot abort the
+  handler's work, and a rolled-back command leaves no snapshot. Several
+  commands on one stream in one transaction save once, with the newest state.
+  A client passed as `db` directly has no such hook: do not give the store one.
+- **The interval counts from the loaded snapshot.** A snapshot is scheduled
+  when the post-command version is at least `snapshots.everyNEvents` past the
+  one `load()` folded from, whoever appended the events in between. An interval
+  that another writer completed, or whose save failed, is saved by the next
+  command. A snapshot of another schema version counts as none, so the next
+  command replaces it. `load()` already read the version, so the write path has
+  no extra round trip. A repository runs one save per stream at a time, also
+  after a handler's COMMIT. A save that comes due meanwhile is skipped, and the
+  interval counts from the one that lands.
+- **Only from the events right after the load.** A snapshot is saved only when
+  the append stored at least one event and those events are exactly the next
+  ones after the loaded version. Otherwise the command's state is not the
+  stream's state: an append that replayed a stored event folded it twice, and
+  one that passed its own `expectedVersion` (`"any"`, for example) can have
+  missed another writer's events. Nothing is saved then, and the next command
+  tries again.
 - **Commit-position/expected-version semantics are unchanged.** `append()`
   itself is untouched by this feature; snapshots only affect where `load()`
   starts folding from.

@@ -205,6 +205,43 @@ describeDb("ordering seller order capacity db", () => {
     };
   }
 
+  async function ageSourceClaims(db: PgQueryable = pools.ordering) {
+    await db.query("UPDATE ordering_order_source_claims SET updated_at = now() - interval '1 hour'");
+  }
+
+  // A process that stops loses its connections: its open transaction rolls back and it sends nothing more.
+  function stoppingDb(stopsAt: (sql: string, values: readonly unknown[]) => boolean): PgTransactionalPool {
+    let stopped = false;
+    const wrap =
+      (db: PgQueryable): PgQueryable["query"] =>
+      async <Row = Record<string, unknown>>(sql: string, values: readonly unknown[] = []) => {
+        stopped ||= stopsAt(sql, values);
+        if (stopped) throw new Error("process stopped");
+        return db.query<Row>(sql, values);
+      };
+    return {
+      query: wrap(pools.ordering),
+      connect: async () => {
+        if (stopped) throw new Error("process stopped");
+        const client = await pools.ordering.connect();
+        return {
+          query: wrap(client),
+          release: (error?: unknown) => client.release(stopped ? new Error("process stopped") : error),
+        };
+      },
+    };
+  }
+
+  function stopAtOrder(nth: number) {
+    const streams = new Set<unknown>();
+    return stoppingDb((sql, values) => {
+      if (sql.includes("INSERT INTO event_store_streams") && String(values[0]).startsWith("ordering.order-")) {
+        streams.add(values[0]);
+      }
+      return streams.size === nth;
+    });
+  }
+
   async function signalTypes(store: EventStore, seller = "acc_lst_a") {
     return (await store.readStream({ streamId: `ordering.seller-capacity-${seller}` })).map((event) => event.eventType);
   }
@@ -392,9 +429,12 @@ describeDb("ordering seller order capacity db", () => {
       const appendFailure = new Error("first append failed");
       const failing = {
         ...store,
-        appendToStream: async (input: Parameters<EventStore["appendToStream"]>[0]) => {
+        appendToStreamInTransaction: async (
+          client: PgQueryable,
+          input: Parameters<EventStore["appendToStream"]>[0],
+        ) => {
           if (input.streamId.startsWith("ordering.order-")) throw appendFailure;
-          return store.appendToStream(input);
+          return store.appendToStreamInTransaction(client, input);
         },
       };
       await expect(runtime(failing, pool).createOrdersFromCheckout(checkout(), context)).rejects.toBe(appendFailure);
@@ -419,11 +459,14 @@ describeDb("ordering seller order capacity db", () => {
       await supply();
       const params = { ...checkout(), ...(explicitIds ? { orderIdsOverride: ["ord_seed" as OrderId] } : {}) };
       const store = createPostgresEventStore({ pool: pools.ordering });
-      const failing: EventStore = {
+      const failing = {
         ...store,
-        appendToStream: async (input) => {
+        appendToStreamInTransaction: async (
+          client: PgQueryable,
+          input: Parameters<EventStore["appendToStream"]>[0],
+        ) => {
           if (input.streamId.startsWith("ordering.order-")) throw new Error("first append failed");
-          return store.appendToStream(input);
+          return store.appendToStreamInTransaction(client, input);
         },
       };
       await expect(runtime(failing).createOrdersFromCheckout(params, context)).rejects.toThrow("first append failed");
@@ -469,11 +512,8 @@ describeDb("ordering seller order capacity db", () => {
     const signalError = new Error("signal failed");
     const failing = {
       ...store,
-      appendToStream: async (input: Parameters<EventStore["appendToStream"]>[0]) => {
-        if (input.streamId.startsWith("ordering.order-")) throw originalError;
-        return store.appendToStream(input);
-      },
       appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
+        if (input.streamId.startsWith("ordering.order-")) throw originalError;
         if (input.events.some((event) => event.eventType === "ordering.seller-capacity.cleared")) throw signalError;
         return store.appendToStreamInTransaction(client, input);
       },
@@ -528,14 +568,11 @@ describeDb("ordering seller order capacity db", () => {
       const store = createPostgresEventStore({ pool: pools.ordering });
       const failing = {
         ...store,
-        appendToStream: async (input: Parameters<EventStore["appendToStream"]>[0]) => {
-          if (input.streamId.startsWith("ordering.order-")) throw new Error("first append failed");
-          return store.appendToStream(input);
-        },
         appendToStreamInTransaction: async (
           client: PgQueryable,
           input: Parameters<EventStore["appendToStream"]>[0],
         ) => {
+          if (input.streamId.startsWith("ordering.order-")) throw new Error("first append failed");
           if (input.events.some((event) => event.eventType === `ordering.seller-capacity.${failedSignal}`)) {
             throw new Error("signal failed");
           }
@@ -569,7 +606,7 @@ describeDb("ordering seller order capacity db", () => {
     },
   );
 
-  it("AC2 preserves an active pending owner and every claim after a partial append", async () => {
+  it("AC2 leaves a running creation alone however old its claim is, and keeps no Order when a later one fails", async () => {
     await supply();
     await supply("lst_b");
     const store = createPostgresEventStore({ pool: pools.ordering });
@@ -582,16 +619,16 @@ describeDb("ordering seller order capacity db", () => {
       resume = resolve;
     });
     let orderAppends = 0;
-    const failing: EventStore = {
+    const failing = {
       ...store,
-      appendToStream: async (input) => {
+      appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
         if (input.streamId.startsWith("ordering.order-")) {
           if (++orderAppends === 1) {
             entered();
             await resumed;
           } else throw new Error("second append failed");
-        }
-        return store.appendToStream(input);
+        } else if (orderAppends === 0) await ageSourceClaims(client);
+        return store.appendToStreamInTransaction(client, input);
       },
     };
     const params = checkout("chk_partial", ["lst_a", "lst_b"]);
@@ -609,32 +646,111 @@ describeDb("ordering seller order capacity db", () => {
       resume();
     }
     await pending;
-    const after = await snapshot();
-    expect(after.orders).toHaveLength(1);
-    expect(after.capacity.every((row) => row.status === "claimed")).toBe(true);
-    expect(after.purchase).toHaveLength(2);
-    expect(after.purchase.every((row) => row.status === "claimed")).toBe(true);
-    const claim = (await getOrderSourceClaim(pools.ordering, params.sourceType, params.checkoutSessionId))!;
-    expect(claim.status).toBe("pending");
-    const streams = await Promise.all(
-      claim.orderIds.map((id) => store.readStream({ streamId: `ordering.order-${id}` })),
-    );
-    expect(streams.map((events) => events.map((event) => event.eventType))).toEqual([
-      ["ordering.order.created", "ordering.order.line-item-amounts-published"],
-      [],
-    ]);
-    await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
-    expect(await snapshot()).toEqual(after);
+    expect(await snapshot()).toMatchObject({ orders: [], capacity: [], purchase: [], sources: [] });
+    expect((await runtime().createOrdersFromCheckout(params, context)).orderIds).toHaveLength(2);
+    expect((await snapshot()).orders).toHaveLength(2);
   });
+
+  it.each([
+    ["cart-checkout", "before any order", 1],
+    ["cart-checkout", "after the first of two orders", 2],
+    ["buy-now", "before any order", 1],
+  ] as const)("a %s checkout stopped %s is finished by a later retry", async (sourceType, _when, nth) => {
+    await supply();
+    await supply("lst_b");
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const params = { ...checkout("chk_stopped", ["lst_a", "lst_b"]), sourceType };
+    const db = stopAtOrder(nth);
+    await expect(
+      runtime(createPostgresEventStore({ pool: db }), db).createOrdersFromCheckout(params, context),
+    ).rejects.toThrow();
+
+    const stopped = await snapshot();
+    expect(stopped.orders).toEqual([]);
+    expect(stopped.sources).toEqual([expect.objectContaining({ status: "pending" })]);
+    expect(stopped.capacity).toHaveLength(2);
+    expect(stopped.purchase).toHaveLength(2);
+    // Too soon to tell a stopped creation from a running one.
+    await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
+    expect(await snapshot()).toEqual(stopped);
+
+    await ageSourceClaims();
+    const { orderIds } = await runtime().createOrdersFromCheckout(params, context);
+    expect(orderIds).toHaveLength(2);
+    const finished = await snapshot();
+    expect(finished.orders.map((row) => row.stream_id)).toEqual(orderIds.map((id) => `ordering.order-${id}`).sort());
+    expect(finished.sources).toEqual([expect.objectContaining({ status: "created", order_ids: orderIds })]);
+    expect(finished.capacity.map((row) => [row.order_id, row.status])).toEqual(
+      [...orderIds].sort().map((id) => [id, "claimed"]),
+    );
+    expect(finished.purchase.map((row) => row.status)).toEqual(["claimed", "claimed"]);
+    expect(finished.usage).toEqual([
+      expect.objectContaining({ day_quantity: 1, customer_account_quantity: 1 }),
+      expect.objectContaining({ day_quantity: 1, customer_account_quantity: 1 }),
+    ]);
+    expect((await signalTypes(store)).at(-1)).toBe("ordering.seller-capacity.reached");
+    expect((await runtime().createOrdersFromCheckout(params, context)).orderIds).toEqual(orderIds);
+    expect(await snapshot()).toEqual(finished);
+  });
+
+  it.each([
+    ["purchase limits", 1, 0, 0],
+    ["seller capacity", 2, 1, 0],
+    ["orders", 4, 1, 1],
+  ])(
+    "a creation that stalled before its %s writes nothing once a retry has replaced it",
+    async (_step, nthConnection, purchaseClaims, capacityClaims) => {
+      await supply();
+      let entered!: () => void;
+      let resume!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const resumed = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let connections = 0;
+      const stalling: PgTransactionalPool = {
+        query: pools.ordering.query.bind(pools.ordering),
+        connect: async () => {
+          if (++connections === nthConnection) {
+            entered();
+            await resumed;
+          }
+          return pools.ordering.connect();
+        },
+      };
+      const stalled = expect(
+        runtime(undefined, stalling).createOrdersFromCheckout(checkout(), context),
+      ).rejects.toThrow("already in progress");
+      await waiting;
+      try {
+        const before = await snapshot();
+        expect(before.orders).toEqual([]);
+        expect(before.purchase).toHaveLength(purchaseClaims);
+        expect(before.capacity).toHaveLength(capacityClaims);
+        await ageSourceClaims();
+        const { orderIds } = await runtime().createOrdersFromCheckout(checkout(), context);
+        expect(orderIds).toHaveLength(1);
+        const replaced = await snapshot();
+        resume();
+        await stalled;
+        expect(await snapshot()).toEqual(replaced);
+        expect((await runtime().createOrdersFromCheckout(checkout(), context)).orderIds).toEqual(orderIds);
+      } finally {
+        resume();
+      }
+    },
+  );
 
   it("AC1 rolls back capacity, purchase usage and source transition together if compensation fails", async () => {
     await supply();
     const store = createPostgresEventStore({ pool: pools.ordering });
-    const failing: EventStore = {
+    const failing = {
       ...store,
-      appendToStream: async (input) => {
+      appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
         if (input.streamId.startsWith("ordering.order-")) throw new Error("first append failed");
-        return store.appendToStream(input);
+        return store.appendToStreamInTransaction(client, input);
       },
     };
     const wrap =

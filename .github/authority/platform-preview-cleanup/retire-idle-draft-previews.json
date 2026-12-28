@@ -3,23 +3,9 @@
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "jobId": "retire-idle-draft-previews",
-      "stepAnchor": "name:Configure staging Kubernetes context for idle draft retirement#5",
+      "stepAnchor": "name:Configure staging Kubernetes context for idle draft retirement#4",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "retire-idle-draft-previews",
-      "stepAnchor": "name:Configure staging Kubernetes context for idle draft retirement#5",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "retire-idle-draft-previews",
-      "stepAnchor": "name:Configure staging Kubernetes context for idle draft retirement#5",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",

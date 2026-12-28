@@ -11,9 +11,9 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, day, outcome, to_account},
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, outcome, to_account},
     account_home_page::humanized,
-    on_marketplace,
+    on_public,
     record_card::{RecordCard, RecordList},
 };
 use crate::{
@@ -21,25 +21,26 @@ use crate::{
     api::{AccountAction, Consent},
     app::url,
     auth::Viewer,
+    clock::Clock,
     consents::{ConsentInput, ConsentsScreen, Place},
     text::{ConsentsMsg, Pilot},
 };
 
 /// A policy's name and where its current text is.
-fn policy(t: ConsentsMsg, p: Pilot, key: &str) -> (String, Option<&'static str>) {
-    let (name, path) = match key {
-        "terms-of-service" => (t.policy_terms_of_service(), "/terms"),
-        "privacy-policy" => (t.policy_privacy_policy(), "/privacy"),
-        "seller-agreement" => (t.policy_seller_agreement(), "/seller-agreement"),
-        "payments-terms" => (t.policy_payments_terms(), "/payments-terms"),
+fn policy(t: ConsentsMsg, p: Pilot, key: &str) -> (String, Option<String>) {
+    let (name, href) = match key {
+        "terms-of-service" => (t.policy_terms_of_service(), on_public("/terms")),
+        "privacy-policy" => (t.policy_privacy_policy(), on_public("/privacy")),
+        "seller-agreement" => (t.policy_seller_agreement(), on_public("/seller-agreement")),
+        "payments-terms" => (t.policy_payments_terms(), on_public("/payments-terms")),
         _ => return (humanized(key).unwrap_or_else(|| p.account_pages_agreements_unknown().to_owned()), None),
     };
-    (name.to_owned(), Some(path))
+    (name.to_owned(), Some(href))
 }
 
 /// The page.
 #[component]
-pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ConsentsScreen) -> impl Render {
+pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a ConsentsScreen) -> impl Render {
     let again = match &screen.said {
         Said::Unconfirmed { attempt, target, .. } => Some(
             url::Consents { place: Place { check: Some(attempt.clone()), target: target.clone(), ..Place::default() } }.href(),
@@ -64,7 +65,7 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'
         } else {
             <RecordList id="agreements" title={p.account_pages_agreements_list()} about={None}>
                 for consent in &screen.consents {
-                    <AgreementCard t={t} p={p} consent={consent} said={&screen.said} />
+                    <AgreementCard t={t} p={p} clock={clock} consent={consent} said={&screen.said} />
                 }
             </RecordList>
         }
@@ -74,10 +75,10 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'
 /// An agreement: the policy, whether it is in force, was withdrawn or was replaced by a later one,
 /// when, and which version; the current policy to read, and Withdraw while it is in force.
 #[component]
-fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a Said) -> impl Render {
+fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consent, said: &'a Said) -> impl Render {
     let f = ConsentInput::FIELDS;
     let id = consent.consent_id.as_str();
-    let (name, path) = policy(t, p, &consent.policy_key);
+    let (name, href) = policy(t, p, &consent.policy_key);
     let withdrawn = consent.status == "withdrawn";
     let in_force = consent.status == "recorded" && consent.is_current;
     let (tone, status) = match consent.status.as_str() {
@@ -91,7 +92,7 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a S
             <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{&status}</span>
         }
     };
-    let ended = withdrawn.then(|| day(p, consent.withdrawn_at.as_deref().unwrap_or(&consent.updated_at)));
+    let ended = withdrawn.then(|| clock.recorded_day(consent.withdrawn_at.as_deref().unwrap_or(&consent.updated_at)));
     // A version that is not a plain token is not shown: it means nothing to the reader.
     let version = humanized(&consent.policy_version).map(|_| consent.policy_version.as_str());
     let title = p.account_pages_agreements_withdraw_title(&name).to_string();
@@ -99,7 +100,7 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a S
     html! {
         <RecordCard name={name} retired={!in_force} badges={badge}>
             <FactList>
-                <Fact name={p.account_pages_agreements_agreed_on()} value={&day(p, &consent.recorded_at)} />
+                <Fact name={p.account_pages_agreements_agreed_on()} value={&clock.recorded_day(&consent.recorded_at)} />
                 if let Some(ended) = &ended {
                     <Fact name={p.account_pages_agreements_withdrawn_on()} value={ended} />
                 }
@@ -108,11 +109,11 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a S
                 }
             </FactList>
             <RecordActions>
+                if let Some(href) = &href {
+                    <a class={outline()} href={href}>{p.account_pages_agreements_read()}</a>
+                }
                 if in_force {
                     <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} />
-                }
-                if let Some(path) = path {
-                    <a class={outline()} href={&on_marketplace(path)}>{p.account_pages_agreements_read()}</a>
                 }
             </RecordActions>
             if in_force {

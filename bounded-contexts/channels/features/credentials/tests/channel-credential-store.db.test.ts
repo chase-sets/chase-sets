@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createChannelCredentialRuntime } from "../api/runtime";
 import { decodeTokenSet, encodeEnvelopeAad, encodeTokenSet } from "../domain/codecs";
 import { sealSecretEnvelope } from "@chase-sets/platform-runtime/secret-envelope";
@@ -96,6 +96,42 @@ describe("Channel credential transactional custody", () => {
     expect(
       (await db().query("SELECT * FROM channels_connection_credentials WHERE row_id = $1", [changed.rowId])).rows,
     ).toEqual(persisted);
+  });
+  it("tells a damaged credential from one whose key is missing or wrong, and lets it be replaced", async () => {
+    const store = runtime();
+    const row = await store.create(db(), binding, payload, at);
+    const expected = { ...binding, reference: row.rowId, tokenGeneration: 1 };
+    const read = (tx: PgQueryable, keys = keyring()) =>
+      createChannelCredentialRuntime(keys, [{ capability, binding }]).resolve(tx, capability, expected);
+    const overwrite = (tx: PgQueryable, ciphertext: Uint8Array, tag: Uint8Array) =>
+      tx.query("UPDATE channels_connection_credentials SET iv=$2,ciphertext=$3,tag=$4 WHERE row_id=$1", [
+        row.rowId,
+        sealed.iv,
+        ciphertext,
+        tag,
+      ]);
+    const sealed = sealSecretEnvelope(keyring().keys.get("old")!, encodeEnvelopeAad(row), Buffer.from("no-tokens"));
+    await overwrite(db(), sealed.ciphertext, Buffer.alloc(16));
+    await expect(read(db())).rejects.toMatchObject({ code: "unavailable" });
+    await overwrite(db(), sealed.ciphertext, sealed.tag);
+    await expect(read(db(), keyring("new", ["new"]))).rejects.toMatchObject({ code: "unavailable" });
+    await expect(read(db())).rejects.toMatchObject({ code: "damaged" });
+    // The table refuses such a length today, so only a row from elsewhere can have it.
+    await expect(
+      withPgTransaction(db(), async (tx) => {
+        await tx.query(
+          "ALTER TABLE channels_connection_credentials DROP CONSTRAINT channels_connection_credentials_ciphertext_check",
+        );
+        for (const length of [0, 32769]) {
+          await overwrite(tx, Buffer.alloc(length), sealed.tag);
+          await expect(read(tx)).rejects.toMatchObject({ code: "damaged" });
+        }
+        throw new Error("synthetic-rollback");
+      }),
+    ).rejects.toThrow("synthetic-rollback");
+    expect(await store.supersede(db(), row, payload, later)).toMatchObject({ rowId: row.rowId, tokenGeneration: 2 });
+    const bytes = await store.resolve(db(), capability, { ...expected, tokenGeneration: 2 });
+    expect(decodeTokenSet(bytes)).toEqual(payload);
   });
   it("rejects overflow before writing and retains the authenticated row", async () => {
     const store = runtime();

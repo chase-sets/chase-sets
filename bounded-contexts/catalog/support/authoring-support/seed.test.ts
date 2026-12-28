@@ -83,7 +83,7 @@ describe("Catalog scenario seed caller", () => {
     },
   );
 
-  it("seeds Product Measure Profiles before it publishes a Catalog Item, and resolves measures after", async () => {
+  it("seeds Product Measure Profiles before it publishes a Catalog Item, and sweeps the measures after", async () => {
     const steps: string[] = [];
     vi.mocked(seedProductMeasureProfiles).mockImplementation(async () => {
       steps.push("profiles");
@@ -93,8 +93,11 @@ describe("Catalog scenario seed caller", () => {
     });
     const pool: PgTransactionalPool = {
       query: vi.fn(async (sql: string) => {
-        if (sql.includes("SELECT catalog_item_id FROM catalog_items")) {
-          steps.push("resolve");
+        if (sql.includes("FROM catalog_product_measure_profiles")) {
+          return { rows: [{ profile_id: "pmp_single" }] };
+        }
+        if (sql.includes("catalog_product_measure_sweeps")) {
+          steps.push("sweep");
         }
         return {
           rows: sql.includes("AS dependency_kind")
@@ -118,6 +121,6 @@ describe("Catalog scenario seed caller", () => {
     expect(steps[0]).toBe("profiles");
     expect(steps.filter((step) => step === "profiles")).toHaveLength(1);
     expect(steps).toContain("items");
-    expect(steps.at(-1)).toBe("resolve");
+    expect(steps.at(-1)).toBe("sweep");
   });
 });

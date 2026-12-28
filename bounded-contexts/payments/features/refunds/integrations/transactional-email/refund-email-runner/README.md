@@ -40,7 +40,9 @@ the one order's raw id when the refund has exactly one order, else the payment
 id; there is no display reference. The idempotency key is
 `payments:<template>:<refundId>`, so an issued and a failed outcome of the
 same refund are two deliveries. The template data carries `refundId`,
-`paymentId`, the order ids joined with ", ", `amount` and `currencyCode`.
+`paymentId`, the order ids joined with ", ", `amount` and `currencyCode`. An
+issued refund with a part that went back to the buyer's wallet balance adds
+`processorRefundAmount`, the rest of the amount, and `balanceCreditRefundAmount`.
 Every member of the message is built in the incumbent's key order: undefined
 members are omitted, primitives substitute into the subject and key as
 template literals render them, and the correlation id is the trace id when one
@@ -75,8 +77,9 @@ handed back, within those 30 days if its emails should still go out; see
 
 ## Differences from the incumbent
 
-Missing or null `orderIds` throws when the handler reads its length, which
-quarantines the stream on both sides, before the message is built. Each of
+Missing or null `orderIds` throws when the handler reads its length, before the
+message is built. On an issued refund with a wallet part, so does an amount that is
+not money or is less than that part. Both quarantine the stream on both sides. Each of
 these stalls the group without writing, so it needs a handback to pass; the
 incumbent applies the fact, reads nothing, or quarantines the stream (when
 PostgreSQL refuses the order id literal, when a non-empty string's orders are

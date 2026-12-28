@@ -6,9 +6,8 @@
 //! Each write carries its attempt (the form's `SubmitKey`), sent as the `Idempotency-Key` the
 //! Fulfillment API applies once and answers again with its first result. A refusal asks the API
 //! what came of the attempt (`mutation-recovery`): one it applied before is applied. The page's
-//! script remembers an attempt before it is sent, as marketplace's `ShipmentMutationBoundary` does,
-//! and a page that finds one it does not settle asks the API about it (`check`); while the API
-//! cannot say, the page's writes are off.
+//! script remembers an attempt before it is sent, and a page that finds one it does not settle asks
+//! the API about it (`check`); while the API cannot say, the page's writes are off.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -31,6 +30,7 @@ use crate::{
     api::{ApiError, Caller as Api, Packing as _, PackingAttempt, ShipmentDetail, ShipmentLine, Shipments as _, Side},
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
+    clock::Clock,
     text::{Pilot, ShipmentsMsg},
     views::{self, Layout},
 };
@@ -107,6 +107,8 @@ pub enum Outcome {
     Applied(String),
     /// The answer settles the attempt: nothing was applied, for `message`.
     Refused { attempt: String, message: String },
+    /// The answer settles the attempt: there was nothing to send for it (a scan that packs nothing).
+    Unsent(String),
     /// The API cannot say yet what came of the attempt: writes are off until it can.
     Uncertain(String),
 }
@@ -115,7 +117,7 @@ impl Outcome {
     /// The attempt this answer settles: the browser forgets it.
     pub fn settles(&self) -> &str {
         match self {
-            Outcome::Applied(attempt) | Outcome::Refused { attempt, .. } => attempt,
+            Outcome::Applied(attempt) | Outcome::Refused { attempt, .. } | Outcome::Unsent(attempt) => attempt,
             _ => "",
         }
     }
@@ -208,6 +210,7 @@ async fn render(
     line: Option<(String, LineState)>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let shipment = match caller.shipment(Side::Seller, id).await {
@@ -227,7 +230,7 @@ async fn render(
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::PackingPage t={t} p={req.t()} viewer={viewer} id={id} screen={&screen} /> };
+    let view = html! { <views::PackingPage t={t} p={req.t()} clock={clock} viewer={viewer} id={id} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.pack_route_pack_shipment_marketplace()} head={head}>
             {view}
@@ -514,13 +517,14 @@ pub(crate) async fn scan(
             .await;
         }
     };
-    // Nothing to write: what the scan found, in place or on the page. The attempt was not sent.
+    // Nothing to write: what the scan found, in place or on the page. The attempt was not sent, and
+    // the browser remembers it, so the answer settles it.
     let line = line.map(|l| l.line_id.clone());
     let line_id = line.clone().unwrap_or_default();
     let screen = PackingScreen {
         shipment: Some(shipment),
         after_write: receipt.map(|r| r.param()),
-        outcome: Outcome::Ready,
+        outcome: Outcome::Unsent(attempt_text(&input.attempt).to_owned()),
         scan: Some((scanned, line_id.clone())),
         line: line.map(|l| (l, LineState::Matched)),
     };

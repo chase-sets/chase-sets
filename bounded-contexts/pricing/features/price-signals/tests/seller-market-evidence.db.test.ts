@@ -13,8 +13,15 @@ import { module as pricingModule } from "../../../index";
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrations/channels/seller-market-evidence-projection";
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
-import { loadRepricingRoundInputs } from "../../repricing-engine/read-model/queries";
-import type { OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
+import {
+  loadRepricingRoundInputs,
+  loadRepricingRoundInputsPage,
+  repricingProductKey,
+} from "../../repricing-engine/read-model/queries";
+import {
+  readSellerMarketNames,
+  type OwnMarketNamesReader,
+} from "../../repricing-engine/read-model/seller-market-names";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
@@ -398,6 +405,43 @@ describeDb("seller-private market evidence", () => {
     expect(await rows("acc_seller_b")).toEqual(some);
   });
 
+  it("names a product from a sale recorded earlier the same day, and never from a later one or a later week", async () => {
+    const observedAt = "2026-10-08T09:00:00.000Z";
+    await pool.query(
+      `INSERT INTO pricing_external_market_captures
+         (capture_id, provider_key, catalog_item_id, external_key, signal_pass_started_at,
+          signal_policy_revision_id, products_per_pass, capture_started_at, capture_completed_at,
+          authenticated_request, recorded_signal_count, unresolved_signal_count, outcome_kind, rejected_row_count)
+       VALUES ('capture_same_day', 'tcgplayer', $1, 'product:same-day', $2, 'policy', 1, $2, $2, true, 1, 0, 'recorded', 0)`,
+      [catalogItemId, observedAt],
+    );
+    await pool.query(
+      `INSERT INTO pricing_external_weekly_sale_buckets
+         (provider_key, external_key, catalog_item_id, catalog_product_key, week_start,
+          provider_condition, provider_variant, provider_language, transaction_count, quantity_sold,
+          last_capture_id, last_observed_at, updated_at)
+       VALUES
+         ('tcgplayer', 'same-day', $1, 'prod_same_day', '2026-10-05', 'Near Mint', 'Normal', 'English', 1, 1, 'capture_same_day', $2, $2),
+         ('tcgplayer', 'next-week', $1, 'prod_next_week', '2026-10-12', 'Damaged', 'Normal', 'English', 1, 1, 'capture_same_day', $2, $2)`,
+      [catalogItemId, observedAt],
+    );
+    const named = async (productId: string, asOf: string) => {
+      const candidate = {
+        seller_account_id: "acc_seller_a",
+        catalog_catalog_item_id: catalogItemId,
+        product_id: productId,
+        grading: "raw",
+      } as const;
+      return (await readSellerMarketNames(pool, [candidate], { since: window.since, asOf }))(candidate);
+    };
+    const nearMint = { condition: "Near Mint", variant: "Normal", language: "English" };
+    expect(await named("prod_same_day", "2026-10-08T12:00:00.000Z")).toEqual(nearMint);
+    expect(await named("prod_same_day", observedAt)).toEqual(nearMint);
+    expect(await named("prod_same_day", "2026-10-08T08:59:59.999Z")).toBeUndefined();
+    expect(await named("prod_next_week", "2026-10-11T23:59:59.999Z")).toBeUndefined();
+    expect(await named("prod_next_week", "2026-10-12T00:00:00.000Z")).toBeDefined();
+  });
+
   it("loads seller-private curves through a repricing round without crossing sellers", async () => {
     const product = { catalogItemId, productId: "prod_round_near_mint" };
     const lightlyPlayed = { catalogItemId, productId: "prod_round_lightly_played" };
@@ -545,6 +589,33 @@ describeDb("seller-private market evidence", () => {
     );
     expect(ownRound.sellerMarketCurves?.get("lst_round_ambiguous")?.providerCondition).toBe("Damaged");
     expect(asked).toEqual([{ accountId: "acc_seller_a", products: [ambiguous] }]);
+
+    // A condition the ladder does not order leaves that listing without a curve, and the page still loads.
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_unopened",
+        "2026-10-07T12:30:00.000Z",
+        [
+          { unit: "20.00", soldAt: "2026-10-06T10:00:00.000Z" },
+          { unit: "21.00", soldAt: "2026-10-06T11:00:00.000Z" },
+          { unit: "22.00", soldAt: "2026-10-06T12:00:00.000Z" },
+        ],
+        ["23.00"],
+        "Unopened",
+      ),
+    );
+    const page = await loadRepricingRoundInputsPage(pool, {
+      products: [ambiguous, product],
+      ...capture,
+      sellerMarketNames: async (input) =>
+        input.products.map((named) => ({ ...named, condition: "Unopened", printing: "Normal", language: "English" })),
+    });
+    expect(page.get(repricingProductKey(ambiguous))?.listings.map((row) => row.listingId)).toEqual([
+      "lst_round_ambiguous",
+    ]);
+    expect(page.get(repricingProductKey(ambiguous))?.sellerMarketCurves).toBeUndefined();
+    expect(page.get(repricingProductKey(product))?.sellerMarketCurves?.has("lst_round_a")).toBe(true);
 
     const baselineOnly = await loadRepricingRoundInputs(pool, {
       product,

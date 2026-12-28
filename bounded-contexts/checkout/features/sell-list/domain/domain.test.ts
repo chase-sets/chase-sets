@@ -211,6 +211,25 @@ describe("checkout sell list domain", () => {
       }),
     ).toThrow("Remaining Sell List lines must be unique.");
   });
+
+  it("records a sale whose lines already left the list, but not one that sold nothing", () => {
+    const emptied = { ...initialCheckoutSellListState, sellerAccountId: "acc_seller" as never };
+    const confirm = (acceptedOfferCount: number, completedLineIds: readonly never[] = []) =>
+      decideCheckoutSellList(emptied, {
+        type: "ConfirmSellListCheckout",
+        confirmationId: "slc_recovered",
+        confirmedAt: "2026-05-19T00:00:00.000Z",
+        completedLineIds,
+        remainingLineQuantities: [],
+        readinessEvidence: readinessEvidence(["sll_offer"]),
+        sellerEvidence: sellerEvidence(),
+        handoffSummary: handoffSummary({ acceptedOfferCount }),
+      });
+
+    expect(confirm(1)[0]?.data).toMatchObject({ completedLineIds: [], remainingLineQuantities: [] });
+    expect(() => confirm(0)).toThrow("Sell list must contain at least one line.");
+    expect(() => confirm(1, ["sll_offer" as never])).toThrow("Sell list line not found.");
+  });
 });
 
 function readinessEvidence(includedLineIds: readonly string[]) {

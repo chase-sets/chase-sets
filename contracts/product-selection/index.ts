@@ -2,8 +2,8 @@
 // dimension -> option choices (e.g. condition, grading company, grade) a buyer or seller
 // makes against a catalog item's product schema. This module is the single implementation
 // shared by every bounded context that renders or validates a product selection picker
-// (inventory item intake, listing creation, import-row resolution): it is imported both
-// client-side (form state) and server-side (request validation), so it must stay pure -
+// (inventory item intake, listing creation, import-row resolution) or names the product a
+// selection identifies (carts, sell lists, checkout, offers): it is imported both client-side (form state) and server-side (request validation), so it must stay pure -
 // no React, no fetch, no environment reads.
 
 export type ProductSelectionOption = Readonly<{
@@ -132,6 +132,85 @@ export function recordToProductSelectionEntries(
       return { dimensionId: dimension.dimensionId, optionId };
     })
     .filter((entry): entry is ProductSelectionEntry => entry !== null);
+}
+
+export type ResolvedProductSelection =
+  | Readonly<{ problem: null; productId: string; selection: ProductSelectionEntry[] }>
+  | Readonly<{ problem: string }>;
+
+/**
+ * Checks a selection against a catalog item's schema and names the product it identifies.
+ * Nothing is repaired: a selection that does not fit comes back as a `problem`, for the
+ * caller to raise as its own domain error.
+ */
+export function resolveProductSelection(
+  input: Readonly<{
+    catalogItemId: string;
+    schema: ProductSelectionSchema | null;
+    selection: readonly ProductSelectionEntry[];
+  }>,
+): ResolvedProductSelection {
+  const { schema, selection } = input;
+  const catalogItemId = input.catalogItemId.trim();
+  if (catalogItemId.length === 0) {
+    return { problem: "Catalog item id is required." };
+  }
+
+  if (!schema || schema.dimensions.length === 0) {
+    return selection.length === 0
+      ? { problem: null, productId: `${catalogItemId}::`, selection: [] }
+      : { problem: "Selected options are not allowed for this catalog item." };
+  }
+
+  const problem = findProductSelectionProblem(schema, selection);
+  if (problem !== null) {
+    return { problem };
+  }
+
+  const selections = productSelectionEntriesToRecord(selection);
+  return {
+    problem: null,
+    productId: `${catalogItemId}::${schema.canonicalDimensionOrder
+      .map((entry) => `${entry.dimensionId}:${selections[entry.dimensionId] ?? "-"}`)
+      .join("|")}`,
+    selection: recordToProductSelectionEntries(schema, selections),
+  };
+}
+
+function findProductSelectionProblem(
+  schema: ProductSelectionSchema,
+  selection: readonly ProductSelectionEntry[],
+): string | null {
+  const selections = productSelectionEntriesToRecord(selection);
+  if (new Set(selection.map((entry) => entry.dimensionId)).size !== selection.length) {
+    return "Selected options may include each dimension at most once.";
+  }
+
+  for (const dimension of getOrderedProductSelectionDimensions(schema)) {
+    const selectedOptionId = selections[dimension.dimensionId];
+
+    if (!isProductSelectionDimensionActive(dimension, selections)) {
+      if (selectedOptionId !== undefined) {
+        return "Selected options cannot include inactive dimensions.";
+      }
+      continue;
+    }
+
+    if (selectedOptionId === undefined) {
+      if (dimension.required) {
+        return `Selected options must include ${dimension.dimensionName}.`;
+      }
+      continue;
+    }
+
+    if (!dimension.allowedOptions.some((option) => option.optionId === selectedOptionId)) {
+      return `Selected options must use an allowed option for ${dimension.dimensionName}.`;
+    }
+  }
+
+  return selection.every((entry) => schema.dimensions.some((dimension) => dimension.dimensionId === entry.dimensionId))
+    ? null
+    : "Selected options cannot include unknown dimensions.";
 }
 
 /** Ready-to-render field description for a generic "one select per active dimension" picker UI. */

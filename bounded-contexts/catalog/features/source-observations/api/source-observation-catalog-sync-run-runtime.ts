@@ -34,8 +34,9 @@ import {
 } from "./providers/catalog-sync-scope-planner";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import {
+  cardRequestProductLine,
   resolveSealedRequestCoordinates,
-  sealedRequestProductLine,
+  setProductsRequestLine,
 } from "./providers/tcgplayer/sealed-request-coordinates";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
@@ -188,7 +189,7 @@ export function createCatalogScopeSyncStateRuntime({
       ? await Promise.all(
           mappings.map(async (mapping) =>
             mapping.scopeRecordId === input.scope.reference.scopeRecordId &&
-            sealedRequestProductLine(mapping.unitKey) !== null
+            setProductsRequestLine(mapping.unitKey) !== null
               ? { ...mapping, sealedCoordinates: await resolveSealedRequestCoordinates(deps.db, mapping) }
               : mapping,
           ),
@@ -229,6 +230,8 @@ export function createCatalogScopeSyncStateRuntime({
     unit: CatalogSyncRunSelectedUnitSnapshot,
   ): Promise<string | null> {
     if (unit.childExecutionScope.execution === "extension-set-names") return null;
+    // Cards are linked to the Items a scope has when they are read, so promoting more Items is a reason to ask again.
+    if (cardRequestProductLine(unit.unitKey) !== null) return null;
     const currentChildExecutionScope = catalogScopeSyncStateChildScope(
       unit.childExecutionScope,
       unit.profileContentDigest,

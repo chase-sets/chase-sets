@@ -1,33 +1,33 @@
-/* corten ui 0.1.0: segmented 3ea102a0673ec99a */
+/* corten ui 0.7.0: segmented d09b9e0b31786988 */
 /* Drawn as tabs.css draws the tab list: its surface, sizes and raised choice. */
 .segmented { display: contents; }
-/* As wide as its choices, also as a grid or flex item, where inline-flex computes to flex. */
+/* As wide as its choices, also as a grid or flex item, where inline-flex computes to flex. Choices
+   that do not fit on one line take another, so a narrow page does not scroll sideways (WCAG reflow),
+   and a label wider than the control wraps inside its choice: `anywhere` lowers the choice's and its
+   text's least width, which `break-word` does not. */
 .segmented [role="radiogroup"], .links, .track {
-  display: inline-flex; align-items: center; gap: .25rem; padding: .25rem; width: fit-content; max-width: 100%;
+  display: inline-flex; flex-wrap: wrap; gap: .25rem; box-sizing: border-box; width: fit-content; max-width: 100%; padding: .25rem;
   background: var(--muted); color: var(--muted-foreground); border-radius: var(--radius);
 }
 .segmented [role="radio"], .links > a, .choice {
-  display: inline-flex; align-items: center; justify-content: center; gap: .5rem; height: var(--control-height-sm); padding: 0 var(--control-padding);
-  font: inherit; font-size: var(--control-font-size); font-weight: var(--tab-font-weight); white-space: nowrap; color: inherit; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: var(--control-height-sm); padding: 0 var(--control-padding);
+  font: inherit; font-size: var(--control-font-size); font-weight: var(--tab-font-weight); text-align: center; overflow-wrap: anywhere; color: inherit; text-decoration: none;
   background: transparent; border: 0; border-radius: calc(var(--radius) - 2px); cursor: pointer; transition: color .15s;
 }
-/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
-@media (hover: hover) { .segmented [role="radio"]:hover, .links > a:hover, .choice:not(:has(> input:disabled, > input:checked)):hover { color: var(--foreground); } }
+@media (hover: hover) {
+  .segmented [role="radio"]:hover, .links > a:hover, .choice:not(:has(> input:disabled, > input:checked)):hover { color: var(--foreground); }
+}
 .segmented [role="radio"][aria-checked="true"], .links > a[aria-current="page"], .choice:has(> input:checked) {
   background: var(--background); color: var(--tab-selected-color); box-shadow: 0 1px 2px rgb(0 0 0 / .08);
 }
 .segmented [role="radio"]:focus-visible, .links > a:focus-visible, .choice:has(> input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
-/* Fill: the width of its box, the choices in equal parts, each at least a control's height, a
-   label wider than its part wrapping rather than pushing the page sideways. One class more than
-   the rules above, so it wins wherever the stylesheets are linked. */
+/* Fill: the width of its box, the choices in equal parts on one line, a label wider than its part
+   wrapping. One class more than the rules above, so it wins wherever the stylesheets are linked. */
 .segmented.fill [role="radiogroup"], .links.fill, .radios.fill > .track {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); box-sizing: border-box; width: 100%;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%;
 }
-/* A word wider than its part (a key, a long compound) breaks inside it: `anywhere` lowers the
-   choice's and its text's least width, which `break-word` does not. */
-.segmented.fill [role="radio"], .links.fill > a, .radios.fill .choice {
-  min-width: 0; height: auto; min-height: var(--control-height-sm); white-space: normal; text-align: center; overflow-wrap: anywhere;
-}
+/* A word wider than its part (a key, a long compound) breaks inside it. */
+.segmented.fill [role="radio"], .links.fill > a, .radios.fill .choice { min-width: 0; }
 .segmented.fill [role="radio"] > *, .links.fill > a > *, .radios.fill .choice > span { min-width: 0; }
 /* Native radios: the fieldset holds the legend over the track, which the choices sit in. Each input
    is hidden under its label, still focused and moved by the arrow keys; its label draws its state. */

@@ -3,6 +3,8 @@ import { runInGuardedTransaction, samePoolReentryGuardActive } from "./same-pool
 export type PgQueryResult<Row> = Readonly<{
   rows: Row[];
   rowCount?: number | null;
+  /** The command tag PostgreSQL answered with, which is the only sign that a COMMIT rolled back. */
+  command?: string | null;
 }>;
 
 export interface PgQueryFunction {
@@ -32,10 +34,41 @@ export type PgTransactionalPool = PgQueryable &
      * accept it.
      */
     deferUntilBackendReleased?: (key: string, work: (retrying: boolean) => Promise<void>) => boolean;
+    /**
+     * Offered by a transaction-scoped adapter for work that may be lost but must never affect the transaction. Inside
+     * one, returns true and runs the latest `work` per `key` once the transaction has committed and released its
+     * backend; nobody waits for it. A rollback, also to a savepoint, drops it. Returns false outside a transaction.
+     */
+    runAfterCommit?: (key: string, work: () => Promise<void>) => boolean;
     idleInTransactionSessionTimeoutMillis?: number;
   }>;
 
 export const POSTGRES_RETRYABLE_TRANSIENT_CODES = new Set(["40001", "40P01", "55P03", "57014"]);
+
+/**
+ * PostgreSQL answered COMMIT with a rollback: a statement in the transaction failed and the code around it carried on
+ * instead of rethrowing or rolling back to a savepoint. Nothing was written, for certain, so this is never a lost
+ * acknowledgement. Nor is it retryable: like the 25P02 that any later statement would have met, it does not say what
+ * failed, and retrying a failure that always recurs would hold a projection up for ever.
+ */
+export class PgTransactionRolledBackError extends Error {
+  /** SQLSTATE transaction_rollback. */
+  readonly code = "40000";
+
+  constructor() {
+    super("PostgreSQL rolled the transaction back at COMMIT because a failed statement was ignored.");
+    this.name = "PgTransactionRolledBackError";
+  }
+}
+
+/**
+ * Every COMMIT must pass its answer here: PostgreSQL reports this rollback as a successful statement. The `pg` client
+ * always sets `command`, so only a test double can leave it out, and only a missing one is let through. An adapter that
+ * translates COMMIT must answer with the tag PostgreSQL would have given.
+ */
+export function assertPgCommitted(answer: Pick<PgQueryResult<unknown>, "command"> | undefined): void {
+  if (answer?.command !== undefined && answer.command !== "COMMIT") throw new PgTransactionRolledBackError();
+}
 
 const transactionBegin = {
   "read committed": "BEGIN ISOLATION LEVEL READ COMMITTED",
@@ -52,7 +85,7 @@ export async function withPgTransaction<T>(
   }> = {},
 ): Promise<T> {
   const client: PgPoolClient = await pool.connect();
-  let committed = false;
+  let ended = false;
   let releaseError: unknown;
 
   try {
@@ -69,12 +102,13 @@ export async function withPgTransaction<T>(
     const result = samePoolReentryGuardActive
       ? await runInGuardedTransaction(client, () => work(client))
       : await work(client);
-    await client.query("COMMIT");
-    committed = true;
+    const commit = await client.query("COMMIT");
+    ended = true;
+    assertPgCommitted(commit);
     await options.afterCommit?.(client, result);
     return result;
   } catch (error) {
-    if (!committed) {
+    if (!ended) {
       try {
         await client.query("ROLLBACK");
       } catch (rollbackError) {

@@ -96,6 +96,10 @@ describe("producer-loss authority pins", () => {
 
   it("keeps producer terminal publication pinned to cleanup ordering", () => {
     const inspect = step(observer, "Inspect joined producer candidate and policy");
+    // The script owns the paged run listing and its refusals; the step only names the files.
+    expect(inspect).toContain("merge-qualification.mjs producer-advisory-run");
+    expect(inspect).toContain("--out artifacts/merge-qualification-producer/advisory.json");
+    expect(inspect).not.toContain("per_page");
     expect(inspect).toContain("--advisory-run artifacts/merge-qualification-producer/advisory.json");
     expect(inspect).toContain("--advisory-cleanup-complete");
     expect(inspect).toContain("cleanup_arg=(--advisory-cleanup-complete true)");

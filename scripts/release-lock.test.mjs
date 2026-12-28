@@ -265,6 +265,7 @@ describe("five-field lock lifecycle", () => {
       "Clean up expired restore-point forks",
       "Create production database restore point",
       "Configure production marker recovery context",
+      "Check production rollback target",
       "Install production DOKS ingress and certificate add-ons",
       "Capture production rollback target",
       "Terraform apply",

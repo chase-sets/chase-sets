@@ -6,47 +6,10 @@ export {
   platformOperationsRealtimeManifest,
   platformOperationsRealtimeTopicPolicyManifest,
 } from "./features/operations-attention-queue/api/realtime-topics";
-export type {
-  PlatformFeedbackDetail,
-  PlatformFeedbackListItem,
-  PlatformFeedbackMetrics,
-  PlatformFeedbackPromptEligibility,
-} from "./features/platform-feedback/api/contracts";
-export type {
-  ReportedContentModerationAction,
-  ReportedContentQueueDetail,
-  ReportedContentQueueItem,
-  ReportedContentQueueMetrics,
-} from "./features/reported-content/api/contracts";
-export type {
-  RiskAlertAction,
-  RiskAlertQueueDetail,
-  RiskAlertQueueItem,
-  RiskAlertQueueMetrics,
-} from "./features/risk-alerts/api/contracts";
-export { createExperienceRequestApiClient } from "./support/request-support/api-client";
-export { createReportedContentRequestApiClient } from "./support/request-support/reported-content-client";
-export { createRiskAlertRequestApiClient } from "./support/request-support/risk-alert-client";
-export {
-  platformFeedbackPlacementContract,
-  platformFeedbackPlacementContracts,
-  platformFeedbackWorkflowFromSearchParams,
-} from "./features/platform-feedback/domain/placement-contract";
-export type {
-  PlatformFeedbackPlacementContract,
-  PlatformFeedbackPlacementKey,
-} from "./features/platform-feedback/domain/placement-contract";
-export type {
-  PlatformFeedbackRelatedEntity,
-  PlatformFeedbackTopic,
-  PlatformFeedbackWorkflow,
-} from "./features/platform-feedback/domain/common";
-export { createSupportRequestApiClient } from "./support/request-support/support-request-api-client";
 export {
   openSupportEvidenceCanonicalizer,
   createSupportEvidenceCanonicalizationQueue,
 } from "./features/support-requests/api/evidence-canonicalization";
-export type { SupportRequestDetailResponse as SupportRequestDetail } from "./support/request-support/support-request-api-client";
 export {
   attachmentOperationStreamId,
   createAttachmentManifest,

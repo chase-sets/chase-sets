@@ -327,13 +327,6 @@ jobs:
             }),
           ),
         ),
-        expect.objectContaining({
-          workflowFile: ".github/workflows/backlog-roadmap-status.yml",
-          outPath: "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-          uploadPath: "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-          missingFileBehavior: "error",
-          explicitlyValidated: true,
-        }),
       ]),
     );
 

@@ -287,6 +287,8 @@ describe("support-evidence-cleanup runner signals", () => {
     invalid: 0,
     conflicts: 0,
     auditUnavailable: 0,
+    errored: 0,
+    erroredOperationIds: [],
   } satisfies SupportEvidenceCleanupRunResult;
   function cleanupRunner(run: () => Promise<SupportEvidenceCleanupRunResult>) {
     const logger = { info: vi.fn(), warn: vi.fn() };
@@ -324,10 +326,22 @@ describe("support-evidence-cleanup runner signals", () => {
     ["an unavailable audit", { ...quiet, examined: 1, auditUnavailable: 1 }],
     ["a provider failure", { ...quiet, examined: 1, claimed: 1, failed: 1 }],
     ["a malformed history", { ...quiet, examined: 1, invalid: 1 }],
+    ["an operation it could not clean", { ...quiet, examined: 2, errored: 1, erroredOperationIds: ["sao_synthetic"] }],
   ] as const)("signals %s once with its counters and no binding", async (_name, result) => {
     const { runner, logger } = cleanupRunner(async () => result);
     await runner.runOnce();
     expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
+      type: "support-evidence-operation-cleanup",
+      result,
+    });
+  });
+
+  it("fails the job, after its signal, when no examined operation could be cleaned", async () => {
+    const result = { ...quiet, examined: 2, errored: 2, erroredOperationIds: ["sao_synthetic_a", "sao_synthetic_b"] };
+    const { runner, logger } = cleanupRunner(async () => result);
+    await expect(runner.runOnce()).rejects.toThrow("support_evidence_cleanup_all_operations_errored");
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
       type: "support-evidence-operation-cleanup",

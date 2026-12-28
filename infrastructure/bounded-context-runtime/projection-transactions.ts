@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/event-core/projector";
 import { recordEventStoreAppendAdvisoryLockHold } from "@chase-sets/observability";
 import {
+  assertPgCommitted,
   EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
   isPgConnectionLevelError,
   type PgPoolClient,
@@ -24,6 +25,8 @@ const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
 const projectionPools = samePoolReentryGuardActive ? new WeakSet<PgTransactionalPool>() : undefined;
 type BackendReleaseWork = Readonly<{ key: string; run: (retrying: boolean) => Promise<void> }>;
 const projectionBackendReleaseWork = new AsyncLocalStorage<BackendReleaseWork[]>();
+/** Keyed by the open transaction's own client, so work can only follow the COMMIT of the transaction it ran in. */
+const projectionAfterCommitWork = new WeakMap<PgQueryable, Map<string, () => Promise<void>>>();
 // Each distinct key gets one retry, so the bound grows with the distinct conflicts a projection meets. A key first
 // met after the budget is spent is still settled, then the projection fails as transient so its runner re-enters.
 export const MAX_PROJECTION_BACKEND_RELEASE_RETRIES = 64;
@@ -31,6 +34,7 @@ export const MAX_PROJECTION_BACKEND_RELEASE_RETRIES = 64;
 const DEFAULT_PROJECTION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS = 15_000;
 const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;
 const MAX_STATEMENT_TIMEOUT_MS = 2_147_483_647;
+const IN_FAILED_SQL_TRANSACTION = "25P02";
 let nestedProjectionTransactionSequence = 0;
 
 export type ProjectionTransactionTelemetry = Readonly<{
@@ -54,6 +58,15 @@ export function createProjectionAwarePool<TPool extends PgTransactionalPool>(poo
           const pending = projectionDbContext.getStore() && projectionBackendReleaseWork.getStore();
           if (!pending) return false;
           pending.push({ key, run });
+          return true;
+        };
+      }
+      if (property === "runAfterCommit") {
+        return (key: string, run: () => Promise<void>) => {
+          const scopedDb = projectionDbContext.getStore();
+          if (!scopedDb) return false;
+          // A transaction opened elsewhere cannot say when it commits, so its work is dropped.
+          projectionAfterCommitWork.get(scopedDb)?.set(key, run);
           return true;
         };
       }
@@ -144,6 +157,8 @@ async function runProjectionTransaction<T>(
   const client = await pool.connect();
   const originalQuery = client.query.bind(client);
   const mutableClient = client as PgPoolClient & { query: PgQueryFunction };
+  const afterCommit = new Map<string, () => Promise<void>>();
+  let ended = false;
   let committed = false;
   let releaseError: unknown;
   let released = false;
@@ -176,6 +191,7 @@ async function runProjectionTransaction<T>(
 
   try {
     await abortGate.run(() => originalQuery("BEGIN"));
+    projectionAfterCommitWork.set(client, afterCommit);
     const timeoutGuard = createProjectionTransactionTimeoutGuard({
       startedAtMs: Date.now(),
       transactionTimeoutMs: normalizeProjectionTransactionTimeoutMs(context?.transactionTimeoutMs),
@@ -184,6 +200,7 @@ async function runProjectionTransaction<T>(
     mutableClient.query = async <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
       timeoutGuard();
       const result = await originalQuery<Row>(text, values);
+      if (isRollback(text)) afterCommit.clear();
       if (appendAdvisoryLockAcquiredAtMs === null && isGlobalAppendAdvisoryLockQuery(text, values)) {
         appendAdvisoryLockAcquiredAtMs = Date.now();
       }
@@ -220,7 +237,9 @@ async function runProjectionTransaction<T>(
     context?.throwIfLeaseLost?.();
     timeoutGuard();
     mutableClient.query = originalQuery;
-    await abortGate.run(() => originalQuery("COMMIT"));
+    const commit = await abortGate.run(() => originalQuery("COMMIT"));
+    ended = true;
+    assertPgCommitted(commit);
     committed = true;
     recordAppendAdvisoryLockHold("committed");
     return result;
@@ -231,7 +250,9 @@ async function runProjectionTransaction<T>(
       releaseError = abortError;
       throw abortError;
     }
-    if (!committed) {
+    if (ended && !committed) {
+      recordAppendAdvisoryLockHold("rolled_back");
+    } else if (!ended) {
       try {
         await abortGate.run(() => originalQuery("ROLLBACK"));
         recordAppendAdvisoryLockHold("rolled_back");
@@ -253,6 +274,13 @@ async function runProjectionTransaction<T>(
     mutableClient.query = originalQuery;
     recordAppendAdvisoryLockHold("released");
     releaseClient(releaseError);
+    projectionAfterCommitWork.delete(client);
+    if (committed) {
+      for (const [key, run] of afterCommit) {
+        // On a projection-aware pool this COMMIT may only have released a savepoint: the outer transaction decides.
+        if (!pool.runAfterCommit?.(key, run)) void run().catch(() => undefined);
+      }
+    }
   }
 }
 
@@ -367,30 +395,48 @@ function isGlobalAppendAdvisoryLockQuery(text: string, values: readonly unknown[
   );
 }
 
+/** To a savepoint or of the whole transaction: a handler that swallows a refused nested COMMIT goes on after either. */
+function isRollback(text: string): boolean {
+  return /^\s*(?:ROLLBACK|ABORT)\b/i.test(text);
+}
+
 function createNestedProjectionClient(scopedDb: PgQueryable): PgPoolClient {
   const savepoints: string[] = [];
+  const rollBack = async () => {
+    const savepoint = savepoints.pop();
+    if (!savepoint) return;
+    await scopedDb.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+    await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
+  };
 
   return {
     query: async <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
       const transactionCommand = normalizeTransactionCommand(text);
       if (transactionCommand === "BEGIN") {
         const savepoint = nextNestedProjectionTransactionSavepoint();
-        savepoints.push(savepoint);
         await scopedDb.query(`SAVEPOINT ${savepoint}`);
-        return { rows: [] as Row[], rowCount: 0 };
+        savepoints.push(savepoint);
+        return { rows: [] as Row[], rowCount: 0, command: "BEGIN" };
       }
 
-      if (transactionCommand === "COMMIT" && savepoints.length > 0) {
-        const savepoint = savepoints.pop()!;
-        await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
-        return { rows: [] as Row[], rowCount: 0 };
+      if (transactionCommand === "COMMIT") {
+        const savepoint = savepoints.at(-1);
+        if (!savepoint) throw new Error("A nested projection client has no transaction to commit.");
+        try {
+          await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
+        } catch (error) {
+          if ((error as Readonly<{ code?: unknown }> | null)?.code !== IN_FAILED_SQL_TRANSACTION) throw error;
+          await rollBack();
+          return { rows: [] as Row[], rowCount: 0, command: "ROLLBACK" };
+        }
+        savepoints.pop();
+        return { rows: [] as Row[], rowCount: 0, command: "COMMIT" };
       }
 
-      if (transactionCommand === "ROLLBACK" && savepoints.length > 0) {
-        const savepoint = savepoints.pop()!;
-        await scopedDb.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-        await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
-        return { rows: [] as Row[], rowCount: 0 };
+      if (transactionCommand === "ROLLBACK") {
+        // One ROLLBACK more than was begun must never reach the enclosing transaction.
+        await rollBack();
+        return { rows: [] as Row[], rowCount: 0, command: "ROLLBACK" };
       }
 
       return scopedDb.query<Row>(text, values);

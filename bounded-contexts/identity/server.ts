@@ -1,6 +1,5 @@
 import {
   createActorEventStoreContext as createGenericActorEventStoreContext,
-  hasPermission as hasActorPermission,
   type ResolvedActor,
 } from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
@@ -30,8 +29,7 @@ import {
   resolveRequestApiBaseUrl,
 } from "@chase-sets/platform-runtime/http";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
-import { createIdentityApiClient, IdentityApiError } from "./support/request-support/api-client";
-import { hasPermission } from "./support/request-support/permissions";
+import { IdentityApiError } from "./support/request-support/api-error";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
 export { createIdentityManualPayoutReviewBadgeReader } from "./features/accounts/api/runtime";
 export { createCommittedManualPayoutReviewBadgeReader } from "./support/runtime-support/payout-review-badge";
@@ -45,23 +43,6 @@ export type { PaymentsTermsAcceptanceStatus } from "./features/consents/read-mod
 
 export type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 export type { CurrentActorDisplay } from "./support/shell-support/current-actor-display";
-export {
-  displayActorAccountName,
-  displayActorUserName,
-  displayRole,
-} from "./support/shell-support/current-actor-display";
-export { resolveIdentityShellViewer } from "./support/shell-support/viewer";
-export { resolveCurrentActorDisplay, resolveMarketplaceRootTheme } from "./support/shell-support/marketplace-root";
-export type { IdentityShellViewer, IdentityShellViewerPreferences } from "./support/shell-support/viewer";
-export {
-  USER_PREFERENCES_COLOR_MODE_COOKIE_NAME,
-  appendUserPreferencesColorModeCookie,
-  createUserPreferencesColorModeCookieSeedHeaders,
-  isUserPreferencesColorMode,
-  readUserPreferencesColorModeCookie,
-  serializeUserPreferencesColorModeCookie,
-} from "./features/preferences/api/color-mode-cookie";
-export type { ShippingAddress } from "./features/shipping-addresses/api/contracts";
 export {
   bootstrapPlatformAdminIdentity,
   type PlatformAdminBootstrapConfig,
@@ -81,11 +62,6 @@ export {
   type LinkedPlatformAuthorizationRow,
   type LinkedPlatformAuthorizationStore,
 } from "./support/ucp-support/linked-platform-authorizations";
-export {
-  requestWithoutFreshWrite,
-  requireActorFromIdentityApi,
-  resolveActorFromIdentityApi,
-} from "./support/route-support/identity-request";
 export {
   createIdentityTermsAcceptanceResolver,
   type TermsAcceptanceStatus,
@@ -107,22 +83,6 @@ export {
   type SignedRegistrationConsentResolution,
 } from "./features/consents/domain/registration-consent";
 import type { SignedRegistrationConsentResolution } from "./features/consents/domain/registration-consent";
-
-function isSafeReturnTo(value: string | null) {
-  return Boolean(value && value.startsWith("/") && !value.startsWith("//"));
-}
-
-export function getSafeReturnTo(request: Request, fallback: string) {
-  const returnTo = new URL(request.url).searchParams.get("returnTo");
-  return isSafeReturnTo(returnTo) ? returnTo! : fallback;
-}
-
-export function createIdentityRequestApiClient(request: Request) {
-  return createIdentityApiClient({
-    baseUrl: resolveRequestApiBaseUrl(request, "/api/identity"),
-    fetch: createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "identity" }),
-  });
-}
 
 export type {
   IdentityAuthMutationClient,

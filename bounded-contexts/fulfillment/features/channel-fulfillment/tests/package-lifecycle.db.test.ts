@@ -9,7 +9,10 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import { module as fulfillment } from "../../../index";
+import type { ChannelLabelFunding, LabelFundingHold, PostageBatch } from "../api/postage-contract";
+import { anotherPurchaseTarget, packageKeyDigest, postageBatchId, purchaseTarget } from "../domain/postage";
 import {
   appendChannelPackageEvent,
   channelPackageStream,
@@ -33,8 +36,11 @@ import {
   claimReservedPostageOperation,
   findPostageOperationsByDigests,
   listOpenChannelLabelVoids,
+  listUnfinishedChannelLabelPurchases,
   lockShippableChannelLabel,
+  lockUnshippedChannelLabel,
   recordChannelLabelVoided,
+  releasePostageOperationClaim,
   reservePostageOperation,
   startChannelLabelVoid,
   transitionPostageOperation,
@@ -392,7 +398,14 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       channelFulfillmentRecordId({ ...order, accountId: "acc_seller" }),
     ) as [string, string, string];
     const seller = { tenantId: "tnt_identity", sellerAccountId: "acc_seller" };
-    const buy = async (subjectId: string, providerMode: string, request: object, bought: boolean, key = subjectId) => {
+    const buy = async (
+      subjectId: string,
+      providerMode: string,
+      request: object,
+      bought: boolean,
+      key = subjectId,
+      targetKey = "purchase",
+    ) => {
       await pool.query(
         `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
            (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
@@ -407,7 +420,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         subjectId,
         keyDigest: `digest_${key}`,
         requestHash: key,
-        targetKey: "purchase",
+        targetKey,
         operationKind: "purchase-usps-label",
         request,
       });
@@ -427,7 +440,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     const paid = (accountId: string) => readOrderPostage(pool, { tenantId: seller.tenantId, accountId, orders });
 
     expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
-    expect(await paid("acc_other")).toEqual([null, null, null]);
+    expect(await paid("acc_other")).toEqual(["none", "none", "none"]);
 
     const purchases = () =>
       findPostageOperationsByDigests(pool, {
@@ -472,11 +485,42 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
     await buy(lead, "production", { batch: "batch_db_2", orders: [lead], amountCents: 520 }, true, "again");
     expect(await paid(seller.sellerAccountId)).toEqual([752, 250, null]);
-    // Postage that came back costs nothing.
-    await pool.query("UPDATE fulfillment_postage_label_operations SET status='effect-applied' WHERE operation_id=$1", [
-      asked.operation_id,
-    ]);
+    // Postage that may still come back is not settled, and once it has, no label stands for the order.
+    const refund = (status: string) =>
+      pool.query("UPDATE fulfillment_postage_label_operations SET status=$2 WHERE operation_id=$1", [
+        asked.operation_id,
+        status,
+      ]);
+    await refund("invoking");
     expect(await paid(seller.sellerAccountId)).toEqual([501, null, null]);
+    await refund("effect-applied");
+    expect(await paid(seller.sellerAccountId)).toEqual([501, "none", null]);
+
+    // Until a purchase is over, a label may stand for the order, so it is never "none".
+    const asked4 = { connectionId: "conn_1", providerKey: "tcgplayer", externalOrderReference: "order-4" };
+    const open = channelFulfillmentRecordId({ ...asked4, accountId: seller.sellerAccountId });
+    await buy(open, "production", { batch: "batch_db_3", orders: [open], amountCents: 520 }, false);
+    const answers: Record<string, unknown> = {};
+    for (const status of ["reserved", "invoking", "ambiguous", "provider-succeeded", "failed-safe"]) {
+      await pool.query("UPDATE fulfillment_postage_label_operations SET status=$2 WHERE subject_id=$1", [open, status]);
+      const read = { tenantId: seller.tenantId, accountId: seller.sellerAccountId, orders: [asked4] };
+      [answers[status]] = await readOrderPostage(pool, read);
+    }
+    expect(answers).toEqual({
+      reserved: null,
+      invoking: null,
+      ambiguous: null,
+      "provider-succeeded": null,
+      "failed-safe": "none",
+    });
+
+    // One more label for the same order is its own purchase, and is counted once beside the first.
+    const another = { batch: "batch_db_4", orders: [lead], amountCents: 520, another: "second-box" };
+    await buy(lead, "production", another, true, "another", "purchase:another:labels_1");
+    expect(await paid(seller.sellerAccountId)).toEqual([1002, "none", null]);
+    // Asking for the same purchase again adds nothing.
+    await buy(lead, "production", another, false, "another", "purchase:another:labels_1");
+    expect(await paid(seller.sellerAccountId)).toEqual([1002, "none", null]);
   });
 
   describe("voiding the label", () => {
@@ -579,6 +623,218 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       expect(await listOpenChannelLabelVoids(pool, { ...provider, limit: 10 })).toEqual([]);
     });
 
+    it("voids another label of an order unless that label's own package shipped", async () => {
+      const firstId = await buy();
+      // One more label for the same order ships as a package of its own, which its purchase names.
+      const { operation, targetConflict } = await reservePostageOperation(pool, {
+        ...seller,
+        ...provider,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: packageId,
+        keyDigest: "digest_another",
+        requestHash: "digest_another",
+        targetKey: "purchase:another:labels_1",
+        operationKind: "purchase-usps-label",
+        request: { batch: "batch_db_2", packageId: "cfp_db_2", another: "second-box" },
+      });
+      expect(targetConflict).toBe(false);
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, operation))!,
+        from: "reserved",
+        to: "effect-applied",
+        providerShipmentId: "shp_2",
+        completedAt: at,
+      });
+      // A second purchase made from the same labels is refused, and the same one sent again is itself.
+      const rival = await reservePostageOperation(pool, {
+        ...seller,
+        ...provider,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: packageId,
+        keyDigest: "digest_rival",
+        requestHash: "digest_rival",
+        targetKey: "purchase:another:labels_1",
+        operationKind: "purchase-usps-label",
+        request: { batch: "batch_db_3", packageId: "cfp_db_3", another: "second-box" },
+      });
+      expect(rival).toMatchObject({ targetConflict: true, operation: { status: "failed-safe" } });
+
+      const store = createPostgresEventStore({ pool });
+      await store.appendToStream({
+        streamId: channelPackageStream("cfp_db_2"),
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context,
+        events: [{ eventType: "fulfillment.channel-package.dispatched", payload: {} } as never],
+      });
+      // The second box left, so its label is spent. The order's first label did not, and can be given back.
+      expect(await startVoid(operation.operation_id)).toBeNull();
+      expect(await startVoid(firstId)).toMatchObject({ operation_kind: "void-label", status: "reserved" });
+    });
+
+    /** A purchase recorded to replace a bought label, not yet sent to the carrier. */
+    const replacing = async (replaces: string) => {
+      const { operation, targetConflict } = await reservePostageOperation(pool, {
+        ...seller,
+        ...provider,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: packageId,
+        keyDigest: "digest_replacement",
+        requestHash: "digest_replacement",
+        targetKey: "purchase:another:labels_1",
+        operationKind: "purchase-usps-label",
+        request: { batch: "batch_db_2", packageId: "cfp_db_2", another: "replacement", replaces },
+      });
+      expect(targetConflict).toBe(false);
+      return operation;
+    };
+    const dispatch = (id: string) =>
+      createPostgresEventStore({ pool }).appendToStream({
+        streamId: channelPackageStream(id),
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context,
+        events: [{ eventType: "fulfillment.channel-package.dispatched", payload: {} } as never],
+      });
+
+    it("does not ship a label from the moment a purchase is recorded to replace it, until that purchase closes without buying", async () => {
+      const firstId = await buy();
+      const shippable = () => withPgTransaction(pool, (db) => lockShippableChannelLabel(db, purchaseKey));
+      expect(await shippable()).toBe(true);
+
+      const replacement = await replacing(firstId);
+      // Recorded and not sent yet: nobody knows whether there will be a second label.
+      expect(await shippable()).toBe(false);
+      const claim = (await claimReservedPostageOperation(pool, replacement))!;
+      expect(await shippable()).toBe(false);
+      // The carrier's answer was lost.
+      await transitionPostageOperation(pool, { claim, from: "reserved", to: "ambiguous", providerInvoked: true });
+      expect(await shippable()).toBe(false);
+      // It turns out nothing was bought, so the first label is the order's label again.
+      await transitionPostageOperation(pool, {
+        claim,
+        from: "ambiguous",
+        to: "failed-safe",
+        closedReason: "provider-not-found",
+        completedAt: at,
+      });
+      expect(await shippable()).toBe(true);
+    });
+
+    it("does not ship a label that a bought replacement stands for", async () => {
+      const firstId = await buy();
+      const replacement = await replacing(firstId);
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, replacement))!,
+        from: "reserved",
+        to: "effect-applied",
+        providerShipmentId: "shp_2",
+        completedAt: at,
+      });
+      expect(await withPgTransaction(pool, (db) => lockShippableChannelLabel(db, purchaseKey))).toBe(false);
+      // The replacement ships as its own package.
+      expect(
+        await withPgTransaction(pool, (db) =>
+          lockShippableChannelLabel(db, { ...seller, keyDigest: "digest_replacement" }),
+        ),
+      ).toBe(true);
+    });
+
+    it("tells a replacement whether the label it replaces still stands unshipped", async () => {
+      const firstId = await buy();
+      const unshipped = (purchaseOperationId: string) =>
+        withPgTransaction(pool, (db) => lockUnshippedChannelLabel(db, { ...seller, purchaseOperationId }));
+      expect(await unshipped(firstId)).toBe(true);
+      // Another seller's label, or one that is not there, never stands.
+      expect(
+        await withPgTransaction(pool, (db) =>
+          lockUnshippedChannelLabel(db, { ...seller, sellerAccountId: "acc_other", purchaseOperationId: firstId }),
+        ),
+      ).toBe(false);
+      expect(await unshipped("op_missing")).toBe(false);
+
+      // A further label is its own package: the first label leaving does not ship it.
+      const second = await replacing(firstId);
+      expect(await unshipped(second.operation_id)).toBe(false);
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, second))!,
+        from: "reserved",
+        to: "effect-applied",
+        providerShipmentId: "shp_2",
+        completedAt: at,
+      });
+      expect(await unshipped(second.operation_id)).toBe(true);
+      await dispatch(packageId);
+      expect(await unshipped(firstId)).toBe(false);
+      expect(await unshipped(second.operation_id)).toBe(true);
+      await dispatch("cfp_db_2");
+      expect(await unshipped(second.operation_id)).toBe(false);
+    });
+
+    it("does not let a label that was given up stand for a replacement", async () => {
+      const firstId = await buy();
+      const operation = (await startVoid(firstId))!;
+      await withPgTransaction(pool, async (db) =>
+        recordChannelLabelVoided(db, {
+          claim: (await claimReservedPostageOperation(db, operation))!,
+          refused: true,
+          providerResult: { status: "rejected" },
+          now: new Date().toISOString(),
+        }),
+      );
+      expect(
+        await withPgTransaction(pool, (db) =>
+          lockUnshippedChannelLabel(db, { ...seller, purchaseOperationId: firstId }),
+        ),
+      ).toBe(false);
+    });
+
+    it("lets a label ship or be replaced, never both, when both are asked for at once", async () => {
+      const firstId = await buy();
+      const store = createPostgresEventStore({ pool });
+      const dispatched = packageDispatchedEvent(packAllChannelPackage(packageFixture(), at), {
+        batchId: "batch_db_1",
+        at,
+        packageVersion: 1,
+        attemptKey: "attempt_db_1",
+      }).event;
+      // Chained here, so the replacement runs outside the shipment's transaction, as another request would.
+      let shipping!: () => void;
+      const replaced = new Promise<void>((resolve) => (shipping = resolve)).then(async () => {
+        // Recorded after the shipment looked for one, so the shipment goes ahead.
+        await replacing(firstId);
+        return withPgTransaction(pool, (db) =>
+          lockUnshippedChannelLabel(db, { ...seller, purchaseOperationId: firstId }),
+        );
+      });
+      await withPgTransaction(pool, async (db) => {
+        expect(await lockShippableChannelLabel(db, purchaseKey)).toBe(true);
+        shipping();
+        await vi.waitFor(
+          async () => {
+            // A transaction keeps the activity it read first.
+            await db.query("SELECT pg_stat_clear_snapshot()");
+            const { rows } = await db.query(
+              "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+            );
+            expect(rows).toHaveLength(1);
+          },
+          { timeout: 20_000, interval: 50 },
+        );
+        await store.appendToStreamsInTransaction(db, [
+          {
+            streamId: channelPackageStream(packageId),
+            expectedVersion: "no_stream",
+            wakeSourceContextName: "fulfillment",
+            context,
+            events: [dispatched],
+          },
+        ]);
+      });
+      // The replacement waited for the shipment, then saw it, and is not bought.
+      expect(await replaced).toBe(false);
+    });
+
     it("gives up a label the carrier refuses to refund, with every order it held", async () => {
       const operation = (await startVoid(await buy()))!;
       const claim = (await claimReservedPostageOperation(pool, operation))!;
@@ -652,6 +908,530 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       expect(await open()).toEqual([]);
       await age("7 hours");
       expect(await open()).toMatchObject([{ status: "provider-succeeded" }]);
+    });
+  });
+
+  describe("label purchases no request of the seller's finished", () => {
+    // An order's record lives in the tenant its channel was read in; its seller confirms in their own.
+    const seller = { tenantId: "tnt_channels_worker", sellerAccountId: "acc_seller" };
+    const real = { providerName: "easypost", providerMode: "production" };
+
+    /** One order's label purchase as a request left it. `set` is what the request recorded last. */
+    const purchase = async (
+      name: string,
+      set: string,
+      extra: { providerMode?: string; request?: object; keyDigest?: string; targetKey?: string } = {},
+    ) => {
+      const subjectId = `cfr_${name}`;
+      await pool.query(
+        `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
+           (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
+         VALUES ($1,$2,$3,'resolved','accepted',now())`,
+        [subjectId, seller.tenantId, seller.sellerAccountId],
+      );
+      const { operation } = await reservePostageOperation(pool, {
+        ...seller,
+        ...real,
+        ...(extra.providerMode ? { providerMode: extra.providerMode } : {}),
+        subjectKind: "channel-fulfillment-record",
+        subjectId,
+        keyDigest: extra.keyDigest ?? `digest_${name}`,
+        requestHash: name,
+        targetKey: extra.targetKey ?? purchaseTarget(subjectId, extra.providerMode ?? real.providerMode),
+        operationKind: "purchase-usps-label",
+        request: extra.request ?? {},
+      });
+      if (set)
+        await pool.query(`UPDATE fulfillment_postage_label_operations SET ${set} WHERE operation_id = $1`, [
+          operation.operation_id,
+        ]);
+      return operation;
+    };
+    const ago = (interval: string) => `now() - interval '${interval}'`;
+    const rows = async () =>
+      (
+        await pool.query<{ subject_id: string; status: string; claim_token: string | null }>(
+          "SELECT subject_id, status, claim_token FROM fulfillment_postage_label_operations ORDER BY subject_id",
+        )
+      ).rows;
+
+    it("lists only a channel label's purchase left bought, unknown, lapsed, closing or never started, the longest untouched first", async () => {
+      const bought = `status = 'provider-succeeded', updated_at = `;
+      const unknown = `status = 'ambiguous', updated_at = `;
+      const buying = `status = 'invoking', claim_token = 'tok', updated_at = ${ago("8 minutes")}, claim_expires_at = `;
+      const closing = `status = 'reserved', closed_reason = 'label-refunded-at-provider', updated_at = `;
+      const another = { request: { another: "replacement" } };
+      const unstarted = (made: string, touched: string) =>
+        `created_at = ${ago(`${made} minutes`)}, updated_at = ${ago(`${touched} minutes`)}`;
+      const listed = [
+        // Unknown since the day before yesterday, and last asked about seven hours ago.
+        await purchase("a", `${unknown}${ago("7 hours")}, created_at = ${ago("2 days")}`),
+        // It began to close without a charge days ago, and was last tried ten minutes ago.
+        await purchase("r", `${closing}${ago("10 minutes")}, created_at = ${ago("2 days")}`),
+        await purchase("b", `${bought}${ago("9 minutes")}`),
+        await purchase("c", `${buying}${ago("6 minutes")}`),
+        // Another label confirmed 20 minutes ago: its price is too old to buy at.
+        await purchase("t", unstarted("20", "7"), another),
+        await purchase("d", `${unknown}${ago("6 minutes")}`),
+      ].map((operation) => operation.operation_id);
+      // Each of these is still someone's to finish, is closed, or is not a channel label's purchase.
+      await purchase("e", `${bought}${ago("4 minutes")}`);
+      await purchase("f", `${unknown}${ago("4 minutes")}`);
+      await purchase("g", `${unknown}${ago("5 hours")}, created_at = ${ago("2 days")}`);
+      await purchase("q", `${bought}${ago("5 hours")}, created_at = ${ago("2 days")}`);
+      await purchase("s", `${closing}${ago("4 minutes")}`);
+      await purchase("h", `${buying}${ago("4 minutes")}`);
+      await purchase("i", `${buying}now() + interval '30 seconds'`);
+      await purchase("j", `updated_at = ${ago("1 hour")}`);
+      await purchase("k", `status = 'effect-applied', updated_at = ${ago("1 hour")}`);
+      await purchase("l", `status = 'failed-safe', updated_at = ${ago("1 hour")}`);
+      await purchase("m", `${bought}${ago("1 hour")}, operation_kind = 'void-label'`);
+      await purchase("n", `${bought}${ago("1 hour")}, subject_kind = 'shipment'`);
+      await purchase("o", `${bought}${ago("1 hour")}, provider_name = 'other-carrier'`);
+      await purchase("u", unstarted("14", "14"), another);
+      await purchase("v", unstarted("20", "4"), another);
+      await purchase(
+        "w",
+        `${unstarted("20", "7")}, claim_token = 'tok', claim_expires_at = now() + interval '30 seconds'`,
+        another,
+      );
+      const tested = await purchase("p", `${bought}${ago("1 hour")}`, { providerMode: "test" });
+
+      const list = async (limit: number, provider = real) =>
+        (await listUnfinishedChannelLabelPurchases(pool, { ...provider, limit })).map((row) => row.operation_id);
+      expect(await list(50)).toEqual(listed);
+      expect(await list(2)).toEqual(listed.slice(0, 2));
+      expect(await list(50, { ...real, providerMode: "test" })).toEqual([tested.operation_id]);
+    });
+
+    const attempt = "00000000-0000-4000-8000-0000000000a1";
+    const batch = postageBatchId(seller.sellerAccountId, attempt);
+    /** The seller's confirmation of one parcel for each name. */
+    const confirmBatch = async (names: readonly string[]) => {
+      await createPostgresEventStore({ pool }).appendToStream({
+        streamId: `fulfillment.channel-postage-batch-${batch}`,
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context,
+        events: [
+          {
+            eventType: "fulfillment.channel-postage-batch.confirmed",
+            payload: {
+              batch,
+              attempt,
+              digest: "0".repeat(64),
+              recordIds: names.map((name) => `cfr_${name}`),
+              separate: [],
+              totalCents: 499 * names.length,
+              currency: "USD",
+              packages: names.map((name, index) => ({
+                recordId: `cfr_${name}`,
+                externalOrderReference: `order-${index + 1}`,
+                tenantId: seller.tenantId,
+                version: 1,
+                mailpiece: "parcel",
+                service: "GroundAdvantage",
+                amountCents: 499,
+                currency: "USD",
+                parcelReasons: [],
+                signature: false,
+              })),
+            },
+          },
+        ],
+      });
+    };
+    const label = (name: string) => ({
+      ...real,
+      providerShipmentId: `shp_${name}`,
+      providerLabelId: `pl_${name}`,
+      carrierName: "USPS",
+      serviceLevel: "GroundAdvantage",
+      labelDocumentUrl: `https://labels.chasesets.test/${name}.pdf`,
+      trackingIdentifier: `9400${name}`,
+      postageAmountCents: 487,
+      postageCurrency: "USD",
+      purchasedAt: "2026-12-24T12:00:00.000Z",
+    });
+    /** A purchase of the batch, claimed by the request that started buying it. */
+    const started = async (name: string) => {
+      const subjectId = `cfr_${name}`;
+      const operation = await purchase(name, "", {
+        request: { batch, subjectId },
+        keyDigest: packageKeyDigest(batch, subjectId),
+      });
+      return (await claimReservedPostageOperation(pool, operation))!;
+    };
+
+    it("charges a bought label once and only asks the carrier about an unknown one, with two passes at once", async () => {
+      await confirmBatch(["bought", "sold", "unsold"]);
+      // The carrier sold this one and its request recorded that, then stopped before charging it.
+      const bought = await started("bought");
+      await transitionPostageOperation(pool, {
+        claim: bought,
+        from: "reserved",
+        to: "provider-succeeded",
+        providerInvoked: true,
+        providerShipmentId: "shp_bought",
+        providerLabelId: "pl_bought",
+        trackingIdentifier: label("bought").trackingIdentifier,
+        providerResult: label("bought"),
+      });
+      // These two requests never heard back. The carrier sold one label and not the other.
+      for (const name of ["sold", "unsold"]) {
+        const claim = await started(name);
+        await transitionPostageOperation(pool, {
+          claim,
+          from: "reserved",
+          to: "ambiguous",
+          providerInvoked: true,
+          providerShipmentId: `shp_${name}`,
+          closedReason: "invocation-outcome-unknown",
+        });
+        await releasePostageOperationClaim(pool, claim);
+      }
+      const stale = () =>
+        pool.query(
+          `UPDATE fulfillment_postage_label_operations
+              SET updated_at = ${ago("6 minutes")},
+                  claim_expires_at = CASE WHEN claim_token IS NULL THEN NULL ELSE ${ago("5 minutes")} END
+            WHERE status IN ('provider-succeeded', 'ambiguous')`,
+        );
+
+      const charged: LabelFundingHold[] = [];
+      const funding = {
+        source: async () => ({ kind: "wallet", availableCents: 0, currency: "USD" }),
+        reserve: async () => "held",
+        settle: async (hold: LabelFundingHold) => void charged.push(hold),
+        release: async () => {},
+        refund: async () => {},
+      } as unknown as ChannelLabelFunding;
+      const asked: string[] = [];
+      const buys = vi.fn(async () => {
+        throw new Error("The pass never buys.");
+      });
+      const provider = {
+        ...real,
+        createUspsShipment: buys,
+        buyUspsShipment: buys,
+        purchaseUspsLabel: buys,
+        retrieveUspsShipment: async ({ providerShipmentId }: { providerShipmentId: string }) => {
+          asked.push(providerShipmentId);
+          return providerShipmentId === "shp_sold" ? label("sold") : null;
+        },
+      } as unknown as PostageLabelProvider;
+      const { postage } = fulfillment.createServices(pool, {
+        postageLabelProvider: provider,
+        channelLabelFunding: funding,
+      }).channelFulfillment;
+
+      // Their own requests may still be finishing them.
+      expect(await postage.settlePurchases()).toEqual({ checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] });
+      await stale();
+      const passes = await Promise.all([postage.settlePurchases(), postage.settlePurchases()]);
+      expect(passes.flatMap((pass) => pass.problems)).toEqual([]);
+      expect(passes.reduce((total, pass) => total + pass.finished, 0)).toBe(2);
+      expect(passes.reduce((total, pass) => total + pass.failed, 0)).toBe(0);
+      expect(await rows()).toEqual([
+        { subject_id: "cfr_bought", status: "effect-applied", claim_token: expect.any(String) },
+        { subject_id: "cfr_sold", status: "effect-applied", claim_token: expect.any(String) },
+        { subject_id: "cfr_unsold", status: "ambiguous", claim_token: null },
+      ]);
+      // Each was charged once, to the seller who confirmed the batch, in the tenant they confirmed it in.
+      expect(
+        charged.map((hold) => [hold.recordId, hold.sellerAccountId, hold.context.tenantId, hold.amountCents]).sort(),
+      ).toEqual([
+        ["cfr_bought", "acc_seller", "tnt_identity", 499],
+        ["cfr_sold", "acc_seller", "tnt_identity", 499],
+      ]);
+      expect(charged.map((hold) => hold.context.audit)).toEqual([context.audit, context.audit]);
+      expect([...new Set(asked)].sort()).toEqual(["shp_sold", "shp_unsold"]);
+
+      // Nothing is left but the label the carrier has not sold, which is asked about again and never bought.
+      expect((await postage.settlePurchases()).checked).toBe(0);
+      await stale();
+      expect(await postage.settlePurchases()).toEqual({ checked: 1, finished: 0, waiting: 1, failed: 0, problems: [] });
+      expect(charged).toHaveLength(2);
+      expect(buys).not.toHaveBeenCalled();
+      // After a day it is named for whoever watches the worker.
+      await pool.query(
+        `UPDATE fulfillment_postage_label_operations SET created_at = ${ago("2 days")}, updated_at = ${ago("7 hours")}
+          WHERE status = 'ambiguous'`,
+      );
+      expect((await postage.settlePurchases()).problems).toMatchObject([
+        { recordId: "cfr_unsold", sellerAccountId: "acc_seller", status: "ambiguous", problem: "outcome-unknown" },
+      ]);
+      expect(buys).not.toHaveBeenCalled();
+    });
+
+    describe("another label that was confirmed and never started", () => {
+      const access = { accountId: seller.sellerAccountId };
+      const basis = "1".repeat(64);
+      const subjectId = "cfr_more";
+      const purchaseKey = packageKeyDigest(batch, subjectId);
+      const targetKey = anotherPurchaseTarget(subjectId, real.providerMode, basis);
+      const request = { batch, subjectId, another: "replacement", replaces: "op_first", package: {} };
+
+      /** The seller's confirmation of a replacement, made some minutes ago, and what is asked of it. */
+      const confirmed = async (minutesAgo: number) => {
+        await createPostgresEventStore({ pool }).appendToStream({
+          streamId: `fulfillment.channel-postage-batch-${batch}`,
+          expectedVersion: "no_stream",
+          wakeSourceContextName: "fulfillment",
+          context,
+          events: [
+            {
+              eventType: "fulfillment.channel-postage-batch.confirmed-another",
+              occurredAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() as never,
+              payload: {
+                batch,
+                attempt,
+                digest: "0".repeat(64),
+                recordIds: [subjectId],
+                separate: [],
+                totalCents: 499,
+                currency: "USD",
+                another: { reason: "replacement", basis, replaces: "op_first" },
+                packages: [
+                  {
+                    recordId: subjectId,
+                    externalOrderReference: "order-1",
+                    tenantId: seller.tenantId,
+                    version: 1,
+                    mailpiece: "parcel",
+                    service: "GroundAdvantage",
+                    amountCents: 499,
+                    currency: "USD",
+                    parcelReasons: [],
+                    signature: false,
+                    packageId: "cfp_more",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        const release = vi.fn(async (_hold: LabelFundingHold): Promise<void> => {});
+        const buys = vi.fn(async () => {
+          throw new Error("Nothing is bought.");
+        });
+        const { postage } = fulfillment.createServices(pool, {
+          postageLabelProvider: {
+            ...real,
+            createUspsShipment: buys,
+            buyUspsShipment: buys,
+            purchaseUspsLabel: buys,
+            retrieveUspsShipment: buys,
+          } as unknown as PostageLabelProvider,
+          channelLabelFunding: {
+            source: async () => ({ kind: "wallet", availableCents: 0, currency: "USD" }),
+            reserve: async () => "held",
+            settle: async () => {},
+            release,
+            refund: async () => {},
+          } as unknown as ChannelLabelFunding,
+        }).channelFulfillment;
+        const drop = async () => (await postage.drop(access, context, attempt)) as PostageBatch;
+        return { postage, drop, release, buys };
+      };
+      /** The purchase as a request records it before it starts. */
+      const recorded = (set = "") => purchase("more", set, { request, keyDigest: purchaseKey, targetKey });
+      const purchases = async () =>
+        (
+          await pool.query<{ operation_id: string; status: string; closed_reason: string | null; claimed: boolean }>(
+            `SELECT operation_id, status, closed_reason, claim_token IS NOT NULL AND status = 'reserved' AS claimed
+               FROM fulfillment_postage_label_operations ORDER BY created_at, operation_id`,
+          )
+        ).rows;
+      const dropped = { status: "failed-safe", closed_reason: "seller-dropped" };
+
+      it("is dropped for good, whether or not its purchase was recorded, and lets go of the order", async () => {
+        await pool.query(
+          `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
+             (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
+           VALUES ($1,$2,$3,'resolved','accepted',now())`,
+          [subjectId, seller.tenantId, seller.sellerAccountId],
+        );
+        const { postage, drop, buys } = await confirmed(1);
+        expect(await drop()).toMatchObject({
+          done: true,
+          packages: [{ state: "not-bought", reason: "dropped" }],
+        });
+        expect(await purchases()).toMatchObject([dropped]);
+        // Sent again, by a page that still shows the confirmation, it finds itself dropped.
+        await drop();
+        await postage.buy(access, context, { attempt, digest: "0".repeat(64), recordIds: [subjectId] });
+        expect(await purchases()).toMatchObject([dropped]);
+        expect(buys).not.toHaveBeenCalled();
+        // A label confirmed anew, while the order has the same labels, holds the target now.
+        const again = await reservePostageOperation(pool, {
+          ...seller,
+          ...real,
+          subjectKind: "channel-fulfillment-record",
+          subjectId,
+          keyDigest: "digest_again",
+          requestHash: "digest_again",
+          targetKey,
+          operationKind: "purchase-usps-label",
+          request,
+        });
+        expect(again).toMatchObject({ targetConflict: false, operation: { status: "reserved" } });
+      });
+
+      it("cannot start once it is dropped, and cannot be dropped once it started", async () => {
+        const { drop } = await confirmed(1);
+        const operation = await recorded();
+        const claim = (await claimReservedPostageOperation(pool, operation))!;
+        expect(await drop()).toMatchObject({
+          done: false,
+          notices: [{ code: "drop-refused" }],
+        });
+        expect(await purchases()).toMatchObject([{ status: "reserved", closed_reason: null, claimed: true }]);
+        // Its request stopped before it asked the carrier for anything, so it is not started after all.
+        await releasePostageOperationClaim(pool, claim);
+        expect((await drop()).notices).toEqual([]);
+        expect(await purchases()).toMatchObject([dropped]);
+        expect(await claimReservedPostageOperation(pool, operation)).toBeNull();
+      });
+
+      it("is started or dropped, never both, when both are asked for at once", async () => {
+        const { drop } = await confirmed(1);
+        const operation = await recorded();
+        const [claim, state] = await Promise.all([claimReservedPostageOperation(pool, operation), drop()]);
+        const refused = Boolean(state.notices.some((notice) => notice.code === "drop-refused"));
+        expect(refused).toBe(claim !== null);
+        expect(await purchases()).toMatchObject([
+          claim ? { status: "reserved", closed_reason: null, claimed: true } : dropped,
+        ]);
+      });
+
+      it("is closed by the worker once its price is too old, and never bought", async () => {
+        const { postage, release, buys } = await confirmed(20);
+        const nothing = { checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] };
+        const operation = await recorded();
+        // Its own request may still be on its way to it.
+        expect(await postage.settlePurchases()).toEqual(nothing);
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+              SET created_at = ${ago("20 minutes")}, updated_at = ${ago("20 minutes")}`,
+        );
+        const passes = await Promise.all([postage.settlePurchases(), postage.settlePurchases()]);
+        expect(passes.reduce((total, pass) => total + pass.finished, 0)).toBe(1);
+        expect(passes.flatMap((pass) => pass.problems)).toEqual([]);
+        expect(await purchases()).toMatchObject([
+          { operation_id: operation.operation_id, status: "failed-safe", closed_reason: "review-expired" },
+        ]);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(await postage.settlePurchases()).toEqual(nothing);
+        expect(buys).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("one the carrier refunded, whose close stopped when the wallet did not answer", () => {
+      /** The purchase after that first pass, and services whose wallet answers from now on. */
+      const interrupted = async () => {
+        await confirmBatch(["refunded"]);
+        const claim = await started("refunded");
+        await transitionPostageOperation(pool, {
+          claim,
+          from: "reserved",
+          to: "ambiguous",
+          providerInvoked: true,
+          providerShipmentId: "shp_refunded",
+          closedReason: "invocation-outcome-unknown",
+        });
+        await releasePostageOperationClaim(pool, claim);
+        const release = vi.fn(async (_hold: LabelFundingHold): Promise<void> => {});
+        const settle = vi.fn(async () => {});
+        const buys = vi.fn(async () => {
+          throw new Error("Nothing is bought.");
+        });
+        const { postage } = fulfillment.createServices(pool, {
+          postageLabelProvider: {
+            ...real,
+            createUspsShipment: buys,
+            buyUspsShipment: buys,
+            purchaseUspsLabel: buys,
+            retrieveUspsShipment: async () => ({ ...label("refunded"), refund: "refunded" }),
+          } as unknown as PostageLabelProvider,
+          channelLabelFunding: {
+            source: async () => ({ kind: "wallet", availableCents: 0, currency: "USD" }),
+            reserve: async () => "held",
+            settle,
+            release,
+            refund: async () => {},
+          } as unknown as ChannelLabelFunding,
+        }).channelFulfillment;
+        await untouched();
+        release.mockRejectedValueOnce(new Error("wallet unavailable"));
+        const first = await postage.settlePurchases();
+        expect(release).toHaveBeenCalledTimes(1);
+        release.mockClear();
+        return { postage, release, settle, buys, first };
+      };
+      /** Lets the pass list it again. Whoever holds it now keeps it. */
+      const untouched = () =>
+        pool.query(`UPDATE fulfillment_postage_label_operations SET updated_at = ${ago("6 minutes")}`);
+      const purchaseNow = async () =>
+        (
+          await pool.query<{ status: string; closed_reason: string | null }>(
+            "SELECT status, closed_reason FROM fulfillment_postage_label_operations",
+          )
+        ).rows;
+      const nothing = { checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] };
+      const named = (problem: string) => [expect.objectContaining({ recordId: "cfr_refunded", problem })];
+
+      it("is closed by the next pass, and its hold released once", async () => {
+        const { postage, release, settle, buys, first } = await interrupted();
+        // It is not said to be closed while it is not.
+        expect(first).toEqual({ ...nothing, checked: 1, failed: 1, problems: named("close-unfinished") });
+        expect(await purchaseNow()).toEqual([{ status: "reserved", closed_reason: "label-refunded-at-provider" }]);
+        expect(await postage.settlePurchases()).toEqual(nothing);
+
+        await untouched();
+        const passes = await Promise.all([postage.settlePurchases(), postage.settlePurchases()]);
+        expect(passes.reduce((total, pass) => total + pass.finished, 0)).toBe(1);
+        expect(passes.flatMap((pass) => pass.problems)).toEqual(named("label-refunded"));
+        expect(await purchaseNow()).toEqual([{ status: "failed-safe", closed_reason: "label-refunded-at-provider" }]);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(release.mock.calls[0]![0]).toMatchObject({ recordId: "cfr_refunded", sellerAccountId: "acc_seller" });
+
+        await untouched();
+        expect(await postage.settlePurchases()).toEqual(nothing);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(settle).not.toHaveBeenCalled();
+        expect(buys).not.toHaveBeenCalled();
+      });
+
+      it.each(["pass", "seller"] as const)("is closed once when the %s has it and the other comes", async (holder) => {
+        const { postage, release, settle, buys } = await interrupted();
+        const access = { accountId: seller.sellerAccountId };
+        const check = () => postage.check(access, context, attempt, "cfr_refunded");
+        // The seller's page continues the batch by sending its confirmation again.
+        const resume = () =>
+          postage.buy(access, context, { attempt, digest: "0".repeat(64), recordIds: ["cfr_refunded"] });
+        let answer!: () => void;
+        release.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)));
+
+        await untouched();
+        const holding = holder === "pass" ? postage.settlePurchases() : resume();
+        await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+        await untouched();
+        expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, waiting: 1 });
+        await check();
+        await resume();
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(await purchaseNow()).toEqual([{ status: "reserved", closed_reason: "label-refunded-at-provider" }]);
+
+        answer();
+        await holding;
+        expect(await purchaseNow()).toEqual([{ status: "failed-safe", closed_reason: "label-refunded-at-provider" }]);
+        expect((await check())?.packages[0]).toMatchObject({ state: "not-bought", reason: "not-purchased" });
+        await resume();
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(settle).not.toHaveBeenCalled();
+        expect(buys).not.toHaveBeenCalled();
+      });
     });
   });
 });

@@ -99,6 +99,8 @@ const canonicalEntries = [
   ...entries("canonical", "control", "Platform handoff: return requested; wait for the holder to remove this label.", [
     "dispatch:platform-return",
   ]),
+  ...entries("canonical", "program", "Work of one named program.", ["program:corten-migration"]),
+  ...entries("canonical", "audit", "Issues changed by one dated roadmap review.", ["audit:2026-12"]),
 ];
 
 export const LABEL_REGISTRY = Object.freeze(canonicalEntries);

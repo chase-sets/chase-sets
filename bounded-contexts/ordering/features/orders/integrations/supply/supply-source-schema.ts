@@ -121,6 +121,12 @@ CREATE TABLE IF NOT EXISTS ordering_offer_acceptance_inputs (
   updated_at timestamptz NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ordering_ended_offer_batches (
+  acceptance_batch_id text PRIMARY KEY,
+  offer_count integer NOT NULL CHECK (offer_count >= 0),
+  ended_at timestamptz NOT NULL
+);
+
 ALTER TABLE ordering_market_listing_inputs
   ADD COLUMN IF NOT EXISTS shipping_allowance_percentage_bps integer NOT NULL DEFAULT 500,
   ADD COLUMN IF NOT EXISTS product_measure_snapshot jsonb NULL,
