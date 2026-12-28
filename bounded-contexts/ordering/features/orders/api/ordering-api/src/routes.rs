@@ -60,7 +60,6 @@ const PURCHASE_LIST: Waits = Waits::Through {
 const SALE_LIST: Waits = Waits::Through {
     on: &[
         "ordering-marketplace-offer-acceptance",
-        "ordering-catalog-card-variant-projection",
         "ordering-order-projection",
     ],
     reaction: &OFFERS,
