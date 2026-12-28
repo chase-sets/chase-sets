@@ -29,7 +29,12 @@ import {
   foldPromotionTargetSource,
   readPromotionTargetSourcePayload,
 } from "./promotion-target-discovery";
-import { promotionTargetBindingStream, type PromotionReferenceKey } from "./promotion-target-identity";
+import {
+  promotionTargetBindingStream,
+  promotionTargetKeyIdentity,
+  retainedPromotionTargetBindingStream,
+  type PromotionReferenceKey,
+} from "./promotion-target-identity";
 import { canonicalPromotionReferenceText as canonical } from "./promotion-reference-canonicalization";
 import { requireCatalogProviderSourceObservation } from "./provider-source-observation-normalizer";
 import { ygojsonYugiohSetReferenceSourceObservationMappingContract } from "../providers/ygojson/executable-mapping-contract";
@@ -42,6 +47,199 @@ import {
   type CatalogItemEvent,
   type CatalogItemCommand,
 } from "../../../catalog-items/domain/domain";
+
+describe("an item id that one provider gives to two cards", () => {
+  const raw = { level: "item", providerKey: "tcgplayer", externalKey: "PRODUCT:88131" } as const;
+  const sharedKey = { ...raw, externalKey: "product:88131" };
+  const sharedIdentity = promotionTargetKeyIdentity(sharedKey);
+  type Store = ReturnType<typeof createInMemoryEventStore>["eventStore"];
+
+  async function recordCard(eventStore: Store, id: string, number: string, reference: string | null) {
+    const codec = createPassthroughDomainEventCodec<SourceObservationEvent>();
+    const mapped = normalizeCatalogProviderSourceObservation({
+      contract: tcgdexPokemonCardSourceObservationMappingContract,
+      payload: {
+        ...fixture,
+        observationId: id,
+        externalKey: id,
+        card: { ...fixture.card, localId: number },
+        mergeIdentity: { ...fixture.mergeIdentity, cardNumber: number },
+        externalCatalogItemReferences: reference ? [{ providerKey: "tcgplayer", externalKey: reference }] : [],
+        catalogHashMaterial: { ...fixture.catalogHashMaterial, id, reference },
+      },
+      observedAt: "2026-10-10T00:00:00.000Z",
+    });
+    if (!mapped.observation) throw new Error("Card fixture did not map");
+    const streamId = `catalog.source-observation-${id}`;
+    const history = await eventStore.readStream({ streamId });
+    const state = history.map(codec.decode).reduce(evolveSourceObservation, initialSourceObservationState);
+    await eventStore.appendToStream({
+      streamId,
+      expectedVersion: history.length,
+      context,
+      events: decideSourceObservation(state, { type: "RecordSourceObservation", ...mapped.observation }).map(
+        codec.encode,
+      ),
+    });
+  }
+
+  /** Every stream that ever carried the reference, as the event store's indexes find them. */
+  function locator(eventStore: Store) {
+    return async (key: PromotionReferenceKey) => [
+      ...new Set(
+        (await eventStore.readAll())
+          .filter(({ streamId, eventType, payload }) => {
+            const carried = streamId.startsWith("catalog.source-observation-")
+              ? ((payload.normalized as { externalCatalogItemReferences?: { externalKey: string }[] } | undefined)
+                  ?.externalCatalogItemReferences ?? [])
+              : eventType.includes("external-catalog-item-reference-")
+                ? [payload as { externalKey: string }]
+                : [];
+            return (
+              key.level === "item" && carried.some(({ externalKey }) => canonical(externalKey) === key.externalKey)
+            );
+          })
+          .map(({ streamId }) => streamId),
+      ),
+    ];
+  }
+
+  function boundaryOf(eventStore: Store) {
+    return createPromotionTargetExclusion({
+      eventStore,
+      ready: async () => undefined,
+      locate: locator(eventStore),
+      append: (inputs) => eventStore.appendToStreams!(inputs),
+    });
+  }
+
+  /** The first card's Item, holding and claiming the id as it did before the second card was recorded. */
+  async function claimForFirstCard(eventStore: Store, stream: typeof promotionTargetBindingStream) {
+    const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
+    let state = initialCatalogItemState;
+    const events = (
+      [
+        {
+          type: "CreateCatalogItem",
+          itemId: "cat_first" as CatalogItemId,
+          languageCode: "en",
+          title: { defaultLocale: "en", values: { en: "First card" } },
+        },
+        { type: "LinkExternalCatalogItemReference", providerKey: raw.providerKey, externalKey: raw.externalKey },
+      ] satisfies CatalogItemCommand[]
+    ).flatMap((command) => {
+      const next = decideCatalogItem(state, command);
+      state = next.reduce(evolveCatalogItem, state);
+      return next;
+    });
+    await eventStore.appendToStream({
+      streamId: "catalog.item-cat_first",
+      expectedVersion: 0,
+      context,
+      events: events.map(codec.encode),
+    });
+    const retained = stream !== promotionTargetBindingStream;
+    await eventStore.appendToStream({
+      streamId: stream(raw),
+      expectedVersion: 0,
+      context,
+      events: [
+        {
+          eventType: "catalog.promotion-target.bound",
+          payload: {
+            version: retained ? 1 : 2,
+            key: retained ? raw : sharedKey,
+            targetId: "cat_first",
+            operationId: "bind-first",
+            generation: 1,
+          },
+        },
+      ],
+    });
+  }
+
+  const acquireSecond = (eventStore: Store) =>
+    boundaryOf(eventStore).acquire({
+      keys: [{ level: "member", observationId: "card-29" }, raw],
+      additionalTargetIds: ["cat_second"],
+      context,
+      validateAuthority: async () => undefined,
+      selectTarget: async (evidence) => {
+        expect([...evidence.items.keys()]).not.toContain("cat_first");
+        return "cat_second";
+      },
+    });
+
+  it.each([
+    ["its own", promotionTargetBindingStream],
+    ["a retained", retainedPromotionTargetBindingStream],
+  ])("gives the second card its own Item although the first claimed the id on %s stream", async (_label, stream) => {
+    const { eventStore } = createInMemoryEventStore();
+    await recordCard(eventStore, "card-28", "28", raw.externalKey);
+    await claimForFirstCard(eventStore, stream);
+    await recordCard(eventStore, "card-29", "29", sharedKey.externalKey);
+    const claims = await eventStore.readStream({ streamId: stream(raw) });
+
+    const session = await acquireSecond(eventStore);
+
+    expect(session.targetId).toBe("cat_second");
+    expect(session.evidence.keys.has(sharedIdentity)).toBe(false);
+    expect(session.evidence.bindings.has(sharedIdentity)).toBe(false);
+    expect(session.evidence.shared.get(sharedIdentity)).toMatchObject({
+      current: true,
+      binding: { targetId: "cat_first" },
+    });
+    // A correction to either card is a changed version, so it refuses this promotion's writes.
+    expect([...session.evidence.histories.keys()]).toEqual(
+      expect.arrayContaining(["catalog.source-observation-card-28", "catalog.source-observation-card-29"]),
+    );
+    expect([...session.evidence.sources.keys()]).toEqual(["card-29"]);
+    expect(await eventStore.readStream({ streamId: stream(raw) })).toEqual(claims);
+  });
+
+  it("does not let the id find an Item again after the provider takes it off one card", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    await recordCard(eventStore, "card-28", "28", raw.externalKey);
+    await claimForFirstCard(eventStore, promotionTargetBindingStream);
+    await recordCard(eventStore, "card-29", "29", sharedKey.externalKey);
+    await recordCard(eventStore, "card-28", "28", null);
+
+    expect((await acquireSecond(eventStore)).evidence.shared.get(sharedIdentity)).toMatchObject({ current: false });
+    expect([...(await boundaryOf(eventStore).sharedReferences([raw]))]).toEqual([sharedIdentity]);
+  });
+
+  it("still finds the Item when both records are the same card", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    await recordCard(eventStore, "card-28", "29", raw.externalKey);
+    await claimForFirstCard(eventStore, promotionTargetBindingStream);
+    await recordCard(eventStore, "card-29", "29", sharedKey.externalKey);
+
+    expect([...(await boundaryOf(eventStore).sharedReferences([raw]))]).toEqual([]);
+    const evidence = await discoverPromotionTargets({
+      eventStore,
+      keys: [{ level: "member", observationId: "card-29" }],
+      additionalTargetIds: [],
+      locate: locator(eventStore),
+    });
+    expect(evidence.shared.size).toBe(0);
+    expect(evidence.items.get("cat_first")?.id).toBe("cat_first");
+    expect([...evidence.sources.keys()].sort()).toEqual(["card-28", "card-29"]);
+  });
+
+  it.each([
+    ["its own", promotionTargetBindingStream],
+    ["a retained", retainedPromotionTargetBindingStream],
+  ])("lets an operator take the id off the Item that claimed it on %s stream", async (_label, stream) => {
+    const { eventStore } = createInMemoryEventStore();
+    await recordCard(eventStore, "card-28", "28", raw.externalKey);
+    await claimForFirstCard(eventStore, stream);
+    await recordCard(eventStore, "card-29", "29", sharedKey.externalKey);
+
+    const detach = () => boundaryOf(eventStore).detach({ itemId: "cat_first", references: [raw], context });
+    await expect(detach()).resolves.toMatchObject({ detached: [sharedKey] });
+    await expect(detach()).resolves.toMatchObject({ detached: [] });
+  });
+});
 
 describe("promotion target retained-reference exclusion", () => {
   async function appendItem(
