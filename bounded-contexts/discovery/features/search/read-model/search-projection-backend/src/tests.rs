@@ -211,17 +211,22 @@ fn binds(plan: &Plan) -> Vec<Value> {
             display_order,
             numeric_value,
             status,
-        } => rows.push(json!([
-            "search_catalog_dimension_options",
-            option_id,
-            id,
-            code,
-            label,
-            display_order,
-            numeric_value.map(js_number),
-            status,
-            at
-        ])),
+            applies_when,
+        } => {
+            let mut row = vec![
+                json!("search_catalog_dimension_options"),
+                json!(option_id),
+                json!(id),
+                json!(code),
+                json!(label),
+                json!(display_order),
+                json!(numeric_value.map(js_number)),
+                json!(status),
+                json!(at),
+            ];
+            row.extend(applies_when.as_ref().map(|v| json!(v.to_string())));
+            rows.push(Value::Array(row));
+        }
         Write::ReorderOptions(orders) => {
             for order in orders {
                 rows.push(json!([
