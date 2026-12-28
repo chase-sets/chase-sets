@@ -1,0 +1,29 @@
+import type { Subject } from "./bench";
+import { seedInventory } from "./inventory-fixtures";
+
+export const inventory: Subject = {
+  context: "inventory",
+  // What it follows.
+  others: ["catalog", "ordering", "fulfillment", "marketplace"],
+  grants: {
+    inventory: [
+      `SELECT ON inventory_items, inventory_holds, inventory_item_ledger, inventory_storage_locations,
+        inventory_channel_stock_allocations, inventory_restock_decisions, inventory_mutation_attempts`,
+      `SELECT ON inventory_recovered_items, inventory_recovered_item_audit, inventory_recovered_item_values`,
+      `SELECT ON inventory_catalog_items, inventory_catalog_dimension_options,
+        inventory_catalog_external_product_references, inventory_catalog_external_catalog_item_references`,
+      `SELECT ON inventory_import_batches, inventory_import_batch_rows, inventory_import_batch_jobs,
+        inventory_import_connector_shadows, inventory_import_draft_listing_outbox,
+        inventory_import_account_sku_mappings`,
+      `SELECT ON inventory_switch_runs, inventory_switch_members, inventory_switch_revisions,
+        inventory_switch_cutover_baselines`,
+      "SELECT ON inventory_channel_sku_links, inventory_channel_sku_form_assertions",
+      `SELECT ON inventory_turnaround_items, inventory_turnaround_sales, inventory_turnaround_receipt_entries,
+        inventory_turnaround_listings, inventory_turnaround_listing_states`,
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+        event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+    ],
+  },
+  seed: seedInventory,
+};
