@@ -220,10 +220,10 @@ describe("authoritative-stream-read-diagnostics-transport-control", () => {
     expect(detachment.totals.detachmentEscapeSites).toBe(detachment.diagnostics.length);
   });
 
-  it("derives fifty-three green grammar instances across forty-seven live locations without a registry", () => {
+  it("derives fifty-four green grammar instances across forty-eight live locations without a registry", () => {
     const green = productionGrammar;
-    expect(green).toHaveLength(53);
-    expect(new Set(green.map((entry) => `${entry.file}:${entry.line}`))).toHaveLength(47);
+    expect(green).toHaveLength(54);
+    expect(new Set(green.map((entry) => `${entry.file}:${entry.line}`))).toHaveLength(48);
     expect(
       green
         .filter((entry) => entry.file === "bounded-contexts/channels/features/connector-feed/api/runtime.ts")
