@@ -103,7 +103,7 @@ async fn send(
 
 fn expected() -> Value {
     json!({"items":[{
-        "catalog_item_id":"peer","slug":"peer","title":"Peer","subtitle":null,
+        "catalog_item_id":"peer","slug":"peer","title":"Peer","subtitle":null,"card_variant":"Foil",
         "image_urls":[],"product_asset_sets":[],"image_fallback":null
     }],"count":1,"mode":"category"})
 }

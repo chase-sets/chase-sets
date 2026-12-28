@@ -379,10 +379,14 @@ mod tests {
         columns[rank] = ("search_rank", &Type::TEXT);
         columns.swap(0, 1);
         assert_eq!(decode(columns), Err(ItemRowError::Column { index: 0 }));
+        // The other shape differs first where the rank columns start.
         assert_eq!(
             decode(description(ItemListShape::Ordinary)),
-            Err(ItemRowError::Width),
+            Err(ItemRowError::Column { index: rank }),
         );
+        let mut short = description(ItemListShape::RankedText);
+        short.pop();
+        assert_eq!(decode(short), Err(ItemRowError::Width));
         let mut excess = description(ItemListShape::RankedText);
         excess.push(("unexpected", &Type::BOOL));
         assert_eq!(decode(excess), Err(ItemRowError::Width));

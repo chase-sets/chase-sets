@@ -61,10 +61,8 @@ const NATIVE_SERVED_SET_CODES: &str = "
         WHERE item.set_code = candidate.set_code LIMIT 1
     ) AS present ON true";
 #[cfg(feature = "native-postgres")]
-const NATIVE_SUGGESTIONS: &str = suggestions_sql!(
-    "public.discovery_suggestion_items",
-    "printed.card_variant"
-);
+const NATIVE_SUGGESTIONS: &str =
+    suggestions_sql!("public.discovery_suggestion_items", "printed.card_variant");
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
