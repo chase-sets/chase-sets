@@ -899,6 +899,11 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         (Method::GET, "/listing/lst_1") => detail("listing", "lst_1"),
         (Method::GET, "/review/rev_1") => detail("review", "rev_1"),
         (Method::GET, "/account-profile/acc_seller") => detail("account-profile", "acc_seller"),
+        // Nothing about this one answers.
+        (_, "/listing/lst_down" | "/listing/lst_down/actions") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("No answer") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        // An answer cut short: the action was saved, and nothing says so.
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Cut short") => (StatusCode::OK, "{").into_response(),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": { "code": "validation_failed", "reason": "note-required", "message": "This action needs a note. Write why you are doing it, then choose the action again." } })),
@@ -1375,6 +1380,9 @@ fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
             "validation_failed",
             "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
         ),
+        (Method::POST, "/ral_1/actions") if body.contains("No answer") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
+        }
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -8159,9 +8167,10 @@ async fn a_moderation_action_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(writes[1], r#"{"action":"withdraw-review","note":null}"#);
 }
 
-/// The note field of a moderation or risk alert page, holding `note`.
-fn note_field(note: &str) -> String {
-    format!(r#"<textarea name="note" rows="3" maxlength="1000">{note}</textarea>"#)
+/// The note field of a moderation (1000) or risk alert (500) page, holding `note`.
+fn note_field(at: &str, note: &str) -> String {
+    let max = if at.starts_with("/support/risk-alerts") { 500 } else { 1000 };
+    format!(r#"<textarea name="note" rows="3" maxlength="{max}">{note}</textarea>"#)
 }
 
 #[tokio::test]
@@ -8170,7 +8179,8 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
     let (review, alert) = ("/support/reported-content/review/rev_1", "/support/risk-alerts/ral_2");
     for at in [review, alert] {
         let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
-        assert!(html.contains(&note_field("")) && !html.contains(" autofocus"), "{html}");
+        assert!(html.contains(&note_field(at, "")) && !html.contains(" autofocus"), "{html}");
+        assert_eq!(html.contains("Up to 500 characters."), at == alert, "the limit is said before sending: {html}");
     }
     for (at, action, status, refused) in [
         (
@@ -8191,9 +8201,49 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
         let (answered, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
         assert_eq!(answered, status, "{action}: {html}");
         assert!(html.replace("&#39;", "'").contains(refused), "{action}: {html}");
-        assert!(html.contains(&note_field("Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
+        assert!(html.contains(&note_field(at, "Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
         assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
     }
+}
+
+#[tokio::test]
+async fn an_action_without_an_answer_keeps_its_note_and_is_not_called_refused_or_failed() {
+    let pilot = Pilot::new().await;
+    let (listing, alert) = ("/support/reported-content/listing/lst_1", "/support/risk-alerts/ral_1");
+    for (at, action, name, note) in [
+        (listing, "unlist", "Unlist", "No answer"),
+        (listing, "dismiss", "Dismiss", "Cut short"),
+        (alert, "request-manual-payout-review", "Request manual payout review", "No answer"),
+        (alert, "acknowledge", "Acknowledge", "No answer"),
+    ] {
+        let writes = || {
+            let calls = pilot.calls_to("/api/experience");
+            calls.into_iter().filter(|c| c.method == Method::POST).count()
+        };
+        let before = writes();
+        let body = format!("action={action}&note={}", note.replace(' ', "+"));
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{action}: {html}");
+        assert_eq!(writes(), before + 1, "{action} is not sent again by itself");
+        assert!(html.contains(&note_field(at, note)), "{action} keeps the note: {html}");
+        let words = html.replace("&#39;", "'");
+        let unknown = format!(
+            "We don't know if {name} was saved. If it was, this page can take a moment to show it. Check the page again before you send it again."
+        );
+        assert!(words.contains(&unknown), "{action}: {html}");
+        for wrong in ["was refused", "went wrong", "did not respond", "The change was not made"] {
+            assert!(!words.contains(wrong), "{action} says {wrong}: {html}");
+        }
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+        // The note stays where it was typed: the page to check opens beside it.
+        assert!(html.contains(&format!(r#"<a href="{at}" target="_blank" rel="noreferrer">Check in a new tab</a>"#)), "{html}");
+    }
+
+    // When the page cannot be read either, the general page still says the result is not known.
+    let down = "/support/reported-content/listing/lst_down";
+    let (status, _, html) = pilot.send(post_as("moderator", down, "action=unlist&note=Fake", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    assert!(html.contains("Your last action may not have been saved. Go back and check"), "{html}");
 }
 
 #[tokio::test]
@@ -8279,6 +8329,10 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
         (write.method, write.path.as_str(), write.body.as_str()),
         (Method::POST, &*format!("{RISK}/ral_1/actions"), r#"{"action":"acknowledge","note":"Known seller"}"#)
     );
+    // A browser counts a line break as one character and sends two: the API gets what was counted.
+    let lines = "action=acknowledge&note=One%0D%0Atwo";
+    assert_eq!(pilot.send(post_as("moderator", at, lines, false)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(pilot.calls_to(RISK).last().unwrap().body, r#"{"action":"acknowledge","note":"One\ntwo"}"#);
     let (status, _, html) = pilot.send(get(&to, Some("moderator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let read = pilot.calls_to(RISK).into_iter().last().unwrap();
@@ -8286,7 +8340,7 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(pilot.send(post_as("moderator", at, "action=unlist", false)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(pilot.send(post_as("staff", at, "action=acknowledge", false)).await.0, StatusCode::FORBIDDEN);
     let writes = pilot.calls_to(RISK).into_iter().filter(|c| c.method == Method::POST).count();
-    assert_eq!(writes, 1, "the unknown response and the forbidden one write nothing");
+    assert_eq!(writes, 2, "the unknown response and the forbidden one write nothing");
 }
 
 const LOOKUP: &str = "/api/platform/support-reference-lookup";

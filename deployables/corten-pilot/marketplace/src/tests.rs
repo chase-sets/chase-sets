@@ -29523,6 +29523,10 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             if files.iter().any(|(_, file, _)| file.as_deref() == Some("down.png")) {
                 return Some(StatusCode::BAD_GATEWAY.into_response());
             }
+            if files.iter().any(|(_, file, _)| file.as_deref() == Some("cut-short.png")) {
+                let words = "A photo is damaged or incomplete, so we can't open it. Take it again, or choose another photo.";
+                return Some(refusal(StatusCode::BAD_REQUEST, "invalid-content", words));
+            }
             let refs: Vec<Value> = (1..=files.len())
                 .map(|n| json!({ "attachmentId": format!("sea_{n}"), "reference": format!("support-attachment:v1:sea_{n}:{}:png", "b".repeat(64)),
                     "contentType": "image/png", "byteSize": 8 }))
@@ -29858,18 +29862,24 @@ async fn opening_a_case_stages_its_photos_under_the_attempt_and_opens_with_them(
     let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[])).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(html.contains("Add the required evidence photos before opening this case."), "{html}");
+    assert!(!plain_text(&html).contains(CHOOSE_AGAIN), "no photo was refused: {html}");
     assert_eq!(intake_calls(&pilot).len(), 1, "the open, refused");
     let (status, _, html) =
         pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "a.png", "image/png", b"not a png")])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Photos must be JPEG, PNG, or WebP images."), "{html}");
+    let wrong_type = "A file isn't a JPEG, PNG or WebP photo, or its name says it is another type.";
+    assert!(plain_text(&html).contains(wrong_type) && plain_text(&html).contains(CHOOSE_AGAIN), "{html}");
     assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
     let big = [PNG, &vec![0u8; 10 * 1024 * 1024]].concat();
     let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "big.png", "image/png", &big)])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(!html.contains("Photos must be JPEG, PNG, or WebP images."), "the size is what is wrong: {html}");
-    // The hint under the input says the same limit, so the refusal is the second one.
-    assert_eq!(text(&html).matches("Each photo must be 10 MB or smaller.").count(), 2, "{html}");
+    assert!(!plain_text(&html).contains(wrong_type), "the size is what is wrong: {html}");
+    assert!(plain_text(&html).contains("A photo is over 10 MB. Save a smaller copy of it, or choose another photo."), "{html}");
+    assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
+    let six = [("attachments", "a.png", "image/png", PNG); 6];
+    let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &six)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(plain_text(&html).contains("Choose no more than 5 photos.") && plain_text(&html).contains(CHOOSE_AGAIN), "{html}");
     assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
 
     let (status, headers, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "a.png", "image/png", PNG)])).await;
@@ -29913,17 +29923,45 @@ async fn opening_a_case_stages_its_photos_under_the_attempt_and_opens_with_them(
     assert_eq!(intake_calls(&pilot).len(), 4, "the open alone");
 }
 
+/// A page's text as a reader sees it, with its apostrophes read back.
+fn plain_text(html: &str) -> String {
+    text(html).replace("&#39;", "'")
+}
+
+/// What the support form says after a photo was refused: a file input never comes back filled.
+const CHOOSE_AGAIN: &str = "Your photos weren't kept. Choose all of them again.";
+
+#[tokio::test]
+async fn a_photo_the_api_refuses_says_why_and_the_same_form_takes_another() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) =
+        pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "cut-short.png", "image/png", PNG)])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let words = plain_text(&html);
+    assert!(words.contains("A photo is damaged or incomplete, so we can't open it."), "{html}");
+    assert!(words.contains(CHOOSE_AGAIN), "{html}");
+    assert!(!words.contains("Retry the same photos"), "the same photo cannot work: {html}");
+    assert!(html.contains(r#"name="uncertain" value="false""#), "{html}");
+    assert!(html.contains(&format!(r#"name="attempt" value="{ATTEMPT}""#)) && html.contains(BATCH), "the same form: {html}");
+    let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "a.png", "image/png", PNG)])).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+}
+
 #[tokio::test]
 async fn a_staging_that_loses_its_answer_is_not_sent_again() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "down.png", "image/png", PNG)])).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     assert!(html.contains(r#"name="uncertain" value="true""#) && html.contains("Start a new photo batch"), "{html}");
+    let unknown = "We don't know if your photos were saved, and the case isn't open yet.";
+    let next = "Start a new photo batch, then choose your photos again.";
+    assert!(plain_text(&html).contains(unknown) && plain_text(&html).contains(next), "{html}");
+    assert!(!plain_text(&html).contains("Retry the same photos"), "this form would refuse them: {html}");
     assert!(html.contains(&format!(r#"name="attempt" value="{ATTEMPT}""#)), "the attempt the photos may be under: {html}");
     let fields = [("uncertain", "true")];
     let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &fields, &[("attachments", "a.png", "image/png", PNG)])).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(html.contains("The upload outcome is unknown. No second upload was started."), "{html}");
+    assert!(plain_text(&html).contains(unknown) && plain_text(&html).contains(next), "{html}");
     let opens = |pilot: &Pilot| intake_calls(pilot).iter().filter(|(p, _)| p == "/api/marketplace/support-requests").count();
     let stagings = |pilot: &Pilot| intake_calls(pilot).iter().filter(|(p, _)| p.ends_with("/attachments")).count();
     assert_eq!((opens(&pilot), stagings(&pilot)), (0, 1), "no case, one staging");

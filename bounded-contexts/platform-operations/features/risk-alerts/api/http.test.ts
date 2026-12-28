@@ -102,6 +102,13 @@ describe("risk-alerts HTTP authorization", () => {
         expect(read.call).toHaveBeenCalledTimes(granted ? 1 : 0);
         if (!granted) {
           expect(await response.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+        } else if (read.status === 404) {
+          expect(await response.json()).toEqual({
+            error: {
+              code: "not_found",
+              message: "This alert isn't in the queue any more. Go back to Risk Alerts and open it from the list.",
+            },
+          });
         }
       }
       for (const action of actions) {
@@ -220,7 +227,14 @@ describe("risk-alert request-manual-payout-review action", () => {
       note: "n".repeat(501),
     });
     expect(tooLongResponse.status).toBe(400);
-    expect(await tooLongResponse.json()).toMatchObject({ error: { code: "validation_failed" } });
+    expect(await tooLongResponse.json()).toEqual({
+      error: {
+        code: "validation_failed",
+        reason: "note-too-long",
+        message:
+          "The note is too long for a payout review. Shorten it to 500 characters or fewer, then choose the action again.",
+      },
+    });
 
     const unknown = createActionHarness();
     const unknownResponse = await unknown.post("alert_synthetic_unknown", { action: "request-manual-payout-review" });
@@ -245,9 +259,11 @@ describe("risk-alert request-manual-payout-review action", () => {
       error: { code: "authorization_forbidden", message: "You don't have access to risk alerts." },
     });
 
+    // A fault on our side is not a refusal the operator can act on, so its text stays in the log.
     const unmounted = createActionHarness({ payoutReviewHoldMounted: false });
     const unmountedResponse = await unmounted.post(knownAlertId, { action: "request-manual-payout-review" });
-    expect(unmountedResponse.status).toBe(400);
+    expect(unmountedResponse.status).toBe(500);
+    expect(await unmountedResponse.text()).not.toContain("mounted");
 
     for (const harness of [tooLong, unknown, queueOnly, outsider, unmounted]) {
       expect(harness.placeRiskAlertHold).not.toHaveBeenCalled();
@@ -349,7 +365,42 @@ describe("risk-alerts HTTP action outcomes", () => {
     });
   });
 
-  it("risk alert action keeps the invalid-action refusal", async () => {
+  it("says that another change got in first, and not what the event store said", async () => {
+    const conflict = Object.assign(new Error("Stream settlement.payout-review-hold-acc_1 is at version 4."), {
+      code: "concurrency_conflict",
+    });
+    const record = vi.fn<RiskAlertServices["recordRiskAlertAction"]>().mockRejectedValue(conflict);
+    const response = await authorizedApp(servicesForAction(record)).request("/alert_synthetic/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "request-manual-payout-review" }),
+    });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "conflict",
+        message:
+          "This account's payout hold changed at the same moment. Check the alert, then choose the action again.",
+      },
+    });
+  });
+
+  it("does not answer an unexpected failure as a refusal", async () => {
+    const record = vi
+      .fn<RiskAlertServices["recordRiskAlertAction"]>()
+      .mockRejectedValue(new Error("synthetic store failure"));
+    const response = await authorizedApp(servicesForAction(record)).request("/alert_synthetic/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "acknowledge" }),
+    });
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("synthetic store failure");
+  });
+
+  it("risk alert action names the invalid-action refusal", async () => {
     const record = vi.fn<RiskAlertServices["recordRiskAlertAction"]>().mockResolvedValue(recorded);
     const app = authorizedApp(servicesForAction(record));
 
@@ -360,7 +411,11 @@ describe("risk-alerts HTTP action outcomes", () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: { code: "validation_failed", message: "Risk alert action is invalid." },
+      error: {
+        code: "validation_failed",
+        reason: "invalid-request",
+        message: "The request was incomplete. Reload the page and choose the action again.",
+      },
     });
     expect(record).not.toHaveBeenCalled();
   });
