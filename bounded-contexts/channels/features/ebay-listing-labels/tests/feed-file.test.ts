@@ -110,6 +110,19 @@ describe("the file eBay answers with", () => {
       expect([...labelAnswers(bytes, ["1", "2", "3", "4", "5"])]).toEqual(expected);
   });
 
+  it("ends a long message with a whole character", () => {
+    const message = (words: string) => {
+      const answer = labelAnswers(result(refused("1", error("Error", words))), ["1"]).get("1");
+      return answer && !answer.accepted ? answer.message : undefined;
+    };
+    const card = "\u{1f0cf}";
+    expect(message("a".repeat(298) + card + "b")).toBe("a".repeat(298) + card);
+    expect(message("a".repeat(299) + card + "b")).toBe("a".repeat(299));
+    expect(message("a".repeat(299) + "&#x1f0cf;b")).toBe("a".repeat(299));
+    expect(message(card.repeat(200))).toBe(card.repeat(150));
+    expect(message("a".repeat(301))).toBe("a".repeat(300));
+  });
+
   it("leaves out what it does not clearly answer", () => {
     const answers = (file: Buffer, ...ids: string[]) => [...labelAnswers(file, ids).keys()];
     expect(answers(result(saved("9")), "1")).toEqual([]);

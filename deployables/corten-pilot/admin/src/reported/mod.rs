@@ -10,6 +10,9 @@
 //! | `GET /support/reported-content/{targetType}/{targetId}?afterWrite` | a target's page |
 //! | `POST /support/reported-content/{targetType}/{targetId}` | a moderation action (`action`, `note`) or `action=acknowledge`, then the page |
 //!
+//! Each page gives its form one action id, which the API records the action under once: the page
+//! drawn after an action got no answer keeps it, so sending the action again cannot save it twice.
+//!
 //! Which actions a target type has is the published contract table
 //! (`platformOperationsReportedContentActionsByTargetType`, exported to
 //! `reported-content-actions.json`); the API checks it again, and that a note is there when the
@@ -26,6 +29,7 @@ use corten::{
     prelude::*,
 };
 use platform::receipt::Receipt;
+use reqwest::RequestBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -36,11 +40,14 @@ use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
     auth::{ReportedContentView, Staff, Viewer},
+    catalog::form::new_id,
     text::Ops,
 };
 
 const CONTEXT: &str = "platform-operations";
 const BASE: &str = "/api/experience/reported-content";
+/// The prefix of a moderation action's id (`ReportedContentActionId`).
+const ACTION_ID: &str = "rca";
 
 /// The queue's routes. admin-web challenges the section's page for its nav entry's permission.
 #[corten::routes(state = crate::app::Shared, area = crate::reported::url::Reported, caller = crate::auth::Staff<crate::auth::ReportedContentView>)]
@@ -262,26 +269,37 @@ async fn list(
     )
 }
 
-/// A refused action: which and why, and the note it was sent with.
-struct Refused {
-    words: String,
+/// An action the page is drawn again for, because it was refused or got no answer, the note it was
+/// sent with, and its id while it may have been saved.
+#[derive(Default)]
+struct Again {
+    refusal: Option<String>,
+    unconfirmed: Option<String>,
     note: String,
+    action_id: Option<String>,
 }
 
-impl Refused {
-    /// `action` is the name on its button.
-    fn new(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
+impl Again {
+    /// `action` is the name on its button. A refused action was not saved, so the next one is new.
+    fn refused(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
         let (t, p): (Ops, crate::text::Pilot) = (req.t(), req.t());
         let words = t.reported_action_refused(crate::text::ops::ReportedActionRefused {
             action,
             reason: error.refusal().unwrap_or(p.access_refused()),
         });
-        Refused { words: words.to_string(), note }
+        Again { refusal: Some(words.to_string()), note, ..Again::default() }
     }
 
-    /// The page's refusal and the note its form starts with.
-    fn shown(refused: Option<Self>) -> (Option<String>, String) {
-        refused.map_or_else(Default::default, |refused| (Some(refused.words), refused.note))
+    /// No answer says whether the action was saved, so the page does not say that it failed.
+    fn unconfirmed(req: &Req, action: &str, error: &ApiError, form: ActionForm) -> Self {
+        tracing::warn!("the action got no answer: {error}");
+        let t: Ops = req.t();
+        Again {
+            refusal: None,
+            unconfirmed: Some(t.reported_action_unconfirmed(action).to_string()),
+            note: form.note,
+            action_id: Some(form.action_id).filter(|id| !id.is_empty()),
+        }
     }
 }
 
@@ -293,8 +311,12 @@ pub struct ItemScreen {
     pub marketplace_href: Option<String>,
     /// Which action was refused last, and why.
     pub refusal: Option<String>,
-    /// The note the refused action was sent with, to send again.
+    /// That the last action got no answer, so it may have been saved.
+    pub unconfirmed: Option<String>,
+    /// The note that action was sent with, to send again.
     pub note: String,
+    /// The id of the action this page sends: the last one's while its result is not known.
+    pub action_id: String,
     /// Whether the page was read without the action it follows, which is not readable yet.
     pub catching_up: bool,
 }
@@ -323,7 +345,7 @@ async fn item(
 ) -> HtmlResult {
     let receipt = Receipt::from_param(route.after_write.as_deref());
     let target = (route.target_type.as_str(), route.target_id.as_str());
-    draw(&req, &staff.viewer, &config, &headers, target, receipt, None, StatusCode::OK).await
+    draw(&req, &staff.viewer, &config, &headers, target, receipt, Again::default(), StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -334,7 +356,7 @@ async fn draw(
     headers: &HeaderMap,
     (target_type, target_id): (&str, &str),
     receipt: Option<Receipt>,
-    refused: Option<Refused>,
+    again: Again,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -355,8 +377,9 @@ async fn draw(
         .then(marketplace_origin)
         .flatten()
         .map(|origin| format!("{origin}/account/listings/{}", segment(&item.target_id)));
-    let (refusal, note) = Refused::shown(refused);
-    let screen = ItemScreen { item, marketplace_href, refusal, note, catching_up };
+    let Again { refusal, unconfirmed, note, action_id } = again;
+    let action_id = action_id.unwrap_or_else(|| new_id(ACTION_ID));
+    let screen = ItemScreen { item, marketplace_href, refusal, unconfirmed, note, action_id, catching_up };
     let t: Ops = req.t();
     let title = t
         .reported_detail_meta_title(crate::text::ops::ReportedDetailMetaTitle {
@@ -376,12 +399,28 @@ async fn draw(
     )
 }
 
-/// A moderation action: which, and the note an action may need.
+/// A moderation action: which, the note an action may need, and the id its page gave it.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ActionForm {
     pub action: String,
     pub note: String,
+    pub action_id: String,
+}
+
+impl ActionForm {
+    /// `request` with the action's id, or a bad request when it is not `prefix` and a ULID. A page
+    /// drawn before it made ids sends none.
+    fn identify(&self, prefix: &str, request: RequestBuilder) -> Result<RequestBuilder, corten::Error> {
+        if self.action_id.is_empty() {
+            return Ok(request);
+        }
+        let ulid = self.action_id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_'));
+        if !ulid.is_some_and(|id| ulid::Ulid::from_string(id).is_ok_and(|ulid| ulid.to_string() == id)) {
+            return Err(corten::Error::status(StatusCode::BAD_REQUEST));
+        }
+        Ok(request.header("idempotency-key", &self.action_id))
+    }
 }
 
 async fn act(
@@ -404,7 +443,8 @@ async fn act(
             return Err(corten::Error::status(StatusCode::BAD_REQUEST));
         }
         let note = Some(form.note.trim()).filter(|n| !n.is_empty());
-        caller.request(Method::POST, &format!("{at}/actions"), CONTEXT).json(&json!({ "action": form.action, "note": note }))
+        let request = caller.request(Method::POST, &format!("{at}/actions"), CONTEXT);
+        form.identify(ACTION_ID, request)?.json(&json!({ "action": form.action, "note": note }))
     };
     match caller.write::<serde_json::Value>(request).await {
         Ok((_, receipt)) => {
@@ -412,18 +452,24 @@ async fn act(
             req.redirect(&url::Item { target_type: target.0, target_id: target.1, after_write })
         }
         Err(error) => {
-            let status = match error.status() {
+            let name = views::action_name(req.t(), &form.action);
+            let (again, status) = match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-                Some(status) if status.is_client_error() => status,
-                _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+                Some(status) if status.is_client_error() => {
+                    (Again::refused(&req, name, &error, form.note), refused_status(status))
+                }
+                _ => (Again::unconfirmed(&req, name, &error, form), StatusCode::BAD_GATEWAY),
             };
-            let refused = Refused::new(&req, views::action_name(req.t(), &form.action), &error, form.note);
-            let status = match status {
-                StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
-                _ => StatusCode::UNPROCESSABLE_ENTITY,
-            };
-            draw(&req, &staff.viewer, &config, &headers, target, None, Some(refused), status).await
+            draw(&req, &staff.viewer, &config, &headers, target, None, again, status).await
         }
+    }
+}
+
+/// The page's status for an action the API refused with `status`.
+fn refused_status(status: StatusCode) -> StatusCode {
+    match status {
+        StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
+        _ => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 

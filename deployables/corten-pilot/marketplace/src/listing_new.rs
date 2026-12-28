@@ -351,7 +351,7 @@ pub enum Catalog {
     /// The lookup failed (`error`).
     Failed,
     /// An item chosen, its options, and whether some given ones are no longer offered.
-    Chosen { item: CatalogItem, picks: Picks, reset: bool },
+    Chosen { item: Box<CatalogItem>, picks: Picks, reset: bool },
 }
 
 impl Catalog {
@@ -422,7 +422,7 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
                     Some(schema) => resolve(schema, &draft.options, draft.chosen),
                     None => (Picks::new(), false),
                 };
-                Catalog::Chosen { item, picks, reset }
+                Catalog::Chosen { item: Box::new(item), picks, reset }
             }
             Ok(None) => Catalog::NoMatch,
             Err(error) => {
@@ -436,11 +436,11 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
         return match caller.catalog_item(words).await {
             // Only an item the catalog still offers is a match to choose.
             Ok(Some(item)) if item.status == "active" => Catalog::Matches(vec![Suggestion {
+                card_variant: item.printing().map(str::to_owned),
                 catalog_item_id: item.catalog_item_id,
                 title: item.title,
                 subtitle: item.subtitle,
                 category: None,
-                card_variant: None,
                 slug: None,
             }]),
             Ok(_) => Catalog::NoMatch,

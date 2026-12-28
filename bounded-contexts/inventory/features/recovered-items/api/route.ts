@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { t } from "@chase-sets/localization";
+import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { InventoryApiEnv } from "../../../api";
 import type { RecoveredItemCommand, RecoveredItemDisposition, RecoveredValueType } from "../domain/recovered-item";
 import { recoveredItemDispositions, recoveredValueTypes } from "../domain/recovered-item";
@@ -140,11 +141,12 @@ export function inventoryRecoveredItemRoutes(recoveredItems: RecoveredItemServic
   const app = new Hono<InventoryApiEnv>();
 
   app.get("/", async (c) => {
-    const result = await recoveredItems.list({
-      status: c.req.query("status") ?? null,
-      limit: Number(c.req.query("limit") ?? 50),
-      offset: Number(c.req.query("offset") ?? 0),
-    });
+    const limit = pageNumber(c.req.query("limit"), 50);
+    const offset = pageNumber(c.req.query("offset"), 0);
+    if (limit === null || offset === null) {
+      return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
+    }
+    const result = await recoveredItems.list({ status: c.req.query("status") ?? null, limit, offset });
     const canViewEvidence = c.get("actor").permissions.includes("recovered-inventory.evidence");
     return c.json({
       ...result,

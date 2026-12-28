@@ -184,7 +184,7 @@ describe("Catalog provider-send admission", () => {
         () =>
           normalizeTcgdexImageAsset({
             profile: profile.profile,
-            imageBaseUrl: "https://synthetic.invalid/image",
+            imageBaseUrl: "https://assets.tcgdex.net/synthetic",
             storageBaseKey: "synthetic",
             observedAt: "2026-10-02T00:00:00.000Z",
             fetcher: transport,
@@ -197,7 +197,7 @@ describe("Catalog provider-send admission", () => {
           normalizeLorcanaImageAsset({
             shape: "pokemon-card",
             providerKey: "lorcanajson",
-            imageUrls: ["https://synthetic.invalid/card.webp"],
+            imageUrls: ["https://images.lorcanajson.org/synthetic.webp"],
             storageBaseKey: "synthetic",
             observedAt: "2026-10-02T00:00:00.000Z",
             fetcher: transport,

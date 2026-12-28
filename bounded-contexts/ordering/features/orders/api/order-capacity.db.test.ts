@@ -246,14 +246,8 @@ describeDb("ordering seller order capacity db", () => {
     return (await store.readStream({ streamId: `ordering.seller-capacity-${seller}` })).map((event) => event.eventType);
   }
 
-  it("9013 AC1 compares fresh checkout, single and batched offers across retained runtime and first dispatch", async () => {
-    const sellerAccountId = "acc_9013_fresh";
-    const listingIds = ["lst_checkout", "lst_offer", "lst_batch_a", "lst_batch_b"];
-    for (const listingId of listingIds) await supply(listingId, sellerAccountId);
-    await setSellerCap(pools.ordering, sellerAccountId, null);
-    const store = createPostgresEventStore({ pool: pools.ordering });
-    const services = runtime(store);
-    const offer = (listingId: string) => ({
+  function acceptedOffer(listingId: string, sellerAccountId = `acc_${listingId}`) {
+    return {
       offerId: `off_${listingId}`,
       buyerAccountId: context.audit.forAccountId,
       sellerAccountId: sellerAccountId as AccountId,
@@ -288,7 +282,49 @@ describeDb("ordering seller order capacity db", () => {
       },
       shippingDestinationSnapshot: shippingAddress,
       quantityRequested: 1,
-    });
+    };
+  }
+
+  it("orders accepted Offers over the limit and keeps carts out until the seller is below it again", async () => {
+    const seller = "acc_over_limit";
+    for (const listingId of ["lst_one", "lst_two", "lst_cart"]) await supply(listingId, seller);
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const services = runtime(store);
+    const orderIds = [];
+    for (const listingId of ["lst_one", "lst_two"])
+      orderIds.push(
+        ...(await services.createOrdersFromAcceptedOffer(acceptedOffer(listingId, seller), context)).orderIds,
+      );
+    expect(orderIds).toHaveLength(2);
+    expect(await services.getSellerOpenOrderCount(seller)).toBe(2);
+    expect(await signalTypes(store, seller)).toEqual(["ordering.seller-capacity.reached"]);
+
+    for (const [index, orderId] of orderIds.entries()) {
+      await expect(
+        services.createOrdersFromCheckout(checkout(`chk_over_${index}`, ["lst_cart"]), context),
+      ).rejects.toThrow("No checkout lines are currently fulfillable.");
+      expect(await signalTypes(store, seller)).toEqual(["ordering.seller-capacity.reached"]);
+      await releaseSellerOrderCapacityClaim(pools.ordering, orderId, new Date().toISOString());
+      await services.reconcileSellerOrderCapacitySignal(seller, context);
+      expect(await services.getSellerOpenOrderCount(seller)).toBe(1 - index);
+    }
+    expect(await signalTypes(store, seller)).toEqual([
+      "ordering.seller-capacity.reached",
+      "ordering.seller-capacity.cleared",
+    ]);
+    expect(
+      (await services.createOrdersFromCheckout(checkout("chk_after", ["lst_cart"]), context)).orderIds,
+    ).toHaveLength(1);
+  });
+
+  it("9013 AC1 compares fresh checkout, single and batched offers across retained runtime and first dispatch", async () => {
+    const sellerAccountId = "acc_9013_fresh";
+    const listingIds = ["lst_checkout", "lst_offer", "lst_batch_a", "lst_batch_b"];
+    for (const listingId of listingIds) await supply(listingId, sellerAccountId);
+    await setSellerCap(pools.ordering, sellerAccountId, null);
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const services = runtime(store);
+    const offer = (listingId: string) => acceptedOffer(listingId, sellerAccountId);
     const checkoutResult = await services.createOrdersFromCheckout(
       checkout("chk_9013_fresh", [listingIds[0]!]),
       context,
@@ -879,6 +915,34 @@ describeDb("ordering seller order capacity db", () => {
     const second = await claimSellerOrderCapacity(db, [{ sellerAccountId: "acc_seller", orderIds: ["ord_3"] }]);
     expect(second.rejectedSellerAccountIds).toEqual(["acc_seller"]);
     expect(await openClaimCount(db, "acc_seller")).toBe(2);
+  });
+
+  it("claims a group that may exceed the cap, which then keeps every other group out until enough are released", async () => {
+    const db = pools.ordering;
+    await setSellerCap(db, "acc_seller", 1);
+    const binding = { sellerAccountId: "acc_seller", orderIds: ["ord_1", "ord_2", "ord_3"], mayExceedCap: true };
+    const cart = { sellerAccountId: "acc_seller", orderIds: ["ord_cart"] };
+
+    expect((await claimSellerOrderCapacity(db, [binding])).rejectedSellerAccountIds).toEqual([]);
+    expect(await openClaimCount(db, "acc_seller")).toBe(3);
+    for (const orderId of binding.orderIds) {
+      expect(await reconcileSellerOrderCapacity(db, "acc_seller")).toEqual({ atCapacity: true });
+      expect((await claimSellerOrderCapacity(db, [cart])).rejectedSellerAccountIds).toEqual(["acc_seller"]);
+      await releaseSellerOrderCapacityClaim(db, orderId, new Date().toISOString());
+    }
+    expect(await reconcileSellerOrderCapacity(db, "acc_seller")).toEqual({ atCapacity: false });
+    expect((await claimSellerOrderCapacity(db, [cart])).rejectedSellerAccountIds).toEqual([]);
+  });
+
+  it("races a cart for the last place against a group that may exceed the cap: the group always claims", async () => {
+    const db = pools.ordering;
+    await setSellerCap(db, "acc_seller", 1);
+    const [binding, cart] = await Promise.all([
+      claimSellerOrderCapacity(db, [{ sellerAccountId: "acc_seller", orderIds: ["ord_offer"], mayExceedCap: true }]),
+      claimSellerOrderCapacity(db, [{ sellerAccountId: "acc_seller", orderIds: ["ord_cart"] }]),
+    ]);
+    expect(binding.rejectedSellerAccountIds).toEqual([]);
+    expect(await openClaimCount(db, "acc_seller")).toBe(cart.rejectedSellerAccountIds.length === 0 ? 2 : 1);
   });
 
   it("claims a multi-order seller group atomically -- all or nothing", async () => {

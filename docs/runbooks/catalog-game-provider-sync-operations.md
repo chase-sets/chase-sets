@@ -378,7 +378,7 @@ Operator notes:
   as a production import choice or UAT launch scope until separately approved.
 - LorcanaJSON and Lorcast public transports do not require credentials; their normal selected-set path must be bulk/list/search first. LorcanaJSON card and set imports use the selected set file and avoid per-card provider calls; Lorcast card imports use the selected set cards endpoint and selected-card imports still use the set-scoped cards endpoint and filter locally.
 - Scrydex and TCGplayer are shared with other games, so do not use broad provider enablement as proof that Lorcana units are approved; production Lorcana enablement must name the Lorcana unit/profile evidence.
-- Ravensburger is canonical validation reference only; do not scrape or retain official text/images without separate approval.
+- Ravensburger is canonical validation reference only; do not scrape or retain official text/images without separate approval. LorcanaJSON also names pictures on Ravensburger's own host. Catalog does not ask for those, so a card that only LorcanaJSON supplies has no picture until Lorcast or Scrydex supplies one.
 - Regression: repeat UI-only smoke proof for one Pokemon set, one MTG set, and one One Piece set through the same shared importer controls.
 
 ### Lorcana staging UAT evidence

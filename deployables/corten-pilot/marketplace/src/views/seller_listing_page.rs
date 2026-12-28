@@ -34,6 +34,7 @@ use platform::{
 use super::{
     Fold, on_public,
     photo_checks::{PhotoChecks, view},
+    printing_line::PrintingLine,
     product_options::options,
     product_picture, srcset_on_marketplace,
     take_home_line::TakeHomeLine,
@@ -168,6 +169,7 @@ pub fn SellerListingPage<'a>(
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={l.card_variant.as_deref()} said={l.item_subtitle.as_deref()} lead={true} />
                 <p class={Badges}>
                     for option in options(l.product_summary.as_deref()) {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
@@ -833,7 +835,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                 </ul>
             }
             if let Some(picture) = l.catalog_picture.as_ref().filter(|_| photos.is_empty() && gallery.is_empty()) {
-                <Reference p={p} picture={picture} title={l.item_title.as_deref().unwrap_or(&l.catalog_catalog_item_id)} />
+                <Reference p={p} picture={picture} title={&l.name()} />
             }
         </section>
     }
