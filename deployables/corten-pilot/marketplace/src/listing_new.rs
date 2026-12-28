@@ -294,12 +294,9 @@ impl Draft {
 pub fn with_defaults(schema: &Schema, picks: &Picks) -> Picks {
     let mut next = picks.clone();
     for dimension in items::ordered_dimensions(schema) {
-        let applies = dimension
-            .applies_when
-            .iter()
-            .all(|clause| next.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)));
-        let allowed = |o: &String| dimension.allowed_options.iter().any(|a| &a.option_id == o);
-        match (applies, next.get(&dimension.dimension_id).is_some_and(allowed), dimension.allowed_options.first()) {
+        let applies = items::applies(&dimension.applies_when, &next);
+        let first = items::applicable_options(dimension, &next).next();
+        match (applies, items::has_option(dimension, &next), first) {
             (false, ..) => {
                 next.remove(&dimension.dimension_id);
             }
@@ -328,9 +325,7 @@ pub fn resolve(schema: &Schema, given: &Picks, chosen: bool) -> (Picks, bool) {
 
 /// Every required option that applies is chosen (`listingOptionsComplete`).
 pub fn complete(schema: &Schema, picks: &Picks) -> bool {
-    items::active_dimensions(schema, picks)
-        .iter()
-        .all(|d| !d.required || picks.get(&d.dimension_id).is_some_and(|o| d.allowed_options.iter().any(|a| &a.option_id == o)))
+    items::active_dimensions(schema, picks).iter().all(|d| !d.required || items::has_option(d, picks))
 }
 
 /// The options as the API takes them, in the order a product id names them
@@ -861,7 +856,14 @@ mod tests {
     }
 
     fn option(id: &str) -> DimensionOption {
-        DimensionOption { option_id: id.into(), code: id.into(), label: None, display_order: 0, numeric_value: None }
+        DimensionOption {
+            option_id: id.into(),
+            code: id.into(),
+            label: None,
+            display_order: 0,
+            numeric_value: None,
+            applies_when: Vec::new(),
+        }
     }
 
     /// A card: its form (graded first, as the sandbox's schema lists it), a raw card's condition
@@ -939,6 +941,27 @@ mod tests {
         assert!(complete(&s, &picks(&[("form", "raw"), ("condition", "lp")])));
         let sent = entries(&s, &picks(&[("condition", "lp"), ("form", "raw")]));
         assert_eq!(sent.iter().map(|e| e.dimension_id.as_str()).collect::<Vec<_>>(), ["form", "condition"]);
+    }
+
+    #[test]
+    fn an_option_is_offered_filled_and_kept_only_while_it_applies() {
+        let mut s = schema();
+        // A tenth grade only for a graded slab, a ninth for either.
+        s.dimensions[1].allowed_options.push(option("slab"));
+        s.dimensions[2].applies_when[0].option_ids.push("slab".into());
+        s.dimensions[2].allowed_options[0].applies_when =
+            vec![Clause { dimension_id: "form".into(), option_ids: vec!["slab".into()] }];
+        let shown = |form: &str| -> Vec<String> {
+            items::ordered_options(&s.dimensions[2], &picks(&[("form", form)])).iter().map(|o| o.option_id.clone()).collect()
+        };
+        assert_eq!(shown("slab"), ["10", "9"]);
+        assert_eq!(shown("graded"), ["9"]);
+        assert_eq!(with_defaults(&s, &picks(&[("form", "slab")])), picks(&[("form", "slab"), ("grade", "10")]));
+        assert_eq!(with_defaults(&s, &picks(&[("form", "graded")])), picks(&[("form", "graded"), ("grade", "9")]));
+        let stale = picks(&[("form", "graded"), ("grade", "10")]);
+        assert!(!complete(&s, &stale));
+        assert_eq!(resolve(&s, &stale, false), (picks(&[("form", "graded")]), true));
+        assert!(complete(&s, &picks(&[("form", "slab"), ("grade", "10")])));
     }
 
     #[test]

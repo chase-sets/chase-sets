@@ -356,7 +356,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                                         if !picks.contains_key(&dimension.dimension_id) {
                                             <option value="" selected>{p.inventory_choose_option()}</option>
                                         }
-                                        for option in items::ordered_options(dimension) {
+                                        for option in items::ordered_options(dimension, picks) {
                                             <option
                                                 value={&option.option_id}
                                                 selected={picks.get(&dimension.dimension_id) == Some(&option.option_id)}

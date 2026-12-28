@@ -9,7 +9,7 @@ pub const NAMES: &str = r#"SELECT dimension_id AS id, name AS name FROM inventor
 pub const BLUEPRINT: &str = r#"SELECT * FROM inventory_catalog_blueprints WHERE blueprint_id = $1"#;
 
 /// `buildVersionSchema`'s option read.
-pub const CHOICES: &str = r#"SELECT option_id, code, label_i18n, label
+pub const CHOICES: &str = r#"SELECT option_id, code, label_i18n, label, applies_when
            FROM inventory_catalog_dimension_options
            WHERE option_id = ANY($1)"#;
 
@@ -85,14 +85,16 @@ pub const OPTION: &str = r#"INSERT INTO inventory_catalog_dimension_options (
          code,
          label_i18n,
          label,
-         updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6)
+         updated_at,
+         applies_when
+       ) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::jsonb, '[]'::jsonb))
        ON CONFLICT (option_id) DO UPDATE SET
          dimension_id = EXCLUDED.dimension_id,
          code = EXCLUDED.code,
          label_i18n = EXCLUDED.label_i18n,
          label = EXCLUDED.label,
-         updated_at = EXCLUDED.updated_at"#;
+         updated_at = EXCLUDED.updated_at,
+         applies_when = COALESCE($7::jsonb, inventory_catalog_dimension_options.applies_when)"#;
 
 /// `catalog.catalog-item.created`.
 pub const ITEM_CREATED: &str = r#"INSERT INTO inventory_catalog_items (
