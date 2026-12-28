@@ -184,10 +184,7 @@ export function createS3ObjectStorage(options: S3ObjectStorageOptions): ObjectSt
     async getObject(key) {
       const safeKey = normalizeObjectKey(key);
       try {
-        const response = await client.send(
-          new GetObjectCommand({ Bucket: options.bucket, Key: safeKey }),
-          callLimit(),
-        );
+        const response = await client.send(new GetObjectCommand({ Bucket: options.bucket, Key: safeKey }), callLimit());
         if (!response.Body) {
           return null;
         }

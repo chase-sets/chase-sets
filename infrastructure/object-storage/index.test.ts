@@ -184,7 +184,10 @@ describe("a limited S3 call", () => {
   /** The real client against a loopback server, so what is proved is that the request itself ends. */
   async function withServer(
     answer: RequestListener,
-    run: (storage: ReturnType<typeof createS3ObjectStorage>, seen: { requests: number; closed: number }) => Promise<void>,
+    run: (
+      storage: ReturnType<typeof createS3ObjectStorage>,
+      seen: { requests: number; closed: number },
+    ) => Promise<void>,
   ) {
     const seen = { requests: 0, closed: 0 };
     const listener: RequestListener = (request, response) => {
