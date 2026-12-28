@@ -49,9 +49,7 @@ describe("database test scripts", () => {
     const message = 'runs without a database and must carry --exclude "**/*.db.test.*"';
     expect(violations({ "test:unit": "vitest run", "test:db": database })).toEqual([`test:unit ${message}`]);
     // Without the db profile, the unit job runs the plain test script.
-    expect(violations({ test: "vitest run", "test:db": database }, { testProfile: null })).toEqual([
-      `test ${message}`,
-    ]);
+    expect(violations({ test: "vitest run", "test:db": database }, { testProfile: null })).toEqual([`test ${message}`]);
   });
 
   it("refuses a database run that also selects other tests", () => {

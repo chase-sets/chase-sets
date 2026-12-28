@@ -2264,8 +2264,8 @@ export async function runStructureCheck(options = {}) {
         );
       }
 
-      // platform-api balances its bootstrap tests over two named lists, which check-bootstrap-db-enrollment.mjs guards.
-      if (workspace.name !== "@chase-sets/platform-api") {
+      // platform-api divides its tests over two named lists, which its check-bootstrap-db-enrollment.mjs guards.
+      if (workspace.name !== "@chase-sets/app-platform-api") {
         for (const violation of databaseTestScriptViolations({
           packageJson: workspace.packageJson,
           testFiles,
