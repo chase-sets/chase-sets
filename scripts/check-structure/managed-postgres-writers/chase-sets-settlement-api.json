@@ -11,11 +11,11 @@
   "consumers": {
     "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "80ce43e70d3c2d21b1ffd6c7fa704706ae5a5133aad9120f94f0dcd21e1e8c10",
+    "src/incumbent_tests.rs": "397cc45da3821814da818318299727f8505e655dd26b4ca66b37e4cc3c83fba7",
     "src/lib.rs": "abda37264546ff86ac5dd48b7393989feed1e6033b5fd79b87ff2c7c9592e2d8",
     "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
     "src/page.rs": "50999d29f672b76cd95ee89f1f4444929cd44f4742326e9caa6a2a957f4ced2b",
-    "src/payouts.rs": "9c036a90ac273c8058b96a866bb0c8fa4d74506a1f5e7810bcfdeb5da2c610a0",
+    "src/payouts.rs": "12b608b6ff5f3d9f0860a87586a823d8f20807ea6142d6588cec3c600c13ccf8",
     "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
     "src/reconciliation.rs": "1d1ed034df16e63942f068f298fa23495f2616a24600298aa2026260f729a23d",
     "src/routes.rs": "6f5a4eeb1e0e3e861a1100e77d9c808572fbe9d3f043596368006a1858e609ad",

@@ -13,7 +13,7 @@ import {
   resolveRequestApiBaseUrl,
 } from "@chase-sets/platform-runtime/http";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
   SERVER_MINTED_REGISTRATION_CONSENT_SUBMISSION,
@@ -21,6 +21,7 @@ import {
 } from "./registration-consent-test-support";
 import { createAuthServicesFake } from "../auth-support/test-support";
 import type { AuthServices } from "../runtime-support/services";
+import { createSocialSignInProjectionFreshnessWaiter } from "../runtime-support/social-sign-in-projection-freshness";
 import { registerSocialLoginRoutes } from "./social-login-routes";
 import { socialLoginErrorMessage } from "../route-support/social-login-errors";
 import type { AuthApiEnv } from "./support";
@@ -1217,6 +1218,168 @@ describe("social login routes", () => {
     expect(replay.status).toBe(302);
     expect(replay.headers.get("Location")).toContain("/sign-in?socialLoginError=");
     expect(services.sessions.commandHandler).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** What an Identity write answers with: its own fields and the receipt of what it committed. */
+function identityWrite<T extends object>(fields: T, position: string) {
+  return {
+    ...fields,
+    commandReceipt: {
+      consistency: "eventual",
+      commitPosition: position,
+      commitEventIds: [`evt_${position}`],
+      commitPositions: [{ sourceContextName: "identity", maxGlobalPosition: position, eventIds: [`evt_${position}`] }],
+    },
+  };
+}
+
+describe("social sign-in waits for Auth to show what it wrote", () => {
+  const TIMEOUT_MS = 2_500;
+  const NEW_MEMBERSHIP = {
+    membershipId: "mbr_new",
+    accountId: "acc_new",
+    roleKey: "owner",
+    status: "active",
+    rolePermissions: [],
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+    mockIdentityMutations.createPersonalIdentity.mockResolvedValue(
+      identityWrite({ userId: "usr_new", accountId: "acc_new", membershipId: "mbr_new", snapshots: [] }, "41"),
+    );
+    mockIdentityMutations.linkSocialLogin.mockResolvedValue(identityWrite({}, "42"));
+    mockIdentityMutations.verifyEmailContactMethod.mockResolvedValue(identityWrite({}, "43"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Auth's projections of Identity at a position the test moves; behind it, Auth knows no new person. */
+  function withProjectionAt(position: string, options: Parameters<typeof createServices>[0]) {
+    const projection = { position };
+    const services = createServices(options);
+    const readProjectionPosition = vi.fn(async (_projectionName: string) => projection.position);
+    const caughtUp = () => BigInt(projection.position) >= 41n;
+    const readUser = services.identity.getUser;
+    const readMemberships = services.identity.listActiveMembershipsForUser;
+    return {
+      projection,
+      readProjectionPosition,
+      services: {
+        ...services,
+        identity: {
+          ...services.identity,
+          getUser: vi.fn(async (userId: string) =>
+            userId === "usr_new" && !caughtUp() ? null : await readUser(userId),
+          ),
+          listActiveMembershipsForUser: vi.fn(async (userId: string) =>
+            userId === "usr_new" && !caughtUp() ? [] : await readMemberships(userId),
+          ),
+        },
+        awaitSocialSignInProjectionFreshness: createSocialSignInProjectionFreshnessWaiter({
+          readProjectionPosition,
+          timeoutMs: TIMEOUT_MS,
+          pollIntervalMs: 10,
+        }),
+      } as AuthServices,
+    };
+  }
+
+  async function startCallback(services: AuthServices) {
+    const app = buildApp(services);
+    await app.request("/social/google/start?journey=registration&returnTo=/account");
+    const callback = { response: null as Response | null };
+    const done = Promise.resolve(app.request("/social/google/callback?state=social_token&code=provider-code")).then(
+      (response) => {
+        callback.response = response;
+        return response;
+      },
+    );
+    return { callback, done };
+  }
+
+  function expectSignedIn(response: Response) {
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe("/account");
+    expect(response.headers.getSetCookie().join(";")).toContain("chase_sets_session=session_token");
+  }
+
+  it("holds a new person's redirect until Auth has reached the last write", async () => {
+    const { projection, services } = withProjectionAt("40", { existingUser: null, memberships: [NEW_MEMBERSHIP] });
+    const { callback, done } = await startCallback(services);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(callback.response, "redirected before Auth had the new account").toBeNull();
+    // The account and the link are there, the verified email is not.
+    projection.position = "42";
+    await vi.advanceTimersByTimeAsync(100);
+    expect(callback.response, "redirected before Auth had the verified email").toBeNull();
+
+    projection.position = "43";
+    await vi.advanceTimersByTimeAsync(10);
+    expectSignedIn(await done);
+  });
+
+  it("holds an existing person's first social sign-in until Auth has the verified email", async () => {
+    const { projection, services } = withProjectionAt("42", {
+      existingUser: { user_id: "usr_existing", status: "active" },
+    });
+    const { callback, done } = await startCallback(services);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(callback.response, "redirected before Auth had the verified email").toBeNull();
+
+    projection.position = "43";
+    await vi.advanceTimersByTimeAsync(10);
+    expectSignedIn(await done);
+    expect(mockIdentityMutations.createPersonalIdentity).not.toHaveBeenCalled();
+  });
+
+  it("signs a new person in after the bound when Auth never catches up", async () => {
+    const { services } = withProjectionAt("40", { existingUser: null, memberships: [NEW_MEMBERSHIP] });
+    const { callback, done } = await startCallback(services);
+
+    await vi.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
+    expect(callback.response, "redirected before the bound").toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(callback.response, "still waiting after the bound").not.toBeNull();
+    expectSignedIn(await done);
+    expect(services.sessions.commandHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({
+          userId: "usr_new",
+          accountId: "acc_new",
+          availableAccountIds: ["acc_new"],
+        }),
+      }),
+    );
+  });
+
+  it("signs in without waiting when the checkpoint cannot be read", async () => {
+    const { readProjectionPosition, services } = withProjectionAt("40", {
+      existingUser: null,
+      memberships: [NEW_MEMBERSHIP],
+    });
+    readProjectionPosition.mockRejectedValue(new Error("checkpoint database unavailable"));
+    const { done } = await startCallback(services);
+
+    expectSignedIn(await done);
+  });
+
+  it("does not wait when a returning person's sign-in wrote nothing", async () => {
+    const { readProjectionPosition, services } = withProjectionAt("0", {
+      existingUser: null,
+      ownership: { status: "owned", userId: "usr_existing" },
+    });
+    const { done } = await startCallback(services);
+
+    // No timer is advanced, so any wait would hang here.
+    expectSignedIn(await done);
+    expect(readProjectionPosition).not.toHaveBeenCalled();
   });
 });
 

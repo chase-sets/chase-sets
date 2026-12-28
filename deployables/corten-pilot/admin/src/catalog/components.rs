@@ -9,11 +9,11 @@
 //! | `GET /catalog/components/live?...` | the list's rows, again on each change (`<corten-live>`) |
 //! | `GET /catalog/components/bulk?...`, `POST .../bulk/confirm?...` | a bulk change's preview; starts it |
 //! | `GET /catalog/components/{id}`, `POST .../edit`, `.../lifecycle` | the component; revise it; its status |
-//! | `POST /catalog/components/{id}/field-rules`, `.../field-rules/{field_id}/remove` | add or remove a field rule |
-//! | `POST /catalog/components/{id}/dimension-rules`, `.../dimension-rules/{dimension_id}/remove` | add or remove a dimension rule |
+//! | `GET`, `POST /catalog/components/{id}/field-rules`, `POST .../field-rules/{field_id}/remove` | add (its dialog drawn when opened) or remove a field rule |
+//! | `GET`, `POST /catalog/components/{id}/dimension-rules`, `POST .../dimension-rules/{dimension_id}/remove` | the same of a dimension rule |
 //!
-//! A rule names its field or dimension by id, typed in, as admin-web's dialogs do; the API checks
-//! it. The edit sends the key, name and description only, as admin-web's does: the API's revise
+//! A rule's field or dimension is picked by name; its options are ids, typed in, as admin-web's
+//! dialogs take them, and the API checks them. The edit sends the key, name and description only, as admin-web's does: the API's revise
 //! leaves the rules as they are (chase-sets/chase-sets#10824).
 use corten::{LiveResponse, LiveSince, http::HeaderMap, prelude::*};
 use platform::receipt::Receipt;
@@ -24,7 +24,7 @@ use super::{
     api::{Catalog as _, Component, ComponentDetail, Kind, Written, under},
     bulk, command, confirm, filter_query, follow,
     form::{ActionInput, BulkInput, ComponentInput, DimensionRuleInput, FieldRuleInput},
-    list_query, manages, not_offered, preview, receipt, screen,
+    list_query, manages, not_offered, preview, receipt, records, screen,
     views::{self, ComponentForms, Draft, Previewed, ids},
 };
 use crate::{
@@ -128,7 +128,7 @@ pub mod url {
         pub id: &'a str,
     }
 
-    #[route("/catalog/components/{id}/field-rules", post = add_field_rule)]
+    #[route("/catalog/components/{id}/field-rules", get = field_rule_dialog, post = add_field_rule)]
     pub struct FieldRules<'a> {
         pub id: &'a str,
     }
@@ -139,7 +139,7 @@ pub mod url {
         pub field_id: &'a str,
     }
 
-    #[route("/catalog/components/{id}/dimension-rules", post = add_dimension_rule)]
+    #[route("/catalog/components/{id}/dimension-rules", get = dimension_rule_dialog, post = add_dimension_rule)]
     pub struct DimensionRules<'a> {
         pub id: &'a str,
     }
@@ -380,6 +380,41 @@ async fn lifecycle(
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &errors, form, forms).await
 }
 
+async fn field_rule_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::components::url::FieldRules<'_>>,
+) -> HtmlResult {
+    let id = route.id;
+    let fields = records(&config.platform.caller(&headers, config.proto, None), Kind::Fields, req.t()).await;
+    let draft = Draft::new(FieldRuleInput::default());
+    if let Some(script) = req.action() {
+        return script.patch(views::FieldRuleDialog { t: req.t(), p: req.t(), id: &id, form: &draft, fields: &fields });
+    }
+    let forms = ComponentForms { field_rule: Some((draft, fields)), ..Default::default() };
+    component_page(&req, &staff.viewer, &config, &headers, &id, &After::default(), forms).await
+}
+
+async fn dimension_rule_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::components::url::DimensionRules<'_>>,
+) -> HtmlResult {
+    let id = route.id;
+    let dimensions = records(&config.platform.caller(&headers, config.proto, None), Kind::Dimensions, req.t()).await;
+    let draft = Draft::new(DimensionRuleInput::default());
+    if let Some(script) = req.action() {
+        let (t, p) = (req.t(), req.t());
+        return script.patch(views::DimensionRuleDialog { t, p, id: &id, form: &draft, dimensions: &dimensions });
+    }
+    let forms = ComponentForms { dimension_rule: Some((draft, dimensions)), ..Default::default() };
+    component_page(&req, &staff.viewer, &config, &headers, &id, &After::default(), forms).await
+}
+
 async fn add_field_rule(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -398,8 +433,10 @@ async fn add_field_rule(
     };
     let draft = Draft { input, errors };
     let action = url::FieldRules { id: &id }.href();
-    let form = views::FieldRuleForm { t: req.t(), id: ids::ADD_FIELD_RULE, action: &action, form: &draft };
-    let forms = ComponentForms { field_rule: Some(draft.clone()), ..Default::default() };
+    let fields = records(&caller, Kind::Fields, req.t()).await;
+    let (t, p) = (req.t(), req.t());
+    let form = views::FieldRuleForm { t, p, id: ids::ADD_FIELD_RULE, action: &action, form: &draft, fields: &fields };
+    let forms = ComponentForms { field_rule: Some((draft.clone(), fields.clone())), ..Default::default() };
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
 }
 
@@ -421,8 +458,11 @@ async fn add_dimension_rule(
     };
     let draft = Draft { input, errors };
     let action = url::DimensionRules { id: &id }.href();
-    let form = views::DimensionRuleForm { t: req.t(), id: ids::ADD_DIMENSION_RULE, action: &action, form: &draft };
-    let forms = ComponentForms { dimension_rule: Some(draft.clone()), ..Default::default() };
+    let dimensions = records(&caller, Kind::Dimensions, req.t()).await;
+    let (t, p) = (req.t(), req.t());
+    let form =
+        views::DimensionRuleForm { t, p, id: ids::ADD_DIMENSION_RULE, action: &action, form: &draft, dimensions: &dimensions };
+    let forms = ComponentForms { dimension_rule: Some((draft.clone(), dimensions.clone())), ..Default::default() };
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
 }
 

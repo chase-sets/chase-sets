@@ -509,6 +509,85 @@ describeDb("settlement money maturity query persistence boundary", () => {
     ).toEqual(matured);
   });
 
+  it.each([
+    ["unclaimed", {}],
+    ["claimed", { claimOwnerId: "worker-reads", claimTtlMs: 120_000 }],
+  ])("reads a large wallet a fixed number of times, not once per pending credit (%s)", async (_case, claim) => {
+    // Every fourth order still has its sale pending. Of those, one in ten is held and one in ten is refunded.
+    const orders = 2_000;
+    await seedWallet("acc_large");
+    await seedTrustedSeller("acc_large");
+    await pool.query(
+      `INSERT INTO settlement_ledger_entry_pages (
+         ledger_entry_id, account_id, kind, direction, amount, currency_code, funds_status,
+         order_id, payment_id, posted_at, updated_at
+       )
+       SELECT 'led_' || entry.kind || '_' || n, 'acc_large', entry.kind, entry.direction, 40, 'USD',
+         CASE WHEN n % 4 = 0 AND entry.direction = 'credit' THEN 'pending' ELSE 'available' END,
+         'ord_' || n, 'pay_' || n, $2, $2
+       FROM generate_series(1, $1::int) n
+       JOIN (VALUES ('sale', 'credit'), ('refund', 'debit')) AS entry (kind, direction)
+         ON entry.kind = 'sale' OR n % 40 = 4`,
+      [orders, daysAgo(20)],
+    );
+    await pool.query(
+      `INSERT INTO settlement_order_fulfillment_sources (
+         shipment_id, order_id, buyer_account_id, seller_account_id, status, created_at, updated_at, delivered_at
+       )
+       SELECT 'shp_' || n, 'ord_' || n, 'buyer_1', 'acc_large', 'delivered', $2, $2, $2
+       FROM generate_series(1, $1::int) n`,
+      [orders, daysAgo(15)],
+    );
+    await pool.query(
+      `INSERT INTO settlement_order_trust_signal_sources (order_id, seller_account_id, trust_signal_eligible, updated_at)
+       SELECT 'ord_' || n, 'acc_large', TRUE, $2 FROM generate_series(1, $1::int) n`,
+      [orders, daysAgo(20)],
+    );
+    await pool.query(
+      `INSERT INTO settlement_support_holds (
+         support_request_id, hold_id, order_id, buyer_account_id, seller_account_id, flow_type, status, active,
+         opened_at, updated_at
+       )
+       SELECT 'sup_' || n, 'hold_' || n, 'ord_' || n, 'buyer_1', 'acc_large', 'order', 'open', TRUE, $2, $2
+       FROM generate_series(1, $1::int) n
+       WHERE n % 40 = 0`,
+      [orders, daysAgo(9)],
+    );
+    await pool.query(
+      `ANALYZE settlement_ledger_entry_pages, settlement_order_fulfillment_sources,
+         settlement_order_trust_signal_sources, settlement_account_risk_sources, settlement_support_holds`,
+    );
+
+    const statements: { sql: string; values: readonly unknown[] }[] = [];
+    const recording = {
+      query: (sql: string, values: readonly unknown[] = []) => {
+        statements.push({ sql, values });
+        return pool.query(sql, values);
+      },
+    } as unknown as PgTransactionalPool;
+    const due = await listPendingCreditEntriesMaturedBy(recording, {
+      now,
+      baseClearanceDays: 2,
+      extendedClearanceDays: 7,
+      highValueThresholdAmount: "250.00",
+      limit: 1_000,
+      ...claim,
+    });
+    expect(due).toHaveLength(450);
+
+    expect(statements).toHaveLength(1);
+    const explained = await pool.query<{ "QUERY PLAN": readonly [{ Plan: PlanNode }] }>(
+      `EXPLAIN (ANALYZE, FORMAT JSON) ${statements[0]!.sql}`,
+      statements[0]!.values,
+    );
+    const { rows } = await pool.query<{ entries: number }>(
+      "SELECT count(*)::int AS entries FROM settlement_ledger_entry_pages",
+    );
+    const wallets = ledgerRowsRead(explained.rows[0]!["QUERY PLAN"][0].Plan) / rows[0]!.entries;
+    // Reading it once for each of the 500 pending credits would make this about 500.
+    expect(wallets).toBeLessThan(20);
+  });
+
   async function seedWallet(accountId: string) {
     await pool.query(
       `INSERT INTO settlement_wallet_pages (
@@ -671,6 +750,23 @@ describeDb("settlement money maturity query persistence boundary", () => {
     );
   }
 });
+
+type PlanNode = Readonly<{
+  "Relation Name"?: string;
+  "Actual Rows": number;
+  "Actual Loops": number;
+  "Rows Removed by Filter"?: number;
+  Plans?: readonly PlanNode[];
+}>;
+
+/** How many ledger rows the plan's scans fetched, whether or not a filter then dropped them. */
+function ledgerRowsRead(node: PlanNode): number {
+  const own =
+    node["Relation Name"] === "settlement_ledger_entry_pages"
+      ? (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"]
+      : 0;
+  return (node.Plans ?? []).reduce((sum, child) => sum + ledgerRowsRead(child), own);
+}
 
 function requireDatabaseBaseUrl(): string {
   if (!databaseBaseUrl) {

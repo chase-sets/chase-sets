@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -8,6 +9,7 @@ import type { CatalogItemId } from "../../../ids";
 import { seedContext as context } from "../../../support/seed-support/context";
 import { promotionTargetBindingStream } from "../api/promotion/promotion-target-identity";
 import { sourceObservationLinkExternalKey } from "../domain/domain";
+import fixture from "../api/__fixtures__/tcgdex/normal.json";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
@@ -46,6 +48,42 @@ describeDb("promotion target detachment", () => {
       context,
     });
   }
+
+  it("does not promote a second card's record onto the Item its provider's shared id points at", async () => {
+    const key = { level: "item" as const, providerKey: "tcgplayer", externalKey: "product:two-cards" };
+    const promote = async (observationId: string) => {
+      const { catalogItemId } = await services.sourceObservations.promoteObservation({ observationId, context });
+      await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+      return catalogItemId!;
+    };
+    const itemHistory = (itemId: string) =>
+      readCompleteStream(createPostgresEventStore({ pool }), { streamId: `catalog.item-${itemId}` });
+    await record("first-card", key.externalKey);
+    const first = await promote("first-card");
+    const before = await itemHistory(first);
+    await record("second-card", key.externalKey, {
+      card: { ...fixture.card, localId: "002", name: "Synthetic second card" },
+      mergeIdentity: { ...fixture.mergeIdentity, cardNumber: "002" },
+    });
+
+    await expect(promote("second-card")).rejects.toThrow("promotion-target-shared-reference");
+    expect(await itemHistory(first)).toEqual(before);
+    const reapplied = await services.sourceObservations.reapplyObservations({
+      observationIds: ["first-card"],
+      context,
+      reapplyProfileMode: "original-source-profile",
+    });
+    expect(reapplied.outcomes).toMatchObject([{ status: "reapplied", catalogItemId: first }]);
+
+    // The provider corrects the first card: the id still needs an operator to take it off that Item.
+    await record("first-card", "product:first-card", {
+      catalogHashMaterial: { ...fixture.catalogHashMaterial, variant: "corrected" },
+    });
+    await expect(promote("second-card")).rejects.toThrow("promotion-target-shared-reference");
+    await boundary().detach({ itemId: first, references: [key], context });
+    await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+    expect(await promote("second-card")).not.toBe(first);
+  });
 
   it("detaches A and allows a later candidate B to acquire the same key", async () => {
     const key = { level: "item" as const, providerKey: "synthetic", externalKey: "product:detach" };

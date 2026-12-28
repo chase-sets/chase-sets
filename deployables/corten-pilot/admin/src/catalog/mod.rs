@@ -78,9 +78,9 @@ use crate::{
     auth::{CatalogAccess, CatalogManage, Staff, Viewer},
     text::{Cat, Pilot},
 };
-use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Preview, Written, under};
+use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Named, Preview, Written, under};
 use form::{ActionInput, BulkInput, DimensionInput, FieldInput, OptionInput, ReorderInput};
-use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, ids};
+use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, Records, ids};
 
 pub const VIEW: &str = "catalog.view";
 pub const MANAGE: &str = "catalog.manage";
@@ -456,6 +456,28 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     let area = items::url::area(area, shared.clone());
     let area = previews::area(area, shared.clone());
     item::url::area(area, shared).components(views::COMPONENTS).components(crate::views::LIVE)
+}
+
+/// The records of `kind` a form offers by name: the active ones and the drafts, which say so. None
+/// when the API gives no list, or only the start of a long one, so that no record is out of
+/// reach: the form then takes a typed id.
+async fn records(caller: &Caller<'_>, kind: Kind, p: Pilot) -> Records {
+    let list = match caller.list::<Named>(kind, "limit=500").await {
+        Ok(list) if list.total as usize <= list.items.len() => list,
+        Ok(_) => return Records::new(),
+        Err(error) => {
+            tracing::warn!("a form's list of records could not be read: {error}");
+            return Records::new();
+        }
+    };
+    let label = |r: &Named| match r.status.as_str() {
+        "active" => Some(p.catalog_record(crate::text::pilot::CatalogRecord { name: &r.name, key: &r.key }).to_string()),
+        "draft" => {
+            Some(p.catalog_record_draft(crate::text::pilot::CatalogRecordDraft { name: &r.name, key: &r.key }).to_string())
+        }
+        _ => None,
+    };
+    list.items.into_iter().filter_map(|r| label(&r).map(|label| (r.id, label))).collect()
 }
 
 /// admin-web's catalog layout opens on the dimensions.
