@@ -314,6 +314,19 @@ describe("payments refund domain", () => {
     ).toEqual([]);
   });
 
+  it("treats a replay as idempotent when storage returned the causation's members in another order", () => {
+    const requestedState = evolve(initialRefundState, { ...requestRefund, causation: platformCausation });
+    const stored = requestedState.causation!;
+    const reorder = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).reverse()) as T;
+
+    expect(
+      decide(
+        { ...requestedState, causation: reorder({ ...stored, allocation: reorder(stored.allocation) }) },
+        { ...requestRefund, causation: platformCausation },
+      ),
+    ).toEqual([]);
+  });
+
   it("rejects a replay whose causation allocation differs from the persisted refund", () => {
     const requestedState = evolve(initialRefundState, { ...requestRefund, causation: platformCausation });
 

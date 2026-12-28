@@ -322,6 +322,9 @@ export async function blueprints(bench: Bench) {
   await setOrder("before a blueprint is there", 400, [], blueprint.missing);
   await setOrder("on a path of another kind", 400, [], field.active);
   await setOrder("in the end", 200, ["dim_b", size]);
+  await setDimensions("one without options", 200, [chosen("dim_b", { allowedOptionIds: [] }), chosen(size)]);
+  await publish("while one allows no option", 400);
+  await setDimensions("with options again", 200, [chosen("dim_b"), chosen(size)]);
   await publish("an old one without an order", 400, blueprint.old);
   await setOrder("of an old one", 200, [dimension.missing, size], blueprint.old);
   await publish("an old one", 200, blueprint.old);
