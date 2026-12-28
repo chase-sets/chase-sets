@@ -499,7 +499,7 @@ describe("Support evidence submissions use one reference boundary", () => {
           (event) => !event.streamId.startsWith("support.evidence-access-"),
         ).length;
         const actor = operations
-          ? staffEvidenceActor()
+          ? staffEvidenceActor(true, "acc_buyer")
           : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
         const response = await attachmentApp(fixture.runtime, actor).request(
           `/support-requests/${operations ? "ops/" : ""}sup_case/evidence`,
@@ -643,7 +643,7 @@ describe("Support evidence submissions use one reference boundary", () => {
         const attachments = freshBatch ? await batch(fixture) : [fixture.reference];
         const response = await attachmentApp(
           fixture.runtime,
-          operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
+          operations ? staffEvidenceActor(true, "acc_buyer") : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
         ).request(`/support-requests/${operations ? "ops/" : ""}sup_case/evidence`, {
           method: "POST",
           body: JSON.stringify({
@@ -1091,7 +1091,7 @@ describe("support attachment capability x role x participation", () => {
     "nonempty %s operations submission preserves domain validation as 400 after one allowed attempt",
     async (operations) => {
       const fixture = await attachmentRouteFixture();
-      const actor = operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
+      const actor = operations ? staffEvidenceActor(true, "acc_buyer") : evidenceActor("owner", ["support.manage"], false, "acc_buyer");
       const response = await attachmentApp(fixture.runtime, actor).request(
         `/support-requests/${operations ? "ops/" : ""}sup_case/evidence`,
         {
@@ -1126,7 +1126,7 @@ describe("support attachment capability x role x participation", () => {
       });
       const response = await attachmentApp(
         fixture.runtime,
-        operations ? staffEvidenceActor() : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
+        operations ? staffEvidenceActor(true, "acc_buyer") : evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
       ).request(`/support-requests/${operations ? "ops/" : ""}sup_case/evidence`, {
         method: "POST",
         headers: { "content-type": "application/json" },

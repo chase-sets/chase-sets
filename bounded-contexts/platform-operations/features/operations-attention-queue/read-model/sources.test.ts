@@ -195,7 +195,7 @@ describe("operator RBAC", () => {
       "support.platform.manage",
       "platform-feedback.view",
     ]);
-    expect(all).toHaveLength(5);
+    expect(all).toHaveLength(6);
   });
 });
 

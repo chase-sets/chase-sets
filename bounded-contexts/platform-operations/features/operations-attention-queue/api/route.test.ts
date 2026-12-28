@@ -143,7 +143,10 @@ describe("operations attention API", () => {
       const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
       await expect(response.json()).resolves.toMatchObject({
         items: [{ id: "order-payment-overdue:ord_1", severity: "critical" }],
-        sources: [{ id: "order-payment-overdue", status: "available", itemCount: 1, total: 1 }],
+        sources: [
+          { id: "support-request-deadline", status: "available", itemCount: 0, total: 0 },
+          { id: "order-payment-overdue", status: "available", itemCount: 1, total: 1 },
+        ],
         degraded: false,
       });
       // The sweep gets fifteen minutes to settle an order before it is an operator's work.
@@ -161,7 +164,10 @@ describe("operations attention API", () => {
     const withoutOrdering = await buildApp(createServices(), ["support.platform.manage"]).request(
       "/operations-attention",
     );
-    await expect(withoutOrdering.json()).resolves.toMatchObject({ sources: [], degraded: false });
+    await expect(withoutOrdering.json()).resolves.toMatchObject({
+      sources: [{ id: "support-request-deadline" }],
+      degraded: false,
+    });
   });
 
   it("marks projection sources not-mounted when the host port is absent", async () => {
