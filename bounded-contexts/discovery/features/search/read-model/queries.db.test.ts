@@ -1940,7 +1940,10 @@ describe("the printing of items that share a title and a subtitle", () => {
        FROM unnest($1::text[]) AS id`,
       [[...PRINTED.map(([id]) => id), "unindexed"]],
     );
-    const listed = [...expected, ["unindexed", null] as const];
+    const listed = new Map<string, string | null>([
+      ...PRINTED.map(([id, , , printing]) => [id, printing] as const),
+      ["unindexed", null],
+    ]);
     for (const [id, printing] of listed) {
       const listing = await getDiscoveryPublicListingBySlug(printedPool, `listing-${id}`);
       expect(listing, id).toHaveProperty("card_variant", printing);
@@ -1948,7 +1951,7 @@ describe("the printing of items that share a title and a subtitle", () => {
     const account = await getDiscoveryPublicAccountBySlug(printedPool, "seller");
     expect(
       new Map(account?.listings.map((listing) => [listing.catalog_catalog_item_id, listing.card_variant])),
-    ).toEqual(new Map(listed));
+    ).toEqual(listed);
   });
 
   it("is looked up for the listed page only, not for every match", async () => {
