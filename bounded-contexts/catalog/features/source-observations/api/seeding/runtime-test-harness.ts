@@ -1586,7 +1586,11 @@ export function createChangedObservationRefreshHarness(
             shared: new Map(),
             bindings: new Map(),
           },
-          commandHandler: items.commandHandler,
+          applyCommands: async (commands, commandContext) => {
+            for (const command of commands)
+              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
+            return state;
+          },
           preparePlan: async () => 0,
           guard: () => undefined,
           append: async () => {
