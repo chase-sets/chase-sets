@@ -202,7 +202,7 @@ export async function postagePolicies(bench: Bench) {
     await compare.same(`in force at ${JSON.stringify(moment)}`, 500, at(inForce(moment), "platform admin"));
 
   // The selected history_id is text, so an unqualified ORDER BY history_id
-  // would sort 10..21 lexically. Qualify the source column to keep the
+  // would sort 95..106 lexically. Qualify the source column to keep the
   // numeric serial order that the TypeScript query intends.
   for (const side of sides)
     await bench.databases.on(side, "ordering").query(
@@ -212,7 +212,7 @@ export async function postagePolicies(bench: Bench) {
        )
        SELECT n, $1, 'ordering.postage-policy.revised', 'usr_history', NULL, 'active', 'postage-now',
          '{}'::jsonb, '2026-01-01T00:00:00Z', NULL, '2026-12-28T00:00:00Z'
-       FROM generate_series(10, 21) AS n`,
+       FROM generate_series(95, 106) AS n`,
       [policy(policies.now)],
     );
 
@@ -230,7 +230,7 @@ export async function postagePolicies(bench: Bench) {
         "postage history keeps numeric serial order",
         answers,
         () => answers.native.json<Detail>().history.slice(0, 12).map((row) => row.history_id),
-        Array.from({ length: 12 }, (_, index) => String(21 - index)),
+        Array.from({ length: 12 }, (_, index) => String(106 - index)),
       );
     }
   }

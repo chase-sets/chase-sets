@@ -35,7 +35,7 @@ describeDb("postage policy history reads", () => {
     await closeMultiContextTestPools(pools);
   });
 
-  it("orders more than nine same-time revisions by numeric history id", async () => {
+  it("orders same-time revisions across a digit boundary by numeric history id", async () => {
     const db = pools.ordering;
     await db.query(
       `INSERT INTO ordering_postage_policy_pages (
@@ -52,13 +52,13 @@ describeDb("postage policy history reads", () => {
        )
        SELECT n, $1, 'ordering.postage-policy.revised', 'usr_history', NULL, 'active', 'postage-test',
          '{}'::jsonb, '2026-01-01T00:00:00Z', NULL, '2026-12-28T00:00:00Z'
-       FROM generate_series(10, 21) AS n`,
+       FROM generate_series(95, 106) AS n`,
       ["pol_history"],
     );
 
     const result = await getPostagePolicy(db, "pol_history");
     expect(result?.history.map((row) => row.history_id)).toEqual(
-      Array.from({ length: 12 }, (_, index) => String(21 - index)),
+      Array.from({ length: 12 }, (_, index) => String(106 - index)),
     );
   });
 });
