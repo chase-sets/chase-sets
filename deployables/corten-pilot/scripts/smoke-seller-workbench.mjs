@@ -1684,6 +1684,62 @@ async function searchStock(width, theme, js) {
   await context.close();
 }
 
+// Cards that differ only in their printing are told apart in stock, and where one is chosen to stock or sell.
+async function printings(width, theme, js) {
+  const longest = "Premium Parallel Set - Master Ball";
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    hasTouch: width < 600,
+    isMobile: width < 600,
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  page.on("pageerror", (err) => errors.push(err.message));
+  const main = page.locator("main");
+  for (const [name, session, path, printing, control] of [
+    ["inventory", "stock_printings", "/account/inventory", longest, "Record sale for Pikachu, " + longest],
+    ["item", "stock_printings", "/account/inventory/items/inv_p4", longest],
+    [
+      "add-stock",
+      "seller",
+      "/account/inventory?q=slime&redraw=1",
+      "Nonfoil",
+      "Choose: Acidic Slime, Magic 2011 #161, Foil",
+    ],
+    ["create", "lister", "/account/listings/new?q=slime", "Nonfoil", "Choose: Acidic Slime, Magic 2011 #161, Foil"],
+    ["create-chosen", "lister", "/account/listings/new?choose=cat_2", "Foil"],
+    ["intake", "intake_two", "/account/inventory/add?q=printings", longest, "Copies of Acidic Slime, Foil"],
+  ]) {
+    await context.addCookies([
+      { name: "chase_sets_session", value: session, url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin },
+    ]);
+    await visit(page, path);
+    const said = main.getByText(printing, { exact: true });
+    await expect(said).toHaveCount(1);
+    await expect(said).toBeVisible();
+    if (control) await expect(main.getByLabel(control, { exact: true })).toBeVisible();
+    const fits = await said.evaluate((el) => {
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const [text, box] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+      return text.right <= box.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
+    });
+    assert.ok(fits, `The printing is whole on ${name} at ${width}`);
+    if (js) await page.evaluate(() => Promise.allSettled(document.getAnimations().map((fade) => fade.finished)));
+    if (js) await audit(page, main, theme);
+    await said.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await capture(page, "printing-" + name, theme, js);
+  }
+  await context.close();
+}
+
 // Packing slips print on their own paper and nothing else: no page of another size, none left over.
 async function printedSlips() {
   const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
@@ -1715,6 +1771,10 @@ try {
   await searchStock(390, "light", false);
   for (const width of [320, 390, 1280]) {
     for (const theme of ["dark", "light"]) await searchStock(width, theme, true);
+  }
+  await printings(320, "light", false);
+  for (const width of [320, 390, 1280]) {
+    for (const theme of ["dark", "light"]) await printings(width, theme, true);
   }
   await saleEarnings(390, "dark", false);
   for (const width of [320, 390, 768, 1280]) {
