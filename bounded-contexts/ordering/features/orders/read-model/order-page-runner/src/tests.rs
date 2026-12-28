@@ -280,7 +280,7 @@ fn named() -> Value {
                 marketplaceSalesFeePercentageBps marketplaceSalesFeeFixedAmount \
                 marketplaceSalesFeeCapAmount marketplaceSalesFeeUnitAmount \
                 marketplaceSalesFeeTotalAmount sellerNetUnitAmount sellerNetTotalAmount \
-                listingEvidenceSnapshot";
+                listingEvidenceSnapshot cardVariant";
     payload.insert("taxSnapshot".into(), Value::Object(names("tax.", tax)));
     payload.insert(
         "commercialTermsSnapshot".into(),

@@ -761,6 +761,18 @@ describe("critical exact read-after-write waits", () => {
     ]);
   });
 
+  it("backs the accounts an agreement can be made for with the account projection", () => {
+    const accountOptionRoutes = findLiveFreshnessRoutes("commercial-terms", "/agreements/account-options");
+    expect(accountOptionRoutes.map(({ mountPath }) => mountPath)).toEqual(["/api/commercial-terms"]);
+    expect(
+      accountOptionRoutes.flatMap(({ route }) =>
+        route.dependencies.flatMap((dependency) =>
+          resolveReadConsistencyDependency("commercial-terms", dependency, mountedProjectionGroups),
+        ),
+      ),
+    ).toEqual([{ targetContextName: "commercial-terms", projectionName: "commercial-terms-account-projection" }]);
+  });
+
   it("backs settlement payout detail freshness with the payout projection dependency", () => {
     expectCriticalRouteTuning("/api/settlement", "/payouts/:id");
 

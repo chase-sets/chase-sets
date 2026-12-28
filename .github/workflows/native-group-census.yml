@@ -35,6 +35,15 @@ on:
           - none
           - "on"
           - "off"
+      prepaid:
+        description: Whether the environment holds added funds (SETTLEMENT_PREPAID_BALANCE_ENABLED), only for funding-source.
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - "on"
+          - "off"
       confirm:
         description: Type "rebuild native groups from stored facts into a disposable target" to confirm read-only inspection.
         required: true
@@ -84,6 +93,7 @@ jobs:
       TARGET_ENVIRONMENT: ${{ inputs.environment }}
       CENSUS_GROUPS: ${{ inputs.groups }}
       CENSUS_INDEXING: ${{ inputs.indexing }}
+      CENSUS_PREPAID: ${{ inputs.prepaid }}
       CENSUS_DIR: artifacts/native-group-census
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
@@ -104,6 +114,9 @@ jobs:
           args=(--plan --groups "$CENSUS_GROUPS")
           if [ "$CENSUS_INDEXING" != "none" ]; then
             args+=(--indexing "$CENSUS_INDEXING")
+          fi
+          if [ "$CENSUS_PREPAID" != "none" ]; then
+            args+=(--prepaid "$CENSUS_PREPAID")
           fi
           contexts=$(pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts "${args[@]}")
           if ! [[ "$contexts" =~ ^[a-z][a-z-]*(,[a-z][a-z-]*)*$ ]]; then
@@ -161,6 +174,9 @@ jobs:
           args=(--environment "$TARGET_ENVIRONMENT" --groups "$CENSUS_GROUPS" --binary "$CENSUS_BINARY" --out "$GITHUB_WORKSPACE/$CENSUS_DIR/native-group-census.json")
           if [ "$CENSUS_INDEXING" != "none" ]; then
             args+=(--indexing "$CENSUS_INDEXING")
+          fi
+          if [ "$CENSUS_PREPAID" != "none" ]; then
+            args+=(--prepaid "$CENSUS_PREPAID")
           fi
           set +e
           pnpm --silent --dir deployables/platform-worker exec tsx src/native-group-census.ts "${args[@]}"

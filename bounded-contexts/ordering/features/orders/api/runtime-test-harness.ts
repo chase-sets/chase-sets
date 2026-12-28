@@ -223,7 +223,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         return { rows: claim ? [claim] : [], rowCount: claim ? 1 : 0 };
       }
 
-      if (sql.includes("FROM ordering_order_pages")) {
+      if (sql.includes("FROM ordering_order_pages") || sql.includes("FROM ordering_catalog_card_variants")) {
         return { rows: [] };
       }
 

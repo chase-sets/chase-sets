@@ -64,6 +64,8 @@ export const reportedContentActionRejectionCodes = [
   "target-not-queued",
   "target-disposed",
   "invalid-listing-removal-directive",
+  "action-id-reused",
+  "action-outdated",
 ] as const;
 
 export type ReportedContentActionRejectionCode = (typeof reportedContentActionRejectionCodes)[number];

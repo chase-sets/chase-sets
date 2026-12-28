@@ -66,13 +66,28 @@ type CreateMarketplaceUnlistedStockWorkRunnersConfig = Readonly<{}>;
 export function createMarketplaceUnlistedStockWorkRunners({
   services,
   controlPlane,
+  logger,
 }: Pick<
   WorkerJobInput<CreateMarketplaceUnlistedStockWorkRunnersConfig>,
-  "services" | "controlPlane"
+  "services" | "controlPlane" | "logger"
 >): readonly WorkerRunner[] {
   const unlistedStock = (services.marketplace as MarketplaceServices | undefined)?.unlistedStock;
+  const type = "marketplace.unlisted-stock-work";
   return unlistedStock
-    ? [createScheduledJobRunner("marketplace.unlisted-stock-work", 1_000, controlPlane, () => unlistedStock.run())]
+    ? [
+        createScheduledJobRunner(type, 1_000, controlPlane, () =>
+          unlistedStock.run(({ accountId, waitsFor }) =>
+            logger.error(
+              "A seller's stock cannot be priced until Commercial Terms has recorded what they are charged.",
+              {
+                type,
+                item: accountId,
+                errorCode: `prices-wait-${waitsFor}`,
+              },
+            ),
+          ),
+        ),
+      ]
     : [];
 }
 

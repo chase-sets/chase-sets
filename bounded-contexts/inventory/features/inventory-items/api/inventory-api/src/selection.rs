@@ -114,6 +114,17 @@ fn label(option: &Value) -> Read<Part<'_>> {
     part(Some(option), "optionId")
 }
 
+/// `readStoredSelectedOptions`: those that are written as they should be, with nothing else they hold.
+pub fn stored(options: Part<'_>) -> Vec<Value> {
+    let options = options.and_then(Value::as_array).into_iter().flatten();
+    let known = options.filter_map(|option| {
+        let ids = ["dimensionId", "optionId"].map(|name| option.get(name));
+        let is_read = ids.iter().all(|id| id.is_some_and(Value::is_string));
+        is_read.then(|| entry(ids[0], ids[1]))
+    });
+    known.collect()
+}
+
 /// `summarizeSelectedOptions`: the chosen options in words, or the empty text.
 pub fn summary(schema: Option<&Value>, selection: &[Value]) -> Read<String> {
     if !is_truthy(schema) || selection.is_empty() {
@@ -462,6 +473,22 @@ pub mod tests {
         ] {
             let told = summary(Some(&broken), &chosen(&[("form", "raw")]));
             assert_eq!(told, Err(Misshapen), "{broken}");
+        }
+    }
+
+    #[test]
+    fn only_a_well_written_option_is_read() {
+        let options = json!([
+            { "optionId": "raw", "more": 1, "dimensionId": "form" },
+            null, "x", [], ["form", "raw"], {}, { "dimensionId": "form" },
+            { "dimensionId": 1, "optionId": "raw" }, { "dimensionId": "form", "optionId": null },
+            { "dimensionId": "", "optionId": "" },
+        ]);
+        let read = Value::from(stored(Some(&options))).to_string();
+        let right = r#"[{"dimensionId":"form","optionId":"raw"},{"dimensionId":"","optionId":""}]"#;
+        assert_eq!(read, right);
+        for none in [None, Some(&json!({ "form": "raw" })), Some(&Value::Null)] {
+            assert!(stored(none).is_empty());
         }
     }
 

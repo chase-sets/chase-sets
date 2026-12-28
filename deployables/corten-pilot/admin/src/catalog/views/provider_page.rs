@@ -160,6 +160,7 @@ pub fn ProviderPage<'a>(
     let key = screen.key.as_str();
     let sections = model.profile_authoring.section_workspaces.len();
     let version = model.profile_authoring.selected_profile.as_ref().map_or("", |s| s.profile_version.as_str());
+    let forms = provider::form_context(context, model.profile_authoring.selected_profile.as_ref());
     // Signing in again comes back to this provider's page, as admin-web's literal return does.
     let sign_in =
         crate::sign_in::url::SignIn { ask: crate::sign_in::Ask::back_to(&provider::url::Provider { key }.href().to_string()) }
@@ -206,7 +207,7 @@ pub fn ProviderPage<'a>(
                 Some(profile) => { <Overview t={t} profile={profile} /> }
                 None => { <Empty title={t.wb_profile_empty_title()} description={t.wb_profile_empty_description()} /> }
             }
-            <DraftModule t={t} model={model} key={key} context={context} manage={screen.manage} />
+            <DraftModule t={t} model={model} key={key} context={&forms} manage={screen.manage} />
             if sections > 0 {
                 <Module
                     id="pd-sections"
@@ -222,13 +223,13 @@ pub fn ProviderPage<'a>(
                         workspaces={&model.profile_authoring.section_workspaces}
                         version={version}
                         key={key}
-                        context={context}
+                        context={&forms}
                         manage={screen.manage}
                     />
                 </Module>
             }
-            <Validation t={t} p={p} req={req} model={model} key={key} context={context} manage={screen.manage} />
-            <History t={t} p={p} req={req} model={model} key={key} context={context} manage={screen.manage} />
+            <Validation t={t} p={p} req={req} model={model} key={key} context={&forms} manage={screen.manage} />
+            <History t={t} p={p} req={req} model={model} key={key} context={&forms} manage={screen.manage} />
             <Units t={t} model={model} key={key} />
             <Jobs t={t} p={p} req={req} model={model} key={key} context={context} manage={screen.manage} />
         </div>

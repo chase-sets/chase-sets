@@ -331,8 +331,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.evidence.readiness.refreshing": "Checking which photos this item needs.",
   "marketplace.features.listings.ui.evidence.readiness.select.inventory":
     "Choose stock to see what this item needs now, or save a draft and add photos next.",
-  "marketplace.features.listings.ui.evidence.ready.description": "This item can go on sale without photos.",
-  "marketplace.features.listings.ui.evidence.ready.title": "No photos needed",
+  "marketplace.features.listings.ui.evidence.ready.description": "You can add some to show buyers the exact item.",
+  "marketplace.features.listings.ui.evidence.ready.title": "Photos are optional",
   "marketplace.features.listings.ui.evidence.remove": "Remove",
   "marketplace.features.listings.ui.evidence.replace": "Replace",
   "marketplace.features.listings.ui.evidence.replace.photo": "Replace this photo",
@@ -727,6 +727,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountListingsNew.view.account": "View account",
   "marketplace.routes.accountListings.bulk.action.listing.label": "Listing {listingId}",
   "marketplace.routes.accountListings.bulk.action.request.failed": "Bulk listing action failed.",
+  "marketplace.features.offers.api.route.account.registration.required":
+    "Register or sign in before submitting an offer.",
   "marketplace.features.offers.api.route.authentication.context.missing": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.2": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.3": "Authentication context missing.",

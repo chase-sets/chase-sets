@@ -6,8 +6,8 @@
 //! environment is only read. A context a group's handlers read beside the fact is
 //! read when it is one of the sources given. stdin carries one JSON document:
 //! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
-//! "indexing": bool?, "stepLimit": n?, "timeLimitSeconds": n?}`. stdout carries one JSON document with
-//! each group's outcome, step count, processed events and checkpoints, each
+//! "indexing": bool?, "prepaidBalance": bool?, "stepLimit": n?,
+//! "timeLimitSeconds": n?}`. stdout carries one JSON document with each group's outcome, step count, processed events and checkpoints, each
 //! reference table it copied with its row count, and each kind of stream it
 //! copied with its event count and how many events the source has gained since
 //! (`later`, null if it could not be counted). No URL, payload, stream or event identifier is ever written.
@@ -17,6 +17,7 @@ use chase_sets_projection_runner::postgres::{
 };
 use serde_json::{Map, Value, json};
 // The host's registry; this tool uses only each group's replay contract and recovery.
+use chase_sets_platform_worker::jobs::{FUNDING_GROUP, prepaid_balance};
 use chase_sets_platform_worker::shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -163,6 +164,8 @@ const HISTORY: &[(&str, &[&str])] = &[
             "inventory.restock-decision-",
         ],
     ),
+    // It takes out what order-reserve holds, so that group goes first.
+    ("order-dispatch", &["inventory.item-", "inventory.hold-"]),
     // Platform Operations names its support streams `support.`.
     ("collision-case", &["support.support-request-"]),
     ("shipment-source", &["support.support-request-"]),
@@ -425,6 +428,14 @@ async fn census(input: Value) -> Option<Value> {
                 ),
         ),
     };
+    // The group that turns wallet fundings into added funds decides nothing before it
+    // is told whether the environment holds them.
+    let prepaid = input.get("prepaidBalance").and_then(Value::as_bool);
+    if names.contains(&FUNDING_GROUP) != prepaid.is_some()
+        || prepaid.is_some_and(|on| !prepaid_balance(on))
+    {
+        return None;
+    }
     // Before any session: every source session from here on refuses writes.
     read_only_sources();
     let read = reads(&selected)
@@ -639,8 +650,10 @@ mod tests {
         );
         assert!(contexts(&["catalog-item"]).is_empty());
         // Its request terminals are Marketplace's.
-        assert!(Selected::find("order-reserve").unwrap().settles());
-        assert!(contexts(&["order-reserve", "seller-evidence"]).is_empty());
+        for settling in ["order-reserve", "order-dispatch"] {
+            assert!(Selected::find(settling).unwrap().settles());
+            assert!(contexts(&[settling, "seller-evidence"]).is_empty());
+        }
     }
 
     #[test]

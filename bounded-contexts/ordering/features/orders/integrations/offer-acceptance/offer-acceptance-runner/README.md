@@ -48,13 +48,23 @@ offer in dollars then becomes the orders the incumbent's
 - Every offer is checked and priced before anything is claimed: the committed
   listing, its supply, the buyer's purchase limits, and the fee the seller
   accepted, which has to be the one its terms give.
+- A committed listing is already sold, so neither its status nor its seller's
+  counts. One with nothing left to order, or whose inputs never came, is
+  refused with the incumbent's message, which names the listing and why
+  (`explainUnavailableCommittedListing`).
 - Offers then group by buyer and address, and each group by seller and origin.
-  Each order claims a place under its seller's Order Capacity. One seller
-  without room fails the whole fact.
+  Each order claims a place under its seller's Order Capacity, over their cap
+  too (`mayExceedCap`): an accepted offer is a binding sale. The claims count
+  for the carts beside them, which the incumbent refuses at the cap.
 - Each order appends `ordering.order.created` and
   `ordering.order.line-item-amounts-published` at the start of its own stream,
   with the fact's tenant, audit and trace. A claim that reaches a seller's cap
-  appends their `ordering.seller-capacity.reached`.
+  appends their `ordering.seller-capacity.reached`, and one beyond it no more.
+
+For single-card blueprints, the plan reads the optional Catalog printing label
+once before claiming stock. A nonblank label is copied unchanged as
+`cardVariant`; missing, unknown, non-text or other-blueprint values leave that
+field out and do not hold the reaction.
 
 The row, the claims, every event and head, the ledger row and the checkpoint
 commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
@@ -75,6 +85,9 @@ tax itself.
 - The postage policy and the shipping rates are read in the fact's transaction.
   The incumbent keeps the rates in a cache, so for as long as an entry lives an
   order of its may still carry rates an operator has replaced.
+- Only the refusals of a committed listing carry the incumbent's message in
+  `event_projection_poison_events`. Every other one has the runner's fixed
+  text, as each row of `event_subscription_applications` has.
 - A wait for inputs is reported as a failed pass, `page refused` in the fixture.
   It reads like any other stall until the inputs arrive or the fact is fifteen
   minutes old.
@@ -123,8 +136,10 @@ clock for the word now. It covers:
 - handback in both directions, commit notifications, and a lost recovery marker
   and an operator's rebuild, which order nothing again
 - each input a fact waits for, and the overdue ones, alone and in a batch
-- purchase limits from pages and claims, and a seller at their cap
-- each refusal, a deferred fact, and retries that stay blocked and that order
+- purchase limits from pages and claims, and a seller who reaches their cap and
+  passes it, alone and in a batch, with carts beside them still refused
+- each refusal with the message of a committed listing's, a deferred fact, and
+  retries that stay blocked and that order
 - a ledger write that fails after the appends and rolls everything back
 - generated offers and batches under a stored postage policy and stored rates
 
@@ -151,5 +166,6 @@ Beside the grants every group needs, the target role of either needs:
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,
-  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages` and
+  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages`,
+  `ordering_catalog_card_variants` and
   `platform_policy_documents`

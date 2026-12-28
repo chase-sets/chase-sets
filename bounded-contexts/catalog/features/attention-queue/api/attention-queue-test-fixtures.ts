@@ -12,7 +12,7 @@ import {
 
 // Serialized attention read models as the daily route loader receives them from
 // the API — the shape `assembleCatalogAttentionQueue` produces, built directly so
-// loader and render tests can express exact items without the six source-row
+// loader and render tests can express exact items without the seven source-row
 // fixtures. Counts, coverage and freshness come from the same derivation the
 // assembler uses, so a fixture is internally consistent by construction.
 

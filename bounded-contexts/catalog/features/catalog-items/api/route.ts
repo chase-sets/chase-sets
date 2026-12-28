@@ -10,6 +10,7 @@ import {
 } from "./runtime";
 import type { ExpectedStreamVersion } from "@chase-sets/event-core/storage";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { parseTextListBoundary } from "../../../support/authoring-support/authored-input-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { CatalogDomainError, type LocalizedTextMap } from "../../../support/runtime-support/common";
@@ -47,9 +48,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
         type: "CreateCatalogItem",
         itemId,
         languageCode: body.languageCode,
-        title: toLocalizedTextMap(body.title),
-        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle) : null,
-        description: toLocalizedTextMap(body.description ?? ""),
+        title: toLocalizedTextMap(body.title, "title"),
+        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle, "subtitle") : null,
+        description: toLocalizedTextMap(body.description, "description"),
       },
       context,
     });
@@ -293,9 +294,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       command: {
         type: "ReviseCatalogItemMetadata",
         languageCode: body.languageCode,
-        title: toLocalizedTextMap(body.title),
-        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle) : null,
-        description: body.description === undefined ? undefined : toLocalizedTextMap(body.description),
+        title: toLocalizedTextMap(body.title, "title"),
+        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle, "subtitle") : null,
+        description: body.description === undefined ? undefined : toLocalizedTextMap(body.description, "description"),
       },
       context,
     });
@@ -312,7 +313,7 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       streamId: `catalog.item-${itemId}`,
       command: {
         type: "SetCatalogItemTags",
-        tags: body.tags,
+        tags: parseTextListBoundary(body.tags, "tags"),
       },
       context,
     });
@@ -329,7 +330,7 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       streamId: `catalog.item-${itemId}`,
       command: {
         type: "SetCatalogItemImageUrls",
-        imageUrls: body.imageUrls,
+        imageUrls: parseTextListBoundary(body.imageUrls, "imageUrls"),
       },
       context,
     });
@@ -675,17 +676,25 @@ function toOptionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function toLocalizedTextMap(value: unknown): LocalizedTextMap {
+/** The text a request sends as `name`: a text is the English one, and nothing is a blank one. */
+function toLocalizedTextMap(value: unknown, name: string): LocalizedTextMap {
   if (value && typeof value === "object" && "defaultLocale" in value && "values" in value) {
+    const { values } = value;
+    if (
+      !values ||
+      typeof values !== "object" ||
+      Array.isArray(values) ||
+      !Object.values(values).every((text) => typeof text === "string")
+    ) {
+      throw new CatalogDomainError(`${name}.values must hold a text for each locale.`);
+    }
     return value as LocalizedTextMap;
   }
+  if (value !== undefined && value !== null && typeof value !== "string") {
+    throw new CatalogDomainError(`${name} must be text, or a defaultLocale with values.`);
+  }
 
-  return {
-    defaultLocale: "en",
-    values: {
-      en: String(value ?? ""),
-    },
-  };
+  return { defaultLocale: "en", values: { en: value ?? "" } };
 }
 
 export function toImageFallback(value: unknown): CatalogItemImageFallback {

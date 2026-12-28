@@ -432,6 +432,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
 
   const retainedPromotionPlanReconstructionScenarios = [
     "asset",
+    "refused-address",
     "multiple-profiles",
     "explicit-draft",
     "legacy-missing-fallback",
@@ -440,7 +441,11 @@ describeDb("promotion target exclusion through real Catalog services", () => {
   it.each(retainedPromotionPlanReconstructionScenarios)(
     "reconstructs retained %s plans before reusing their target",
     async (scenario) => {
-      const retained = await retainedPlan("reconstruction-A");
+      const refusedAddress = "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg";
+      const retained =
+        scenario === "refused-address"
+          ? await retainedPlan("reconstruction-A", undefined, { sourceImageUrls: [refusedAddress] })
+          : await retainedPlan("reconstruction-A");
       const productAssetSet =
         scenario === "asset"
           ? await normalizeProductAssetSet({
@@ -470,6 +475,8 @@ describeDb("promotion target exclusion through real Catalog services", () => {
         providerProfileVersion: retained.profile,
         catalogMapping: await loadCatalogItemPromotionProfile(retained.deps, retained.profile.profile),
         productAssetSet,
+        // As the releases before the host check planned it.
+        ...(scenario === "refused-address" ? { picturePlan: "unchecked" as const } : {}),
         promoteAsDraft: scenario === "explicit-draft",
       });
       if (result.status !== "planned") throw new Error(JSON.stringify(result.diagnostics));
@@ -530,6 +537,8 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       ).resolves.toMatchObject({ catalogItemId: retained.targetId });
       const after = await readCompleteStream(store, { streamId: `catalog.item-${retained.targetId}` });
       expect(after.slice(0, prefix.length)).toEqual(prefix);
+      expect(JSON.stringify(prefix).includes(refusedAddress)).toBe(scenario === "refused-address");
+      expect(JSON.stringify(after.slice(prefix.length))).not.toContain(refusedAddress);
       const fallbackWrites = after
         .slice(prefix.length)
         .filter((event) => event.eventType === "catalog.catalog-item.image-fallback-set");
