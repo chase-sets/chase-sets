@@ -1447,6 +1447,14 @@ async fn operator_pages() {
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
 
+/// A refused intake form in a browser, with and without its script: what was typed stays, and the
+/// page starts at the refusal.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for return intake changes"]
+async fn return_intake_refusals() {
+    exercise_browser("../scripts/smoke-return-intake.mjs", "refusals").await;
+}
+
 /// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
 fn only_reads(calls: &Calls, opened: &[(&str, Value)]) {
     let draws = |call: &Call| {
@@ -9485,6 +9493,55 @@ async fn a_refused_station_form_keeps_what_was_typed_and_asks_for_the_photos_aga
     assert!(form.contains(r#"name="reason" value="Label found""#), "{form}");
     let form = intake_form(&html, "unidentified");
     assert!(form.contains(r#"name="owner" value="Fulfillment""#) && !form.contains(again), "a form not sent is new: {form}");
+}
+
+/// The tag that starts the page's focus, and there is only one.
+fn focused(html: &str) -> &str {
+    assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+    let at = html.find(" autofocus").unwrap();
+    &html[html[..at].rfind('<').unwrap()..at]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_starts_the_page_at_its_refusal() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let (_, _, html) = pilot.send(get(STATION, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="facilityId""#), "{html}");
+    let (_, _, html) = pilot.send(get(scanned, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="identifier""#), "ready for the next scan: {html}");
+
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-REFUSED");
+    for at in [scanned, STATION] {
+        let (status, _, html) = pilot.send(post_multipart(at, "intake-manager", None, &fields, &photo)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn a_station_form_past_its_whole_limit_says_that_nothing_was_kept() {
+    let pilot = Pilot::new().await;
+    let at = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-1");
+    let (head, body) = post_multipart(at, "intake-manager", None, &fields, &photo).into_parts();
+    let sent = body.collect().await.unwrap().to_bytes();
+    // Without its last boundary the photo goes on, past where the form is read no further.
+    let start = sent.slice(..sent.len() - 8);
+    let more = std::iter::repeat_n(bytes::Bytes::from(vec![b'p'; 1 << 20]), 170);
+    let pieces = std::iter::once(start).chain(more).map(Ok::<_, std::convert::Infallible>);
+    let body = Body::from_stream(futures_util::stream::iter(pieces));
+
+    let (status, _, html) = pilot.send(Request::from_parts(head, body)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let words = "The form was too large, so nothing you entered was kept. Fill it in again with up to 10 photos of 10 MB each.";
+    assert!(html.contains(words) && !html.contains("The photos are too large together."), "{html}");
+    assert!(focused(&html).contains(r#"role="alert""#), "{html}");
+    assert!(intake_form(&html, "complete").contains(r#"name="stationId" value="""#), "{html}");
+    assert!(!html.contains("Add the photos again."), "the whole form is to be filled in, not only its photos: {html}");
+    assert!(pilot.calls_to(RETURN_INTAKE).iter().all(|c| c.method == Method::GET), "nothing is sent");
 }
 
 #[tokio::test]
