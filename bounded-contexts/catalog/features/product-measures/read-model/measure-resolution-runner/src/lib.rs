@@ -93,6 +93,9 @@ pub struct Item {
     pub fields: Value,
     pub rules: Value,
     pub order: Value,
+    /// The Options of the Blueprint's Dimensions that apply only with certain
+    /// other Options.
+    pub applicability: Value,
 }
 
 /// One Product Measure Profile, in the order the resolver tries them.
@@ -189,13 +192,34 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+/// A Dimension and the Options of it that make the clause hold.
+type Clause = (String, Vec<String>);
+
+/// `applicabilityClauses` of `value.appliesWhen`.
+fn clauses(value: &Value) -> Result<Vec<Clause>, Stop> {
+    each(list(value, "appliesWhen")?.iter().map(|clause| {
+        let options = each(list(clause, "optionIds")?.iter().map(string))?;
+        Ok((text(clause, "dimensionId")?, options))
+    }))
+}
+
+/// `everyClauseHolds`.
+fn every_clause_holds(clauses: &[Clause], selected: &[Selected]) -> bool {
+    clauses.iter().all(|(dimension, options)| {
+        selected
+            .iter()
+            .find(|(id, _)| id == dimension)
+            .is_some_and(|(_, option)| !option.is_empty() && options.contains(option))
+    })
+}
+
 #[derive(Debug)]
 struct Dimension {
     id: String,
     required: bool,
     /// Each Option once, in stored order.
     options: Vec<String>,
-    applies_when: Vec<(String, Vec<String>)>,
+    applies_when: Vec<Clause>,
 }
 
 impl Dimension {
@@ -203,10 +227,7 @@ impl Dimension {
         let named = list(rule, "allowedOptions")?.iter();
         let named = each(named.map(|option| text(option, "optionId")));
         let ids = each(list(rule, "allowedOptionIds")?.iter().map(string));
-        let applies_when = each(list(rule, "appliesWhen")?.iter().map(|clause| {
-            let options = each(list(clause, "optionIds")?.iter().map(string))?;
-            Ok((text(clause, "dimensionId")?, options))
-        }));
+        let applies_when = clauses(rule);
         if [named.as_ref().err(), applies_when.as_ref().err()].contains(&Some(&Stop::Poison)) {
             return Err(Stop::Poison);
         }
@@ -222,21 +243,22 @@ impl Dimension {
             applies_when: applies_when?,
         })
     }
-
-    /// `dimensionActive`.
-    fn active(&self, selected: &[Selected]) -> bool {
-        self.applies_when.iter().all(|(dimension, options)| {
-            selected
-                .iter()
-                .find(|(id, _)| id == dimension)
-                .is_some_and(|(_, option)| !option.is_empty() && options.contains(option))
-        })
-    }
 }
 
-/// `enumerateProducts`: every Product the Blueprint's rules allow, the ones
-/// that leave an optional Dimension out included.
+/// `enumerateProducts`: every Product the Blueprint's rules allow whose Options
+/// all apply, the ones that leave an optional Dimension out included.
 fn products(item: &Item) -> Result<Vec<Product>, Stop> {
+    let restricted = item.applicability.as_array().map_or(&[][..], Vec::as_slice);
+    let restricted = each(restricted.iter().map(|option| {
+        let clauses = clauses(option)?;
+        Ok((
+            (text(option, "dimensionId")?, text(option, "optionId")?),
+            clauses,
+        ))
+    }));
+    if restricted.as_ref().err() == Some(&Stop::Poison) {
+        return Err(Stop::Poison);
+    }
     let empty = Value::Object(Map::new());
     let rules = item.rules.as_array().map_or(&[][..], Vec::as_slice);
     let rules = rules
@@ -253,6 +275,14 @@ fn products(item: &Item) -> Result<Vec<Product>, Stop> {
     dimensions.retain(|dimension| !dimension.id.is_empty());
     let mut found = Vec::new();
     visit(item, &dimensions, &order, 0, &mut Vec::new(), &mut found);
+    // An Option's clauses can name a Dimension that comes after its own, so
+    // they are read against whole selections.
+    let restricted = restricted?;
+    found.retain(|product| {
+        restricted.iter().all(|(option, clauses)| {
+            !product.selected.contains(option) || every_clause_holds(clauses, &product.selected)
+        })
+    });
     Ok(found)
 }
 
@@ -269,7 +299,8 @@ fn visit(
         return;
     };
     let dimension = dimensions.iter().find(|dimension| dimension.id == *id);
-    let Some(dimension) = dimension.filter(|dimension| dimension.active(selected)) else {
+    let Some(dimension) = dimension.filter(|d| every_clause_holds(&d.applies_when, selected))
+    else {
         return visit(item, dimensions, order, index + 1, selected, found);
     };
     for option in &dimension.options {

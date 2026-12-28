@@ -12,7 +12,7 @@ has no grant, readiness, session or serving change.
 
 When a Catalog Item is published, a Category is assigned to it or removed from it,
 or one of its Field values is set or cleared, the reaction resolves the measures of
-every Product its Blueprint allows. Each Product takes the snapshot of the first
+every Product its Blueprint allows and whose Options all apply. Each Product takes the snapshot of the first
 active Product Measure Profile it matches (status `active`, or `active-by-field`
 for one that matches Field values), by precedence and then key. The reaction appends
 the result to
@@ -32,6 +32,10 @@ The rows it reads belong to other writers, so a fact first waits until:
 - the item's Blueprint is projected past draft
 - a Product Measure Profile exists
 
+It does not wait for `catalog-dimension-projection`, which writes when an Option
+applies. When a fact is resolved before that projection has applied a change, the
+sweep below publishes the item again.
+
 A wait is transient: the page rolls back, and the next pass tries the fact again. It
 quarantines nothing, and it holds every later fact of the group, as the incumbent's
 does. An item that was removed, is not active or has no Blueprint needs no
@@ -45,8 +49,8 @@ the next pass decides the fact again.
 ## Grants
 
 - Catalog source: SELECT on the event store and its position sequence.
-- Catalog target: SELECT on `catalog_items`, `catalog_blueprints` and
-  `catalog_product_measure_profiles`; SELECT and INSERT on `event_store_events`;
+- Catalog target: SELECT on `catalog_items`, `catalog_blueprints`,
+  `catalog_dimension_options` and `catalog_product_measure_profiles`; SELECT and INSERT on `event_store_events`;
   SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
   ledger, cascade progress, quarantine, generation and marker tables.
@@ -69,8 +73,8 @@ the next pass decides the fact again.
 ## Replay
 
 A replay resolves each item from the rows as they are now, and appends only where
-the latest publication differs. An item whose Blueprint, Categories or matching
-profiles changed since its last publication is therefore published again. A replay
+the latest publication differs. An item whose Blueprint, Options, Categories or
+matching profiles changed since its last publication is therefore published again. A replay
 over current publications appends nothing.
 
 ## Evidence and cutover
@@ -89,10 +93,11 @@ quarantine and the row count of every table through:
 - replays, an operator's rebuild, a stream that moves under the publication, and a
   failure after the append
 - the stalling shapes, applied by the incumbent on handback
-- 120 generated Blueprints, items and profiles
+- 120 generated Blueprints, items and profiles, again with Options that apply only
+  with certain others
 - throws, with retries before and after their cause is corrected
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
-census of stored items, Blueprints, profiles and publications for the stalling shapes
-above, and a check that no stream is blocked. A large Blueprint's publication must
+census of stored items, Blueprints, Options, profiles and publications for the
+stalling shapes above (it rebuilds `catalog-dimension-projection` before this group), and a check that no stream is blocked. A large Blueprint's publication must
 fit the group's 40-second pass limit.

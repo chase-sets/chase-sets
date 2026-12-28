@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { listProductMeasureProfiles } from "./queries";
+import { optionApplicabilitySql, type listProductMeasureProfiles } from "./queries";
 
 /** Raise this when the same inputs resolve to other measures, so that every Blueprint's items are checked again. */
 const sweepVersion = 1;
@@ -15,8 +15,9 @@ export type ProductMeasureSweep = Readonly<{
 }>;
 
 /**
- * The first Blueprint whose items are not all checked against its rules and the profiles that can match it. Changed
- * rules or profiles start its items from the beginning, and items that failed are tried again after an hour.
+ * The first Blueprint whose items are not all checked against its rules, the Options that only apply with certain other
+ * Options, and the profiles that can match it. A change to any of them starts its items from the beginning, and items
+ * that failed are tried again after an hour.
  */
 export async function nextProductMeasureSweep(
   db: PgQueryable,
@@ -26,6 +27,7 @@ export async function nextProductMeasureSweep(
     blueprint_id: string;
     dimension_rules: unknown;
     canonical_dimension_order: unknown;
+    option_applicability: readonly unknown[];
     fingerprint: string | null;
     after_item_id: string;
     failed_items: number;
@@ -36,6 +38,7 @@ export async function nextProductMeasureSweep(
     `SELECT blueprint.blueprint_id,
        blueprint.dimension_rules,
        blueprint.canonical_dimension_order,
+       ${optionApplicabilitySql},
        sweep.fingerprint,
        sweep.after_item_id,
        sweep.failed_items,
@@ -64,6 +67,8 @@ export async function nextProductMeasureSweep(
           profile.match_field_values,
           profile.measure_snapshot,
         ]),
+      // Left out when empty, so that a Blueprint whose Options always apply is not checked again for nothing.
+      ...(row.option_applicability.length > 0 ? [row.option_applicability] : []),
     ];
     const fingerprint = createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
     if (row.fingerprint !== fingerprint || row.retry_due) {

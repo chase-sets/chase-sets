@@ -23,7 +23,12 @@ import {
   type ProductMeasureConfidence,
 } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
-import { fieldValuesFromUnknown, listProductMeasureProfiles, listResolvedProductMeasures } from "../read-model/queries";
+import {
+  fieldValuesFromUnknown,
+  listProductMeasureProfiles,
+  listResolvedProductMeasures,
+  optionApplicabilitySql,
+} from "../read-model/queries";
 import { nextProductMeasureSweep, saveProductMeasureSweep } from "../read-model/sweeps";
 import {
   productMeasuresAreCurrent,
@@ -69,7 +74,15 @@ type CatalogProductRow = Readonly<{
   field_values: unknown;
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
+  option_applicability: unknown;
 }>;
+
+type ApplicabilityClauses = readonly Readonly<{
+  dimensionId?: string;
+  optionIds?: readonly string[];
+}>[];
+
+type OptionApplicability = Readonly<{ dimensionId: string; optionId: string; appliesWhen: ApplicabilityClauses }>;
 
 type ProductSchema = Readonly<{
   canonicalDimensionOrder?: readonly string[];
@@ -78,11 +91,9 @@ type ProductSchema = Readonly<{
     required?: boolean;
     allowedOptions?: readonly Readonly<{ optionId?: string }>[];
     allowedOptionIds?: readonly string[];
-    appliesWhen?: readonly Readonly<{
-      dimensionId?: string;
-      optionIds?: readonly string[];
-    }>[];
+    appliesWhen?: ApplicabilityClauses;
   }>[];
+  optionApplicability: readonly OptionApplicability[];
 }>;
 
 type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
@@ -205,8 +216,8 @@ export type ProductMeasureSweepResult = Readonly<{
 }>;
 
 /**
- * Publishes the measures that a changed Blueprint or a changed profile gives to items that are already published. No
- * event does that: one Blueprint can cover every single of a game. The worker's `catalog.product-measure-sweep` job
+ * Publishes the measures that a changed Blueprint, a changed profile or a change to when an Option applies gives to
+ * items that are already published. No event does that: one Blueprint can cover every single of a game. The worker's `catalog.product-measure-sweep` job
  * runs this in short passes, and the scenario seed runs it to the end. There is no native version of the job.
  *
  * It notices the change by itself and saves its position after every page, so a pass goes on where the last one
@@ -521,7 +532,8 @@ const catalogProductRowSql = `SELECT item.catalog_item_id,
        item.category_ids,
        item.field_values,
        COALESCE(blueprint.dimension_rules, '[]'::jsonb) AS dimension_rules,
-       COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order
+       COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order,
+       ${optionApplicabilitySql}
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint
        ON blueprint.blueprint_id = item.blueprint_id`;
@@ -554,12 +566,13 @@ function enumerateProducts(item: CatalogProductRow) {
         .map((option) => String(option.optionId ?? ""))
         .filter((optionId) => optionId.length > 0)
         .concat((dimension.allowedOptionIds ?? []).map(String)),
-      appliesWhen: (dimension.appliesWhen ?? []).map((clause) => ({
-        dimensionId: String(clause.dimensionId ?? ""),
-        optionIds: (clause.optionIds ?? []).map(String),
-      })),
+      appliesWhen: applicabilityClauses(dimension.appliesWhen),
     }))
     .filter((dimension) => dimension.dimensionId.length > 0);
+  const restrictedOptions = schema.optionApplicability.map((option) => ({
+    ...option,
+    appliesWhen: applicabilityClauses(option.appliesWhen),
+  }));
   const order = (schema.canonicalDimensionOrder ?? dimensions.map((dimension) => dimension.dimensionId)).map(String);
   const products: Array<{
     productId: string;
@@ -585,7 +598,7 @@ function enumerateProducts(item: CatalogProductRow) {
 
     const dimensionId = order[index];
     const dimension = dimensions.find((candidate) => candidate.dimensionId === dimensionId);
-    if (!dimension || !dimensionActive(dimension, selectedOptions)) {
+    if (!dimension || !everyClauseHolds(dimension.appliesWhen, selectedOptions)) {
       visit(index + 1, selectedOptions);
       return;
     }
@@ -600,7 +613,15 @@ function enumerateProducts(item: CatalogProductRow) {
   };
 
   visit(0, []);
-  return products;
+  // An Option's clauses can name a Dimension that comes after its own, so they are read against whole selections.
+  return products.filter(({ selectedOptions }) =>
+    restrictedOptions.every(
+      (option) =>
+        !selectedOptions.some(
+          (selected) => selected.dimensionId === option.dimensionId && selected.optionId === option.optionId,
+        ) || everyClauseHolds(option.appliesWhen, selectedOptions),
+    ),
+  );
 }
 
 function productSchemaFromCatalogProduct(item: CatalogProductRow): ProductSchema {
@@ -615,16 +636,24 @@ function productSchemaFromCatalogProduct(item: CatalogProductRow): ProductSchema
             : ({} as ProductDimension),
         )
       : [],
+    optionApplicability: Array.isArray(item.option_applicability)
+      ? (item.option_applicability as OptionApplicability[])
+      : [],
   };
 }
 
-function dimensionActive(
-  dimension: Readonly<{
-    appliesWhen: readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
-  }>,
+function applicabilityClauses(clauses: ApplicabilityClauses | undefined) {
+  return (clauses ?? []).map((clause) => ({
+    dimensionId: String(clause.dimensionId ?? ""),
+    optionIds: (clause.optionIds ?? []).map(String),
+  }));
+}
+
+function everyClauseHolds(
+  clauses: ReturnType<typeof applicabilityClauses>,
   selectedOptions: readonly { dimensionId: string; optionId: string }[],
 ) {
-  return dimension.appliesWhen.every((clause) => {
+  return clauses.every((clause) => {
     const selectedOptionId = selectedOptions.find((entry) => entry.dimensionId === clause.dimensionId)?.optionId;
     return selectedOptionId ? clause.optionIds.includes(selectedOptionId) : false;
   });

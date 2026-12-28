@@ -117,6 +117,19 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
     );
   }
 
+  /** What the Dimension projection stores when an operator changes only when an Option applies. */
+  async function setAppliesWhen(dimensionId: string, optionId: string, appliesWhen: unknown) {
+    await pool.query(
+      "INSERT INTO catalog_dimensions (dimension_id, key, name) VALUES ($1, $1, $1) ON CONFLICT DO NOTHING",
+      [dimensionId],
+    );
+    await pool.query(
+      `INSERT INTO catalog_dimension_options (dimension_id, option_id, code, applies_when) VALUES ($1, $2, $2, $3)
+       ON CONFLICT (dimension_id, option_id) DO UPDATE SET applies_when = EXCLUDED.applies_when`,
+      [dimensionId, optionId, JSON.stringify(appliesWhen)],
+    );
+  }
+
   async function publishedProducts(item: string) {
     const result = await pool.query<{ ids: string[] }>(
       `SELECT ARRAY(SELECT product ->> 'productId' FROM jsonb_array_elements(payload -> 'products') AS product) AS ids
@@ -172,6 +185,60 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
         ["option-0", "option-1", "option-new"].map((option) => `${item}::form:${option}`),
       );
     expect(await eventCount()).toBe(events + 119);
+  });
+
+  it("publishes again for the items of a Blueprint when only the clauses of an Option it uses change", async () => {
+    const { services } = await setup(4);
+    const company = [{ dimensionId: "company", required: true, allowedOptionIds: ["psa", "bgs"] }];
+    await pool.query(
+      `UPDATE catalog_blueprints SET dimension_rules = dimension_rules || $1::jsonb,
+         canonical_dimension_order = '["form", "company"]' WHERE blueprint_id = 'bp_card'`,
+      [JSON.stringify(company)],
+    );
+    await pool.query(
+      `INSERT INTO catalog_blueprints (blueprint_id, key, name, status, dimension_rules, canonical_dimension_order)
+       VALUES ('bp_other', 'other', 'Other', 'active', $1, '["company"]')`,
+      [JSON.stringify(company)],
+    );
+    await pool.query(
+      "INSERT INTO catalog_items (catalog_item_id, status, blueprint_id) VALUES ('cat_other', 'active', 'bp_other')",
+    );
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 5, resolved: 5 });
+    const products = (...ids: string[]) => ids.map((id) => `cat_0001::form:${id}`);
+    const every = products(
+      "option-0|company:psa",
+      "option-0|company:bgs",
+      "option-1|company:psa",
+      "option-1|company:bgs",
+    );
+    expect(await publishedProducts("cat_0001")).toEqual(every);
+
+    for (const [companies, expected] of [
+      [["bgs"], [every[0], every[1], every[3]]],
+      [["psa"], [every[0], every[1], every[2]]],
+      [null, every],
+    ] as const) {
+      const events = await eventCount();
+      await setAppliesWhen("form", "option-1", companies ? [{ dimensionId: "company", optionIds: companies }] : []);
+      await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 4, resolved: 4 });
+      expect(await publishedProducts("cat_0001")).toEqual(expected);
+      expect(await eventCount()).toBe(events + 4);
+      await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+    }
+    expect((await newestPublications()).get("cat_other")).toMatchObject({ stream_version: 1 });
+  });
+
+  it("does not check a Blueprint again whose Options always apply", async () => {
+    const { services } = await setup(4);
+    await setAppliesWhen("form", "option-0", []);
+    await setAppliesWhen("company", "bgs", [{ dimensionId: "form", optionIds: ["option-0"] }]);
+    await services.sweepProductMeasures(context);
+
+    // What a release that did not read the Options saved for these rules and this profile.
+    const saved = await pool.query<{ fingerprint: string }>(
+      "SELECT fingerprint FROM catalog_product_measure_sweeps WHERE blueprint_id = 'bp_card'",
+    );
+    expect(saved.rows).toEqual([{ fingerprint: "5230571b45e6d4ed55c1c28f814d8eea00b42ac82da1e40022a26c4402157a4a" }]);
   });
 
   it("goes on from its saved position after it stopped, and publishes nothing twice", async () => {
