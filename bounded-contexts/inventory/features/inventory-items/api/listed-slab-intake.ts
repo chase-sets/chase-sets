@@ -1,0 +1,151 @@
+import { createHash } from "node:crypto";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { inventoryDraftListingMessageSchema, listingIdForInventoryDraftRow } from "@chase-sets/inventory-draft-listing";
+import type { AccountId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
+import { assert, InventoryDomainError } from "../../../support/runtime-support/common";
+import { enqueueInventoryDraftListingMessage } from "../../import-batches/api/draft-listing-delivery";
+import { getStorageLocation } from "../../storage-locations/read-model/queries";
+import { classifyInventoryGradedSelection } from "../integrations/catalog/graded-selection";
+import type { InventoryCatalogItemServices } from "../integrations/catalog/runtime";
+import {
+  createInventoryProductDescriptor,
+  parseSelectedOptionsInput,
+  type InventorySelectedOptionEntry,
+} from "../integrations/catalog/versioning";
+import { findCertifiedSlabs, type CertifiedSlab } from "../read-model/certified-slabs";
+import type { InventoryItemServices } from "./runtime";
+
+/** One graded card a seller already sells somewhere else, and what they confirmed about it. */
+export type ListedSlab = Readonly<{
+  accountId: AccountId;
+  /** Names the listing it was read from, so the same listing always comes to the same item. */
+  source: string;
+  catalogItemId: string;
+  selectedOptions: readonly InventorySelectedOptionEntry[];
+  certificationNumber: string;
+  storageLocationId: string;
+  priceUsd: string;
+}>;
+
+/** Why nothing was added: the certificate is on another item, or the storage location or card can't take it. */
+export type ListedSlabRefusal = "certificate" | "location" | "card";
+export type ListedSlabResult =
+  | Readonly<{ outcome: "added"; itemId: string; listingId: string }>
+  | Readonly<{ outcome: "refused"; reason: ListedSlabRefusal }>;
+
+export type ListedSlabServices = Readonly<{
+  /** Which of these certification numbers the account has on any item, also one that is sold out. */
+  readKnownSlabs: (
+    params: Readonly<{ accountId: string; certificationNumbers: readonly string[] }>,
+  ) => Promise<readonly CertifiedSlab[]>;
+  /** Adds one item and asks for its draft listing, together or not at all. A repeat answers with the same item. */
+  addListedSlab: (slab: ListedSlab, context: EventStoreContext) => Promise<ListedSlabResult>;
+}>;
+
+export function createListedSlabServices(
+  deps: Readonly<{
+    db: PgQueryable;
+    catalogItems: Pick<InventoryCatalogItemServices, "getCatalogItem">;
+    items: Pick<InventoryItemServices, "createItem" | "commandHandler">;
+    itemExists: (itemId: string) => Promise<boolean>;
+    transaction: <T>(context: EventStoreContext, work: () => Promise<T>) => Promise<T>;
+  }>,
+): ListedSlabServices {
+  const refused = (reason: ListedSlabRefusal): ListedSlabResult => ({ outcome: "refused", reason });
+
+  /** The exact product and slab these options make of the card, or null when the card can't be one. */
+  async function identify(slab: ListedSlab) {
+    const card = await deps.catalogItems.getCatalogItem(slab.catalogItemId);
+    if (card?.status !== "active") return null;
+    try {
+      const product = createInventoryProductDescriptor({
+        catalogItemId: slab.catalogItemId,
+        productSchema: card.product_schema,
+        selection: parseSelectedOptionsInput(slab.selectedOptions),
+      });
+      const graded = classifyInventoryGradedSelection(card.product_schema, product.selection);
+      return graded.kind === "graded" && graded.gradingCompany && graded.grade
+        ? { ...product, gradingCompany: graded.gradingCompany }
+        : null;
+    } catch (error) {
+      if (error instanceof InventoryDomainError) return null;
+      throw error;
+    }
+  }
+
+  async function add(slab: ListedSlab, context: EventStoreContext): Promise<ListedSlabResult> {
+    const { accountId, certificationNumber } = slab;
+    // Held to the end of the transaction, so two listings of one certificate can't both pass the check below.
+    await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`listed-slabs:${accountId}`]);
+    const id = createHash("sha256")
+      .update(JSON.stringify([accountId, slab.source]))
+      .digest("hex")
+      .slice(0, 32);
+    const itemId = `inv_slab_${id}` as InventoryItemId;
+    const rowId = `imr_slab_${id}`;
+    const added = { outcome: "added", itemId, listingId: listingIdForInventoryDraftRow(rowId) } as const;
+    if (await deps.itemExists(itemId)) return added;
+
+    const location = await getStorageLocation(deps.db, slab.storageLocationId, accountId);
+    if (!location || location.is_archived) return refused("location");
+    const card = await identify(slab);
+    if (!card) return refused("card");
+    const known = await findCertifiedSlabs(deps.db, { accountId, certificationNumbers: [certificationNumber] });
+    if (known.some(({ gradingCompany }) => gradingCompany.toUpperCase() === card.gradingCompany.toUpperCase()))
+      return refused("certificate");
+
+    const message = inventoryDraftListingMessageSchema.safeParse({
+      schemaVersion: "inventory-draft-listing/v1",
+      messageId: rowId,
+      authority: { tenantId: context.tenantId, accountId, performedByUserId: context.audit.performedByUserId },
+      snapshot: {
+        importBatchId: `imb_slab_${id}`,
+        importRowId: rowId,
+        committedAt: new Date().toISOString(),
+        inventoryItemId: itemId,
+        catalogItemId: slab.catalogItemId,
+        productId: card.productId,
+        selectedOptions: [...card.selection],
+        storageLocationId: slab.storageLocationId,
+        storageLocationName: location.name,
+        shipFromCode: location.ship_from_code,
+        shipFromAddress: JSON.parse(JSON.stringify(location.ship_from_address ?? null)),
+        totalQuantity: 1,
+        acquisitionCostAmount: null,
+        priceAmount: slab.priceUsd,
+        priceCurrencyCode: "USD",
+        quantityCap: 1,
+      },
+    });
+    if (!message.success) {
+      // A location without a full address can't send anything, so a listing from there would be refused later.
+      if (message.error.issues.some(({ path }) => /^(?:shipFrom|storageLocation)/u.test(String(path[1]))))
+        return refused("location");
+      throw message.error;
+    }
+    await deps.items.createItem(
+      {
+        accountId,
+        itemIdOverride: itemId,
+        catalogItemId: slab.catalogItemId,
+        selectedOptions: card.selection,
+        certificationNumber,
+        storageLocationId: slab.storageLocationId,
+        totalQuantity: 1,
+      },
+      context,
+    );
+    await enqueueInventoryDraftListingMessage(deps.db, message.data);
+    return added;
+  }
+
+  return {
+    readKnownSlabs: (params) => findCertifiedSlabs(deps.db, params),
+    addListedSlab: async (slab, context) => {
+      assert(context.audit.forAccountId === slab.accountId, "Inventory mutation is not authorized.");
+      assert(/[1-9]/u.test(slab.certificationNumber), "A certification number is required.");
+      return deps.transaction(context, () => add(slab, context));
+    },
+  };
+}
