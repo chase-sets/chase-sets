@@ -840,7 +840,8 @@ pub(crate) async fn act(
     let request = caller.request(Method::POST, &path, CONTEXT).json(&body);
     let intent = form.intent.clone();
     let fallback = fallback(t, &intent);
-    let adjustment_id = (!matches!(intent.as_str(), PREVIEW | REQUEST | RELEASE_HOLD)).then(|| form.adjustment_id.trim().to_owned());
+    let adjustment_id =
+        (!matches!(intent.as_str(), PREVIEW | REQUEST | RELEASE_HOLD)).then(|| form.adjustment_id.trim().to_owned());
     let done = |snapshots: Vec<Adjustment>, receipt: Option<Receipt>, form: CommandForm| Shown {
         form,
         outcome: Some(Outcome { intent: intent.clone(), adjustment_id: adjustment_id.clone(), refusal: None }),
@@ -861,9 +862,7 @@ pub(crate) async fn act(
             }
         },
         RELEASE_HOLD => match send::<Released>(request, fallback).await {
-            Ok((released, receipt)) => {
-                Shown { released: Some(released), ..done(Vec::new(), receipt, CommandForm::default()) }
-            }
+            Ok((released, receipt)) => Shown { released: Some(released), ..done(Vec::new(), receipt, CommandForm::default()) },
             Err(refusal) => {
                 // The hold and the reason typed for it, so a hold that changed can be read and tried again.
                 let form = CommandForm {
