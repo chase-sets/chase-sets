@@ -8,6 +8,7 @@ import {
   assertTrackingWriteBackPayload,
   shipWithoutTrackingOperationKind,
   trackingWriteBackOperationKind,
+  withoutLetterMessage,
   type ClaimedWriteBackOutcome,
   type WriteBackPayload,
   type TrackingWriteBackPayload,
@@ -110,6 +111,8 @@ export async function reserveTrackingWriteBack(
     leaseExpiresAt: string;
     attemptId: string;
     operationKinds?: readonly (typeof trackingWriteBackOperationKind | typeof shipWithoutTrackingOperationKind)[];
+    /** Whether the claimant can send a letter's buyer a message. Any other is handed the letter without one. */
+    letterMessages?: boolean;
   }>,
 ): Promise<ClaimedWriteBackOperation | null> {
   if (input.claimant.claimantKind !== "connector" || input.providerIdentity.providerKey !== "tcgplayer") return null;
@@ -134,11 +137,17 @@ export async function reserveTrackingWriteBack(
   const row = pending.rows[0];
   if (!row) return null;
   const member = mapTrackingRow(row);
+  // The row keeps what was handed out, so the report is held to it and a later claim finds the same letter.
+  const handedOut =
+    member.payload.kind === "ship-without-tracking" && input.letterMessages !== true
+      ? withoutLetterMessage(member.payload)
+      : member.payload;
   const claimed = await db.query<TrackingRow>(
     `UPDATE channel_tracking_writeback_operations
        SET status='in-flight',revision=revision+1,attempt_id=$2,claim_generation=claim_generation+1,
            claimant_kind='connector',claim_owner_id=$3,reservation_id=$4,claimed_until=$5,
-           attempt_count=attempt_count+1,first_claimed_at=COALESCE(first_claimed_at,$6)
+           attempt_count=attempt_count+1,first_claimed_at=COALESCE(first_claimed_at,$6),
+           payload=$8::jsonb,payload_digest=$9
      WHERE operation_id=$1 AND status='pending' AND revision=$7
      RETURNING ${columns}`,
     [
@@ -149,6 +158,8 @@ export async function reserveTrackingWriteBack(
       input.leaseExpiresAt,
       input.reservedAt,
       member.revision,
+      JSON.stringify(handedOut),
+      payloadDigest(handedOut),
     ],
   );
   if (!claimed.rows[0]) throw new OutboundSyncError("stale-fence");
