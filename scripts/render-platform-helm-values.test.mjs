@@ -861,7 +861,7 @@ describe("render platform Helm values", () => {
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
     // Staging lists production's groups first, in the same order, with the payment page still in its place among
-    // them, then its own step.
+    // them, then its own two steps.
     const stagingShared = doksStagingNativeProjectionGroups.filter((group) => group !== "payment-page");
     expect(doksProductionNativeProjectionGroups).not.toContain("payment-page");
     expect(doksStagingNativeProjectionGroups[doksStagingNativeProjectionGroups.indexOf("policy-payments") - 1]).toBe(
@@ -872,14 +872,16 @@ describe("render platform Helm values", () => {
       doksProductionNativeProjectionGroups,
     );
     expect(stagingShared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
-      "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence",
+      "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence," +
+        "wallets,cart-picture,listing-picture,policy-terms,seller-evidence," +
+        "channel-catalog,channel-stock,channel-listing,channel-state,support-return",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // That step needs two databases that production's groups do not.
+    // Those steps need two databases that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
       ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
