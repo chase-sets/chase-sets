@@ -737,6 +737,50 @@ describe("eBay sales", () => {
       expect(await shop.asked()).toEqual({ now: [], times: [["midway", 1]] });
     });
 
+    const undone: [string, (order: Order) => Record<string, unknown>][] = [
+      ["failed", (order) => lineRefund(order, { ...issued, refundStatus: "FAILED" })],
+      ["is no longer listed", (order) => ({ orderPaymentStatus: "PAID", lineItems: order.lineItems })],
+    ];
+    it.each(undone)(
+      "offers an order to pack again when its refund %s before the seller answers",
+      async (_name, now) => {
+        const shop = await recorded("bounced");
+        const order = shop.orders[0]!;
+        await shop.says(lineRefund(order, issued));
+        expect(await shop.held()).toEqual([["bounced", "check-sale"]]);
+        // A read that cannot be understood changes nothing.
+        await shop.says({ ...lineRefund(order, issued), paymentSummary: { refunds: "?" } });
+        expect(await shop.asked()).toEqual({ now: [["bounced", "refunded"]], times: [["bounced", 1]] });
+        await shop.says(now(order));
+        expect(await shop.asked()).toEqual({ now: [], times: [["bounced", 1]] });
+        expect(await shop.attention()).toEqual([]);
+        expect(await shop.ready()).toEqual(["bounced"]);
+      },
+    );
+
+    it.each(undone)("asks once more when a refund %s after the seller answered", async (_name, now) => {
+      const shop = await recorded("bounced");
+      const order = shop.orders[0]!;
+      await shop.says(lineRefund(order, issued));
+      await shop.done();
+      await shop.says(now(order));
+      expect((await shop.asked()).now).toEqual([["bounced", "quantity-changed"]]);
+      expect(await shop.ready()).toEqual([]);
+      await shop.done();
+      await shop.read();
+      expect((await shop.asked()).now).toEqual([]);
+      expect(shop.recorder).toHaveBeenCalledOnce();
+    });
+
+    it("asks about an order that shipping gave up for a refund that did not go through", async () => {
+      const shop = await recorded("given-up");
+      await shop.says(inFull);
+      await shop.says({ orderPaymentStatus: "PAID" });
+      expect((await shop.asked()).now).toEqual([["given-up", "quantity-changed"]]);
+      expect(await shop.ready()).toEqual([]);
+      expect((await shop.told()).map(({ payload }) => payload.status)).toEqual(["active", "refunded"]);
+    });
+
     it("keeps offering an order to pack until its refund is through", async () => {
       const shop = await recorded("slow");
       const order = shop.orders[0]!;

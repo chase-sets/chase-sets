@@ -136,7 +136,30 @@ describe("reading an eBay order page", () => {
         { orderPaymentStatus: "PARTIALLY_REFUNDED", paymentSummary: { refunds: [refund("15.00")] } },
       ],
     ])("does not count %s", (_name, refunds, order, line) => {
+      expect(refunded(refunds, order, line)).not.toBe(true);
+    });
+    const partly = { orderPaymentStatus: "PARTIALLY_REFUNDED" };
+    it.each<[string, unknown, Record<string, unknown>?, Record<string, unknown>?]>([
+      ["a refund that failed", [{ ...refund("15.00"), refundStatus: "FAILED" }], partly],
+      ["a refund its order lists as failed", [refund("15.00")], { ...partly, ...listed("FAILED") }],
+      ["a refund that waits", [waiting("15.00")], partly],
+      ["no refund on a paid order", []],
+      ["no refund on this line, beside one elsewhere", [], { ...partly, ...listed("REFUNDED") }],
+      ["too little, whatever comes of the rest", [refund("5.00"), { ...refund("5.00", "r-2"), refundStatus: "HELD" }]],
+    ])("says so when a line has %s", (_name, refunds, order, line) => {
       expect(refunded(refunds, order, line)).toBe(false);
+    });
+    it.each<[string, unknown, Record<string, unknown>?, Record<string, unknown>?]>([
+      ["a list that is not one", refund("15.00")],
+      ["an order's list that is not one", [refund("15.00")], { paymentSummary: { refunds: {} } }],
+      ["a status nobody knows", [{ ...refund("15.00"), refundStatus: "HELD" }]],
+      ["a refund that may be another that failed", [refund("15.00")], listed("FAILED", {})],
+      ["an amount that cannot be read", [{ ...refund("15.00"), amount: undefined }]],
+      ["a price that cannot be read", [refund("15.00")], {}, { lineItemCost: undefined }],
+      ["a partly refunded order that lists no refund", [], partly],
+      ["an order without its payment status", [], { orderPaymentStatus: undefined }],
+    ])("does not decide from %s", (_name, refunds, order, line) => {
+      expect(refunded(refunds, order, line)).toBeNull();
     });
   });
   it("accepts an empty answer without a list and a line without a SKU", () => {
@@ -349,7 +372,7 @@ describe("what a read of an order line changes", () => {
     const asked = planEbayOrderLine(back, [link], { ...recorded, checked: true });
     expect(asked).toEqual({ ...recorded, detail: "refunded" });
     const answered = { ...recorded, detail: "refunded", checked: true } as const;
-    for (const later of [back, line, { ...back, quantity: 2 }])
+    for (const later of [back, { ...line, refunded: null }, { ...back, quantity: 2 }])
       expect(planEbayOrderLine(later, [link], answered)).toBeNull();
     // A cancellation is noted, and an answer already given stays.
     const both = { ...back, cancelled: true };
@@ -371,6 +394,29 @@ describe("what a read of an order line changes", () => {
     for (const before of [null, stored]) expect(planEbayOrderLine(single, [link], before)).toEqual(noted);
     expect(planEbayOrderLine(single, [link], noted)).toBeNull();
     expect(planEbayOrderLine(line, [link], noted)).toEqual(stored);
+    expect(planEbayOrderLine({ ...line, refunded: null }, [link], noted)).toBeNull();
+    expect(planEbayOrderLine({ ...line, refunded: null, quantity: 2 }, [link], noted)).toEqual({
+      ...noted,
+      quantity: 2,
+    });
+  });
+  it("takes back an unanswered question about a refund that did not go through, and asks again after an answer", () => {
+    for (const state of ["recording", "recorded"] as const) {
+      const sale = { ...stored, state };
+      const asked = { ...sale, detail: "refunded" } as const;
+      expect(planEbayOrderLine({ ...line, refunded: null }, [link], asked)).toBeNull();
+      expect(planEbayOrderLine(line, [link], asked)).toEqual(sale);
+      const changed = { ...sale, detail: "quantity-changed" };
+      expect(planEbayOrderLine({ ...line, quantity: 2 }, [link], asked)).toEqual(changed);
+      // The seller may have put the card back, or shipping has already given the order up.
+      expect(planEbayOrderLine(line, [link], { ...asked, checked: true })).toEqual(changed);
+      expect(planEbayOrderLine(line, [link], asked, true)).toEqual(changed);
+      // Once it is cancelled as well, the sale is over whatever becomes of the refund.
+      expect(planEbayOrderLine(line, [link], { ...asked, cancelled: true })).toBeNull();
+      expect(planEbayOrderLine({ ...line, cancelled: true }, [link], asked)).toEqual({ ...asked, cancelled: true });
+    }
+    const again = { ...stored, state: "recorded", detail: "quantity-changed" } as const;
+    for (const checked of [false, true]) expect(planEbayOrderLine(line, [link], { ...again, checked })).toBeNull();
   });
   it("keeps the recorded amount and asks the seller when eBay later reports another", () => {
     const recorded = { ...stored, state: "recorded" } as const;

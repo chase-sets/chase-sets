@@ -23,14 +23,16 @@ export type Refund = Readonly<{
   reference: unknown;
   amount: number | null;
   failed: boolean;
-  /** Whether the buyer has it, or null when this entry does not say. */
-  issued: boolean | null;
+  standing: "issued" | "not-issued" | "undated" | "unknown";
 }>;
 
 /** eBay gives a refund on an order a status. On a line it only adds a date, once the refund is issued. */
-function issuedOf({ refundStatus, refundDate }: Record<string, unknown>): boolean | null {
-  if (refundStatus !== undefined && refundStatus !== null) return refundStatus === "REFUNDED";
-  return typeof refundDate === "string" && Number.isFinite(Date.parse(refundDate)) ? true : null;
+function standingOf({ refundStatus, refundDate }: Record<string, unknown>): Refund["standing"] {
+  if (refundStatus === "REFUNDED") return "issued";
+  if (refundStatus === "PENDING" || refundStatus === "FAILED") return "not-issued";
+  if (refundStatus !== undefined && refundStatus !== null) return "unknown";
+  if (refundDate === undefined || refundDate === null) return "undated";
+  return typeof refundDate === "string" && Number.isFinite(Date.parse(refundDate)) ? "issued" : "unknown";
 }
 
 /** The refunds in one of eBay's lists, or null when it is not a list. */
@@ -44,7 +46,7 @@ export function refundsIn(list: unknown): readonly Refund[] | null {
       reference: refund.refundReferenceId,
       amount: amount === null ? null : Math.abs(amount),
       failed: refund.refundStatus === "FAILED",
-      issued: issuedOf(refund),
+      standing: standingOf(refund),
     };
   });
 }
@@ -61,21 +63,39 @@ export function sameRefund(one: Refund, other: Refund): boolean | null {
  * does one that names no line. Delivery may stay paid, as it often does for a return. A refund no
  * larger than the delivery may be for the delivery alone, so it does not count either. A refund counts
  * only once eBay says it was issued: until then it may still fail, and the card is still to be sent.
+ * Null when what eBay says is incomplete or cannot be read, which is no reason to change anything.
  */
-export function ebayLineRefunded(order: Record<string, unknown>, line: Record<string, unknown>): boolean {
-  if (order.orderPaymentStatus === "FULLY_REFUNDED") return true;
+export function ebayLineRefunded(order: Record<string, unknown>, line: Record<string, unknown>): boolean | null {
+  const status = order.orderPaymentStatus;
+  if (status === "FULLY_REFUNDED") return true;
   const whole = refundsIn(fields(order.paymentSummary).refunds);
   const parts = refundsIn(line.refunds);
-  if (!whole || !parts?.length) return false;
-  const issued = parts.filter((part) => {
-    // The order's own list may name the same refund, and can then say more of it.
-    if (whole.some((refund) => !refund.issued && sameRefund(refund, part) !== false)) return false;
-    return part.issued ?? whole.some((refund) => sameRefund(refund, part));
-  });
-  const refund = sum(issued.map((part) => part.amount));
+  if (!whole || !parts || typeof status !== "string") return null;
+  if (!parts.length) {
+    const listed = whole.length || (Array.isArray(order.lineItems) && order.lineItems.some(hasRefunds));
+    return status === "PARTIALLY_REFUNDED" && !listed ? null : false;
+  }
   const price = cents(line.discountedLineItemCost ?? line.lineItemCost);
   const { deliveryCost, deliveryDiscount } = fields(order.pricingSummary);
   const discount = optional(deliveryDiscount);
   const delivery = sum([optional(deliveryCost), discount === null ? null : -Math.abs(discount)]);
-  return refund !== null && price !== null && delivery !== null && refund >= price && refund > delivery;
+  if (price === null || delivery === null) return null;
+  const covers = (refunds: readonly Refund[]) => {
+    const refund = sum(refunds.map(({ amount }) => amount));
+    return refund === null ? null : refund >= price && refund > delivery;
+  };
+  const issued = parts.map((part) => issuedIn(whole, part));
+  const surely = covers(parts.filter((_, index) => issued[index]));
+  return surely === false && covers(parts.filter((_, index) => issued[index] !== false)) !== false ? null : surely;
+}
+
+const hasRefunds = (line: unknown) => refundsIn(fields(line).refunds)?.length !== 0;
+
+/** Whether a refund on a line was issued. The order's own list may name the same one and say more of it. */
+function issuedIn(whole: readonly Refund[], part: Refund): boolean | null {
+  const same = whole.filter((refund) => sameRefund(refund, part));
+  const said = [part, ...same].map(({ standing }) => standing);
+  if (said.includes("not-issued")) return false;
+  const unclear = whole.some((refund) => refund.standing !== "issued" && sameRefund(refund, part) !== false);
+  return unclear || said.includes("unknown") ? null : said.includes("issued");
 }
