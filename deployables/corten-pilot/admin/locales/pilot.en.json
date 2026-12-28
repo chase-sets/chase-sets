@@ -39,6 +39,11 @@
     "photos_again": "Add the photos again. They were not kept.",
     "too_large": "The form was too large, so nothing you entered was kept. Fill it in again with up to 10 photos of 10 MB each."
   },
+  "sign_in": {
+    "passkey_unknown": "We don't know this passkey. It may have been removed. Choose another passkey, or sign in another way.",
+    "passkey_refused": "That passkey didn't work with this email. Choose another passkey, or sign in another way.",
+    "passkey_unconfirmed": "We couldn't confirm your passkey. Try again."
+  },
   "terms": {
     "bps_hint": "In hundredths of a percent: 100 is 1%.",
     "utc_hint": "In UTC, like the other dates on this page.",

@@ -2481,13 +2481,16 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
     await expect(asks).toBeVisible();
     assert(await asks.evaluate((el) => el.matches(":modal")), "removing a passkey asks in a modal");
     await inside(asks, "The question");
+    await expect(asks.getByText(/You can still sign in with your password, an email link,/)).toBeInViewport({
+      ratio: 1,
+    });
     if (js) await auditPanel(page, asks, "Remove a passkey", theme);
     await capture(page, "account-passkey-remove-" + width, theme, js);
     await asks.getByRole("button", { name: "Cancel", exact: true }).tap();
     await expect(asks).toBeHidden();
     await removes.last().tap();
     await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
-    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({
+    await expect(main.getByText(/^Your passkey was removed\. You're signed out everywhere else\./)).toBeInViewport({
       ratio: 1,
     });
 
@@ -2517,7 +2520,10 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
 async function addPasskey() {
   const host = origin.replace("127.0.0.1", "localhost");
   const context = await browser.newContext({ baseURL: host, serviceWorkers: "block" });
-  await context.addCookies([{ name: "chase_sets_session", value: "account_owner", url: host }]);
+  await context.addCookies([
+    { name: "chase_sets_session", value: "account_owner", url: host },
+    { name: "chase_sets_color_mode", value: "light", url: host },
+  ]);
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -2534,6 +2540,8 @@ async function addPasskey() {
     },
   });
   const made = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.length;
+  const held = async () =>
+    (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.map((one) => one.credentialId);
   const add = page.getByRole("button", { name: "Add a passkey", exact: true });
 
   await page.goto("/account/security");
@@ -2545,6 +2553,30 @@ async function addPasskey() {
   await add.click();
   await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
   assert.equal(await made(), 1);
+
+  // Another one leaves the first on the device: both are listed, so both must still sign in.
+  const first = await held();
+  await page.goto("/account/security");
+  await add.click();
+  await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
+  assert.equal(await made(), 2, "a second passkey does not replace the first on the device");
+  assert((await held()).includes(first[0]), "the first passkey is still on the device");
+
+  // Auth has neither (this one's answers are made up), so the browser stops offering the one it used.
+  const both = await held();
+  const use = page.getByRole("button", { name: "Use a passkey", exact: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/sign-in?signInIdentifier=collector%40example.test&signInMethod=passkey");
+  await use.click();
+  const unknown = page.getByText(/^We don't know this passkey\. It may have been removed\./);
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-320", "light");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-1280", "light");
+  await expect.poll(made, { message: "the browser forgets a passkey Auth does not have" }).toBe(1);
+  assert(both.includes((await held())[0]), "only that one");
+  await expect(use).toBeEnabled();
   await context.close();
 }
 /** From an accepted offer to its order and from the order to its payment, with the time left to pay. */
