@@ -44,9 +44,10 @@ export async function shoppingRows(bench: Bench) {
     bench,
     "what goes to Google",
     all,
-    [total, eligible, excluded, excluded, failed, disapproved, pendingDelete, stale, nearingRefresh]
-      .concat(feeds.pendingDiagnostics, 100, 25)
-      .join(),
+    [
+      ...[total, eligible, excluded, excluded, failed, disapproved, pendingDelete, stale, nearingRefresh],
+      ...[feeds.pendingDiagnostics, 100, 25],
+    ].join(),
     ({ summary: of, limit, refreshWindowDays }) => [
       ...[of.totalRows, of.eligibleRows, of.excludedRows, of.attentionRows, of.failedRows, of.disapprovedRows],
       ...[of.pendingDeleteRows, of.staleRows, of.nearingRefreshRows, of.pendingDiagnosticsRows],
