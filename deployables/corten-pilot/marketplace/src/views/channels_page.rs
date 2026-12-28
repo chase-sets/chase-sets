@@ -939,7 +939,8 @@ fn EbaySetupPart<'a>(
 }
 
 /// What eBay will not take a new listing with, and the one thing that fixes it: choosing again, or
-/// making one on eBay first when nothing is left there to `choose`.
+/// making one on eBay first when nothing is left there to `choose`. Only what eBay still has can be
+/// fixed there instead.
 #[component(css = ChannelsPage)]
 fn EbaySetupProblems<'a>(
     t: ChannelsMsg,
@@ -950,6 +951,7 @@ fn EbaySetupProblems<'a>(
     choose: bool,
 ) -> impl Render {
     let policies = setup.problems.iter().any(|problem| problem.item != "location");
+    let missing = setup.problems.iter().any(|problem| problem.reason == "missing");
     html! {
         <div class={Callout::WARNING} role="alert">
             <p class={Strong}>{p.ebay_setup_check_title()}</p>
@@ -984,8 +986,14 @@ fn EbaySetupProblems<'a>(
                 }
             </ul>
             <p>{if policies { p.ebay_setup_check_stops_all() } else { p.ebay_setup_check_stops_some() }}</p>
-            if choose { <p>{p.ebay_setup_check_fix(t.ebay_setup_replace())}</p> }
-            <p>{p.ebay_setup_check_fix_on_ebay()}</p>
+            if choose && missing {
+                <p>{p.ebay_setup_check_fix_here(t.ebay_setup_replace())}</p>
+            } else if choose {
+                <p>{p.ebay_setup_check_fix(t.ebay_setup_replace())}</p>
+            } else if missing {
+                <p>{p.ebay_setup_check_fix_new()}</p>
+            }
+            if !missing { <p>{p.ebay_setup_check_fix_on_ebay()}</p> }
         </div>
     }
 }
@@ -1712,6 +1720,11 @@ pub fn EbayNewListingsPage<'a>(
                         <h2 class={PartTitle {}}>{p.ebay_new_setup_waiting(listings.waiting.count)}</h2>
                         <p class={Muted}>{p.ebay_new_setup_waiting_hint()}</p>
                     </section>
+                } else if listings.waiting.count > 0 && listings.needs.is_some() {
+                    <section class={Card}>
+                        <h2 class={PartTitle {}}>{p.ebay_new_held_waiting(listings.waiting.count)}</h2>
+                        <p class={Muted}>{p.ebay_new_held_waiting_hint()}</p>
+                    </section>
                 } else if listings.waiting.count > 0 {
                     <section class={Card}>
                         <div role="status"><h2 class={PartTitle {}}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
@@ -1859,6 +1872,10 @@ fn EbayNewListingsNeed<'a>(p: Pilot, id: &'a str, needs: &'a str) -> impl Render
                             {p.ebay_new_problem_location_action()}
                         </a>
                     </p>
+                }
+                "review" => {
+                    <p>{p.ebay_new_needs_review()}</p>
+                    <p><a class={primary()} href={matches_url(id, false)}>{p.ebay_new_problem_matches_action()}</a></p>
                 }
                 "settings" => {
                     <p>{p.ebay_new_needs_settings()}</p>

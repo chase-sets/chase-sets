@@ -34984,9 +34984,9 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
     let mut view = json!({
         "needs":null,"ready":none,"waiting":none,"refused":none,"problems":[],"withoutPhoto":0,
     });
-    if let Some(needs @ ("access" | "checking" | "matches" | "settings" | "setup")) = id.strip_prefix("ebay_needs_") {
+    if let Some(needs @ ("access" | "checking" | "matches" | "review" | "settings" | "setup")) = id.strip_prefix("ebay_needs_") {
         view["needs"] = json!(needs);
-        if needs == "setup" {
+        if matches!(needs, "checking" | "matches" | "review" | "setup") {
             view["waiting"] = json!({"count":2,"items":[item("lst_1", "Dragonite 4/62", Value::Null, 0)]});
         }
         return Json(view).into_response();
@@ -35099,13 +35099,12 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
         "The return policy you chose now covers only vehicles, not cards.",
         "eBay no longer has the location you paired with Main shelf.",
         "no new cards can be listed on eBay. Cards already there still get price and quantity updates.",
-        "select “Replace selection”",
-        "If you fix it on eBay instead, open this page again afterwards.",
+        "What’s gone can’t be brought back on eBay. Choose another one below, then select “Replace selection”.",
         "Payment policy: No longer on eBay",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
-    assert!(!words.contains("eBay is connected"), "{words}");
+    assert!(!words.contains("eBay is connected") && !words.contains("If you fix it on eBay"), "{words}");
     let form = |html: &str| {
         let fold = html.split("<details").find(|part| part.contains("Change policies and locations")).unwrap().to_owned();
         fold.split('>').next().unwrap().contains("open")
@@ -35124,6 +35123,7 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
     let words = text(&html);
     assert!(words.contains("The eBay location you paired with Main shelf is turned off on eBay."), "{words}");
     assert!(words.contains("no new cards stored there can be listed on eBay"), "{words}");
+    assert!(words.contains("If you fix it on eBay instead, open this page again afterwards."), "{words}");
 
     let html = read("conn_active").await;
     assert!(!text(&html).contains("needs a change") && !form(&html), "{html}");
@@ -35144,6 +35144,11 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
             "First, check what you already have on eBay",
             "/account/channels/ebay/ebay_needs_matches/listings",
         ),
+        (
+            "ebay_needs_review",
+            "tell what some of your eBay listings are",
+            "/account/channels/ebay/ebay_needs_review/listings",
+        ),
         ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
         (
             "ebay_needs_setup",
@@ -35159,6 +35164,9 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
         assert_eq!(text(&html).contains("Nothing to list right now"), id == "ebay_nothing", "{id}");
         let waits = "2 cards are waiting for your eBay setup We’ll list them once it works again.";
         assert_eq!(text(&html).contains(waits), id == "ebay_needs_setup", "{id}: {html}");
+        let waits = "2 cards are waiting to be listed We’ll list them once that’s done.";
+        let held = matches!(id, "ebay_needs_checking" | "ebay_needs_matches" | "ebay_needs_review");
+        assert_eq!(text(&html).contains(waits), held, "{id}: {html}");
         assert!(!text(&html).contains("This takes a few minutes"), "{id}: {html}");
     }
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;

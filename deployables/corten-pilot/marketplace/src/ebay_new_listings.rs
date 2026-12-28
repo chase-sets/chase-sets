@@ -18,7 +18,7 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewListings {
-    /// What the seller does first: `access`, `checking`, `matches`, `settings` or `setup`.
+    /// What the seller does first: `access`, `checking`, `matches`, `review`, `settings` or `setup`.
     pub needs: Option<String>,
     pub ready: Group,
     pub waiting: Group,
