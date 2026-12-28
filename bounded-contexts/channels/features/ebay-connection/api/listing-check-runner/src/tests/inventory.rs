@@ -142,6 +142,7 @@ async fn an_offer_is_read_from_ebays_own_addresses_and_its_sku_is_kept_apart() {
         },
         sold: None,
         sold_out: false,
+        ended: false,
     };
     assert_eq!(offers, [known]);
     assert_eq!(skus, Skus::from([(variation, "a /+#".into())]));
@@ -193,6 +194,36 @@ async fn units_sold_are_read_and_no_stock_is_told_from_a_problem() {
             (false, false),
             "{what}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_listing_that_is_over_is_told_from_one_that_is_up_or_unclear() {
+    let read = async |listing: Value, change: Value| {
+        let [item, offer] = listed();
+        let listing = with(offer["listing"].clone(), &listing);
+        let offer = with(with(offer, &change), &json!({ "listing": listing }));
+        one(&item, offer).await
+    };
+    let none = || json!({});
+    for (listing, change, ended) in [
+        (json!({ "listingStatus": "ENDED" }), none(), true),
+        (json!({ "listingStatus": "EBAY_ENDED" }), none(), true),
+        (none(), json!({ "status": "UNPUBLISHED" }), true),
+        (none(), none(), false),
+        (json!({ "listingOnHold": true }), none(), false),
+        (json!({ "listingStatus": "ANOTHER" }), none(), false),
+        (json!({ "listingStatus": "OUT_OF_STOCK" }), none(), false),
+    ] {
+        let what = format!("{listing} {change}");
+        let seen = read(listing, change).await;
+        assert_eq!(seen.ended, ended, "{what}");
+        // Only one that is over says so, and what an earlier release kept does not.
+        let mut kept = serde_json::to_value(&seen).unwrap();
+        assert_eq!(kept.get("ended"), ended.then_some(&json!(true)), "{what}");
+        kept.as_object_mut().unwrap().remove("ended");
+        let unsaid: Observed = serde_json::from_value(kept).unwrap();
+        assert!(!unsaid.ended && unsaid.offer == seen.offer, "{what}");
     }
 }
 

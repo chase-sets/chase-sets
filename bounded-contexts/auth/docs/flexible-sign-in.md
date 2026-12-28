@@ -50,7 +50,20 @@ A signed-in person adds a passkey with `POST /api/auth/passkeys/register` and `a
 
 Without `addToSignedInUser` the same call registers a new person, whoever the browser acts for. A shopper with a guest checkout gets a new Account like any visitor, and so does somebody who is already signed in. Nothing is added to the guest checkout, its orders or the signed-in User; saving a guest order to an Account stays the guest checkout claim. Every other registration method works the same way.
 
-Nothing removes a sign-in method yet.
+## Seeing And Removing Passkeys
+
+`GET /api/auth/passkeys` lists the signed-in person's own passkeys: Auth's id for each, when it was added and when it last signed them in. It never returns the authenticator's credential id, the public key or the counter. The passkey row is written when it is added and at each sign-in, so its last write after that is its last use.
+
+`POST /api/auth/passkeys/:id/remove` removes one. It needs what adding one needs, the person's own Auth Session started within the last 10 minutes, and like a password change it is refused without our own `Origin`.
+
+- The only way to sign in stays (`409 last_sign_in_method`). Another way is another passkey, a password, an email address the person has confirmed, which can receive a link, or a linked login whose provider this host has configured and whose ownership claim Identity confirms. An address nobody confirmed does not count, because the link may go to somebody else. A phone code does not count either: Auth cannot tell whether this host sends text messages.
+- The check and the removal are one transaction, and a User's removals take turns on an advisory lock, so two at once cannot remove the last two passkeys. Removing a passkey is the only thing that takes a way to sign in away.
+- The removal then ends every other live Session of that User and voids their unfinished Account selections, as a password change does. A Session does not record which passkey started it. Agent grants stay.
+- A sign-in that overlaps the removal looks for the passkey again after it starts and ends its own Session if it is gone. It answers as for a passkey Auth never knew.
+- Removing the last passkey turns the `passkey` Authentication Method off in Identity with `identity.user.auth-method-disabled`. Identity keeps the ids of the passkeys a User ever registered; nothing signs in with them.
+- The same request can be sent again, and finishes a removal that failed part way. A passkey that is not the person's, or is already gone, gets the same answer and changes nothing.
+
+The authenticator keeps its own copy, so a phone or password manager may still offer a removed passkey until the person deletes it there.
 
 ## Phone Code
 

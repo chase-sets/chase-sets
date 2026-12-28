@@ -181,7 +181,8 @@ describe("reported-content-target-action-partition", () => {
     }
     const profile = harness();
     await expectRejected(
-      await profile.post("account-profile", `acc_${marker}`, JSON.stringify({ action: "dismiss" })),
+      // No Account id has a space. Letters, digits and underscores alone would name a real one.
+      await profile.post("account-profile", `acc_${marker} 1`, JSON.stringify({ action: "dismiss" })),
       "invalid-target-id",
     );
     const listing = harness();

@@ -438,6 +438,29 @@ describe("Sandbox inventory and offer observations", () => {
         supported: false,
       });
   });
+  it("says which listings are over, without undoing what the seller reviewed", async () => {
+    const read = async (listing: object, changes: object = {}) =>
+      (
+        await discover(items, {
+          total: 1,
+          offers: [{ ...published, ...changes, listing: { ...published.listing, ...listing } }],
+        })
+      )[0]!;
+    for (const over of [
+      await read({ listingStatus: "ENDED" }),
+      await read({ listingStatus: "EBAY_ENDED" }),
+      await read({}, { status: "UNPUBLISHED" }),
+    ]) {
+      expect(over.ended).toBe(true);
+      const { ended: _, ...unsaid } = over;
+      expect(scan([over], []).screen.rows).toMatchObject([{ ended: true }]);
+      expect(scan([over], []).scan).toEqual(scan([unsaid], []).scan);
+    }
+    for (const up of [await read({}), await read({ listingOnHold: true }), await read({ listingStatus: "ANOTHER" })]) {
+      expect(up).not.toHaveProperty("ended");
+      expect(scan([up], []).screen.rows[0]).not.toHaveProperty("ended");
+    }
+  });
   it("rejects a changing total or a short, empty or overlapping page even with a next link", async () => {
     const full = Array.from({ length: 100 }, (_, i) => ({ sku: String(i) }));
     for (const [first, last] of [

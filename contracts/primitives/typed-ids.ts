@@ -177,3 +177,30 @@ export function parseUserId(value: string): UserId {
   }
   return value as UserId;
 }
+
+/**
+ * Reads any Account id Identity can hold. The platform administrator, the system Account and seeded Accounts have
+ * named ids, and a platform administrator can name the Accounts they create. Identity refuses to create any other.
+ */
+export function parseAccountId(value: string): AccountId {
+  if (!/^acc_[A-Za-z0-9_-]{1,128}$/.test(value)) {
+    throw new Error("Expected an 'acc_' id followed by 1 to 128 letters, digits, underscores and hyphens.");
+  }
+  return value as AccountId;
+}
+
+/**
+ * Reads any Shipment id Fulfillment can hold: 26 ULID characters or a seed's name. Fulfillment derives a Shipment's
+ * characters from its Order, so unlike a minted ULID they need not start with a time a ULID can hold.
+ */
+export function parseShipmentId(value: string): ShipmentId {
+  if (!/^shp_(?:[0-9A-HJKMNP-TV-Z]{26}|seed_[a-z0-9_]{1,128})$/.test(value)) {
+    throw new Error("Expected a 'shp_' id of 26 ULID characters or a seeded name.");
+  }
+  return value as ShipmentId;
+}
+
+/** Reads any Order id Ordering can hold: a ULID, or a seed's name. */
+export function parseOrderId(value: string): OrderId {
+  return /^ord_seed_[a-z0-9_]{1,128}$/.test(value) ? (value as OrderId) : parseStrictTypedUlid(value, "ord");
+}

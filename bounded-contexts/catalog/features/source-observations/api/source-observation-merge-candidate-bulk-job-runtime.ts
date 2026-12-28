@@ -25,6 +25,7 @@ import {
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
 import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import { recordBulkReviewWorkUnitTelemetry } from "./providers/provider-option-queries";
+import { bulkReviewProgressWhileUnitsAreOpen } from "./source-observation-bulk-review-progress";
 import {
   bulkProgress,
   createSourceObservationWorkUnitSideEffectRunner,
@@ -477,33 +478,17 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
     return reconciled;
   }
 
-  // What the job says once one of its units ended, asked in the transaction that
-  // ended the unit and holds the job's row. While another unit is open, that is
-  // one more than its row says, so a job costs the same per unit however many it
-  // has. The unit that leaves none open reads them all, for the complete result.
+  // What the job says once one of its units ended.
   async function parentUpdateAfterWorkUnit(
     queryable: PgQueryable,
     job: CatalogMergeCandidateBulkJob,
     ended: CatalogMergeCandidateBulkUnitResult,
   ) {
-    const open = await queryable.query<{ progress: unknown }>(
-      `SELECT progress
-       FROM catalog_source_observation_bulk_review_jobs
-       WHERE job_id = $1
-         AND EXISTS (
-           SELECT 1
-           FROM catalog_source_observation_bulk_review_work_units
-           WHERE job_id = $1
-             AND state IN ('queued', 'running')
-         )`,
-      [job.jobId],
-    );
-    const row = open.rows[0];
-    if (!row) {
+    const stored = await bulkReviewProgressWhileUnitsAreOpen(queryable, job.jobId);
+    if (!stored) {
       return parentUpdateFromWorkUnits(queryable, job);
     }
 
-    const stored = parseJsonField<BulkSourceObservationProgress>(row.progress, "progress");
     const counts = stored.completed === 0 ? noOutcomes : stored.counts;
     if (!counts) {
       // A worker of an earlier release wrote the progress, without its counts.

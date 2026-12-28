@@ -4,8 +4,10 @@ use chase_sets_channels_desired_state_runner::{
     compose::{self, Composed, Connection, Listing, Reference, Settings, compose},
     link::Link,
 };
+use chase_sets_channels_ebay_setup_check_runner::problems::{Problem, stops};
 use chase_sets_channels_ebay_setup_runner::Selection;
 use chase_sets_projection_runner::js;
+use std::collections::HashSet;
 
 /// eBay's category for a single trading card, raw or graded.
 pub const SINGLE_CARDS: &str = "183454";
@@ -60,7 +62,20 @@ pub struct Scope {
     pub connection: Connection,
     pub settings: Settings,
     pub setup: Selection,
+    /// What the last check of the setup found wrong with it.
+    pub problems: Vec<Problem>,
     pub scan: Scan,
+    /// The certificates of the graded cards the last check saw for sale on eBay.
+    pub listed: HashSet<String>,
+}
+
+/// Why a listing cannot be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// Only the seller's eBay setup is in the way.
+    Setup,
+    /// Anything else: the page that shows a seller what asks the incumbent.
+    Other,
 }
 
 /// Everything eBay needs for a listing it does not have yet, apart from its photos
@@ -83,9 +98,18 @@ pub struct New {
     pub policies: [String; 3],
 }
 
-/// The listing as eBay would get it now (`judgeNewEbayListing`). None while something stops
-/// it: the page that shows a seller what, and in which order, asks the incumbent.
-pub fn judge(scope: &Scope, facts: &Facts) -> Option<New> {
+/// The listing as eBay would get it now, or what stops it (`judgeNewEbayListing`).
+pub fn judge(scope: &Scope, facts: &Facts) -> Result<New, Stopped> {
+    let listing = described(scope, facts).ok_or(Stopped::Other)?;
+    // Last, so a listing that something else stops too is not kept for this.
+    if stops(&scope.problems, &listing.location) {
+        return Err(Stopped::Setup);
+    }
+    Ok(listing)
+}
+
+/// The listing without regard to what is wrong with the setup.
+fn described(scope: &Scope, facts: &Facts) -> Option<New> {
     let Scope { setup, scan, .. } = scope;
     let Facts {
         listing, item_id, ..
@@ -96,7 +120,12 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Option<New> {
             .iter()
             .any(|p| scan.held_products.contains(p))
         || (scan.assigned.iter()).any(|known| known.link.inventory_item_id == *item_id);
-    if known {
+    let graded = listing.graded.as_ref();
+    let said = |member: &str| graded.and_then(|card| card[member].as_str());
+    let certificate = condition::certificate(said("certificationNumber"));
+    let certificate = condition::identifying(certificate.as_deref());
+    // A certificate names one physical card, so stock added since the check is found by it too.
+    if known || certificate.is_some_and(|slab| scope.listed.contains(slab)) {
         return None;
     }
     // Prices, quantities and the seller's own rules are the ones every later update follows.
@@ -121,7 +150,6 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Option<New> {
     let summary = summary.as_deref().unwrap_or_default();
 
     let options = condition::chosen(&listing.options);
-    let graded = listing.graded.as_ref();
     if price < LEAST || (graded.is_none() && options.is_empty()) {
         return None;
     }
@@ -135,13 +163,15 @@ pub fn judge(scope: &Scope, facts: &Facts) -> Option<New> {
     let condition = condition::of(&options, graded.is_some())?;
     let mut pairs = setup.locations.iter();
     let pair = pairs.find(|pair| facts.storage.as_ref() == Some(&pair.storage))?;
-    let policy = |kind: &str| Some(setup.policies.get(kind)?.id.clone());
+    let policy = |kind: &str| {
+        let mut policies = setup.policies.iter();
+        policies
+            .find(|(known, _)| known == kind)
+            .map(|(_, policy)| policy.id.clone())
+    };
 
-    let said = |member: &str| graded.and_then(|card| card[member].as_str());
     let slab = said("gradingCompany").zip(said("grade"));
     let slab = slab.map(|(company, grade)| format!("{company} {grade}"));
-    let certificate = condition::certificate(said("certificationNumber"));
-    let certificate = condition::identifying(certificate.as_deref());
     let (card, number) = numbered(name).map_or((name, None), |(card, no)| (card, Some(no)));
     let mut lines = vec![name];
     for line in [subtitle, summary] {

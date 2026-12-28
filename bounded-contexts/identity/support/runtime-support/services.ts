@@ -11,6 +11,7 @@ import type { AccountCapabilityCatalog } from "../../features/account-capabiliti
 import type { CapabilityAdministrationAuthority } from "../../features/account-capabilities/api/authority";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createAccountRuntime } from "../../features/accounts/api/runtime";
+import type { AccountWalletReader } from "../../features/accounts/api/account-closure";
 import { createIdentityListingActivationAuthority } from "../../features/accounts/api/listing-activation-authority";
 import {
   createIdentityOwnerEpochs,
@@ -137,6 +138,8 @@ export type IdentityHostPorts = Readonly<{
   accountCapabilityRegistry?: AccountCapabilityCatalog;
   addressVerificationProvider?: PostageLabelProvider | null;
   identitySourceTopology?: IdentitySourceTopology;
+  /** Settlement's word on what an account's Wallet holds. Unbound, an account closes only for enforcement. */
+  accountWallet?: AccountWalletReader;
 }>;
 
 export function createIdentityServices(pool: PgTransactionalPool, ports: IdentityHostPorts): IdentityServices {
@@ -180,7 +183,7 @@ export function createIdentityServices(pool: PgTransactionalPool, ports: Identit
     addressVerificationProvider: ports.addressVerificationProvider,
   } as const;
 
-  const accounts = createAccountRuntime(deps);
+  const accounts = createAccountRuntime(deps, ports.accountWallet);
   const accountCapabilities = createAccountCapabilityRuntime(deps, {
     authority: ports.capabilityAdministrationAuthority,
     registry: ports.accountCapabilityRegistry ?? [],

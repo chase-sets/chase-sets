@@ -302,7 +302,12 @@ groups! {
         reaction: PaymentCapture,
         streams: &[];
     "offer-accept" => chase_sets_ordering_offer_acceptance_runner,
+        group: Acceptance, replay: REPLAY,
         reaction: OfferAcceptance,
+        streams: &[];
+    "offer-batch-end" => chase_sets_ordering_offer_acceptance_runner,
+        group: Ended, replay: ENDED_REPLAY,
+        reaction: EndedBatches,
         streams: &[];
     "offer-work" => chase_sets_marketplace_managed_offer_request_runner,
         reaction: ManagedOfferRequest,

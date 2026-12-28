@@ -1770,7 +1770,7 @@ export function createBulkReviewJobHarness(
     progress: {
       phase: "queued",
       completed: 0,
-      total: options.progressTotal ?? 0,
+      total: options.progressTotal ?? count,
       currentName: null,
       status: null,
     },
@@ -1950,6 +1950,11 @@ export function createBulkReviewJobHarness(
               },
             ] as T[],
           };
+        }
+
+        if (sql.includes("SELECT progress") && sql.includes("state IN ('queued', 'running')")) {
+          const open = [...workUnits.values()].some((unit) => unit.state === "queued" || unit.state === "running");
+          return { rowCount: open ? 1 : 0, rows: (open ? [{ progress: job.progress }] : []) as T[] };
         }
 
         if (sql.includes("WITH terminal_unit")) {
