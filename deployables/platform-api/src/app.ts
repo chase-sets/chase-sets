@@ -719,11 +719,9 @@ export function createPlatformApiHost(
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
-      ...({
-        offerOrderAdmission: orderingPool
-          ? { kind: "available", port: createOfferOrderAdmission(orderingPool) }
-          : { kind: "not-mounted" },
-      } satisfies Readonly<{ offerOrderAdmission: OfferOrderAdmissionCapability }>),
+      offerOrderAdmission: (orderingPool
+        ? { kind: "available", port: createOfferOrderAdmission(orderingPool) }
+        : { kind: "not-mounted" }) satisfies OfferOrderAdmissionCapability,
       readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
         connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],
