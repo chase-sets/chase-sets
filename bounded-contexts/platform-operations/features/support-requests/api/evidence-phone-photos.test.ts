@@ -80,6 +80,8 @@ function stored(result: SupportEvidenceCanonicalizationResult): Buffer {
 
 const primary = await jpeg(400, 300);
 const gainMap = withSegments(await jpeg(100, 75, "#808080"), segment(0xe1, GAIN_MAP_XMP));
+const second = await jpeg(400, 300, "#3264c8");
+const small = await jpeg(200, 150, "#3264c8");
 
 describe("photos from current phones", () => {
   it("accepts a default 24 megapixel iPhone photo, 5712 x 4284", async () => {
@@ -113,8 +115,6 @@ describe("photos from current phones", () => {
 });
 
 describe("JPEGs that hold other pictures", () => {
-  const second = await jpeg(400, 300, "#3264c8");
-  const small = await jpeg(200, 150, "#3264c8");
   const animated = { kind: "rejected", code: "animated" };
 
   it.each<[string, () => Promise<Uint8Array> | Uint8Array]>([
