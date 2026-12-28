@@ -62,6 +62,17 @@ export const checkedServerExports = new Map([
     "bounded-contexts/pricing",
     new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
   ],
+  [
+    "bounded-contexts/settlement",
+    new Set([
+      "MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
+      "createSettlementBalanceCreditResolver",
+      "createSettlementWalletSpendHoldPort",
+      "createWalletRoutes",
+      "settlementPayoutFeePolicy",
+      "walletAdjustmentLimitsPolicy",
+    ]),
+  ],
 ]);
 
 const checkFile = "scripts/check-structure/server-export-importers.mjs";
