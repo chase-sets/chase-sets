@@ -104,7 +104,7 @@ fn is_known_picture_url(hosts: &[&str], provider: &str, text: &str) -> bool {
     };
     if url.scheme() != "https"
         || url.username() != ""
-        || url.password().is_some()
+        || url.password().is_some_and(|password| !password.is_empty())
         || url.port().is_some()
         || url.fragment().is_some()
         || !url.host_str().is_some_and(|host| hosts.contains(&host))

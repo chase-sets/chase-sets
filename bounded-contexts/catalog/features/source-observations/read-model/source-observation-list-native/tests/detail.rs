@@ -90,6 +90,7 @@ fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
         ("scrydex", "https://user@images.scrydex.com/card.png"),
         ("scrydex", "https://images.scrydex.com:443/card.png"),
         ("scrydex", "https://images.scrydex.com:444/card.png"),
+        ("scrydex", "https://:@images.scrydex.com/card.png"),
         ("scrydex", "https://images.scrydex.com/card.png?x=1"),
         ("scrydex", "https://images.scrydex.com/card.png#x"),
         ("lorcast", "https://cards.lorcast.io/card.png?abc"),
@@ -100,7 +101,7 @@ fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
             "normalized": {"imageUrls": [url]},
             "source_payload": null,
         });
-        let expected = if url.ends_with("?123") || url.contains(":443/") {
+        let expected = if url.ends_with("?123") || url.contains(":443/") || url.contains("https://:@") {
             Value::String(url.into())
         } else {
             Value::Null
