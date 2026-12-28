@@ -13,6 +13,7 @@ const HOUR_MS = 3_600_000;
 const COMPLETED = "fulfillment.return-shipment.facility-intake-completed.v1";
 const DUPLICATE = "fulfillment.return-shipment.duplicate-intake-scan-observed.v1";
 const RECORDED = "fulfillment.unidentified-return-package.recorded.v1";
+const PACKAGE = "urp_01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
 
 const operator = {
   sessionId: "ses_1",
@@ -149,7 +150,7 @@ async function station() {
       complete: (body: Record<string, unknown>) => post("/rsh_01/complete", body),
       correct: (body: Record<string, unknown>) => post("/rsh_01/corrections", body),
       unidentified: (body: Record<string, unknown>) =>
-        post("/unidentified", { unidentifiedPackageId: "urp_01", ...body }),
+        post("/unidentified", { unidentifiedPackageId: PACKAGE, ...body }),
     },
     tool: {
       complete: (body: Record<string, unknown>) =>
@@ -157,7 +158,7 @@ async function station() {
       correct: (body: Record<string, unknown>) =>
         call("correct-return-intake", { returnShipmentId: "rsh_01", ...body }),
       unidentified: (body: Record<string, unknown>) =>
-        call("record-unidentified-return-package", { unidentifiedPackageId: "urp_01", ...body }),
+        call("record-unidentified-return-package", { unidentifiedPackageId: PACKAGE, ...body }),
     },
   };
 }
@@ -205,6 +206,37 @@ function uploadedAt(photo: ReturnIntakeEvidenceAttachment, ms: number): ReturnIn
     retentionUntil: new Date(ms + RETURN_INTAKE_EVIDENCE_RETENTION_DAYS * 24 * HOUR_MS).toISOString(),
   };
 }
+
+describe("an unidentified package sent twice", () => {
+  it("is recorded once when both sends arrive together", async () => {
+    const at = await station();
+    const receivedAt = typed(Date.now());
+    const sent = unidentified(receivedAt, await at.photo());
+
+    const answers = await Promise.all([at.route.unidentified(sent), at.route.unidentified(sent)]);
+    expect(answers).toEqual([
+      { unidentifiedPackageId: PACKAGE, version: 1 },
+      { unidentifiedPackageId: PACKAGE, version: 1 },
+    ]);
+    expect(at.events(RECORDED)).toHaveLength(1);
+  });
+
+  it("needs no photos again, and never repeats the first custody identifier", async () => {
+    const at = await station();
+    const photo = await at.photo();
+    const sent = unidentified(typed(Date.now()), photo);
+    await at.route.unidentified(sent);
+
+    await expect(at.route.unidentified({ ...sent, evidence: [] })).resolves.toEqual({
+      unidentifiedPackageId: PACKAGE,
+      version: 1,
+    });
+    const other = at.route.unidentified({ ...sent, evidence: [], custodyIdentifier: "CUST-2" });
+    await expect(other).rejects.toThrow("already recorded a different package");
+    await expect(other).rejects.not.toThrow("CUST-1");
+    expect(at.events(RECORDED)).toEqual([expect.objectContaining({ evidence: [photo], custodyIdentifier: "CUST-1" })]);
+  });
+});
 
 describe.each(["route", "tool"] as const)("return intake times through the %s", (via) => {
   it.each([

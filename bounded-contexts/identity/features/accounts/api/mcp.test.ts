@@ -38,6 +38,8 @@ function mcpRequest(arguments_: Record<string, unknown>, requestActor: ResolvedA
   };
 }
 
+const emptyWallet = { currencyCode: "usd", available: "0.00", pending: "0.00", prepaid: "0.00", unfinished: false };
+
 function services(): AccountServices {
   const commandHandler = vi.fn(async ({ command }: { command: { type: string } }) => ({
     version: 2,
@@ -45,6 +47,7 @@ function services(): AccountServices {
   }));
   return {
     commandHandler,
+    wallet: { read: vi.fn(async () => emptyWallet) },
     listAccounts: vi.fn(async () => ({ items: [{ account_id: "acc_1" }], total: 1 })),
     getAccountForRead: vi.fn(async (accountId) => ({
       account_id: accountId,
@@ -146,6 +149,18 @@ describe("identity account MCP handlers", () => {
       "Missing required permission: accounts.manage.",
     );
     expect(fakeServices.commandHandler).not.toHaveBeenCalled();
+  });
+
+  it("closes an account with money in its wallet only for an enforcement reason", async () => {
+    const wallet = { read: vi.fn(async () => ({ ...emptyWallet, prepaid: "20.00" })) };
+    const fakeServices = { ...services(), wallet };
+    const handler = createAccountMcpHandlers(fakeServices).toolHandlers["identity.close-account"]!;
+    const close = (reason: string) =>
+      handler(mcpRequest({ accountId: "acc_1", reason, reference: null }, operatorActor));
+
+    await expect(close("seller-requested")).rejects.toThrow("$20.00 was added by card.");
+    expect(fakeServices.commandHandler).not.toHaveBeenCalled();
+    await expect(close("policy-violation")).resolves.toMatchObject({ status: "closed" });
   });
 
   it("reads the authenticated account profile", async () => {

@@ -226,10 +226,28 @@ describe("Catalog Item publication runtime", () => {
       }),
     ).rejects.toMatchObject({
       code: "publication-precondition",
-      message: "Missing required field values: fld_name, fld_set.",
+      message: "Missing required field values: Card name, Set.",
       missingFieldIds: ["fld_name", "fld_set"],
     });
     expect(harness.appends).toHaveLength(0);
+  });
+
+  it("names the missing fields to a person in a bulk preview, and one without a name by its id", async () => {
+    const harness = await createHarness("current", false, rawItem, {
+      blueprintFieldRules: ["fld_name", "fld_gone", "fld_blank", "constructor"].map((fieldId) => ({
+        fieldId,
+        required: true,
+      })),
+    });
+
+    const preview = await harness.services.previewBulkPublish({ mode: "ids", ids: ["cat_1"] });
+
+    expect(preview.candidates[0]).toMatchObject({
+      outcome: "blocked",
+      reason:
+        "Missing required field values: Card name, unnamed field (fld_gone), unnamed field (fld_blank), unnamed field (constructor).",
+      required_field_ids: ["fld_name", "fld_gone", "fld_blank", "constructor"],
+    });
   });
 
   it("uses aggregate field values when the bulk projection is ahead", async () => {
@@ -246,7 +264,7 @@ describe("Catalog Item publication runtime", () => {
       }),
     ).rejects.toMatchObject({
       code: "publication-precondition",
-      message: "Missing required field values: fld_name.",
+      message: "Missing required field values: Card name.",
       missingFieldIds: ["fld_name"],
     });
     expect(harness.appends).toHaveLength(0);
@@ -348,6 +366,16 @@ describe("Catalog Item publication precondition seam", () => {
   const seamCases: readonly PublishSeamCase[] = [
     { name: "publishes the aligned control", publication: {}, status: 200, appends: 1 },
     {
+      name: "publishes with every required value set when a rule names a field that is gone",
+      publication: {
+        blueprintFieldRules: [{ fieldId: "fld_gone", required: true }],
+        projectedFieldValues: [{ fieldId: "fld_gone", value: "Holo" }],
+        aggregateFieldValues: [{ fieldId: "fld_gone" as never, value: "Holo" }],
+      },
+      status: 200,
+      appends: 1,
+    },
+    {
       name: "refuses a deprecated aggregate blueprint despite forged legacy request fields",
       body: legacyFields,
       publication: { blueprintStatus: "deprecated" },
@@ -365,7 +393,7 @@ describe("Catalog Item publication precondition seam", () => {
         ],
       },
       status: 409,
-      error: preconditionRefusal("Missing required field values: fld_name, fld_set.", ["fld_name", "fld_set"]),
+      error: preconditionRefusal("Missing required field values: Card name, Set.", ["fld_name", "fld_set"]),
       appends: 0,
     },
     {
@@ -392,7 +420,7 @@ describe("Catalog Item publication precondition seam", () => {
         projectedFieldValues: [nameValue],
       },
       status: 409,
-      error: preconditionRefusal("Missing required field values: fld_name.", ["fld_name"]),
+      error: preconditionRefusal("Missing required field values: Card name.", ["fld_name"]),
       appends: 0,
     },
     {
@@ -426,7 +454,7 @@ describe("Catalog Item publication precondition seam", () => {
         projectedBlueprintIds: ["bpr_old", "bpr_card"],
       },
       status: 409,
-      error: preconditionRefusal("Missing required field values: fld_set.", ["fld_set"]),
+      error: preconditionRefusal("Missing required field values: Set.", ["fld_set"]),
       appends: 0,
     },
     {
@@ -501,6 +529,8 @@ type PublishSeamCase = Readonly<{
 }>;
 
 type HarnessBlueprint = Readonly<{ status: string; fieldRules: unknown }>;
+
+const fieldNames = { fld_name: "Card name", fld_set: " Set ", fld_blank: " " };
 
 type HarnessPublication = Readonly<{
   blueprintStatus?: string;
@@ -618,6 +648,7 @@ async function createHarness(
               blueprint_name: blueprint ? "Pokemon Card" : null,
               blueprint_status: blueprint?.status ?? null,
               blueprint_field_rules: blueprint?.fieldRules ?? null,
+              blueprint_field_names: blueprint ? fieldNames : null,
               status: "draft",
               source_providers: [],
               updated_at: "2026-09-05T00:00:00.000Z",
@@ -629,7 +660,13 @@ async function createHarness(
         const blueprint = blueprints[String(params?.[0])];
         return {
           rows: (blueprint
-            ? [{ blueprint_status: blueprint.status, blueprint_field_rules: blueprint.fieldRules }]
+            ? [
+                {
+                  blueprint_status: blueprint.status,
+                  blueprint_field_rules: blueprint.fieldRules,
+                  blueprint_field_names: fieldNames,
+                },
+              ]
             : []) as T[],
         };
       }

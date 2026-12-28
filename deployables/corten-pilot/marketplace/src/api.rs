@@ -5798,6 +5798,23 @@ pub struct SecurityUser {
     pub updated_at: String,
 }
 
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `can_remove` is false
+/// while the one listed is their only way to sign in.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkeys {
+    pub items: Vec<Passkey>,
+    pub can_remove: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkey {
+    pub id: String,
+    pub added_at: String,
+    pub last_used_at: Option<String>,
+}
+
 /// A member of an account (Identity's `Membership`), the fields the team page shows.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -6321,6 +6338,11 @@ pub trait SecurityCalls {
     /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
     /// write's receipt when there is one.
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
+    /// The signed-in user's own passkeys.
+    async fn passkeys(&self) -> Result<Passkeys, ApiError>;
+    /// Remove the signed-in user's passkey `id`, for the browser that sent `headers`. The write's receipt
+    /// when there is one.
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl SecurityCalls for Caller<'_> {
@@ -6336,6 +6358,16 @@ impl SecurityCalls for Caller<'_> {
         // Without it Auth registers a new person.
         body.insert("addToSignedInUser".into(), true.into());
         let req = as_posted(self.request(Method::POST, "/api/auth/passkeys/register", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn passkeys(&self) -> Result<Passkeys, ApiError> {
+        self.read("/api/auth/passkeys", AUTH).await
+    }
+
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError> {
+        let path = format!("/api/auth/passkeys/{}/remove", segment(id));
+        let req = as_posted(self.request(Method::POST, &path, AUTH), headers).json(&serde_json::json!({}));
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
     }
 
@@ -6883,6 +6915,9 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `native` or `channel-only`. An API of an earlier release does not say.
+    #[serde(default)]
+    pub publication_scope: Option<String>,
     /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
     /// `channel-inbound-dark`. `None` when no reason was recorded.
     pub pause_reason: Option<String>,
@@ -6898,6 +6933,12 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// It is sold on the seller's other channels only: Marketplace refuses to publish it and to change
+    /// its price, quantity or limits.
+    pub fn channel_only(&self) -> bool {
+        self.publication_scope.as_deref() == Some("channel-only")
+    }
+
     /// Its item in words, or its id where Catalog has no title for it.
     pub fn name(&self) -> String {
         crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
@@ -12287,7 +12328,7 @@ pub struct EbayOrderToCheck {
     pub inventory_item_id: Option<String>,
     pub quantity: Option<u64>,
     pub sold_at: String,
-    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    /// `unmapped`, `refused`, `in-check`, `cancelled`, `refunded` or `quantity-changed`.
     pub reason: String,
     /// Why Channels could not match an `unmapped` line.
     pub detail: Option<String>,
@@ -12383,9 +12424,25 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// What eBay will not take a new listing with, as Channels found it.
+    pub problems: Vec<EbaySetupProblem>,
+    /// eBay shows something working again that the last check found broken, so it is checked now.
+    pub rechecking: bool,
     /// The seller lets Chase Sets create eBay inventory locations.
     #[serde(rename = "canCreateLocations")]
     pub can_create_locations: bool,
+}
+
+/// A chosen policy or location that stops new eBay listings (`SetupProblem`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbaySetupProblem {
+    /// `fulfillment`, `payment`, `return` or `location`.
+    pub item: String,
+    /// The policy ID, or the eBay location's key.
+    pub key: String,
+    /// `missing` from eBay, or `unusable`: a policy for vehicles only, or a location turned off.
+    pub reason: String,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.

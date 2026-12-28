@@ -1350,6 +1350,7 @@ describe("Discovery category host configuration", () => {
       "reserve-outcome",
       "payment-capture",
       "offer-accept",
+      "offer-batch-end",
       "offer-work",
       "collision-case",
       "measure-publish",
@@ -1381,6 +1382,8 @@ describe("Discovery category host configuration", () => {
       "observe-retry",
       "listing-stock",
       "desired-state",
+      "cancel-refund",
+      "support-refund",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
     const named = (name: string) => ({
@@ -3809,6 +3812,9 @@ describe("Discovery category host supervisor", () => {
     ["offer-accept", {}, false],
     ["offer-accept", { zeroTaxOrders: false }, false],
     ["offer-accept", { zeroTaxOrders: true }, true],
+    ["offer-batch-end", {}, false],
+    ["offer-batch-end", { zeroTaxOrders: false }, false],
+    ["offer-batch-end", { zeroTaxOrders: true }, true],
     ["funding-source", {}, false],
     ["funding-source", { prepaidBalance: false }, true],
     ["funding-source", { prepaidBalance: true }, true],

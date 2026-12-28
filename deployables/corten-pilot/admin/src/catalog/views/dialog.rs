@@ -6,17 +6,20 @@ use corten::{
 use corten_ui::{ComboBox, Picker, Toast, Toaster};
 use platform::{
     buttons::primary,
-    ui::alert::{AlertEmphasis, FailedAlert},
+    ui::alert::{Alert, AlertEmphasis, AlertVariant, FailedAlert},
 };
 
 use crate::{
-    catalog::api::{ReferenceRow, ReferenceType},
+    catalog::api::{AppliesIds, DimensionDetail, ReferenceRow, ReferenceType},
     catalog::form::{
         AttachInput, BlueprintInput, CategoryInput, ComponentInput, DimensionInput, DimensionRuleInput, DimensionRulesInput,
         FieldInput, FieldRuleInput, FieldRulesInput, OptionInput, OrderInput, RefRecordInput, RefTypeInput, ReorderInput,
         TemplateInput,
     },
-    text::{Cat, Pilot},
+    text::{
+        Cat, Pilot,
+        pilot::{CatalogAppliesAnd, CatalogAppliesIs, CatalogAppliesOr},
+    },
     views::{Draft, small},
 };
 
@@ -868,22 +871,147 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
         </form>
     }
 }
-/// An option's add or edit form: its code, a number, and its labels, one row per locale. Add
-/// Label and Remove post the form back to be drawn with a row more or less (no script, nothing
-/// written); the hidden first button is the form's default, so Enter in a field submits it
-/// rather than removing the first row.
+/// What the rules of a dimension's options name.
+#[derive(Default)]
+pub struct RuleNames {
+    /// The dimensions an option may depend on.
+    pub choices: Records,
+    /// Those that one does depend on, with their options.
+    pub named: Vec<DimensionDetail>,
+}
+
+impl RuleNames {
+    /// A dimension's name, or the id of one that could not be read.
+    fn dimension<'a>(&'a self, id: &'a str) -> &'a str {
+        self.find(id).map_or(id, |detail| &detail.dimension.name)
+    }
+
+    fn find(&self, id: &str) -> Option<&DimensionDetail> {
+        self.named.iter().find(|detail| detail.dimension.dimension_id == id)
+    }
+
+    /// The options a clause may name, each with whether it does: the dimension's active ones, and any
+    /// other that the clause names already.
+    fn options<'a>(&'a self, clause: &'a AppliesIds) -> Vec<(&'a str, &'a str, bool)> {
+        let options = self.find(&clause.dimension_id).map_or(&[][..], |detail| &detail.options);
+        let is_named = |id: &str| clause.option_ids.iter().any(|named| named == id);
+        let known = options.iter().filter(|option| option.status == "active" || is_named(&option.option_id));
+        let known = known.map(|option| {
+            let label = if option.label.is_empty() { &option.code } else { &option.label };
+            (option.option_id.as_str(), label.as_str(), is_named(&option.option_id))
+        });
+        let unknown = clause.option_ids.iter().filter(|id| !options.iter().any(|option| option.option_id == **id));
+        known.chain(unknown.map(|id| (id.as_str(), id.as_str(), true))).collect()
+    }
+}
+
+/// When an option applies, in words.
+pub fn applies(p: Pilot, names: &RuleNames, rule: &[AppliesIds]) -> String {
+    fn listed(items: Vec<String>, both: impl Fn(&str, &str) -> String) -> String {
+        match items.split_last() {
+            Some((last, first)) if !first.is_empty() => both(&first.join(", "), last),
+            _ => items.concat(),
+        }
+    }
+    if rule.is_empty() {
+        return p.catalog_applies_always().to_owned();
+    }
+    let clauses = rule.iter().map(|clause| {
+        let options = names.options(clause).into_iter().filter(|(_, _, named)| *named);
+        let options = options.map(|(_, label, _)| label.to_owned()).collect();
+        let options = listed(options, |first, last| p.catalog_applies_or(CatalogAppliesOr { first, last }).to_string());
+        let dimension = names.dimension(&clause.dimension_id);
+        p.catalog_applies_is(CatalogAppliesIs { dimension, options: &options }).to_string()
+    });
+    let clauses = listed(clauses.collect(), |first, last| p.catalog_applies_and(CatalogAppliesAnd { first, last }).to_string());
+    p.catalog_applies_only(&clauses).to_string()
+}
+
+/// When an option applies: a group of boxes for each dimension it depends on, and the choice of one
+/// more. Add and Remove post the form back, as its label rows do.
+#[component(css = CatalogDialog)]
+fn OptionRule<'a, I: Id>(
+    t: Cat,
+    p: Pilot,
+    input: &'a OptionInput,
+    names: &'a RuleNames,
+    errors: &'a Within<'a, I>,
+) -> impl Render {
+    let f = OptionInput::FIELDS;
+    let rule = input.rule();
+    html! {
+        <fieldset class={Labels}>
+            <legend>{p.catalog_applies()}</legend>
+            <p>{if rule.is_empty() { p.catalog_applies_always() } else { p.catalog_applies_all() }}</p>
+            for clause in &rule {
+                let dimension = names.dimension(&clause.dimension_id);
+                <fieldset class={Labels}>
+                    <legend>{dimension}</legend>
+                    <input type="hidden" name={f.rule_dimension} value={&clause.dimension_id}>
+                    <div class={Checks}>
+                        for (option, label, named) in names.options(clause) {
+                            let value = format!("{}={option}", clause.dimension_id);
+                            <label class={Check}>
+                                <input type="checkbox" name={f.rule_option} value={&value} checked={named}>
+                                {label}
+                            </label>
+                        }
+                    </div>
+                    <div>
+                        <button
+                            type="submit"
+                            class={small::outline()}
+                            name={f.rerule}
+                            value={&clause.dimension_id}
+                            formnovalidate
+                        >
+                            {p.catalog_applies_remove(dimension).to_string()}
+                        </button>
+                    </div>
+                </fieldset>
+            }
+            <div class={(Row, RuleRow)}>
+                <RecordPick
+                    label={p.catalog_applies_add()}
+                    typed={t.blueprint_dimension_id()}
+                    choose={p.catalog_choose_dimension()}
+                    name={f.rule_add}
+                    records={&names.choices}
+                    value={&input.rule_add}
+                    errors={errors}
+                />
+                <button type="submit" class={small::outline()} name={f.rerule} value="add" formnovalidate>
+                    {t.dimension_add()}
+                </button>
+            </div>
+        </fieldset>
+    }
+}
+
+/// An option's add or edit form: its code, a number, its labels, one row per locale, and when it
+/// applies. Add Label and Remove post the form back to be drawn with a row more or less (no script,
+/// nothing written); the hidden first button is the form's default, so Enter in a field submits it
+/// rather than removing the first row. A rule that takes combinations away comes back once with what
+/// that does, and is saved when it is submitted again.
 #[component(css = CatalogDialog)]
 pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     add: bool,
     form: &'a Draft<OptionInput>,
+    names: &'a RuleNames,
 ) -> impl Patch {
     let f = OptionInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     let labels = i.labels();
-    let submit = if add { t.dimension_add() } else { t.dimension_save() };
+    let warns = !i.told.is_empty() && i.narrows() && i.warned().is_none();
+    let submit = match (add, warns) {
+        (true, _) => t.dimension_add(),
+        (false, true) => p.catalog_applies_save(),
+        (false, false) => t.dimension_save(),
+    };
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{submit}</button>
@@ -916,6 +1044,17 @@ pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
                     </button>
                 </div>
             </fieldset>
+            <OptionRule t={t} p={p} input={i} names={names} errors={&e} />
+            if !add {
+                <input type="hidden" name={f.seen} value={&i.seen}>
+                <input type="hidden" name={f.told} value={&i.told}>
+            }
+            if warns {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.catalog_applies_narrower()}</strong>
+                    <p>{p.catalog_applies_narrower_effect()}</p>
+                </Alert>
+            }
             <div class={Footer}>
                 <button type="submit" class={primary()}>{submit}</button>
             </div>

@@ -15,6 +15,7 @@ import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
+import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { createListingGatePolicyRoutes } from "./listing-gate-policy-route";
 import { AuthoredTextRejectedError, authoredTextRejectionCodes } from "../../reviews/domain/authored-text-safeguard";
@@ -175,6 +176,8 @@ const table = [
     "bulkPriceUpdateInvalid",
   ],
   ["evidence-invalid", "/account/listings", "createListing", 400, "listing_evidence_invalid", "evidenceInvalid"],
+  ["photos-busy", "/account/listings", "createListing", 503, "listing_photos_busy", "photosBusy"],
+  ["photos-too-slow", "/account/listings", "createListing", 503, "listing_photos_too_slow", "photosTooSlow"],
   [
     "listing-gate-policy-invalid",
     "/listing-gate-policy",
@@ -213,6 +216,10 @@ function tableError(code: (typeof table)[number][0]): Error {
       return new MarketplaceListingBulkPriceUpdatePolicyError("postgres password=secret");
     case "evidence-invalid":
       return new MarketplaceEvidenceGovernanceError("postgres password=secret", "too-many-evidence");
+    case "photos-busy":
+      return new ListingPhotosBusyError();
+    case "photos-too-slow":
+      return new ListingPhotosTooSlowError();
     case "listing-gate-policy-invalid":
       return new MarketplaceListingGatePolicyError("postgres password=secret");
     case "evidence-incomplete":
@@ -430,6 +437,110 @@ describe("safe Listing errors", () => {
       if (code === "fee-quote-stale") expect(body.error.currentQuote).toEqual(quote);
     },
   );
+
+  it.each([
+    "/account/listings?limit=ten",
+    "/account/listings?offset=1.5",
+    "/account/listings?offset=1e19",
+    "/account/listing-inventory?limit=ten",
+    "/account/listings/fee-lock-report?limit=2.5",
+    "/account/listings/lst_1/evidence-coverage?now=tomorrow",
+    "/account/listings/lst_1/evidence-coverage?now=2026-12-01",
+  ])("refuses %s before it reads anything", async (path) => {
+    const call = vi.fn();
+    const response = await buildApp({
+      listSellerListings: call,
+      getSellerListingStatusCounts: call,
+      listSellerInventoryItemSupply: call,
+      listSellerListingFeeLockReport: call,
+      getListingEvidenceCoverage: call,
+    }).request(path);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "invalid_query", message: t("marketplace.features.listings.api.route.error.queryInvalid") },
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("still reads a page, a limit out of range and a moment with its time zone", async () => {
+    const listSellerListings = vi.fn(async () => ({ items: [], total: 0 }));
+    const getListingEvidenceCoverage = vi.fn(async () => ({}) as never);
+    const app = buildApp({
+      listSellerListings,
+      getSellerListingStatusCounts: vi.fn(async () => ({}) as never),
+      getListingEvidenceCoverage,
+    });
+    expect((await app.request("/account/listings?limit=9999&offset=50")).status).toBe(200);
+    expect((await app.request("/account/listings")).status).toBe(200);
+    expect(listSellerListings.mock.calls).toMatchObject([[{ limit: 9999, offset: 50 }], [{ limit: 50, offset: 0 }]]);
+    for (const now of ["2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00-06:00"])
+      expect(
+        (await app.request(`/account/listings/lst_1/evidence-coverage?now=${encodeURIComponent(now)}`)).status,
+      ).toBe(200);
+    expect((await app.request("/account/listings/lst_1/evidence-coverage")).status).toBe(200);
+    expect(getListingEvidenceCoverage.mock.calls).toMatchObject([
+      [{ now: "2026-12-01T00:00:00.000Z" }],
+      [{ now: "2026-12-01T00:00:00-06:00" }],
+      [{ now: undefined }],
+    ]);
+  });
+
+  it("asks for a full photo line to be tried again on every endpoint that works on photos", async () => {
+    const busy = vi.fn().mockRejectedValue(new ListingPhotosBusyError());
+    const app = buildApp({
+      createListing: busy,
+      addListingPhotos: busy,
+      replaceListingPhoto: busy,
+      getListingPhotoJpeg: busy,
+    });
+    const photo = (field: string) => {
+      const form = new FormData();
+      form.set(field, new File(["photo"], "photo.png", { type: "image/png" }));
+      return { method: "POST", body: form };
+    };
+    const listing = "/account/listings/lst_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    for (const [path, init] of [
+      ["/account/listings", jsonRequest()],
+      [`${listing}/photos`, photo("evidence")],
+      [`${listing}/photos/lpho_01ARZ3NDEKTSV4RRFFQ69G5FAW/replace`, photo("listingPhoto")],
+      [`${listing}/photos/lpho_01ARZ3NDEKTSV4RRFFQ69G5FAW/jpeg`, undefined],
+    ] as const) {
+      const response = await app.request(path, init);
+      expect(response.status, path).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe("60");
+      expect(await response.json()).toEqual({
+        error: {
+          code: "listing_photos_busy",
+          message: "Too many photos are being processed right now. Try again in a minute.",
+        },
+      });
+    }
+    expect(busy).toHaveBeenCalledTimes(4);
+  });
+
+  it("says so when photos took too long on every endpoint that takes them", async () => {
+    const slow = vi.fn().mockRejectedValue(new ListingPhotosTooSlowError());
+    const app = buildApp({ createListing: slow, addListingPhotos: slow, replaceListingPhoto: slow });
+    const listing = "/account/listings/lst_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    for (const [path, field] of [
+      ["/account/listings", null],
+      [`${listing}/photos`, "evidence"],
+      [`${listing}/photos/lpho_01ARZ3NDEKTSV4RRFFQ69G5FAW/replace`, "listingPhoto"],
+    ] as const) {
+      const form = new FormData();
+      if (field) form.set(field, new File(["photo"], "photo.png", { type: "image/png" }));
+      const response = await app.request(path, field ? { method: "POST", body: form } : jsonRequest());
+      expect(response.status, path).toBe(503);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "listing_photos_too_slow",
+          message:
+            "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
+        },
+      });
+    }
+    expect(slow).toHaveBeenCalledTimes(3);
+  });
 
   it.each(["Listing not found.", "Inventory item not found."])(
     "redacts a plain create failure even when its message is %s",

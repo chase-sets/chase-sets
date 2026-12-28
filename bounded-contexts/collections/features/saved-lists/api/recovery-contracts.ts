@@ -50,8 +50,3 @@ export type SavedListRecoveryPage = Readonly<{
 
 export type SavedListOperationReference = Readonly<{ operationId: string; revision: number }>;
 export type ConfirmSavedListOperation = SavedListOperationReference & Readonly<{ destination: SavedListDestination }>;
-export type ReserveAnonymousSavedListOperation = Readonly<{
-  intentId: string;
-  destination: SavedListDestination;
-  trackedQuantity: number;
-}>;

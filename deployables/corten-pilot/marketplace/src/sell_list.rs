@@ -1281,7 +1281,14 @@ pub(crate) async fn evidence(
         }
         Done::Status(status) => Err(corten::Error::status(status)),
         Done::Failed(error) => {
-            let message = error.refusal().map_or(failed, str::to_owned);
+            // A browser does not keep a chosen file. It is asked for again unless the listing itself refuses photos.
+            let listing_refused = matches!(error.status(), Some(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND))
+                || error.code() == Some("listing_command_rejected");
+            let message = match error.refusal() {
+                Some(refused) if listing_refused => refused.to_owned(),
+                Some(refused) => format!("{refused} {}", p.sell_list_photo_again()),
+                None => failed,
+            };
             render(&req, session, &config, &headers, surface, &Place::default(), Some(Notice::Refused(message))).await
         }
     }

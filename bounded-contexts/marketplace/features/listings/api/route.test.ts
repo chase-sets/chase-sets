@@ -249,35 +249,38 @@ function createServices(): MarketplaceListingServices {
       updatedAt: "2026-07-13T00:00:00.000Z",
     })),
     getSellerListing: vi.fn(async () => null),
-    getListingEvidenceReadiness: vi.fn(async () => ({
-      policy: {
-        policyId: "pol_1",
-        policyVersion: 2,
-        policyHash: "sha256:test",
-        explanationCodes: ["configured-evidence"],
-        effectiveInterval: { from: "2026-07-13T00:00:00.000Z", until: null },
-      },
-      requirements: {
-        minimumPhotoCount: 1,
-        requiredSlots: [],
-        sellerTrustRequirements: [],
-        buyerAcknowledgment: "none",
-      },
-      coverage: {
-        complete: false,
-        unmetCodes: ["min-photo-count-unmet"],
-        slots: [],
-        activePhotoCount: 0,
-        minimumPhotoCount: 1,
-      },
-      nextActions: [
-        {
-          code: "min-photo-count-unmet",
-          localeKey: "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet",
-          slotIds: [],
+    getListingReadiness: vi.fn(async () => ({
+      publicationScope: "native" as const,
+      evidenceReadiness: {
+        policy: {
+          policyId: "pol_1",
+          policyVersion: 2,
+          policyHash: "sha256:test",
+          explanationCodes: ["configured-evidence"],
+          effectiveInterval: { from: "2026-07-13T00:00:00.000Z", until: null },
         },
-      ],
-      publicGallery: [],
+        requirements: {
+          minimumPhotoCount: 1,
+          requiredSlots: [],
+          sellerTrustRequirements: [],
+          buyerAcknowledgment: "none",
+        },
+        coverage: {
+          complete: false,
+          unmetCodes: ["min-photo-count-unmet"],
+          slots: [],
+          activePhotoCount: 0,
+          minimumPhotoCount: 1,
+        },
+        nextActions: [
+          {
+            code: "min-photo-count-unmet",
+            localeKey: "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet",
+            slotIds: [],
+          },
+        ],
+        publicGallery: [],
+      },
     })),
     previewListingEvidenceReadiness: vi.fn(async () => ({
       policy: {
@@ -2255,7 +2258,7 @@ describe("marketplace listing routes", () => {
 
   it("returns the current readiness snapshot when publication evidence is stale or incomplete", async () => {
     const services = createServices();
-    const currentReadiness = await services.getListingEvidenceReadiness({
+    const { evidenceReadiness: currentReadiness } = await services.getListingReadiness({
       accountId: "acc_seller",
       listingId: "lst_1",
     });
@@ -2287,7 +2290,8 @@ describe("marketplace listing routes", () => {
       coverage: { complete: false, unmetCodes: ["min-photo-count-unmet"] },
       nextActions: [{ localeKey: "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet" }],
     });
-    expect(services.getListingEvidenceReadiness).toHaveBeenCalledWith({
+    expect(body.publication_scope).toBe("native");
+    expect(services.getListingReadiness).toHaveBeenCalledWith({
       accountId: "acc_seller",
       listingId: "lst_1",
       now: expect.any(String),
@@ -2337,6 +2341,44 @@ describe("marketplace listing routes", () => {
       { accountId: "acc_seller", listingId: "lst_1", orderedPhotoIds: ["lpho_2", "lpho_1"] },
       expect.any(Object),
     );
+  });
+
+  it("tells the work on photos when the request is abandoned", async () => {
+    const services = createServices();
+    const app = buildApp({ actor: sellerActor, services });
+    const photo = (field: string) => {
+      const form = new FormData();
+      form.set(field, new File([new Uint8Array([1])], "front.webp", { type: "image/webp" }));
+      return form;
+    };
+    const create = photo("evidence");
+    for (const [name, value] of [
+      ["inventoryItemId", "inv_1"],
+      ["priceAmount", "12.00"],
+      ["priceCurrencyCode", "USD"],
+      ["quantityCap", "1"],
+    ] as const)
+      create.set(name, value);
+
+    for (const [path, body, service] of [
+      ["", create, services.createListing],
+      ["/lst_1/photos", photo("evidence"), services.addListingPhotos],
+      ["/lst_1/photos/lpho_1/replace", photo("listingPhoto"), services.replaceListingPhoto],
+    ] as const) {
+      const visitor = new AbortController();
+      const response = await app.fetch(
+        new Request(`http://marketplace.test/account/listings${path}`, {
+          method: "POST",
+          body,
+          signal: visitor.signal,
+        }),
+      );
+      expect(response.ok, path).toBe(true);
+      const { signal } = vi.mocked(service).mock.calls[0]![0];
+      expect(signal?.aborted, path).toBe(false);
+      visitor.abort();
+      expect(signal?.aborted, path).toBe(true);
+    }
   });
 
   it("applies a batch of listing price updates through the bulk price-update route (m113 #4327)", async () => {

@@ -669,7 +669,10 @@ eBay Sale Link. Channels keeps only what the sale needs, never anything about th
 buyer. Inventory records each line once, by the seller binding, order and line,
 so a reconnected account does not count it again. Lines Channels cannot settle
 (`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
-check** until the seller answers them.
+check** until the seller answers them. A recorded line that is cancelled or
+refunded in full asks once what to do with its stock, and nothing is restocked by
+itself. A refund in part does not ask: eBay reports only its amount, and the buyer
+usually kept the card.
 
 ## eBay Seller Setup Selection
 
@@ -690,10 +693,23 @@ Recurring observation consumes that baseline; it never creates one retroactively
 
 ## eBay Seller Setup Eligibility
 
-`ChannelSellerSetupEligibility/v1` records whether a bounded eBay observation
-proved that the current selection's policies and locations still match their
-selection-time material. `current` is eligible; `attention-required` and
-`unknown` are not. This fact is an input to Channel Publication Eligibility,
-not a transport gate or a seller lifecycle change. The scheduled worker needs
-separate host admission for the exact eBay account and Connection; OAuth
-configuration alone does not admit it.
+`ChannelSellerSetupEligibility/v1` records what the daily check of the current
+selection found on eBay. `current` means a new listing can use everything the
+seller chose. `attention-required` names each problem: a chosen policy or
+location is gone, a policy covers only motor vehicles, or eBay has turned a
+location off. Other edits on eBay, such as a new name or handling time, are not
+problems. `unknown` means eBay did not answer in full; it keeps the problems of
+the last full answer and is never a problem itself. A list that leaves out a
+chosen policy or location is `unknown` too: only eBay's own "not found" answer
+for that one item says it is gone.
+
+The check runs for every connected seller of the configured eBay environment,
+one connection per worker pass, longest waiting first. When the seller opens the
+eBay setup page and eBay lists a recorded problem as working again, the check is
+due at once, or once more after a check that is already running. A policy
+problem stops every new eBay listing and a location problem stops new listings
+from that location; listings the seller already asked for wait. Neither stops price, stock or end updates or changes the seller
+lifecycle. Saving a new selection leaves the last listing check behind, so the
+save also starts a new one when the seller had asked for a check before.
+Connection Health hears of a problem once, when it starts, and again when it is
+gone, so the seller's attention item opens and clears with it.

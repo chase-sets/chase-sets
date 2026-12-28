@@ -59,10 +59,6 @@ export function isCsatWorkflowOutcomeCode(value: string): value is CsatWorkflowO
   return (csatWorkflowOutcomeCodes as readonly string[]).includes(value);
 }
 
-export function sourceContextForOutcomeCode(code: CsatWorkflowOutcomeCode): string {
-  return csatWorkflowOutcomeSourceContext[code];
-}
-
 /**
  * Validate a claimed (code, sourceContext) pair against the registry. Issuance uses
  * this when redeeming a server-issued outcome fact into an invitation so a fact

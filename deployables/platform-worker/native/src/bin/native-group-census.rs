@@ -125,6 +125,8 @@ const HISTORY: &[(&str, &[&str])] = &[
     // It reads the order pages for an offer it already ordered, so order-page
     // goes first. No supply is stored here: an offer without an order is refused.
     ("offer-accept", &["ordering.seller-capacity-"]),
+    // It orders the offers offer-accept recorded, so that goes first.
+    ("offer-batch-end", &["ordering.seller-capacity-"]),
     ("support-cancel", &["ordering.order-"]),
     ("order-page", &["ordering.seller-capacity-"]),
     ("ship-cancel", &["ordering.seller-capacity-"]),
@@ -184,6 +186,10 @@ const HISTORY: &[(&str, &[&str])] = &[
         "instrument-check",
         &["marketplace.offer-payment-authorization-"],
     ),
+    // They read the payment pages and the orders, so payment-page and payment-orders go
+    // first. A decision that misses either waits, and is no failure.
+    ("cancel-refund", &["payments.payment-", "payments.refund-"]),
+    ("support-refund", &["payments.payment-", "payments.refund-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {

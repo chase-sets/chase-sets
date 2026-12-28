@@ -8,6 +8,8 @@ import {
   type ResolvedActor,
 } from "@chase-sets/auth-context";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { endStartedSignIn } from "../../features/sign-in/api/other-sign-ins";
+import { listOwnPasskeys, removePasskey, type PasskeyRemovalRefusal } from "../../features/sign-in/api/passkey-removal";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "../../features/sign-in/api/password-change";
 import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import {
@@ -27,6 +29,8 @@ import {
   createIdentityMutations,
   createOwnedUserDisplayName,
   getBootstrapContext,
+  getRequiredContext,
+  isFromOwnOrigin,
   jsonWithMutationReceipts,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
@@ -81,7 +85,55 @@ function passkeyAdditionRefusal(request: Request, actor: ResolvedActor) {
     : { code: "recent_sign_in_required", message: t("auth.support.apiSupport.passkeyRoutes.add.recentRequired") };
 }
 
+function passkeyRemovalRefusal(code: PasskeyRemovalRefusal) {
+  switch (code) {
+    case "session_required":
+      return { status: 403, message: t("auth.support.apiSupport.passkeyRoutes.remove.sessionRequired") } as const;
+    case "recent_sign_in_required":
+      return { status: 403, message: t("auth.support.apiSupport.passkeyRoutes.remove.recentRequired") } as const;
+    case "last_sign_in_method":
+      return { status: 409, message: t("auth.support.apiSupport.passkeyRoutes.remove.onlyWay") } as const;
+  }
+}
+
+const authenticationRequired = () => ({
+  error: { code: "authentication_required", message: t("auth.support.apiSupport.support.authentication.required") },
+});
+
 export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
+  app.get("/passkeys", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const actor = c.var.actor;
+    if (!actor) return c.json(authenticationRequired(), 401);
+    if (!currentAuthSessionIdOf(actor) || actor.agentGrant) {
+      const { status, message } = passkeyRemovalRefusal("session_required");
+      return c.json({ error: { code: "session_required", message } }, status);
+    }
+    return c.json(await listOwnPasskeys(services, actor.userId));
+  });
+
+  app.post("/passkeys/:id/remove", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!isFromOwnOrigin(c.req.raw)) {
+      const message = t("auth.support.apiSupport.passkeyRoutes.remove.crossSite");
+      return c.json({ error: { code: "cross_site_request", message } }, 403);
+    }
+    const actor = c.var.actor;
+    if (!actor) return c.json(authenticationRequired(), 401);
+
+    const result = await removePasskey(services, {
+      actor,
+      passkeyId: c.req.param("id"),
+      context: getRequiredContext(c),
+      identity: createIdentityMutations(c),
+    });
+    if (result.kind === "refused") {
+      const { status, message } = passkeyRemovalRefusal(result.code);
+      return c.json({ error: { code: result.code, message } }, status);
+    }
+    return jsonWithMutationReceipts(c, { endedSessionCount: result.endedSessionCount }, 200, result.identityWrites);
+  });
+
   app.post("/passkeys/challenge", async (c) => {
     const body = await c.req.json();
     const challengeId = createId("cmd");
@@ -293,6 +345,14 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       authenticationMethod: "passkey",
       context: getBootstrapContext(c),
     });
+
+    // Removing a passkey ends the Sessions it can see. If this one was removed
+    // while the sign-in was starting its own, the sign-in ends it itself.
+    const current = await getPasskeyCredentialByExternalId(services.db, passkey.external_credential_id);
+    if (current?.credential_id !== passkey.credential_id) {
+      await endStartedSignIn(services, authResult, getBootstrapContext(c));
+      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential") }, 401);
+    }
 
     return c.json(authResult);
   });

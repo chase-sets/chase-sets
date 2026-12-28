@@ -27,6 +27,7 @@ const connection = {
 const settings =
   synthetic.settings.kind === "configured" ? { ...synthetic.settings.settings, categoryAllowlist: null } : null;
 const scope: NewListingScope = {
+  setupProblems: [],
   connection,
   settings: settings!,
   setup: {
@@ -170,11 +171,18 @@ describe("a card the seller has to look at first", () => {
     ["price", facts({}, { price: { kind: "present", amount: "20.00", currencyCode: "EUR" } })],
     ["location", facts({}, {}, { storageLocationId: "storage-2" })],
     ["location", facts({}, {}, { storageLocationId: null })],
+    ["setup", facts(), { setupProblems: [{ item: "return", key: "return-1", reason: "missing" }] }],
+    ["setup", facts(), { setupProblems: [{ item: "location", key: "warehouse-1", reason: "unusable" }] }],
     ["settings", facts(), { settings: { ...scope.settings, excludedListingIds: ["listing-synthetic"] } }],
     ["settings", facts(), { settings: { ...scope.settings, categoryAllowlist: ["another"] } }],
     ["settings", facts({}, { publishableQuantity: { kind: "low-stock-withheld" } })],
   ])("says what is wrong: %s", (expected, input, changes = {}) => {
     expect(judgeNewEbayListing({ ...scope, ...changes }, input)).toEqual(problem(expected));
+  });
+
+  it("lists from a location that works while another one does not", () => {
+    const elsewhere = [{ item: "location", key: "warehouse-2", reason: "missing" }] as const;
+    expect(ready(facts(), { ...scope, setupProblems: elsewhere }).merchantLocationKey).toBe("warehouse-1");
   });
 
   it("says nothing about a card that is not for sale or already kept up to date on eBay", () => {

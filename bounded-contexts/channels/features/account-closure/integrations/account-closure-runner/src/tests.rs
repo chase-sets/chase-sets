@@ -229,7 +229,13 @@ fn the_ebay_statements_are_the_incumbents() {
     assert!(closed.contains("[\"channels.ebay-account:\" + accountId]"));
     let closure = include_str!("../../../../ebay-connection/api/account-closure.ts");
     let bindings = BINDINGS.to_owned() + "${lock ? \"FOR UPDATE\" : \"\"}`";
-    for pinned in [bindings.as_str(), HOLD_ATTEMPTS, DROP_ATTEMPTS, DROP_SETUP] {
+    for pinned in [
+        bindings.as_str(),
+        HOLD_ATTEMPTS,
+        DROP_ATTEMPTS,
+        DROP_SETUP,
+        FORGET_CHECKS,
+    ] {
         assert_eq!(closure.matches(pinned).count(), 1, "{pinned}");
     }
     assert_eq!(LOCKED_BINDINGS, BINDINGS.to_owned() + "FOR UPDATE");
@@ -242,6 +248,7 @@ fn the_ebay_statements_are_the_incumbents() {
         "if (!targets.includes(connectionId)) throw new ChannelConnectionError(\"connection-change-pending\");",
         "await forgetEbaySeller(db, row.binding_id);",
         DROP_SETUP,
+        FORGET_CHECKS,
     ];
     let mut rest = closure.as_str();
     for next in order {

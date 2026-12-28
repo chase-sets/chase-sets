@@ -741,8 +741,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // An account that may change its shipping addresses (`watcher` may only read them).
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
-            // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password.
-            "guard" | "guard_email" => Json(json!({ "actor": {
+            // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password
+            // and one passkey, `guard_none` has no passkey, and Auth cannot list the passkeys of `guard_down`.
+            "guard" | "guard_email" | "guard_none" | "guard_down" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller", "sessionId": "ses_here",
                 "permissions": ["security.manage"],
             } }))
@@ -929,6 +930,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     if let Some(answer) = auth_sessions(&method, &uri, &headers, &body) {
+        return answer;
+    }
+    if let Some(answer) = auth_passkeys(session, &method, uri.path()) {
         return answer;
     }
     if stand.illustrated_catalog
@@ -15478,6 +15482,143 @@ async fn the_security_page_adds_the_passkey_the_browser_created() {
     assert_eq!(auth_calls(&pilot, REGISTER).len(), sent, "nothing to send");
 }
 
+const PASSKEYS_API: &str = "/api/auth/passkeys";
+
+/// The passkeys Auth lists to the user signed in, and what became of one's removal. It is done (a receipt
+/// at 42) unless the passkey's id names a refusal; `crd_down`'s is a 500.
+fn auth_passkeys(session: &str, method: &Method, path: &str) -> Option<Response> {
+    let rest = path.strip_prefix(PASSKEYS_API)?;
+    if method == Method::GET && rest.is_empty() {
+        let phone = json!({ "id": "crd_phone", "addedAt": "2026-10-24T03:53:46.180Z", "lastUsedAt": "2026-12-01T15:00:00.000Z" });
+        let key = json!({ "id": "crd_key", "addedAt": "2026-03-22T12:00:00.000Z", "lastUsedAt": null });
+        return Some(match session {
+            "guard_down" => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
+            "guard_email" => Json(json!({ "items": [key], "canRemove": false })).into_response(),
+            "guard_none" => Json(json!({ "items": [], "canRemove": false })).into_response(),
+            _ => Json(json!({ "items": [phone, key], "canRemove": true })).into_response(),
+        });
+    }
+    let id = rest.strip_prefix('/')?.strip_suffix("/remove")?;
+    Some(match id {
+        "crd_late" => refusal(StatusCode::FORBIDDEN, "recent_sign_in_required", "No."),
+        "crd_only" => refusal(StatusCode::CONFLICT, "last_sign_in_method", "No."),
+        "crd_guest" => refusal(StatusCode::FORBIDDEN, "session_required", "No."),
+        "crd_ended" => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "No."),
+        "crd_down" => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
+        _ => committed(StatusCode::OK, "identity", "42", json!({ "endedSessionCount": 2 })),
+    })
+}
+
+/// The removals the pilot sent.
+fn removals(pilot: &Pilot) -> Vec<Call> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    calls.iter().filter(|c| c.path.starts_with(PASSKEYS_API) && c.path.ends_with("/remove")).cloned().collect()
+}
+
+#[tokio::test]
+async fn the_security_page_lists_the_users_passkeys_and_asks_before_it_removes_one() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(
+        shown.contains("Added Oct 24, 2026, 3:53 AM UTC Last used to sign in Dec 1, 2026, 3:00 PM UTC Remove passkey"),
+        "{shown}"
+    );
+    assert!(shown.contains("Added Mar 22, 2026, 12:00 PM UTC Last used to sign in Not yet Remove passkey"), "{shown}");
+    assert!(shown.contains("Remove the passkey added Mar 22, 2026, 12:00 PM UTC?"), "the question names which: {shown}");
+    assert!(shown.contains("you&#39;re signed out everywhere else. This browser stays signed in."), "{shown}");
+    for id in ["crd_phone", "crd_key"] {
+        assert!(html.contains(&format!(r#"command="show-modal" commandfor="remove-passkey-dialog-{id}""#)), "{html}");
+        let form = html.split(&format!(r#"id="remove-passkey-dialog-{id}""#)).nth(1).unwrap().split("</form>").next().unwrap();
+        assert!(form.contains(r#"method="post""#) && form.contains(r#"action="/account/security""#), "a plain post: {form}");
+        assert!(input_named(form, "intent").unwrap().contains(r#"value="remove-passkey""#), "{form}");
+        assert!(input_named(form, "passkey_id").unwrap().contains(&format!(r#"value="{id}""#)), "{form}");
+    }
+
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_email"))).await;
+    assert!(!html.contains(r#"value="remove-passkey""#), "the only way to sign in stays: {html}");
+    assert!(text(&html).contains("This is the only way you can sign in, so you can&#39;t remove it yet."), "{}", text(&html));
+
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard_none"))).await;
+    assert!(text(&html).contains("You don&#39;t have a passkey yet."), "{}", text(&html));
+    assert!(html.contains(r#"value="add-passkey""#), "{html}");
+
+    let (status, _, html) = pilot.send(get(SECURITY, Some("guard_down"))).await;
+    assert_eq!(status, StatusCode::OK, "the rest of the page does not wait for the list");
+    assert!(text(&html).contains("We can&#39;t show your passkeys right now."), "{}", text(&html));
+    assert!(!text(&html).contains("You don&#39;t have a passkey yet."), "not listed is not none: {}", text(&html));
+    password_form(&html);
+}
+
+#[tokio::test]
+async fn a_passkey_is_removed_as_the_browser_asked_and_the_page_says_what_else_ended() {
+    let pilot = Pilot::new().await;
+    for (script, answered, address) in
+        [(false, StatusCode::SEE_OTHER, "location"), (true, StatusCode::NO_CONTENT, "corten-location")]
+    {
+        let mut req = post(SECURITY, "guard", "intent=remove-passkey&passkey_id=crd_key", script);
+        req.headers_mut().insert(header::ORIGIN, "http://localhost:7791".parse().unwrap());
+        req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
+        let (status, headers, _) = pilot.send(req).await;
+        assert_eq!(status, answered);
+        let to = headers[address].to_str().unwrap().to_owned();
+        assert_eq!(query(&to)["done"], "passkey-removed");
+        assert!(query(&to)["after_write"].contains("\"commitPosition\":\"42\""), "{to}");
+
+        let call = removals(&pilot).pop().unwrap();
+        assert_eq!((call.method, call.path.as_str()), (Method::POST, "/api/auth/passkeys/crd_key/remove"));
+        assert_eq!(call.headers["origin"], "http://localhost:7791", "Auth checks where the post came from");
+        assert_eq!(call.headers["sec-fetch-site"], "same-origin");
+        assert_eq!(call.headers["host"], "localhost:7791");
+        assert_eq!(call.headers[header::COOKIE], "chase_sets_session=guard", "as the person's own session");
+
+        let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("Your passkey was removed. You&#39;re signed out everywhere else."), "{}", text(&html));
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_that_was_not_removed_says_why_and_offers_to_finish_only_what_may_be_half_done() {
+    let pilot = Pilot::new().await;
+    let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
+    for (id, status, says) in [
+        ("crd_late", unprocessable, "Sign in again, then remove your passkey within 10 minutes."),
+        ("crd_only", StatusCode::CONFLICT, "This is the only way you can sign in, so you can&#39;t remove it yet."),
+        ("crd_guest", unprocessable, "We couldn&#39;t remove your passkey. Sign in again, then try once more."),
+        ("crd_down", StatusCode::BAD_GATEWAY, "We couldn&#39;t confirm that your passkey was removed"),
+    ] {
+        for script in [false, true] {
+            let body = format!("intent=remove-passkey&passkey_id={id}");
+            let (answered, _, html) = pilot.send(post(SECURITY, "guard", &body, script)).await;
+            assert_eq!(answered, status, "{id}: {html}");
+            assert!(text(&html).contains(says), "{id}: {}", text(&html));
+            assert!(!text(&html).contains("Your passkey was removed."), "{id}: {}", text(&html));
+            let again = html.contains(&format!(r#"name="passkey_id" value="{id}""#));
+            assert_eq!(again, id == "crd_down", "{id}: the same removal is offered again only when it may be half done: {html}");
+        }
+    }
+
+    let (status, headers, _) = pilot.send(post(SECURITY, "guard", "intent=remove-passkey&passkey_id=crd_ended", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "a session that ended signs in again");
+    assert!(headers["location"].to_str().unwrap().contains("/sign-in?returnTo=%2Faccount%2Fsecurity"), "{headers:?}");
+}
+
+#[tokio::test]
+async fn a_passkeys_removal_from_another_site_or_without_the_permission_is_not_sent() {
+    let pilot = Pilot::new().await;
+    let body = "intent=remove-passkey&passkey_id=crd_key";
+    let mut cross = post(SECURITY, "guard", body, false);
+    cross.headers_mut().insert(header::ORIGIN, "https://elsewhere.example".parse().unwrap());
+    cross.headers_mut().insert("sec-fetch-site", "cross-site".parse().unwrap());
+    let (status, _, _) = pilot.send(cross).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = pilot.send(post(SECURITY, "addresser", body, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(removals(&pilot).is_empty());
+}
+
 const SESSIONS_API: &str = "/api/auth/sessions";
 const SESSIONS: &str = "/account/sessions";
 
@@ -16811,6 +16952,12 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             if photos.iter().any(|p| p["filename"] == "broken.png") {
                 return Some(refusal(StatusCode::BAD_REQUEST, "listing_evidence_invalid", "Check the listing photos and try again."));
             }
+            if photos.iter().any(|p| p["filename"] == "busy.png") {
+                return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_busy", PHOTOS_BUSY));
+            }
+            if photos.iter().any(|p| p["filename"] == "slow.png") {
+                return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_too_slow", PHOTOS_SLOW));
+            }
             if sent["inventoryItemId"] == "inv_missing" && sent["inventorySnapshot"].is_null() {
                 return Some(refusal(StatusCode::NOT_FOUND, "inventory_item_not_found", "Inventory item was not found."));
             }
@@ -16827,6 +16974,11 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         _ => None,
     }
 }
+
+/// What the API says when it has no room to work on another upload's photos.
+const PHOTOS_BUSY: &str = "Too many photos are being processed right now. Try again in a minute.";
+/// What it says when an upload had its time and not all of its photos were done.
+const PHOTOS_SLOW: &str = "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.";
 
 /// A multipart form post, as a browser sends Create listing: `fields`, then `files` as
 /// (input name, filename, type, bytes).
@@ -17129,6 +17281,35 @@ async fn a_photo_the_api_would_not_take_is_refused_with_the_form_and_nothing_is_
 }
 
 #[tokio::test]
+async fn photos_the_api_has_no_room_for_keep_the_form_and_are_asked_for_again() {
+    let pilot = Pilot::new().await;
+    for (name, said) in [("busy.png", PHOTOS_BUSY), ("slow.png", PHOTOS_SLOW)] {
+        let fields = inventory_create(ATTEMPT, "create-and-publish-listing", "inv_etb", "45.00");
+        let (status, _, html) =
+            pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[("evidence", name, "image/png", PNG)])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let page = text(&html);
+        assert!(page.contains(said), "{page}");
+        assert!(page.contains("If you had chosen photos, choose them again."), "{page}");
+        assert!(html.contains(r#"value="45.00""#), "the form keeps what was typed: {html}");
+        assert!(pilot.stand.listings.lock().unwrap().is_empty());
+
+        // The listing's own page, for photos added and one replaced.
+        let photos = "/account/listings/lst_draft/photos";
+        let replace =
+            [("intent", "replace-photo"), ("photoId", "ph_1"), ("slotId", "back"), ("viewKind", "back"), ("altText", "")];
+        for (fields, input) in [(&[("intent", "add-photos")][..], "evidence"), (&replace[..], "listingPhoto")] {
+            let (status, _, html) =
+                pilot.send(post_multipart(photos, "lister", fields, &[(input, name, "image/png", PNG)])).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+            let page = text(&html);
+            assert!(page.contains(said), "{page}");
+            assert!(page.contains("If you had chosen photos, choose them again."), "{page}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn publish_goes_to_the_listing_says_when_evidence_blocks_it_and_keeps_a_refused_draft() {
     let pilot = Pilot::new().await;
     let publish = |attempt: &'static str, item: &'static str, price: &'static str| {
@@ -17296,6 +17477,17 @@ fn seller_listing(id: &str) -> Value {
             };
         }
         "lst_withdrawn" => listing["status"] = json!("withdrawn"),
+        // Sold only on the seller's other channels: Marketplace quotes it no fee and never publishes it.
+        "lst_channel_only" => {
+            listing["publication_scope"] = json!("channel-only");
+            listing["status"] = json!("draft");
+            listing["marketplace_sales_fee_unit_amount"] = Value::Null;
+            listing["seller_net_unit_amount"] = Value::Null;
+            listing["terms_schedule_id"] = Value::Null;
+            listing["terms_resolved_at"] = Value::Null;
+            listing["fee_quote_fingerprint"] = Value::Null;
+            listing["product_measure_snapshot"] = Value::Null;
+        }
         // An older draft with an amount and no currency, of a product with no shipping size.
         "lst_unpriced" => {
             listing["status"] = json!("draft");
@@ -17904,6 +18096,21 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             "listing_certification_number_invalid",
             "PSA certification numbers must use 8 to 9 digits.",
         ),
+        ("POST", _) if body.contains("filename=\"busy.png\"") => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_busy", PHOTOS_BUSY)
+        }
+        ("POST", _) if body.contains("filename=\"slow.png\"") => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_too_slow", PHOTOS_SLOW)
+        }
+        ("POST", _) if body.contains("filename=\"forbidden.png\"") => {
+            refusal(StatusCode::FORBIDDEN, "forbidden", "Managing listings is not allowed.")
+        }
+        ("POST", _) if body.contains("filename=\"gone.png\"") => {
+            refusal(StatusCode::NOT_FOUND, "listing_not_found", "Listing not found.")
+        }
+        ("POST", _) if body.contains("filename=\"withdrawn.png\"") => {
+            refusal(StatusCode::BAD_REQUEST, "listing_command_rejected", "This listing change is not available.")
+        }
         ("POST", _) if body.contains("filename=\"broken.png\"") => {
             refusal(StatusCode::BAD_REQUEST, "listing_evidence_invalid", "Check the listing photos and try again.")
         }
@@ -18059,6 +18266,31 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     assert!(page.contains("Ask an account owner or manager to change this listing."), "{page}");
     assert!(page.contains("You get $359.99"), "{page}");
     assert!(!html.contains(r#"name="attempt""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_only_for_other_channels_says_so_and_offers_nothing_marketplace_refuses() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings/lst_channel_only", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(
+        page.contains("Only for your sales channels This listing is for the sales channels you&#39;ve connected. Buyers can&#39;t buy it on Chase Sets."),
+        "{page}"
+    );
+    for untrue in [
+        "Not on sale yet",
+        "Before you can publish it",
+        "Publish",
+        "Save price",
+        "Change price",
+        "Change quantity",
+        "Limit how many",
+    ] {
+        assert!(!page.contains(untrue), "{untrue}: {page}");
+    }
+    // It can still be ended.
+    assert!(html.contains(r#"value="withdraw""#), "{html}");
 }
 
 /// A listing page's address naming the change `reference`.
@@ -31012,6 +31244,24 @@ async fn a_photo_is_classified_or_added_to_the_offers_listing_from_the_sell_list
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Each photo must be a JPEG, PNG or WebP image."), "{html}");
     assert_eq!(listing_writes(&pilot, "lst_pika").len(), sent);
+    // A refusal that sending a photo again can get past asks for the photo again; one about the listing does not.
+    for (name, said, again) in [
+        ("busy.png", PHOTOS_BUSY, true),
+        ("slow.png", PHOTOS_SLOW, true),
+        ("broken.png", "Check the listing photos and try again.", true),
+        ("forbidden.png", "Managing listings is not allowed.", false),
+        ("gone.png", "Listing not found.", false),
+        ("withdrawn.png", "This listing change is not available.", false),
+    ] {
+        let (status, _, html) = pilot
+            .send(post_multipart("/account/sell-list/evidence", "lister", &fields, &[("listingPhoto", name, "image/png", PNG)]))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name}: {html}");
+        let page = text(&html);
+        assert!(page.contains(said), "{name}: {page}");
+        assert_eq!(page.contains("Choose the photo again."), again, "{name}: {page}");
+        assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
+    }
 }
 
 #[tokio::test]
@@ -33423,10 +33673,11 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         "paused" => json!(["resume", "disconnect"]),
         _ => json!([]),
     };
-    let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
+    let connection = |id: &str, status: &str| json!({ "connectionId": id, "providerKey": if id == "conn_ebay" { "ebay" } else { "tcgplayer" }, "environment": "sandbox", "status": status, "createdAt": "2026-10-29T08:00:00.000Z", "allowedActions": allowed(status) });
     let status_of = |id: &str| match id {
         "conn_pending" => Some("pending-setup"),
         "conn_active"
+        | "conn_ebay"
         | "conn_now"
         | "conn_hours"
         | "conn_day"
@@ -33772,7 +34023,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
         let mut sales = ebay_sales(id);
-        sales["toCheck"]["count"] = json!(4);
+        sales["toCheck"]["count"] = json!(5);
         sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
         return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
     }
@@ -33859,6 +34110,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
             "conn_active" | "ebay_checking" | "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => 3,
+            "ebay_gone" | "ebay_shut" | "ebay_fixed" | "ebay_unlisted" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
             "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
             "ebay_broken" => return Some(conflict()),
@@ -33901,6 +34153,8 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         };
         let payments = if id == "ebay_empty" || id == "ebay_real_empty" {
             complete(json!([]))
+        } else if id == "ebay_gone" || id == "ebay_unlisted" {
+            complete(json!([{ "paymentPolicyId": "pp_2", "name": "Pay now", "marketplaceId": "EBAY_US" }]))
         } else {
             complete(json!([{ "paymentPolicyId": "pp_1", "name": "Immediate pay", "marketplaceId": "EBAY_US" }]))
         };
@@ -33930,6 +34184,16 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             Json(json!({
                 "canCreateLocations": matches!(id, "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_unusable" | "ebay_slow"),
                 "selection": selection,
+                "problems": match id {
+                    "ebay_gone" => json!([
+                        { "item": "payment", "key": "pp_1", "reason": "missing" },
+                        { "item": "return", "key": "rp_1", "reason": "unusable" },
+                        { "item": "location", "key": "wh_1", "reason": "missing" },
+                    ]),
+                    "ebay_shut" => json!([{ "item": "location", "key": "wh_1", "reason": "unusable" }]),
+                    _ => json!([]),
+                },
+                "rechecking": id == "ebay_fixed",
                 "lists": {
                     "fulfillment": complete(json!([
                         { "fulfillmentPolicyId": "fp_1", "name": "Ground shipping", "marketplaceId": "EBAY_US" },
@@ -33960,7 +34224,8 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         ("GET", connection) => {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
-                "conn_active" | "ebay_checking" | "ebay_worn" => ("active", true),
+                "conn_active" | "ebay_checking" | "ebay_worn" | "ebay_gone" | "ebay_shut" => ("active", true),
+                "ebay_fixed" | "ebay_unlisted" => ("active", true),
                 "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => ("active", true),
                 "ebay_paused" | "ebay_sold_denied" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
@@ -34018,11 +34283,12 @@ fn ebay_sales(id: &str) -> Value {
         _ => return Value::Null,
     };
     let to_check = if id == "ebay_sold" {
-        json!({ "count": 5, "orders": [
+        json!({ "count": 6, "orders": [
             order("501", json!("Umbreon · Neo Discovery 13/75"), json!("inv_1"), json!(2), "in-check", Value::Null),
             order("502", json!("Espeon · Neo Discovery 1/75"), Value::Null, json!(1), "unmapped", json!("storage-location-not-bound")),
             order("503", Value::Null, Value::Null, Value::Null, "unmapped", json!("sku-mapping-missing")),
             order("504", json!("Lugia · Neo Genesis 9/111"), json!("inv_2"), json!(1), "cancelled", Value::Null),
+            order("505", json!("Celebi · Neo Revelation 3/64"), json!("inv_3"), json!(1), "refunded", json!("refunded")),
         ] })
     } else {
         json!({ "count": 0, "orders": [] })
@@ -35694,7 +35960,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
     for expected in [
         "eBay sales When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
         "Orders checked up to",
-        "Orders to check: 5 These are the latest 4. More appear as you finish them.",
+        "Orders to check: 6 These are the latest 5. More appear as you finish them.",
         "Order 11-501",
         "Quantity: 2",
         "This sold while your listings were being checked",
@@ -35702,6 +35968,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         "eBay listing Order 11-503",
         "tell which item in your stock this was",
         "This order was canceled after the sale was counted.",
+        "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -35711,9 +35978,9 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#),
         "{html}"
     );
-    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 5, "{html}");
     assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
-    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 5, "{html}");
     assert_eq!((words.matches("Take it out of stock").count(), words.matches("Already counted").count()), (1, 1), "{words}");
     // One who may only see orders reads them without the answers.
     let (_, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_watcher"))).await;
@@ -35763,7 +36030,7 @@ async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers.contains_key("corten-patch") && html.contains(r#"id="ebay-sales""#), "{html}");
     let words = text(&html);
-    assert!(words.contains("Orders to check: 4") && !words.contains("11-501") && words.contains("11-502"), "{words}");
+    assert!(words.contains("Orders to check: 5") && !words.contains("11-501") && words.contains("11-502"), "{words}");
 
     // A refusal says so with the orders as they are, in place and on the page.
     for (order, expected) in [("gone", StatusCode::UNPROCESSABLE_ENTITY), ("broken", StatusCode::BAD_GATEWAY)] {
@@ -35772,7 +36039,7 @@ async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
             let (status, _, html) = pilot.send(post(path, "sales_switcher", &form, script)).await;
             assert_eq!(status, expected, "{order}: {html}");
             let words = text(&html);
-            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 5"), "{order}: {words}");
+            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 6"), "{order}: {words}");
         }
     }
     // Who may answer: channels.manage and orders.manage, before Channels is asked.
@@ -35837,8 +36104,11 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
     let mut view = json!({
         "needs":null,"ready":none,"waiting":none,"refused":none,"problems":[],"withoutPhoto":0,
     });
-    if let Some(needs @ ("access" | "checking" | "matches" | "settings")) = id.strip_prefix("ebay_needs_") {
+    if let Some(needs @ ("access" | "checking" | "matches" | "review" | "settings" | "setup")) = id.strip_prefix("ebay_needs_") {
         view["needs"] = json!(needs);
+        if matches!(needs, "checking" | "matches" | "review" | "setup") {
+            view["waiting"] = json!({"count":2,"items":[item("lst_1", "Dragonite 4/62", Value::Null, 0)]});
+        }
         return Json(view).into_response();
     }
     if id == "ebay_nothing" {
@@ -35863,6 +36133,7 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
     ]});
     view["problems"] = json!([
         {"problem":"location","count":2,"items":[item("lst_6", "Lapras 10/62", Value::Null, 0), item("lst_7", "Hitmonlee 7/62", Value::Null, 0)]},
+        {"problem":"setup","count":1,"items":[item("lst_9", "Magmar 39/62", Value::Null, 0)]},
         {"problem":"sealed","count":1,"items":[item("lst_8", "Fossil Booster Box", Value::Null, 0)]},
     ]);
     view["withoutPhoto"] = json!(12);
@@ -35889,8 +36160,9 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
         "eBay already has a listing for this card that Chase Sets doesn’t manage.",
         "eBay didn’t answer, so nothing was listed.",
         "12 listings have no photo yet",
-        "3 more cards can’t be listed yet",
+        "4 more cards can’t be listed yet",
         "Stored somewhere eBay doesn’t know about: 2",
+        "eBay location gone or turned off: 1",
         "Sealed products: 1",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
@@ -35932,6 +36204,56 @@ async fn listing_on_ebay_sends_what_the_seller_chose_once_with_or_without_script
 }
 
 #[tokio::test]
+async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_form_that_fixes_it() {
+    let pilot = Pilot::new().await;
+    let read = async |id: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay?connectionId={id}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    let html = read("ebay_gone").await;
+    let words = text(&html);
+    for expected in [
+        "Your eBay setup needs a change",
+        "eBay no longer has the payment policy you chose.",
+        "The return policy you chose now covers only vehicles, not cards.",
+        "eBay no longer has the location you paired with Main shelf.",
+        "no new cards can be listed on eBay. Cards already there still get price and quantity updates.",
+        "What’s gone can’t be brought back on eBay. Choose another one below, then select “Replace selection”.",
+        "Payment policy: No longer on eBay",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!words.contains("eBay is connected") && !words.contains("If you fix it on eBay"), "{words}");
+    let form = |html: &str| {
+        let fold = html.split("<details").find(|part| part.contains("Change policies and locations")).unwrap().to_owned();
+        fold.split('>').next().unwrap().contains("open")
+    };
+    assert!(form(&html), "the form is open: {html}");
+
+    // eBay shows it working again, and one it left out of its list is not called gone.
+    let html = read("ebay_fixed").await;
+    let words = text(&html);
+    assert!(words.contains("eBay shows your setup working again") && words.contains("We’re checking it now"), "{words}");
+    assert!(!words.contains("needs a change") && !words.contains("eBay is connected") && !form(&html), "{words}");
+    let words = text(&read("ebay_unlisted").await);
+    assert!(words.contains("Payment policy: eBay isn’t showing this right now") && !words.contains("pp_1"), "{words}");
+
+    let html = read("ebay_shut").await;
+    let words = text(&html);
+    assert!(words.contains("The eBay location you paired with Main shelf is turned off on eBay."), "{words}");
+    assert!(words.contains("no new cards stored there can be listed on eBay"), "{words}");
+    assert!(words.contains("If you fix it on eBay instead, open this page again afterwards."), "{words}");
+
+    let html = read("conn_active").await;
+    assert!(!text(&html).contains("needs a change") && !form(&html), "{html}");
+
+    // The seller desk's "Connection setup" item opens the connection, which leads to the setup.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_ebay", Some("channeler"))).await;
+    assert_eq!(hrefs(&html, "eBay setup"), ["/account/channels/ebay?connectionId=conn_ebay"]);
+}
+
+#[tokio::test]
 async fn new_ebay_listings_name_the_one_thing_to_do_first() {
     let pilot = Pilot::new().await;
     for (id, words, link) in [
@@ -35942,7 +36264,13 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
             "First, check what you already have on eBay",
             "/account/channels/ebay/ebay_needs_matches/listings",
         ),
+        ("ebay_needs_review", "tell what some of your eBay listings are", "/account/channels/ebay/ebay_needs_review/listings"),
         ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
+        (
+            "ebay_needs_setup",
+            "eBay can’t use one of the policies in your eBay setup",
+            "/account/channels/ebay?connectionId=ebay_needs_setup",
+        ),
         ("ebay_nothing", "Nothing to list right now", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/new-listings"), Some("channeler"))).await;
@@ -35950,6 +36278,12 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
         assert!(text(&html).contains(words) && html.contains(link), "{id}: {html}");
         assert!(!html.contains(r#"name="listings""#), "{id}: {html}");
         assert_eq!(text(&html).contains("Nothing to list right now"), id == "ebay_nothing", "{id}");
+        let waits = "2 cards are waiting for your eBay setup We’ll list them once it works again.";
+        assert_eq!(text(&html).contains(waits), id == "ebay_needs_setup", "{id}: {html}");
+        let waits = "2 cards are waiting to be listed We’ll list them once that’s done.";
+        let held = matches!(id, "ebay_needs_checking" | "ebay_needs_matches" | "ebay_needs_review");
+        assert_eq!(text(&html).contains(waits), held, "{id}: {html}");
+        assert!(!text(&html).contains("This takes a few minutes"), "{id}: {html}");
     }
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
