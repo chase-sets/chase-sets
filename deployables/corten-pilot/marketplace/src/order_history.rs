@@ -73,6 +73,57 @@ struct Row {
     shipping: Option<String>,
     refund: Option<String>,
 }
+/// Why a file was refused, as Channels says it: the row counts the heading line as 1.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Refused {
+    reason: String,
+    row: Option<u64>,
+    column: Option<String>,
+}
+
+impl Refused {
+    fn of(reason: &str) -> Self {
+        Refused { reason: reason.to_owned(), ..Default::default() }
+    }
+
+    /// What to say about it. A reason this page does not know, or one without the place it is about,
+    /// gets the general words.
+    fn words(&self, t: Pilot) -> String {
+        let column = self.column.as_deref();
+        match (self.reason.as_str(), self.row, column) {
+            ("no-file", ..) => t.history_refused_no_file().to_owned(),
+            ("too-large", ..) => t.history_refused_too_large().to_owned(),
+            ("unreadable", ..) => t.history_refused_unreadable().to_owned(),
+            ("empty", ..) => t.history_refused_empty().to_owned(),
+            ("too-many-lines", ..) => t.history_refused_too_many_lines().to_owned(),
+            ("too-many-orders", ..) => t.history_refused_too_many_orders().to_owned(),
+            ("missing-column", _, Some(column)) => t.history_refused_missing_column(column).to_string(),
+            ("unknown-column", _, Some(column)) => t.history_refused_unknown_column(column).to_string(),
+            ("repeated-column", _, Some(column)) => t.history_refused_repeated_column(column).to_string(),
+            ("row-length", Some(row), _) => t.history_refused_row_length(row).to_string(),
+            ("order-number", Some(row), _) => t.history_refused_order_number(row).to_string(),
+            ("order-time", Some(row), _) => t.history_refused_order_time(row).to_string(),
+            ("status", Some(row), _) => t.history_refused_status(row).to_string(),
+            ("quantity", Some(row), _) => t.history_refused_quantity(row).to_string(),
+            ("currency", Some(row), _) => t.history_refused_currency(row).to_string(),
+            ("amount", Some(row), Some(column)) => {
+                t.history_refused_amount(pilot::HistoryRefusedAmount { column, row }).to_string()
+            }
+            ("item-id", Some(row), Some(column)) => {
+                t.history_refused_item_id(pilot::HistoryRefusedItemId { column, row }).to_string()
+            }
+            ("order-mismatch", Some(row), _) => t.history_refused_order_mismatch(row).to_string(),
+            _ => t.history_invalid().to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    error: Refused,
+}
+
 #[derive(Deserialize)]
 struct Receipt {
     inserted: u64,
@@ -98,14 +149,22 @@ pub(crate) async fn upload(
 ) -> HtmlResult {
     let f = HistoryFile::FIELDS;
     let posted = uploads::read(upload, Limits { file: 262144, files: 1, whole: 300000 }).await;
+    let mut notice = Err(Refused::default());
     let file = posted.ok().and_then(|p| {
         let attempt = first(&p.fields, f.attempt.as_str());
-        if p.over.is_some() || !valid_attempt(&attempt) {
+        if p.over.is_some() {
+            notice = Err(Refused::of("too-large"));
             return None;
         }
-        p.files.into_iter().find(|file| file.field == f.file.as_str() && !file.bytes.is_empty()).map(|file| (attempt, file.bytes))
+        if !valid_attempt(&attempt) {
+            return None;
+        }
+        let file = p.files.into_iter().find(|file| file.field == f.file.as_str() && !file.bytes.is_empty());
+        if file.is_none() {
+            notice = Err(Refused::of("no-file"));
+        }
+        file.map(|file| (attempt, file.bytes))
     });
-    let mut notice = Err(());
     if let Some((attempt, bytes)) = file {
         let caller = config.platform.caller(&headers, config.proto, None);
         let response = caller
@@ -120,7 +179,10 @@ pub(crate) async fn upload(
                 Ok(receipt) => notice = Ok(receipt),
                 Err(error) => return read_failed(&req, Some(&viewer), error.into(), None),
             },
-            Ok(r) if matches!(r.status().as_u16(), 400 | 413 | 415) => {}
+            Ok(r) if r.status() == StatusCode::PAYLOAD_TOO_LARGE => notice = Err(Refused::of("too-large")),
+            Ok(r) if matches!(r.status().as_u16(), 400 | 415) => {
+                notice = Err(r.json::<Refusal>().await.map(|answer| answer.error).unwrap_or_default());
+            }
             Ok(r) => {
                 return read_failed(
                     &req,
@@ -141,7 +203,7 @@ async fn render(
     config: &Shared,
     headers: &HeaderMap,
     offset: Option<u32>,
-    notice: Option<Result<Receipt, ()>>,
+    notice: Option<Result<Receipt, Refused>>,
 ) -> HtmlResult {
     let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
@@ -151,16 +213,23 @@ async fn render(
     };
     let t: Pilot = req.t();
     let can_upload = viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE);
-    let refused = matches!(notice, Some(Err(())));
-    let status = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+    let refused = notice.as_ref().and_then(|notice| notice.as_ref().err()).map(|refused| refused.words(t));
+    let status = if refused.is_some() { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
     let added = notice.and_then(Result::ok).map(|receipt| {
-        t.history_added(pilot::HistoryAdded { inserted: receipt.inserted, unchanged: receipt.unchanged }).to_string()
+        let added = match receipt.inserted {
+            0 => t.history_added_none().to_owned(),
+            count => t.history_added(count).to_string(),
+        };
+        match receipt.unchanged {
+            0 => added,
+            count => format!("{added} {}", t.history_unchanged(count)),
+        }
     });
     if let Some(action) = req.action() {
         return action.patch_with_status(
             status,
             html! {
-                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={refused} can_upload={can_upload} />
+                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={&refused} can_upload={can_upload} />
             },
         );
     }
@@ -168,7 +237,7 @@ async fn render(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.history_title()} head="">
-                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={refused} can_upload={can_upload} />
+                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={&refused} can_upload={can_upload} />
             </Layout>
         },
     )
@@ -201,14 +270,14 @@ pub struct HistoryId;
 struct HistoryRefusedId;
 
 /// The imported orders. `added` says what the last file brought in; a `refused` one is answered in
-/// its own fold, which stays open beside the form it is about.
+/// its own fold with why, which stays open beside the form it is about.
 #[component(css, js)]
 pub fn HistoryPage<'a>(
     t: Pilot,
     clock: Clock,
     page: &'a Summary,
     added: &'a Option<String>,
-    refused: bool,
+    refused: &'a Option<String>,
     can_upload: bool,
 ) -> impl Patch {
     let progress = &page.history;
@@ -299,11 +368,12 @@ pub fn HistoryPage<'a>(
                 if let Some(next)=page.next { <a href={at(next)}>{t.history_next()}</a> }
             </nav>
             if can_upload {
-                <Fold title={t.history_file()} note={None} open={refused}>
-                    if refused {
-                        <p id={HistoryRefusedId} class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
-                            {t.history_invalid()}
-                        </p>
+                <Fold title={t.history_file()} note={None} open={refused.is_some()}>
+                    if let Some(refused) = refused {
+                        <div id={HistoryRefusedId} class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
+                            <p><strong>{t.history_refused_title()}</strong></p>
+                            <p>{refused}</p>
+                        </div>
                     }
                     <form
                         method="post"
@@ -323,8 +393,8 @@ pub fn HistoryPage<'a>(
                             accept=".csv,text/csv"
                             required
                             aria-label={t.history_file()}
-                            aria-invalid={refused.then_some("true")}
-                            aria-describedby={refused.then_some(HistoryRefusedId)}
+                            aria-invalid={refused.is_some().then_some("true")}
+                            aria-describedby={refused.is_some().then_some(HistoryRefusedId)}
                         >
                         <button type="submit" class={Button{variant:ButtonVariant::Outline,size:ButtonSize::Md}}>
                             {t.history_upload()}

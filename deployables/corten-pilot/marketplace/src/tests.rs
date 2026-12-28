@@ -1021,6 +1021,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if uri.path() == "/api/channels/order-history" && method == Method::POST {
         assert_eq!(headers["content-type"], "text/csv");
         assert!(headers.contains_key("idempotency-key"));
+        // A file whose first bytes are a refusal's is refused with it.
+        if let Ok(error) = serde_json::from_str::<Value>(&body) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response();
+        }
         return Json(json!({"inserted":1,"unchanged":1})).into_response();
     }
     if uri.path() == "/api/channels/order-history" && method == Method::GET {
@@ -12751,7 +12755,7 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
         }
         let (status, _, answer) = pilot.send(upload).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
-        assert!(answer.contains("Already recorded: 1"), "{answer}");
+        assert!(answer.contains("Added 1 order. 1 was already recorded."), "{answer}");
     }
     // The form is folded until it is wanted. A refused file is answered in it, so it comes back open.
     let form = |html: &str| {
@@ -12763,7 +12767,28 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
     let (status, _, refused) = pilot.send(empty).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let form = form(&refused);
-    assert!(form.split('>').next().unwrap().contains(" open") && form.contains("Check the CSV headings"), "{form}");
+    assert!(form.split('>').next().unwrap().contains(" open") && form.contains("This file is empty."), "{form}");
+    // Channels says what is wrong and in which row, and the page says it.
+    for (problem, words) in [
+        (
+            r#"{"reason":"order-time","row":3}"#,
+            "No orders were added We can’t read the Order Time in row 3. Write it like 2026-09-01T12:00:00Z.",
+        ),
+        (r#"{"reason":"unknown-column","column":"Buyer <b>"}"#, "We don’t use the column “Buyer &lt;b&gt;”."),
+        (
+            r#"{"reason":"amount","row":2,"column":"Refund Amount USD"}"#,
+            "The Refund Amount USD in row 2 must be an amount like 4.50.",
+        ),
+        // One this page does not know, and one without its place, still say what to check.
+        (r#"{"reason":"order","row":2}"#, "Check the CSV headings, dates, amounts and size"),
+        (r#"{"reason":"status"}"#, "Check the CSV headings, dates, amounts and size"),
+    ] {
+        let files = [("file", "orders.csv", "text/csv", problem.as_bytes())];
+        let upload = post_multipart(uri, "history_seller", &[("attempt", &new_attempt())], &files);
+        let (status, _, refused) = pilot.send(upload).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}: {refused}");
+        assert!(text(&refused).contains(words), "{problem}: {refused}");
+    }
     // The page puts the focus on why. A patch puts it on the field that is wrong, which says why.
     assert!(form.contains(r#"role="alert" tabindex="-1" autofocus"#), "{form}");
     let mut empty =
@@ -13001,6 +13026,7 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (status, _, html) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("SHOP-31") && html.contains("Start picking"), "{html}");
+    assert!(text(&html).contains("This list is for orders from your other sales channels."), "{html}");
     // Every saved list names its orders: two by name, then how many more, with the rest disclosed.
     let saved = text(&html);
     assert!(saved.contains("Orders SHOP-31 and SHOP-32") && saved.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{saved}");
@@ -38040,6 +38066,7 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     let (status, _, choose) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{choose}");
     assert!(choose.contains("SHOP-51") && choose.contains("Review labels") && choose.contains(r#"value="review""#), "{choose}");
+    assert!(text(&choose).contains("For a Chase Sets order, open it in Shipping to buy its label."), "{choose}");
     let shown = text(&choose);
     assert!(shown.contains("1 unfinished batch") && shown.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{shown}");
     assert!(shown.contains("3 of 5 bought") && shown.contains("1 label being checked") && shown.contains("Open batch"));

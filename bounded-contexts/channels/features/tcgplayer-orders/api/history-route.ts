@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { bodyLimit } from "hono/body-limit";
 import { withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ChannelsApiEnv } from "../../../api";
-import { parseHistoryFile } from "../domain/history-file";
+import { HistoryFileError, parseHistoryFile } from "../domain/history-file";
 import { historySummary } from "../read-model/history-summary";
 import { recordHistoryFile } from "../read-model/history";
 
@@ -33,8 +33,9 @@ export function historyRoutes(pool: PgTransactionalPool) {
     let orders;
     try {
       orders = parseHistoryFile(await c.req.text());
-    } catch {
-      return c.json({ error: { code: "invalid-history-file" } }, 400);
+    } catch (error) {
+      if (!(error instanceof HistoryFileError)) throw error;
+      return c.json({ error: { code: "invalid-history-file", ...error.problem } }, 400);
     }
     const accountId = c.get("actor").accountId;
     const attempt = c.req.header("Idempotency-Key");
