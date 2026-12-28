@@ -363,7 +363,7 @@ describe("Sell List acceptance of a managed Offer", () => {
   });
 
   it.each([
-    ["seller_order_capacity_reached", 409, "You're at your limit on open orders (5)."],
+    ["seller_order_capacity_reached", 409, "This would take you past your open order limit (5)."],
     ["offer_order_admission_unavailable", 503, "We can't accept offers right now."],
   ])("stops at a %s refusal, says why, and reports what was accepted before it", async (code, status, message) => {
     const refusal = new MarketplaceApiError(status, { error: { code, message } });

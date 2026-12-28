@@ -1703,6 +1703,10 @@ describe("API-owned Marketplace handoff", () => {
           sourceActionKey: "sell-confirm:slc_api:sll_match:match:off_one",
           acceptanceBatchId: "offer-acceptance:slc_api:sll_match",
           acceptanceBatchSize: 2,
+          acceptanceBatchOffers: [
+            { offerId: "off_one", listingId: "lst_off_one" },
+            { offerId: "off_two", listingId: "lst_off_two" },
+          ],
         },
       ],
       [

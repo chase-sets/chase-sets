@@ -118,9 +118,15 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
             : code === "listing_seller_trust_incomplete"
               ? "Seller trust requirements are incomplete for this Listing."
               : code === "seller_order_capacity_reached"
-                ? t("marketplace.features.offers.api.runtime.seller.order.capacity.reached", {
-                    limit: String(details.limit),
-                  })
+                ? Number(details.needed) > 1
+                  ? t("marketplace.features.offers.api.runtime.seller.order.capacity.reached.sale", {
+                      limit: String(details.limit),
+                      needed: String(details.needed),
+                      fits: String(details.fits),
+                    })
+                  : t("marketplace.features.offers.api.runtime.seller.order.capacity.reached", {
+                      limit: String(details.limit),
+                    })
                 : code === "offer_order_admission_unavailable"
                   ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
                   : "The selected Listing is no longer eligible for this Offer.",
@@ -169,6 +175,11 @@ export type MarketplaceOfferAcceptanceResult = Readonly<{
   version: number;
 }>;
 
+export type MarketplaceAcceptanceBatchOffer = Readonly<{ offerId: OfferId; listingId: string }>;
+
+/** Offers of one batch a request may name to be counted before its first acceptance. The rest are never refused. */
+export const MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT = 100;
+
 export type MarketplaceOfferServices = Readonly<{
   applyManagedOfferPage: (
     items: readonly { offerId: OfferId; operationId: string }[],
@@ -211,7 +222,11 @@ export type MarketplaceOfferServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<readonly MarketplaceOfferLifecycleOutcome[]>;
   acceptOffer: (
-    params: Parameters<RepresentativeMarketplaceServices["offers"]["acceptOffer"]>[0],
+    params: Parameters<RepresentativeMarketplaceServices["offers"]["acceptOffer"]>[0] &
+      Readonly<{
+        /** Every Offer of the batch, sent with its first acceptance, so a batch without room is refused whole. */
+        acceptanceBatchOffers?: readonly MarketplaceAcceptanceBatchOffer[];
+      }>,
     context: EventStoreContext,
   ) => Promise<MarketplaceOfferAcceptanceResult>;
   declineOfferMatch: (
@@ -1050,24 +1065,42 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         },
       ].sort((a, b) => (a.streamId < b.streamId ? -1 : 1));
 
-      if (deps.offerOrderAdmission?.kind === "not-mounted") {
+      if (deps.offerOrderAdmission?.kind !== "available") {
         throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable");
       }
-      const orderAdmission = deps.offerOrderAdmission?.port;
+      const orderAdmission = deps.offerOrderAdmission.port;
       const admissionAttemptId = randomUUID();
-      const admission = await orderAdmission?.admit({
+      const { acceptanceBatchId } = params;
+      const placeFor = (offer: MarketplaceOfferState, offerId: OfferId, listingId: string) => ({
+        ...(acceptanceBatchId
+          ? { sourceId: acceptanceBatchId, sourceType: "batch" as const }
+          : { sourceId: offerId, sourceType: "offer" as const }),
+        buyerAccountId: offer.buyerAccountId!,
+        listingId,
+        shippingDestinationSnapshot: offer.shippingDestinationSnapshot!,
+      });
+      // The rest of the batch only sizes the request. Each one is checked when its own turn comes.
+      const batchOffers = acceptanceBatchId
+        ? await Promise.all(
+            (params.acceptanceBatchOffers ?? [])
+              .filter((offer) => offer.offerId !== params.offerId)
+              .map(async (offer) => ({
+                ...offer,
+                state: (await repository.load(`marketplace.offer-${offer.offerId}`)).state,
+              })),
+          )
+        : [];
+      const admission = await orderAdmission.admit({
         attemptId: admissionAttemptId,
         sellerAccountId: params.sellerAccountId,
         offers: [
-          {
-            sourceId: params.acceptanceBatchId ?? params.offerId,
-            buyerAccountId: current.state.buyerAccountId!,
-            listingId: params.listingId,
-            shippingDestinationSnapshot: current.state.shippingDestinationSnapshot!,
-          },
+          placeFor(current.state, params.offerId, params.listingId),
+          ...batchOffers
+            .filter(({ state }) => state.status === "submitted")
+            .map(({ state, offerId, listingId }) => placeFor(state, offerId, listingId)),
         ],
       });
-      if (admission?.status === "refused") {
+      if (admission.status === "refused") {
         // A concurrent request can have accepted this very Offer and taken the last place.
         const accepted = acceptedResult(await repository.load(offerStreamId), params);
         if (accepted) return accepted;
@@ -1107,7 +1140,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
           // Nothing committed, so the place is free again. After any other error it may have: Ordering then uses
           // the place or lets it expire.
-          await orderAdmission?.cancel({ attemptId: admissionAttemptId }).catch(() => undefined);
+          await orderAdmission.cancel({ attemptId: admissionAttemptId }).catch(() => undefined);
           const latest = await repository.load(offerStreamId);
           const accepted = acceptedResult(latest, params);
           if (accepted) return accepted;

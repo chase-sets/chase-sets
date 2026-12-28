@@ -11,6 +11,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { module as orderingModule } from "@chase-sets/ordering";
+import { createOfferOrderAdmission } from "@chase-sets/ordering/server";
 import { module as pricingModule } from "@chase-sets/pricing";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -190,6 +191,8 @@ describeDatabase("registered platform-worker scheduled runners", () => {
       addressVerificationProvider: postageLabelProvider,
       ...syntheticPricingHostPorts,
       managedOfferPricing: createBuyerOfferPricing(pools.pricing),
+      // Only the API host binds this in production. These tests accept Offers through the worker's services.
+      offerOrderAdmission: { kind: "available", port: createOfferOrderAdmission(pools.ordering) },
       // Real-registry composition: the worker states the Ordering
       // cleanup-authority capability explicitly as not-mounted (#7222).
       inventoryCleanupAuthority: { kind: "not-mounted" },

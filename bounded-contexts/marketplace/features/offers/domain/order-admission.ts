@@ -11,6 +11,8 @@ export type OfferOrderAdmissionPort = Readonly<{
       sellerAccountId: string;
       offers: readonly Readonly<{
         sourceId: string;
+        /** A batch that has begun is never refused, so every Offer it accepted gets its Order. */
+        sourceType: "offer" | "batch";
         buyerAccountId: string;
         listingId: string;
         shippingDestinationSnapshot: AddressSnapshot;

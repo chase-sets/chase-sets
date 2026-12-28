@@ -211,7 +211,7 @@ export async function performMarketplaceHandoff(
 
       if (readinessAction === "smart-match") {
         const acceptanceBatchId = `offer-acceptance:${confirmationId}:${line.line_id}`;
-        for (const target of review.productOfferTargets) {
+        for (const [index, target] of review.productOfferTargets.entries()) {
           const result = await acceptOfferMatchWithRecovery(
             marketplaceApi,
             target.offerId,
@@ -222,6 +222,15 @@ export async function performMarketplaceHandoff(
               sourceActionKey: `sell-confirm:${confirmationId}:${line.line_id}:match:${target.offerId}`,
               acceptanceBatchId,
               acceptanceBatchSize: review.productOfferTargets.length,
+              // Named once, so Marketplace refuses the line whole when the seller has no room for all its orders.
+              ...(index === 0 && review.productOfferTargets.length > 1
+                ? {
+                    acceptanceBatchOffers: review.productOfferTargets.map(({ offerId, listingId }) => ({
+                      offerId,
+                      listingId,
+                    })),
+                  }
+                : {}),
             },
             sellerAccountId,
           );

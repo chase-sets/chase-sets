@@ -62,6 +62,7 @@ describeDb("open order places reserved for Offers being accepted", () => {
   }
   const offer = (sourceId: string, changed: Partial<OfferOrderAdmissionInput["offers"][number]> = {}) => ({
     sourceId,
+    sourceType: sourceId.startsWith("off_") ? ("offer" as const) : ("batch" as const),
     buyerAccountId: "acc_buyer",
     listingId: "lst_one",
     shippingDestinationSnapshot: shippingAddress,
@@ -175,14 +176,59 @@ describeDb("open order places reserved for Offers being accepted", () => {
     expect(await admit("b", offer("batch", { listingId: "lst_same_origin" }))).toEqual(admitted);
     expect(await admit("c", offer("batch", { listingId: "lst_other_origin" }))).toEqual(admitted);
     expect(await admit("d", offer("batch", { buyerAccountId: "acc_other_buyer" }))).toEqual(admitted);
-    expect(
-      await admit("e", offer("batch", { shippingDestinationSnapshot: { ...shippingAddress, line1: "7 Elm" } })),
-    ).toMatchObject({ status: "refused", openOrders: 3, needed: 1, fits: 0 });
+    expect(await admit("e", offer("off_new"))).toMatchObject({ status: "refused", openOrders: 3, needed: 1, fits: 0 });
     // Another member of an Order that already has its place is still accepted at the limit.
     expect(await admit("f", first)).toEqual(admitted);
     await createOrder("batch", "ord_1", "ord_2", "ord_3");
     expect((await rows()).every((row) => row.endsWith(":used"))).toBe(true);
     expect(await reconcileSellerOrderCapacity(db, seller)).toEqual({ atCapacity: true });
+  });
+
+  it.each(["held", "expired"] as const)(
+    "never refuses the rest of a batch that has begun, also when its places are %s",
+    async (places) => {
+      await limit(1);
+      const buyer = (name: string) => offer("batch", { buyerAccountId: name });
+      expect(await admit("first", buyer("acc_first"))).toEqual(admitted);
+      if (places === "expired") {
+        await expire();
+        expect(await cart("ord_cart")).toBe(true);
+      }
+      expect(await admit("second", buyer("acc_second"))).toEqual(admitted);
+      expect(await admit("third", buyer("acc_third"))).toEqual(admitted);
+      // The places over the limit count: neither a cart, another batch nor a single Offer gets in beside them.
+      expect(await cart("ord_other_cart")).toBe(false);
+      expect((await admit("other", offer("other_batch"))).status).toBe("refused");
+      expect(await admit("both", buyer("acc_fourth"), offer("off_one"))).toMatchObject({
+        status: "refused",
+        needed: 2,
+      });
+      await createOrder("batch", "ord_1", "ord_2", "ord_3");
+      expect(await admit("late", buyer("acc_late"))).toEqual(admitted);
+    },
+  );
+
+  it("does not take another seller's batch of the same name for a begun one", async () => {
+    await limit(1);
+    await cart("ord_open");
+    await db.query(
+      `INSERT INTO ordering_offer_order_admissions
+         (attempt_id, source_id, order_key, seller_account_id, status, expires_at)
+       VALUES ('other', 'batch', 'key', 'acc_other_seller', 'reserved', now() + interval '1 minute')`,
+    );
+    expect((await admit("one", offer("batch"))).status).toBe("refused");
+  });
+
+  it("refuses a batch whole before it begins, with the number that fits", async () => {
+    await limit(2);
+    await cart("ord_open");
+    const buyers = ["acc_1", "acc_2", "acc_3"].map((buyerAccountId) => offer("batch", { buyerAccountId }));
+    expect(await admit("sale", ...buyers)).toMatchObject({ status: "refused", openOrders: 1, needed: 3, fits: 1 });
+    expect(await rows()).toEqual([]);
+    await limit(4);
+    expect(await admit("sale", ...buyers)).toEqual(admitted);
+    expect(await admit("second", buyers[1]!)).toEqual(admitted);
+    expect(await cart("ord_cart")).toBe(false);
   });
 
   it("refuses a sale of several Offers whole, with the number that fits", async () => {

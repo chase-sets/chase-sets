@@ -60,7 +60,7 @@ export type MarketplaceServiceOptions = Readonly<{
   /** Absent leaves reviews of unlisted stock waiting; only the worker prices and lists. */
   openingPrices?: OpeningPrices;
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
-  /** The API host always binds it. Absent, as in seeds that run without Ordering, accepts Offers without asking. */
+  /** Absent refuses every acceptance, like `not-mounted`. Only the API host binds it: the worker accepts no Offers. */
   offerOrderAdmission?: OfferOrderAdmissionCapability;
   commercialTermsResolver?: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;

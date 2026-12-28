@@ -757,7 +757,9 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.api.runtime.offer.order.admission.unavailable":
     "We can't accept offers right now. Try again in a few minutes.",
   "marketplace.features.offers.api.runtime.seller.order.capacity.reached":
-    "You're at your limit on open orders ({limit}). Ship an order or raise your limit, then accept this offer.",
+    "This would take you past your open order limit ({limit}), counting sales still in progress. Ship an order or raise your limit, then try again.",
+  "marketplace.features.offers.api.runtime.seller.order.capacity.reached.sale":
+    "This sale needs {needed} open orders. Your limit ({limit}) leaves room for {fits}, counting sales still in progress. Ship orders or raise your limit, then try again.",
   "marketplace.features.offers.api.runtime.seller.does.not.have.enough.active":
     "Seller does not have enough active supply to accept this offer.",
   "marketplace.features.offers.readModel.queries.offer.buyer.display.name.as.buyer":

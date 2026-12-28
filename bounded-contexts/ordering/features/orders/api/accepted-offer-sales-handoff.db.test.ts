@@ -558,7 +558,13 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
           admission.admit({
             attemptId: `attempt_${offer.offerId}`,
             sellerAccountId: seller,
-            offers: [{ ...offer, sourceId: batch.acceptanceBatchId ?? offer.offerId }],
+            offers: [
+              {
+                ...offer,
+                sourceId: batch.acceptanceBatchId ?? offer.offerId,
+                sourceType: kind === "batch" ? "batch" : "offer",
+              },
+            ],
           }),
         ).resolves.toEqual({ status: "admitted" });
         await accept(offer, "above");

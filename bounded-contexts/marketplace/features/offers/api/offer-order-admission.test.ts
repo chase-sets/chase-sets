@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import type { ResolvedActor } from "@chase-sets/auth-context";
+import { createMcpRoutes } from "@chase-sets/platform-runtime/mcp";
+import { marketplaceService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/marketplace";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
+import { marketplaceOfferCanonicalRequest } from "../../mutation-recovery/domain/contracts";
 import { managedFixture } from "../tests/managed-fixture";
-import { context } from "../../offer-policy/tests/fixtures";
+import { context, seedOffer } from "../../offer-policy/tests/fixtures";
 import type { OfferOrderAdmissionPort } from "../domain/order-admission";
 import { createMarketplaceOfferMcpHandlers } from "./mcp";
 
@@ -14,7 +20,7 @@ const refusal = {
   fits: 0,
 } as const;
 const refusalWords =
-  "You're at your limit on open orders (5). Ship an order or raise your limit, then accept this offer.";
+  "This would take you past your open order limit (5), counting sales still in progress. Ship an order or raise your limit, then try again.";
 
 async function fixture() {
   const port = {
@@ -48,6 +54,7 @@ describe("a place among the seller's open orders before an Offer is accepted", (
       offers: [
         {
           sourceId: f.params.offerId,
+          sourceType: "offer",
           buyerAccountId: "acc_buyer",
           listingId: f.params.listingId,
           shippingDestinationSnapshot: expect.objectContaining({ country: "US" }),
@@ -63,7 +70,37 @@ describe("a place among the seller's open orders before an Offer is accepted", (
   it("names the acceptance batch as the Order's source", async () => {
     const f = await fixture();
     await f.accept({ acceptanceBatchId: "batch_one", acceptanceBatchSize: 2 });
-    expect(f.port.admit.mock.calls[0]![0].offers[0]!.sourceId).toBe("batch_one");
+    expect(f.port.admit.mock.calls[0]![0].offers).toEqual([
+      expect.objectContaining({ sourceId: "batch_one", sourceType: "batch" }),
+    ]);
+  });
+
+  it("asks for every open Offer of the batch it is told about, once, and refuses the sale whole", async () => {
+    const f = await fixture();
+    await seedOffer(f.store, "off_other_buyer", "acc_other_buyer");
+    const batch = {
+      acceptanceBatchId: "batch_one",
+      acceptanceBatchSize: 3,
+      acceptanceBatchOffers: [
+        { offerId: f.params.offerId, listingId: f.params.listingId },
+        { offerId: "off_other_buyer" as never, listingId: "lst_other" },
+        { offerId: "off_unknown" as never, listingId: "lst_other" },
+      ],
+    };
+    f.port.admit.mockResolvedValueOnce({ ...refusal, openOrders: 4, needed: 2, fits: 1 });
+    await expect(f.accept(batch)).rejects.toMatchObject({
+      code: "seller_order_capacity_reached",
+      message:
+        "This sale needs 2 open orders. Your limit (5) leaves room for 1, counting sales still in progress. Ship orders or raise your limit, then try again.",
+    });
+    const place = { sourceId: "batch_one", sourceType: "batch" };
+    expect(f.port.admit.mock.calls[0]![0].offers).toEqual([
+      expect.objectContaining({ ...place, buyerAccountId: "acc_buyer", listingId: f.params.listingId }),
+      expect.objectContaining({ ...place, buyerAccountId: "acc_other_buyer", listingId: "lst_other" }),
+    ]);
+    // Without a batch the list means nothing.
+    await f.accept({ acceptanceBatchOffers: batch.acceptanceBatchOffers });
+    expect(f.port.admit.mock.calls[1]![0].offers).toHaveLength(1);
   });
 
   it("accepts nothing at the limit, says so in words, and accepts the same attempt once there is room", async () => {
@@ -80,28 +117,84 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     await expect(f.accept()).resolves.toMatchObject({ offerId: f.params.offerId });
   });
 
-  it("answers an agent with the same code and words", async () => {
+  it("tells an agent the numbers, and to use a new idempotency key once there is room", async () => {
     const f = await fixture();
-    f.port.admit.mockResolvedValue(refusal);
-    const services = { ...f.offers, acceptOffer: () => f.accept() };
-    await expect(
-      createMarketplaceOfferMcpHandlers(services).toolHandlers["marketplace.accept-offer"]!({
-        actor: {
-          sessionId: "ses_one",
-          tenantId: "tnt_marketplace",
-          userId: "usr_seller",
-          accountId: f.params.sellerAccountId,
-          permissions: ["listings.view", "offers.manage"],
+    f.port.admit.mockResolvedValueOnce(refusal);
+    const app = new Hono<{ Variables: { actor: ResolvedActor | null } }>();
+    app.use("*", async (c, next) => {
+      c.set("actor", {
+        sessionId: "ses_one",
+        tenantId: "tnt_marketplace",
+        userId: "usr_seller",
+        accountId: f.params.sellerAccountId,
+        membershipId: "mbr_one",
+        roleKey: "owner",
+        permissions: ["listings.view", "offers.manage"],
+      });
+      await next();
+    });
+    app.route(
+      "/",
+      createMcpRoutes({
+        services: [
+          {
+            ...marketplaceService,
+            tools: marketplaceService.tools.filter((tool) => tool.name === "marketplace.accept-offer"),
+            resources: [],
+          },
+        ],
+        toolHandlers: {
+          "marketplace.accept-offer": createMarketplaceOfferMcpHandlers(f.offers).toolHandlers[
+            "marketplace.accept-offer"
+          ]!,
         },
-        arguments: {
-          accountId: f.params.sellerAccountId,
-          offerId: f.params.offerId,
-          listingId: f.params.listingId,
-          attemptId: "agent_attempt_identity_0001",
-          requestHash: "sha256",
+        resourceHandlers: {},
+        allowInMemoryIdempotencyStoreForTests: true,
+      }),
+    );
+    const { offerId, listingId, feeQuoteFingerprint } = f.params;
+    const call = async (idempotencyKey: string) => {
+      const response = await app.request("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: idempotencyKey,
+          method: "tools/call",
+          params: {
+            name: "marketplace.accept-offer",
+            arguments: {
+              accountId: f.params.sellerAccountId,
+              offerId,
+              listingId,
+              feeQuoteFingerprint,
+              attemptId: "agent_attempt_identity_0001",
+              requestHash: hashMarketplaceRequest(
+                marketplaceOfferCanonicalRequest("offer.accept", { offerId, listingId, feeQuoteFingerprint }),
+              ),
+              idempotencyKey,
+              confirmed: true,
+              confirmationText: "Accept Offer.",
+            },
+          },
+        }),
+      });
+      return ((await response.json()) as { result: { isError?: boolean; content: { text: string }[] } }).result;
+    };
+
+    const refused = await call("agent-key-1");
+    expect(refused).toMatchObject({
+      isError: true,
+      content: [
+        {
+          text: `${refusalWords} Now: 5 of 5 places taken. Once there is room, call again with a new idempotencyKey: this one repeats this answer.`,
         },
-      } as never),
-    ).rejects.toMatchObject({ code: "seller_order_capacity_reached", message: refusalWords });
+      ],
+    });
+    expect(await call("agent-key-1")).toEqual(refused);
+    expect(f.port.admit).toHaveBeenCalledTimes(1);
+    expect((await call("agent-key-2")).isError).not.toBe(true);
+    expect(f.port.admit).toHaveBeenCalledTimes(2);
   });
 
   it("returns the first acceptance when a concurrent request accepted this Offer and took the last place", async () => {
@@ -138,16 +231,20 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     await expect(f.accept()).rejects.toMatchObject({ code: "managed_offer_conflict" });
   });
 
-  it("accepts nothing where Ordering is not mounted", async () => {
-    const f = await managedFixture(createInMemoryEventStore().eventStore, undefined, { kind: "not-mounted" });
-    const params = await f.acceptance();
-    const before = await f.store.readAll();
+  it.each([
+    ["is not mounted", { kind: "not-mounted" } as const],
+    ["was never bound", null],
+  ])("accepts nothing where Ordering %s", async (_name, offerOrderAdmission) => {
+    const store = createInMemoryEventStore().eventStore;
+    const { offers, acceptance } = await managedFixture(store, undefined, offerOrderAdmission);
+    const params = await acceptance();
+    const before = await store.readAll();
     await expect(
-      f.offers.acceptOffer(params, { ...context, audit: { ...context.audit, forAccountId: params.sellerAccountId } }),
+      offers.acceptOffer(params, { ...context, audit: { ...context.audit, forAccountId: params.sellerAccountId } }),
     ).rejects.toMatchObject({
       code: "offer_order_admission_unavailable",
       message: "We can't accept offers right now. Try again in a few minutes.",
     });
-    expect(await f.store.readAll()).toEqual(before);
+    expect(await store.readAll()).toEqual(before);
   });
 });

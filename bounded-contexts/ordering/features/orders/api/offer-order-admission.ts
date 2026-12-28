@@ -18,6 +18,8 @@ export type OfferOrderAdmissionInput = Readonly<{
   offers: readonly Readonly<{
     /** What the Order will name as its source: the acceptance batch, or the Offer without one. */
     sourceId: string;
+    /** A batch that has a place here has begun, and always completes: see `admit`. */
+    sourceType: "offer" | "batch";
     buyerAccountId: string;
     listingId: string;
     shippingDestinationSnapshot: AddressSnapshot;
@@ -42,13 +44,17 @@ export type OfferOrderAdmissionService = Readonly<{
   cancel: (input: Readonly<{ attemptId: string }>) => Promise<void>;
 }>;
 
-type FutureOrder = Readonly<{ sourceId: string; orderKey: string }>;
+type FutureOrder = Readonly<{ sourceId: string; sourceType: "offer" | "batch"; orderKey: string }>;
 
 /**
  * Reserves a seller's open Order places before their Offers are accepted. A source's Offers share an Order when
  * the buyer, the destination and the ship-from address are the same, as `createOrdersFromAcceptedOfferBatch`
  * merges them, so several attempts for one Order take one place. Creating the Order uses the reservation
  * (`claimSellerOrderCapacity`). A seller without a limit takes no lock and leaves no row.
+ *
+ * A batch is accepted one Offer per call, and Ordering creates its Orders only when all of them are accepted. Once
+ * one member has asked for its place, the others are never refused, also when that place has expired. The seller can
+ * then pass the limit by at most the batch's other members; a refusal part-way would leave sold Offers without Orders.
  */
 export function createOfferOrderAdmission(db: PgTransactionalPool): OfferOrderAdmissionService {
   return {
@@ -62,21 +68,27 @@ export function createOfferOrderAdmission(db: PgTransactionalPool): OfferOrderAd
         if (limit === null) return { status: "admitted" };
 
         // A used row is an Order that already counts as open: an attempt arriving after it needs no place.
-        const counted = await client.query<{ source_id: string; order_key: string }>(
-          `SELECT DISTINCT source_id, order_key
+        const places = await client.query<{ source_id: string; order_key: string; counted: boolean }>(
+          `SELECT DISTINCT source_id, order_key, (status = 'used' OR expires_at > now()) AS counted
            FROM ordering_offer_order_admissions
            WHERE seller_account_id = $1
-             AND source_id = ANY($2::text[])
-             AND (status = 'used' OR expires_at > now())`,
+             AND source_id = ANY($2::text[])`,
           [input.sellerAccountId, sourceIds],
         );
-        const needed = orders.filter(
-          (order) => !counted.rows.some((row) => row.source_id === order.sourceId && row.order_key === order.orderKey),
-        ).length;
+        const missing = orders.filter(
+          (order) =>
+            !places.rows.some(
+              (row) => row.counted && row.source_id === order.sourceId && row.order_key === order.orderKey,
+            ),
+        );
+        const refusable = missing.some(
+          (order) => order.sourceType === "offer" || !places.rows.some((row) => row.source_id === order.sourceId),
+        );
+        const needed = missing.length;
         const openOrders =
           (await countOpenClaims(client, input.sellerAccountId)) +
           (await countReservedOfferOrders(client, input.sellerAccountId));
-        if (needed > 0 && openOrders + needed > limit) {
+        if (refusable && openOrders + needed > limit) {
           return {
             status: "refused",
             code: "seller_order_capacity_reached",
@@ -137,7 +149,11 @@ async function futureOrders(
         ]),
       )
       .digest("hex");
-    orders.set(JSON.stringify([offer.sourceId, orderKey]), { sourceId: offer.sourceId, orderKey });
+    orders.set(JSON.stringify([offer.sourceId, orderKey]), {
+      sourceId: offer.sourceId,
+      sourceType: offer.sourceType,
+      orderKey,
+    });
   }
   return [...orders.values()];
 }
