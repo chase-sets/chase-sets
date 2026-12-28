@@ -133,13 +133,13 @@ pub static CONTEXT: Context = Context {
         ],
         projections: projections! {
             "ordering-account-projection": "identity" "v1";
-            "ordering-catalog-card-variant-projection": "catalog" "v1";
             "ordering-fulfillment-cancellation-inputs": "fulfillment" "v1";
             "ordering-inventory-reservation-outcomes": "inventory" "v1";
             "ordering-inventory-supply-input-projection": "inventory" "v1";
             "ordering-marketplace-offer-acceptance": "marketplace" "v4";
             "ordering-unfinished-offer-batch": "checkout" "v1";
             "ordering-marketplace-supply-input-projection": "catalog" "v1", "marketplace" "v3";
+            "ordering-catalog-card-variant-projection": "catalog" "v1";
             "ordering-order-money-timeline-projection":
                 "payments" "v1", "platform-operations" "v1", "settlement" "v1";
             "ordering-order-projection": "ordering" "v1";
