@@ -46,7 +46,7 @@ grants contain no provider credential and are used only for browser handoff.
 
 ### Pairing
 
-For production packages, use the shared [Operator-Package Target Reachability](../../.agents/skills/delivery/SKILL.md#operator-package-target-reachability) gate before package READY, at host signal and at window-open re-verification. The production inventory is Admin `/catalog/providers/tcgplayer` and the extension's unpair route `/api/public/catalog/operator-session/grant` on that Admin origin. Do not mint or revoke a grant to probe reachability. Staging remains independently gated; retired custody and server recovery are not restored, and routing proof grants no execution GO.
+For production packages, use the shared [Operator-Package Target Reachability](./operator-boundary.md#operator-package-target-reachability) gate before package READY, at host signal and at window-open re-verification. The production inventory is Admin `/catalog/providers/tcgplayer` and the extension's unpair route `/api/public/catalog/operator-session/grant` on that Admin origin. Do not mint or revoke a grant to probe reachability. Staging remains independently gated; retired custody and server recovery are not restored, and routing proof grants no execution GO.
 
 Pairing hands the extension one opaque grant that carries no provider
 credential. It never pushes a provider session, forwards a cookie, or proves
