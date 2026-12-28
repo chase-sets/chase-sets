@@ -103,7 +103,9 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
                     <p class={Muted}>{p.listing_differences_ended_hint(channel)}</p>
                     <p class={Actions}>
                         <a href={url::EbayNewListings { id: &screen.id }}>{p.listing_differences_ended_list_again()}</a>
-                        <a href={url::EbayMatches { id: &screen.id, place: Default::default() }}>{p.listing_differences_ended_check()}</a>
+                        <a href={url::EbayMatches { id: &screen.id, place: Default::default() }}>
+                            {p.listing_differences_ended_check()}
+                        </a>
                     </p>
                     <ul class={List}>
                         for row in &ended.rows { <Ended p={p} clock={clock} screen={screen} row={row} /> }
