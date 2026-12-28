@@ -41,3 +41,30 @@ pub fn app(config: config::Config) -> App {
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::lists_handled_events;
+
+    /// `native-handled-events.test.ts` compares the list with the TypeScript subscriptions, and this
+    /// the names here with the list. A context that lists nothing waits for checkpoints.
+    #[test]
+    fn a_context_that_lists_handled_events_lists_them_for_every_subscription() {
+        let mut listed = 0;
+        for mount in CONTEXTS.iter().map(|context| context.mount) {
+            for projection in mount.projections {
+                for subscription in projection.subscriptions {
+                    match lists_handled_events(projection.context, subscription.checkpoint) {
+                        Some(is_there) => {
+                            assert!(is_there, "{} {}", mount.name, subscription.checkpoint);
+                            listed += 1;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        assert!(listed > 0);
+    }
+}
