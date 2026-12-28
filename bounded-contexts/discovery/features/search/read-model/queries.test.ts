@@ -62,7 +62,7 @@ function createCapturingDb(listRows: readonly Record<string, unknown>[] = []) {
   const db: PgQueryable = {
     query: async <Row>(sql: string, values: readonly unknown[] = []) => {
       calls.push({ sql, values });
-      const rows = sql.startsWith("SELECT catalog_item_id") || sql.startsWith("SELECT * FROM (") ? listRows : [];
+      const rows = sql.startsWith("SELECT catalog_item_id") || sql.startsWith("SELECT *, (") ? listRows : [];
       return { rows: rows as Row[], rowCount: rows.length };
     },
   };
@@ -84,7 +84,7 @@ function listRow(id: string, title: string, extra: Record<string, unknown> = {})
 }
 
 function findListCall(calls: ReadonlyArray<{ sql: string; values: readonly unknown[] }>) {
-  return calls.find((call) => call.sql.startsWith("SELECT catalog_item_id") || call.sql.startsWith("SELECT * FROM ("));
+  return calls.find((call) => call.sql.startsWith("SELECT catalog_item_id") || call.sql.startsWith("SELECT *, ("));
 }
 
 function expectBuyerVisibleListingPredicate(sql: string | undefined) {
@@ -119,7 +119,7 @@ describe("searchDiscoveryItems cursor paging", () => {
         calls.push({ sql, values });
         const rows = sql.startsWith("SELECT EXISTS")
           ? [{ literal: false, prefix: false, candidates: ["charizard"] }]
-          : sql.startsWith("SELECT * FROM (")
+          : sql.startsWith("SELECT *, (")
             ? [listRow("right-a", "Charizard"), listRow("right-b", "Charizard")]
             : sql.includes("FROM startable_listing GROUP BY")
               ? [
@@ -769,7 +769,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(sql).not.toMatch(/\[\[:|\\w|\\p\{|unaccent/);
     // The fenced derived table computes rank, base match, and the normalized title once per
     // qualifying row; the tier compares that text, and the outer query orders and pages it.
-    expect(sql).toMatch(/^SELECT \* FROM \(\s*SELECT \*, CASE /);
+    expect(sql).toMatch(/^SELECT \*, \(SELECT CASE .+ AS card_variant FROM \(\s*SELECT \*, CASE /);
     expect(sql).toContain(" AS search_rank, ");
     expect(sql).toContain(" AS search_base_match, ");
     expect(sql.match(/AS search_exact_tier/g)).toHaveLength(1);

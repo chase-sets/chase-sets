@@ -31,7 +31,7 @@ function scriptedSearchDb() {
   const rowsFor = (sql: string, values: readonly unknown[]): unknown[] => {
     if (sql.startsWith("SELECT COUNT(*) AS count")) return [{ count: "2" }];
     if (sql.includes("AS slug, COUNT(DISTINCT")) return [{ slug: "cards", count: 2 }];
-    if (!sql.startsWith("SELECT * FROM (")) return [];
+    if (!sql.startsWith("SELECT *, (")) return [];
     listCalls.push(values);
     const exact = row("cat_exact", "Charizard ex", 1);
     const other = row("cat_other", "Charizard ex Box", 0);
@@ -126,7 +126,7 @@ describe("discovery item search routes", () => {
         statements.push(sql);
         const rows = sql.startsWith("SELECT EXISTS")
           ? [{ literal: false, prefix: false, candidates: ["charizard"] }]
-          : sql.startsWith("SELECT * FROM (") && String(values[1]).includes("charizard")
+          : sql.startsWith("SELECT *, (") && String(values[1]).includes("charizard")
             ? [
                 {
                   catalog_item_id: "right",
@@ -278,7 +278,7 @@ describe("discovery item search routes", () => {
           } else if (sql.startsWith("SELECT EXISTS")) {
             rows = [{ literal: false, prefix: false, candidates: ["charizard"] }];
           } else if (
-            sql.startsWith("SELECT * FROM (") &&
+            sql.startsWith("SELECT *, (") &&
             values.includes("dim_seed_grade") &&
             String(values[1]).includes("charizard")
           ) {
@@ -414,6 +414,7 @@ describe("discovery item search routes", () => {
         subtitle: "Obsidian Flames 125/197",
         slug: "charizard-ex-cat-1",
         category: "Pokemon TCG",
+        cardVariant: "Standard Set",
       },
     ]);
     const app = discoveryItemSearchRoutes(services);
@@ -430,6 +431,7 @@ describe("discovery item search routes", () => {
           subtitle: "Obsidian Flames 125/197",
           slug: "charizard-ex-cat-1",
           category: "Pokemon TCG",
+          cardVariant: "Standard Set",
         },
       ],
       count: 1,
@@ -437,7 +439,14 @@ describe("discovery item search routes", () => {
   });
 
   it("runs an injected suggestion reader through the incumbent GET and HEAD contracts", async () => {
-    const item = { catalogItemId: "cat_rust", title: "Mew", subtitle: null, slug: "mew", category: null };
+    const item = {
+      catalogItemId: "cat_rust",
+      title: "Mew",
+      subtitle: null,
+      slug: "mew",
+      category: null,
+      cardVariant: "Foil",
+    };
     const send = vi.fn(async (_request: Request) => Response.json({ items: [item], count: 1 }));
     const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
     const policy = vi.fn(resolveQueryVocabulary);
