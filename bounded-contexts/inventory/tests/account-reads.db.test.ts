@@ -32,6 +32,12 @@ const dimensions = [
 ];
 const readable = { canonicalDimensionOrder: [{ dimensionId: "condition", dimensionName: "Condition" }], dimensions };
 
+type Answer = Readonly<{
+  items: readonly Readonly<{ item_id: string; selected_options: unknown; product_summary: string | null }>[];
+  cards: readonly Readonly<{ catalogItemId: string; choices: readonly unknown[] }>[];
+  review: Readonly<{ needsYou: Readonly<{ items: readonly Readonly<{ skuId: string; action: { kind: string } }>[] }> }>;
+}>;
+
 describeDb("reading an account's inventory", () => {
   let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
   let app: Hono<InventoryApiEnv>;
@@ -76,7 +82,7 @@ describeDb("reading an account's inventory", () => {
 
   const read = async (path: string) => {
     const response = await app.request(path);
-    return { status: response.status, body: (await response.json()) as Record<string, any> };
+    return { status: response.status, body: (await response.json()) as Answer };
   };
 
   it("counts every storage location the seller asked about, not only those on the page", async () => {
@@ -103,13 +109,7 @@ describeDb("reading an account's inventory", () => {
   it("lists items when one item's options or its card's choices cannot be read", async () => {
     const list = await read("/items");
     expect(list.status).toBe(200);
-    expect(
-      list.body.items.map((item: Record<string, unknown>) => [
-        item.item_id,
-        item.selected_options,
-        item.product_summary,
-      ]),
-    ).toEqual([
+    expect(list.body.items.map((item) => [item.item_id, item.selected_options, item.product_summary])).toEqual([
       ["inv_1", [{ dimensionId: "condition", optionId: "nm" }], "Condition: Near Mint"],
       ["inv_2", [{ dimensionId: "condition", optionId: "nm" }], "Condition: Near Mint"],
       ["inv_3", [{ dimensionId: "condition", optionId: "lp" }], null],
@@ -119,7 +119,7 @@ describeDb("reading an account's inventory", () => {
   it("offers no way to count in a card whose choices cannot be read, and still offers the others", async () => {
     const { status, body } = await read("/stock-intake/cards?catalogItemIds=cat_bad,cat_read");
     expect(status).toBe(200);
-    expect(body.cards.map((card: Record<string, any>) => [card.catalogItemId, card.choices.length])).toEqual([
+    expect(body.cards.map((card) => [card.catalogItemId, card.choices.length])).toEqual([
       ["cat_bad", 0],
       ["cat_read", 2],
     ]);
@@ -136,7 +136,7 @@ describeDb("reading an account's inventory", () => {
     );
     const { status, body } = await read("/channel-skus");
     expect(status).toBe(200);
-    expect(body.review.needsYou.items.map((item: Record<string, any>) => [item.skuId, item.action.kind])).toEqual([
+    expect(body.review.needsYou.items.map((item) => [item.skuId, item.action.kind])).toEqual([
       ["7001001", "ignore"],
       ["7001002", "choose-option"],
     ]);
