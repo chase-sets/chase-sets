@@ -7,8 +7,8 @@ use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, Bar, Bulk, BulkRows, CatalogDialog, ComponentForm, ComponentRow, DetailPage, DimensionRuleForm, Draft, Empty,
-    FieldRuleForm, Filters, KeyValues, LifecycleForm, ListPage, ListScreen, Pager, Part, Pick, RemoveForm, Search, Table, Toasts,
-    Trigger, bulk_actions, bulk_dialogs, ids, pages_around, statuses, transitions, value,
+    FieldRuleForm, Filters, KeyValues, LifecycleForm, ListPage, ListScreen, Opens, Pager, Part, Pick, Records, RemoveForm,
+    Search, Table, Toasts, Trigger, bulk_actions, bulk_dialogs, ids, pages_around, statuses, transitions, value,
 };
 use crate::{
     catalog::{
@@ -19,14 +19,15 @@ use crate::{
     text::{Cat, Pilot},
 };
 
-/// A component page's forms that came back from a submit, drawn in their open dialog; a rule's
-/// refused Remove is keyed by its form (`ids::rule`).
+/// A component page's forms that came back from a submit, or a rule's add dialog opened, drawn in
+/// their open dialog; a rule's refused Remove is keyed by its form (`ids::rule`).
 #[derive(Default)]
 pub struct ComponentForms {
     pub edit: Option<Draft<ComponentInput>>,
     pub lifecycle: Option<Errors>,
-    pub field_rule: Option<Draft<FieldRuleInput>>,
-    pub dimension_rule: Option<Draft<DimensionRuleInput>>,
+    /// A rule's add form, with the fields or dimensions it picks from.
+    pub field_rule: Option<(Draft<FieldRuleInput>, Records)>,
+    pub dimension_rule: Option<(Draft<DimensionRuleInput>, Records)>,
     pub removal: Option<(String, Errors)>,
 }
 
@@ -176,10 +177,8 @@ pub fn component_page<'a>(
     let ComponentForms { edit, lifecycle, field_rule, dimension_rule, removal } = forms;
     let id = component.component_id.as_str();
     let editable = component.status != "archived";
-    let (edit_open, field_open, dimension_open) = (edit.is_some(), field_rule.is_some(), dimension_rule.is_some());
+    let edit_open = edit.is_some();
     let edit = edit.unwrap_or_else(|| Draft::new(ComponentInput::of(component)));
-    let field_rule = field_rule.unwrap_or_else(|| Draft::new(FieldRuleInput::default()));
-    let dimension_rule = dimension_rule.unwrap_or_else(|| Draft::new(DimensionRuleInput::default()));
     let lifecycle = lifecycle.unwrap_or_default();
     let steps = transitions(&component.status, t.component_activate(), t.component_deprecate(), t.component_archive());
     let items = [
@@ -211,7 +210,7 @@ pub fn component_page<'a>(
             <Part title={t.component_field_rules()} description="">
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_FIELD_RULE_DIALOG} label={t.component_add_field_rule()} secondary />
+                        <Opens action={&field_action} fields={&[]} label={t.component_add_field_rule()} secondary />
                     </ActionBar>
                 }
                 {field_rules(t, component, editable, removal.clone())}
@@ -219,8 +218,9 @@ pub fn component_page<'a>(
             <Part title={t.component_dimension_rules()} description="">
                 if editable {
                     <ActionBar>
-                        <Trigger
-                            dialog={ids::ADD_DIMENSION_RULE_DIALOG}
+                        <Opens
+                            action={&dimension_action}
+                            fields={&[]}
                             label={t.component_add_dimension_rule()}
                             secondary
                         />
@@ -240,28 +240,73 @@ pub fn component_page<'a>(
             >
                 <ComponentForm t={t} id={ids::EDIT} action={&edit_action} create={false} form={&edit} />
             </CatalogDialog>
-            <CatalogDialog
-                p={p}
-                id={ids::ADD_FIELD_RULE_DIALOG}
-                title={t.component_add_field_rule_2()}
-                description={None}
-                open={field_open}
-                close={p.catalog_close()}
-            >
-                <FieldRuleForm t={t} id={ids::ADD_FIELD_RULE} action={&field_action} form={&field_rule} />
-            </CatalogDialog>
-            <CatalogDialog
-                p={p}
-                id={ids::ADD_DIMENSION_RULE_DIALOG}
-                title={t.component_add_dimension_rule_2()}
-                description={None}
-                open={dimension_open}
-                close={p.catalog_close()}
-            >
-                <DimensionRuleForm t={t} id={ids::ADD_DIMENSION_RULE} action={&dimension_action} form={&dimension_rule} />
-            </CatalogDialog>
+            if let Some((form, fields)) = &field_rule {
+                <FieldRuleDialog t={t} p={p} id={id} form={form} fields={fields} />
+            } else {
+                <dialog id={ids::ADD_FIELD_RULE_DIALOG}></dialog>
+            }
+            if let Some((form, dimensions)) = &dimension_rule {
+                <DimensionRuleDialog t={t} p={p} id={id} form={form} dimensions={dimensions} />
+            } else {
+                <dialog id={ids::ADD_DIMENSION_RULE_DIALOG}></dialog>
+            }
         }
         <Toasts p={p} notice={notice.as_ref()} />
+    }
+}
+
+/// Add Field Rule, drawn open with its form when it is opened.
+#[component]
+pub fn FieldRuleDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<FieldRuleInput>,
+    fields: &'a [(String, String)],
+) -> impl Patch {
+    let action = url::FieldRules { id }.href();
+    html! {
+        <CatalogDialog
+            p={p}
+            id={ids::ADD_FIELD_RULE_DIALOG}
+            title={t.component_add_field_rule_2()}
+            description={None}
+            open
+            close={p.catalog_close()}
+        >
+            <FieldRuleForm t={t} p={p} id={ids::ADD_FIELD_RULE} action={&action} form={form} fields={fields} />
+        </CatalogDialog>
+    }
+}
+
+/// Add Dimension Rule, drawn open with its form when it is opened.
+#[component]
+pub fn DimensionRuleDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<DimensionRuleInput>,
+    dimensions: &'a [(String, String)],
+) -> impl Patch {
+    let action = url::DimensionRules { id }.href();
+    html! {
+        <CatalogDialog
+            p={p}
+            id={ids::ADD_DIMENSION_RULE_DIALOG}
+            title={t.component_add_dimension_rule_2()}
+            description={None}
+            open
+            close={p.catalog_close()}
+        >
+            <DimensionRuleForm
+                t={t}
+                p={p}
+                id={ids::ADD_DIMENSION_RULE}
+                action={&action}
+                form={form}
+                dimensions={dimensions}
+            />
+        </CatalogDialog>
     }
 }
 
