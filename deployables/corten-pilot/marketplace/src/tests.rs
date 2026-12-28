@@ -63,6 +63,38 @@ struct Stand {
     /// The Listing changes Marketplace prepared, by batch id: what it answers for each, and the
     /// intent that prepared it.
     batches: Arc<Mutex<HashMap<String, (String, Value)>>>,
+    printings: Printings,
+}
+
+/// What Discovery answers a page that asks which printings its items are.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Printings {
+    /// That none of them has one.
+    #[default]
+    None,
+    /// `cat_luna` is `Foil` and every other item `LONGEST`.
+    Known,
+    /// 503.
+    Refused,
+    /// Nothing, for longer than a page waits.
+    Late,
+}
+
+const CARD_VARIANTS: &str = "/api/marketplace/items/card-variants";
+
+async fn card_variants(printings: Printings, uri: &Uri) -> Response {
+    let known = match printings {
+        Printings::Known => query(&uri.to_string())["catalogItemIds"].split(',').map(str::to_owned).collect(),
+        Printings::None => Vec::new(),
+        Printings::Refused => return refusal(StatusCode::SERVICE_UNAVAILABLE, "service_unavailable", "Try again."),
+        Printings::Late => {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            Vec::new()
+        }
+    };
+    let printing = |id: &str| if id == "cat_luna" { "Foil" } else { LONGEST };
+    let items: Vec<Value> = known.iter().map(|id| json!({ "catalog_item_id": id, "card_variant": printing(id) })).collect();
+    Json(json!({ "items": items })).into_response()
 }
 
 const OVERLAY: &str = "/api/marketplace/items/charizard/seller-overlay";
@@ -515,6 +547,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok());
     if listing_attempt_required(&method, uri.path()) && !attempt.is_some_and(crate::api::valid_listing_attempt) {
         return refusal(StatusCode::BAD_REQUEST, "invalid_attempt", "A valid Listing attempt identity is required.");
+    }
+    if uri.path() == CARD_VARIANTS {
+        return card_variants(stand.printings, &uri).await;
     }
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let session = cookie.split(';').find_map(|pair| pair.trim().strip_prefix("chase_sets_session=")).unwrap_or_default();
@@ -4036,8 +4071,19 @@ impl Pilot {
             search_results_cache: Default::default(),
             search_categories_cache: Default::default(),
             search_category_cache: Default::default(),
+            // Longer than a loaded machine needs, so that only a test of the wait runs into it.
+            printings_wait: std::time::Duration::from_secs(10),
         };
         (stand, config)
+    }
+
+    /// The pilot whose Discovery answers `printings`.
+    async fn printed(printings: Printings) -> Self {
+        let (stand, mut config) = Self::fixture(Stand { printings, ..Stand::default() }).await;
+        if printings == Printings::Late {
+            config.printings_wait = std::time::Duration::from_millis(20);
+        }
+        Pilot { router: app(config).router(), stand }
     }
 
     /// The first `count` server-sent events of the stream `req` opens (their `event:`, `id:`
@@ -4134,7 +4180,7 @@ fn added_listing(stand: &Stand, headers: &HeaderMap) -> Option<Value> {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for seller workflow changes"]
 async fn seller_workbench() {
-    let (_stand, config) = Pilot::fixture(Stand::default()).await;
+    let (_stand, config) = Pilot::fixture(Stand { printings: Printings::Known, ..Stand::default() }).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
@@ -4188,7 +4234,8 @@ async fn add_funds() {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for mobile interaction changes"]
 async fn mobile_buyer_interactions() {
-    let (_stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let stand = Stand { illustrated_catalog: true, printings: Printings::Known, ..Stand::default() };
+    let (_stand, config) = Pilot::fixture(stand).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
@@ -9731,7 +9778,7 @@ fn printing_lines(html: &str) -> usize {
 }
 
 #[tokio::test]
-async fn what_a_buyer_is_about_to_pay_for_says_its_printing_and_checkout_is_not_sent_it() {
+async fn a_bulk_add_and_a_listing_say_each_cards_printing_and_the_add_is_not_sent_it() {
     let pilot = Pilot::new().await;
     // The bulk add's sheet: each line, and the card left out.
     let (_, _, html) = pilot.send(get_patch("/search/cart?q=printings")).await;
@@ -9765,30 +9812,41 @@ async fn what_a_buyer_is_about_to_pay_for_says_its_printing_and_checkout_is_not_
         assert!(text(&html).contains(words), "{words}: {html}");
         assert_eq!(printing_lines(&html), lines, "{n}: {html}");
     }
+}
 
-    // Checkout start, from its address, then for a visitor whose Buy could not go on as a guest.
-    let start = format!("{START_LISTING}&cardVariant=Foil");
-    let (_, _, html) = pilot.send(get(&start, Some("buyer"))).await;
-    assert!(text(&html).contains("Charizard Base Set 4/102 Foil"), "{html}");
+#[tokio::test]
+async fn checkout_start_reads_its_cards_printing_and_ignores_one_in_its_address() {
+    let pilot = Pilot::printed(Printings::Known).await;
+    let start = format!("{START_LISTING}&cardVariant=Invented");
+    let offer = start.replace("source=buy-now", "source=offer-intent");
+    for (at, session) in [(&start, Some("buyer")), (&start, None), (&offer, Some("buyer")), (&offer, None)] {
+        let (status, _, html) = pilot.send(get(at, session)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let words = text(&html);
+        assert!(words.contains(&format!("Charizard Base Set 4/102 {LONGEST}")) && !words.contains("Invented"), "{words}");
+        assert_eq!(printing_lines(&html), 1, "{html}");
+    }
+    // An item Discovery knows no printing of says none, whatever the address says.
+    let (_, _, html) = Pilot::new().await.send(get(&start, Some("buyer"))).await;
+    assert!(printing_lines(&html) == 0 && !text(&html).contains("Invented"), "{html}");
+
     let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9PRINT";
     let (status, _, html) = pilot.send(post(&start, "buyer", key, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    // A visitor whose Buy could not go on as a guest.
     let (buy, body) = ("/listings/printed-2/buy", format!("attempt={KEY}"));
     let (_, headers, _) = pilot.send(visitor_post(buy, None, &body)).await;
     let to = headers[header::LOCATION].to_str().unwrap();
     let (status, _, html) = pilot.send(visitor_post(to, None, &body)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
-    assert!(text(&html).contains("Acidic Slime Magic 2011 #161 Foil"), "{html}");
+    assert!(text(&html).contains(&format!("Acidic Slime Magic 2011 #161 {LONGEST}")), "{html}");
     let (status, _, html) = pilot.send(followed_post(&headers, buy, None, &body)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
 
-    // An offer keeps it on the way to checkout start.
     let body = format!("product={}&price=24.5&currency=USD&quantity=1", crate::api::segment(VAULT));
-    let (_, headers, _) = pilot.send(post("/items/charizard/offer", "buyer", &body, false)).await;
-    assert!(!query(headers[header::LOCATION].to_str().unwrap()).contains_key("cardVariant"), "{headers:?}");
     let (_, headers, _) = pilot.send(post("/items/master-ball/offer", "buyer", &body, false)).await;
     let start = headers[header::LOCATION].to_str().unwrap();
-    assert_eq!(query(start)["cardVariant"], LONGEST);
+    assert!(!query(start).contains_key("cardVariant"), "{start}");
     let (_, _, html) = pilot.send(get(start, Some("buyer"))).await;
     assert!(text(&html).contains(LONGEST) && printing_lines(&html) == 1, "{html}");
     let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9OFFER";
@@ -9797,7 +9855,7 @@ async fn what_a_buyer_is_about_to_pay_for_says_its_printing_and_checkout_is_not_
     let entries = entry_calls(&pilot).0;
     assert_eq!(entries.len(), 3);
     for entry in entries {
-        assert!(!entry.body.contains("Foil") && !entry.body.contains(LONGEST), "Checkout is not sent it: {}", entry.body);
+        assert!(!entry.body.contains("Invented") && !entry.body.contains(LONGEST), "Checkout is not sent it: {}", entry.body);
     }
 }
 
@@ -9811,6 +9869,129 @@ async fn a_sellers_page_says_which_printing_each_card_for_sale_is() {
     }
     assert!(html.contains(r#": Surging Sparks Elite Trainer Box""#), "{html}");
     assert_eq!(printing_lines(&html), 5, "one for each card, none for the box: {html}");
+}
+
+/// The pages whose rows come from a context that keeps no printing: who reads each, an item on it
+/// and how many lines say a printing.
+const PRINTED: [(&str, &str, &str, usize); 12] = [
+    (CART_SCREEN, "buyer", "Charizard", 2),
+    (DELIVERED, "collector", "Lunar Tides", 2),
+    (START_LISTING, "buyer", "Charizard", 1),
+    // The summary beside the form, and the one a phone folds above it.
+    (CHECKOUT_SCREEN, "payer", "Lugia", 2),
+    (SELL_LIST_PAGE, "trader", "Pikachu", 2),
+    (OFFER_MATCHES, "trader", "Pikachu", 4),
+    ("/account/offers/matches/off_ready", "trader", "Pikachu", 1),
+    ("/account/offers/matches/off_stock", "trader", "Pikachu", 1),
+    (SUBMITTED_OFFERS, "trader", "Pikachu", 3),
+    ("/account/offers/submitted/off_open", "trader", "Pikachu", 1),
+    (LISTINGS, "lister", "Charizard", 2),
+    ("/account/listings/lst_active", "lister", "Charizard", 1),
+];
+
+/// The reads of printings, each for no one in particular, as the items it names.
+fn printing_reads(pilot: &Pilot) -> Vec<Vec<String>> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let reads = calls.iter().filter(|call| call.path.starts_with(CARD_VARIANTS));
+    reads
+        .map(|call| {
+            assert!(call.method == Method::GET && !call.headers.contains_key(header::COOKIE), "{call:?}");
+            query(&call.path)["catalogItemIds"].split(',').map(str::to_owned).collect()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_page_reads_its_rows_printings_in_one_request_and_says_each() {
+    for (page, session, item, lines) in PRINTED {
+        let pilot = Pilot::printed(Printings::Known).await;
+        let (status, _, html) = pilot.send(get(page, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{page}: {html}");
+        assert!(text(&html).contains(item), "{page}: {html}");
+        assert_eq!(printing_lines(&html), lines, "{page}: {html}");
+        let reads = printing_reads(&pilot);
+        assert_eq!(reads.len(), 1, "{page}: {reads:?}");
+        let different: std::collections::HashSet<_> = reads[0].iter().collect();
+        assert_eq!(different.len(), reads[0].len(), "{page} names an item once: {reads:?}");
+    }
+    // Each row has its own.
+    let pilot = Pilot::printed(Printings::Known).await;
+    let (_, _, html) = pilot.send(get(CART_SCREEN, Some("collector"))).await;
+    let words = text(&html);
+    assert!(words.contains("Luna plush Orbit Foil") && words.contains(&format!("Lunar Tides Orbit TCG {LONGEST}")), "{words}");
+    // A guest's cart and Sell List too.
+    let (_, _, html) = pilot.send(with_guest(get(SELL_LIST_PAGE, None), None, "anon_one")).await;
+    assert_eq!(printing_lines(&html), 1, "{html}");
+}
+
+#[tokio::test]
+async fn a_page_is_drawn_without_printings_it_cannot_read_in_time() {
+    for printings in [Printings::Refused, Printings::Late] {
+        for (page, session, item, _) in PRINTED {
+            let pilot = Pilot::printed(printings).await;
+            let (status, _, html) = pilot.send(get(page, Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{page}: {html}");
+            assert!(text(&html).contains(item) && printing_lines(&html) == 0, "{page}: {html}");
+            assert_eq!(printing_reads(&pilot).len(), 1, "{page}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_live_redraw_keeps_the_printings() {
+    for (live, session, lines) in [
+        ("/account/offers/matches/live?clock=UTC", "trader", 4),
+        ("/account/offers/submitted/live?clock=UTC", "trader", 3),
+        ("/account/listings/live?clock=UTC", "lister", 2),
+    ] {
+        let pilot = Pilot::printed(Printings::Known).await;
+        let events = pilot.events(get(live, Some(session)), 1).await;
+        assert_eq!(printing_lines(&events[0].2), lines, "{live}: {}", events[0].2);
+    }
+}
+
+#[tokio::test]
+async fn what_is_done_with_a_row_names_its_printing() {
+    let pilot = Pilot::printed(Printings::Known).await;
+    for (page, session, names) in [
+        (CART_SCREEN, "buyer", &["Remove: Charizard, {}", "Remove: Pikachu, {}"][..]),
+        (SELL_LIST_PAGE, "trader", &["Remove: Pikachu, {}", "Review Pikachu, {} offers and terms"]),
+        (OFFER_MATCHES, "trader", &["Pikachu, {}"]),
+        (SUBMITTED_OFFERS, "trader", &["Pikachu, {}", "Select your offer for Pikachu, {}"]),
+        (LISTINGS, "lister", &["Open: Charizard, {}", "Select Charizard, {}"]),
+    ] {
+        let (_, _, html) = pilot.send(get(page, Some(session))).await;
+        for name in names {
+            let name = name.replace("{}", LONGEST);
+            assert!(html.contains(&format!(r#"aria-label="{name}""#)), "{page}, {name}: {html}");
+        }
+    }
+}
+
+/// An order, and a checkout that made one, says what it was placed with, so neither asks what the
+/// item's printing is today. Nor does a write send it.
+#[tokio::test]
+async fn a_printing_is_not_asked_for_once_there_is_an_order_and_is_never_sent() {
+    let pilot = Pilot::printed(Printings::Known).await;
+    for (page, session) in [
+        ("/checkout/buy/session/chk_paid", "payer"),
+        ("/checkout/buy/session/chk_ordered", "payer"),
+        ("/checkout/buy/session/chk_offered", "payer"),
+        ("/account/purchases", "shopper"),
+        ("/account/purchases/ord_open", "shopper"),
+    ] {
+        let (status, _, html) = pilot.send(get(page, Some(session))).await;
+        assert!(!status.is_client_error() && !status.is_server_error(), "{page}: {html}");
+        assert_eq!(printing_reads(&pilot).len(), 0, "{page}");
+    }
+    let quantity = format!("attemptId={}&lineId=cli_charizard&quantity=3", new_attempt());
+    pilot.send(post(QUANTITY, "buyer", &quantity, true)).await;
+    pilot.send(post(SUBMITTED_OFFERS, "trader", "row=pause%3Aoff_open", false)).await;
+    pilot.send(post(CHECKOUT_SCREEN, "payer", &checkout_body("intent=confirm-checkout"), false)).await;
+    let calls = pilot.stand.calls.lock().unwrap().clone();
+    let writes: Vec<_> = calls.iter().filter(|call| call.method != Method::GET).collect();
+    assert!(writes.len() >= 3, "{writes:?}");
+    assert!(writes.iter().all(|call| !call.body.contains(LONGEST)), "{writes:?}");
 }
 
 #[tokio::test]
@@ -31062,7 +31243,7 @@ async fn remove_and_decline_selected_write_and_read_the_sell_list_after_them() {
         assert!(retry.contains(&field), "{field}: {retry}");
     }
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "Continue waits: {html}");
-    assert!(html.contains(r#"type="submit" disabled>Remove<"#), "Remove waits: {html}");
+    assert!(html.contains(r#"type="submit" disabled aria-label="Remove: "#), "Remove waits: {html}");
     // The listing evidence's Classify waits too, as the banner says.
     let classify = forms_to(&html, SELL_LIST_PAGE)
         .into_iter()
@@ -32585,6 +32766,8 @@ async fn an_import_page_goes_without_a_read_that_fails_for_now_and_holds_its_wri
     assert!(text(&html).contains("Recent imports are temporarily unavailable. Check again in a moment."), "{html}");
     assert!(!html.contains(r#"aria-labelledby="import-recent-title""#), "not an empty list: {html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
+    let reads: Vec<_> = pilot.stand.calls.lock().unwrap().iter().map(|c| c.path.clone()).collect();
+    assert!(reads.iter().any(|path| path == LOCATIONS), "every active location, however many: {reads:?}");
     assert!(html.contains(">Check rows</button>") && !html.contains(" disabled>Check rows</button>"), "{html}");
 
     // A job the page follows holds every write until it is done.
@@ -36704,16 +36887,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert_eq!(html.matches(r#"name="storageLocationId""#).count(), 1, "one blank pair: {html}");
     // Whatever there is only one of is chosen already; two shipping policies are the seller's to choose.
     assert!(!html.contains(r#"<option value="fp_1" selected>"#) && !html.contains(r#"<option value="wh_1" selected>"#), "{html}");
-    assert!(
-        pilot
-            .stand
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c.path == "/api/inventory/storage-locations?includeArchived=false&limit=200"),
-        "the active storage locations, as marketplace reads them"
-    );
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == LOCATIONS), "every active storage location");
 
     // Active: the current selection by name, and Replace with it chosen, folded.
     let (_, _, html) = pilot.send(get(&at("conn_active"), Some("channeler"))).await;

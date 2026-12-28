@@ -1,9 +1,9 @@
 //! What the facility took back in: `recovered-items/read-model/queries.ts` and the reads of its
 //! `route.ts`. Only an operator who may see evidence is told of it.
 
-use crate::{Row, counted, not_found};
+use crate::{Row, counted, not_found, page};
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, Page, Query,
+    Answer, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -19,6 +19,8 @@ pub const NOT_FOUND: &str = "Recovered item not found.";
 /// The empty text stands for every status.
 const ITEMS: &str = "SELECT *, COUNT(*) OVER()::integer AS total_count FROM inventory_recovered_items \
     WHERE ($1::text = '' OR status = $1) ORDER BY received_at ASC, recovered_item_id ASC LIMIT $2 OFFSET $3";
+const COUNT: &str = "SELECT COUNT(*)::integer AS total_count FROM inventory_recovered_items \
+    WHERE ($1::text = '' OR status = $1)";
 const ITEM: &str = "SELECT * FROM inventory_recovered_items WHERE recovered_item_id = $1";
 const AUDIT: &str = "SELECT * FROM inventory_recovered_item_audit WHERE recovered_item_id = $1 ORDER BY stream_version";
 const VALUES: &str = "SELECT recovery_id, recovered_item_id, remedy_id, recovery_type, \
@@ -51,19 +53,20 @@ fn without_evidence(item: &mut Row) {
 
 /// `GET /recovered-items`
 pub async fn list(db: &Pool, caller: &Caller, query: &Query) -> Result<Answer, Failed> {
-    let page = match Page::held(query, USUAL, MOST) {
+    let page = match page(query, USUAL, MOST) {
         Ok(page) => page,
         Err(refused) => return Ok(refused),
     };
     let status = js::trim(query.get("status").unwrap_or_default());
-    let page = [
-        Bind::Text(status),
-        Bind::Whole(page.limit),
-        Bind::Whole(page.offset),
-    ];
-    let mut items = rows::all(db, ITEMS, &page).await?;
+    let of = Bind::Text(status);
+    let binds = [of, Bind::Whole(page.limit), Bind::Whole(page.offset)];
+    let mut items = rows::all(db, ITEMS, &binds).await?;
     let total = match items.first() {
         Some(row) => counted(Some(row), "total_count")?,
+        // The count comes with the rows, so a page past the last item has none.
+        None if page.offset > 0 => {
+            counted(rows::all(db, COUNT, &[of]).await?.first(), "total_count")?
+        }
         None => 0,
     };
     for item in &mut items {

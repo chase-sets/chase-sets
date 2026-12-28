@@ -80,6 +80,7 @@ function createServices(): DiscoveryItemSearchServices {
       lines: [],
       skippedItems: [],
     })),
+    listCardVariants: vi.fn(async () => []),
     rebuildSearchIndex: vi.fn(async () => undefined),
     publishSearchOutcome: vi.fn(async () => undefined),
     projectors: [],
@@ -581,6 +582,37 @@ describe("discovery item search routes", () => {
     expect(response.status).toBe(200);
     const boundedQuery = vi.mocked(services.suggestItems).mock.calls[0]?.[0] ?? "";
     expect([...boundedQuery]).toHaveLength(80);
+  });
+
+  it("tells the printings of the items a page names, each asked for once", async () => {
+    const services = createServices();
+    const items = [{ catalog_item_id: "cat_2", card_variant: "Foil" }];
+    vi.mocked(services.listCardVariants).mockResolvedValue(items);
+
+    const response = await discoveryItemSearchRoutes(services).request(
+      "/card-variants?catalogItemIds=cat_1,%20cat_2,,cat_1",
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items });
+    expect(response.headers.get("cache-control")).toBe("public, max-age=60, stale-while-revalidate=300");
+    expect(services.listCardVariants).toHaveBeenCalledExactlyOnceWith(["cat_1", "cat_2"]);
+  });
+
+  it("refuses a printings request that names no item or more than 250", async () => {
+    const services = createServices();
+    const app = discoveryItemSearchRoutes(services);
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `cat_${index}`).join(",");
+
+    for (const query of ["", "?catalogItemIds=", "?catalogItemIds=,%20,", `?catalogItemIds=${ids(251)}`]) {
+      const refused = await app.request(`/card-variants${query}`);
+      expect(refused.status, query.slice(0, 40)).toBe(400);
+      expect(await refused.json()).toEqual({
+        error: { code: "validation_failed", message: "Ask for the printings of 1 to 250 items." },
+      });
+    }
+    expect(services.listCardVariants).not.toHaveBeenCalled();
+    expect((await app.request(`/card-variants?catalogItemIds=${ids(250)}`)).status).toBe(200);
   });
 
   it.each([

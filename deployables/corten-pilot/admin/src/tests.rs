@@ -3117,20 +3117,22 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// the API answers it.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
-        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "imageUrls": [], "providerProductId": "pp_9",
-                "productLineName": "Lorcana", "productCategoryName": null,
+        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
+                "imageUrls": ["https://refused.example/box.jpg"], "productLineName": "Lorcana", "productCategoryName": null,
                 "skuReferences": [{ "externalKey": "sku-1" }, { "externalKey": "sku-2" }] }),
         "obs_set" => json!({ "kind": "yugioh-set-reference", "tcg": "yugioh", "languageCode": "en", "name": "Starter Deck Kaiba",
                 "setId": "000f0093-1847-4db7-a315-5bd07f055c7a", "setCode": "SDK", "setName": "Starter Deck Kaiba",
                 "expansionName": null, "cardNumber": null, "releaseDate": null, "cardCount": null }),
         _ => json!({ "kind": "pokemon-card", "name": "Pikachu", "setName": "Base", "expansionName": null, "cardNumber": "58",
-                "imageUrls": ["https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
+                "imageUrls": ["https://refused.example/pikachu.png", "https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
                 "imageDisclaimer": null, "illustrator": "Atsuko Nishida", "releaseDate": "1999-01-09" }),
     };
     json!({ "observation_id": id, "provider_key": "tcgdex", "external_key": "base1-58", "source_url": "https://api.example/base1-58",
             "language_code": "en", "source_record_hash": "h_1", "source_updated_at": null, "observed_at": "2026-10-30T10:00:00Z",
             "source_profile_key": "tcgdex-cards", "source_profile_version": "3", "source_mapping_fingerprint": "fp_map",
-            "normalized": normalized, "status": status, "status_reason": null,
+            "normalized": normalized,
+            "picture_url": if matches!(id, "obs_product" | "obs_set") { Value::Null } else { json!("https://images.example/pikachu.png") },
+            "status": status, "status_reason": null,
             "promoted_catalog_item_id": if status == "promoted" { json!("cat_pika") } else { Value::Null },
             "promoted_reference_record_id": null, "promoted_at": null,
             "promotion_profile_key": if status == "promoted" { json!("pokemon-cards") } else { Value::Null },
@@ -6924,6 +6926,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
         "the expansion falls back to the set: {html}"
     );
     assert!(html.contains(r#"src="https://images.example/pikachu.png""#), "{html}");
+    assert!(!html.contains("refused.example"), "only the picture the API allows: {html}");
     assert!(
         html.contains(r#"value="promote""#) && html.contains(r#"value="reject""#) && html.contains(r#"name="reason""#),
         "{html}"
@@ -6933,6 +6936,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_product", Some("staff"))).await;
     assert!(html.contains(r#"value="promote""#) && !html.contains(r#"value="reject""#), "a changed one is promoted only: {html}");
     assert!(html.contains("sku-1, sku-2") && html.contains("<dd>2</dd>") && !html.contains("Card Number"), "{html}");
+    assert!(!html.contains("refused.example") && !html.contains(r#"width="180""#), "its picture is not allowed: {html}");
 
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_done", Some("staff"))).await;
     assert!(!html.contains(r#"value="promote""#) && html.contains("cat_pika") && html.contains("pokemon-cards@2"), "{html}");

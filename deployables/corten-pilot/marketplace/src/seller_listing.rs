@@ -36,6 +36,7 @@ use crate::{
     items::Raw,
     listing_new::LIMITS,
     listing_recovery::{self, Change, Next},
+    printing,
     text::{Pilot, SellerListingMsg, SellerListingsMsg},
     uploads::{self, Over},
     views::{self, Layout},
@@ -255,7 +256,12 @@ async fn render(
             None => listing_recovery::read(&history, naming).await,
         }
     };
-    let (listing, fees, recovery) = tokio::join!(caller.seller_listing(id), history.fee_history(id), recovery);
+    let listing = async {
+        let mut listing = caller.seller_listing(id).await?;
+        printing::fill(config, std::slice::from_mut(&mut listing)).await;
+        Ok::<_, ApiError>(listing)
+    };
+    let (listing, fees, recovery) = tokio::join!(listing, history.fee_history(id), recovery);
     LISTING.read(&listing, receipt.is_some());
     let late = receipt.is_some() && listing.as_ref().is_err_and(ApiError::catching_up);
     if let Some(recovery) = &recovery
@@ -289,7 +295,7 @@ async fn render(
         listing.evidence_readiness = readiness;
     }
     let screen = ListingScreen { listing, fees, edits, recovery, naming: naming.map(str::to_owned) };
-    let title = screen.listing.item_title.clone().unwrap_or_else(|| screen.listing.catalog_catalog_item_id.clone());
+    let title = screen.listing.name();
     let view = html! {
         <views::SellerListingPage
             t={t}

@@ -45,6 +45,34 @@ it.each(Object.values(observationPackCapturePresets))(
   },
 );
 
+/** One card for each of the pictures. */
+function adapterWithPictures(preset, pictures) {
+  return {
+    async listIntegrationUnits() {
+      return [{ unitKey: preset.unitKey }];
+    },
+    async getCredentialReadiness() {
+      return [{ unitKey: preset.unitKey, state: "not-required" }];
+    },
+    async getTransportDiagnostics() {
+      return [];
+    },
+    async planImport() {
+      return { unitKey: preset.unitKey };
+    },
+    async *fetchPayloads() {
+      for (const [index, image] of pictures.entries())
+        yield {
+          providerKey: preset.providerKey,
+          unitKey: preset.unitKey,
+          externalKey: `synthetic:image-request-control-${index}`,
+          payload: { image },
+          provenance: { fetchedAt: "2026-09-06T00:00:00Z" },
+        };
+    },
+  };
+}
+
 describe("Observation Pack provider image requests", () => {
   it("uses the provider's Romance Dawn identifier throughout capture identity and scope", () => {
     const preset = observationPackCapturePresets["one-piece-romance-dawn"];
@@ -53,11 +81,11 @@ describe("Observation Pack provider image requests", () => {
     expect(preset.identity.scopeCoordinates.expansionId).toBe("OP01");
   });
   it.each([
-    ["pokemon-prismatic-evolutions", "https://assets.example.invalid/synthetic/card", "/high.webp", null],
-    ["pokemon-prismatic-evolutions", "https://assets.example.invalid/synthetic/card/high.webp", "", null],
-    ["pokemon-prismatic-evolutions", "https://assets.example.invalid/synthetic/variant", "/low.webp", "low.webp"],
-    ["mtg-time-spiral", "https://images.example.invalid/synthetic/card.png", "", null],
-    ["one-piece-romance-dawn", "https://images.example.invalid/synthetic/negotiated-card", "", null],
+    ["pokemon-prismatic-evolutions", "https://assets.tcgdex.net/synthetic/card", "/high.webp", null],
+    ["pokemon-prismatic-evolutions", "https://assets.tcgdex.net/synthetic/card/high.webp", "", null],
+    ["pokemon-prismatic-evolutions", "https://assets.tcgdex.net/synthetic/variant", "/low.webp", "low.webp"],
+    ["mtg-time-spiral", "https://cards.scryfall.io/synthetic/card.png", "", null],
+    ["one-piece-romance-dawn", "https://images.scrydex.com/synthetic/negotiated-card", "", null],
   ])("captures %s source %s without changing its retained identity", async (key, source, suffix, syntheticVariant) => {
     const preset = observationPackCapturePresets[key];
     const profileVersion = getActiveCatalogProviderIntegrationProfileVersion(preset.providerKey, {
@@ -71,29 +99,7 @@ describe("Observation Pack provider image requests", () => {
     const bundle = await captureObservationPack({
       preset,
       profileVersion: selectedProfile,
-      adapter: {
-        async listIntegrationUnits() {
-          return [{ unitKey: preset.unitKey }];
-        },
-        async getCredentialReadiness() {
-          return [{ unitKey: preset.unitKey, state: "not-required" }];
-        },
-        async getTransportDiagnostics() {
-          return [];
-        },
-        async planImport() {
-          return { unitKey: preset.unitKey };
-        },
-        async *fetchPayloads() {
-          yield {
-            providerKey: preset.providerKey,
-            unitKey: preset.unitKey,
-            externalKey: "synthetic:image-request-control",
-            payload: { image: source },
-            provenance: { fetchedAt: "2026-09-06T00:00:00Z" },
-          };
-        },
-      },
+      adapter: adapterWithPictures(preset, [source]),
       packVersion: "v1-synthetic-image-request-control",
       capturedAt: "2026-09-06T00:00:00Z",
       fetch: async (resource, options) => {
@@ -120,5 +126,51 @@ describe("Observation Pack provider image requests", () => {
     expect(requests).toEqual([source + suffix]);
     expect(bundle.manifest.assets).toHaveLength(1);
     expect(bundle.manifest.assets[0].sourceReferenceHash).toBe(sha256(new TextEncoder().encode(source)));
+    expect(bundle.refusedImageReferences).toBe(0);
+  });
+
+  const capture = async (key, pictures) => {
+    const preset = observationPackCapturePresets[key];
+    const requests = [];
+    const result = captureObservationPack({
+      preset,
+      profileVersion: getActiveCatalogProviderIntegrationProfileVersion(preset.providerKey, {
+        profileKey: preset.profileKey,
+      }),
+      adapter: adapterWithPictures(preset, pictures),
+      packVersion: "v1-synthetic-image-host-control",
+      capturedAt: "2026-09-06T00:00:00Z",
+      fetch: async (resource) => {
+        requests.push(resource);
+        return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), {
+          headers: { "content-type": "image/png" },
+        });
+      },
+    });
+    return { requests, result };
+  };
+
+  it("leaves a picture on no known picture host out of the pack, counts it and keeps its card", async () => {
+    const known = "https://images.lorcanajson.org/synthetic/1.png";
+    const { requests, result } = await capture("lorcana-the-first-chapter", [
+      known,
+      "https://api.lorcana.ravensburger.com/images/en/set1/1_synthetic.jpg",
+      "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg",
+      "https://synthetic.invalid/1.png",
+    ]);
+    const bundle = await result;
+    expect(requests).toEqual([known]);
+    expect(bundle.manifest.assets).toHaveLength(1);
+    expect(bundle.manifest.entries.reduce((count, entry) => count + entry.envelopeCount, 0)).toBe(4);
+    expect(bundle.refusedImageReferences).toBe(3);
+    expect(bundle.manifest).not.toHaveProperty("refusedImageReferences");
+  });
+
+  it("asks for nothing and makes no pack when no picture is on a known picture host", async () => {
+    const { requests, result } = await capture("mtg-time-spiral", [
+      "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg",
+    ]);
+    await expect(result).rejects.toThrow("no source image reference on a known picture host");
+    expect(requests).toEqual([]);
   });
 });
