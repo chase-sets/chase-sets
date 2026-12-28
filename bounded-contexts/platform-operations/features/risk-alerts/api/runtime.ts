@@ -1,8 +1,8 @@
-import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { recordOperatorAction } from "../../../support/runtime-support/operator-action";
 import { RiskAlertActionRejectedError, type RiskAlertAction } from "./contracts";
 import { getRiskAlertQueueItem, getRiskAlertQueueMetrics, listRiskAlertQueue } from "../read-model/queries";
 import type { PayoutReviewHoldCrossContextPort } from "./cross-context";
@@ -13,6 +13,8 @@ export type RiskAlertServices = Readonly<{
   getRiskAlertQueueMetrics: () => ReturnType<typeof getRiskAlertQueueMetrics>;
   recordRiskAlertAction: (
     params: Readonly<{
+      /** The id the action's page gave it: under one id the action is recorded once. */
+      actionId?: string | undefined;
       alertId: string;
       action: RiskAlertAction;
       note: string | null;
@@ -35,51 +37,46 @@ export function createRiskAlertRuntime(
     getRiskAlertQueueItem: (alertId) => getRiskAlertQueueItem(deps.db, alertId),
     getRiskAlertQueueMetrics: () => getRiskAlertQueueMetrics(deps.db),
     recordRiskAlertAction: async (params, context) => {
-      const alert = await getRiskAlertQueueItem(deps.db, params.alertId);
-      if (!alert) {
-        throw new RiskAlertActionRejectedError("alert-not-found");
-      }
-      if (params.action === "request-manual-payout-review") {
-        if (!alert.manual_payout_review_candidate) {
-          throw new RiskAlertActionRejectedError("action-not-allowed");
+      const { alertId, action, note, operatorUserId } = params;
+      const prepare = async (actionId: string) => {
+        const alert = await getRiskAlertQueueItem(deps.db, alertId);
+        if (!alert) {
+          throw new RiskAlertActionRejectedError("alert-not-found");
         }
-        if (!deps.payoutReviewHoldCrossContext) throw new Error("Settlement payout review hold is not mounted.");
-        const reason = params.note?.trim() || `Risk alert ${params.alertId}`;
-        if (reason.length > 500) throw new RiskAlertActionRejectedError("note-too-long");
-        await deps.payoutReviewHoldCrossContext.placeRiskAlertHold(
-          {
-            accountId: alert.account_id,
-            reason,
-            sourceReference: params.alertId,
-            actorPermissions: params.actorPermissions ?? [],
-          },
-          context,
-        );
-      }
-
-      const actionId = createId("raa");
-      const recordedAt = new Date().toISOString();
-      const stored = await deps.eventStore.appendToStream({
-        streamId: `platform-operations.risk-alert-${params.alertId}` as never,
-        wakeSourceContextName: "platform-operations",
-        expectedVersion: "any",
-        events: [
+        if (action === "request-manual-payout-review") {
+          if (!alert.manual_payout_review_candidate) {
+            throw new RiskAlertActionRejectedError("action-not-allowed");
+          }
+          if (!deps.payoutReviewHoldCrossContext) throw new Error("Settlement payout review hold is not mounted.");
+          const reason = note?.trim() || `Risk alert ${alertId}`;
+          if (reason.length > 500) throw new RiskAlertActionRejectedError("note-too-long");
+          await deps.payoutReviewHoldCrossContext.placeRiskAlertHold(
+            {
+              accountId: alert.account_id,
+              reason,
+              sourceReference: alertId,
+              actorPermissions: params.actorPermissions ?? [],
+            },
+            context,
+          );
+        }
+        return [
           {
             eventType: "platform-operations.risk-alert.action-recorded",
-            payload: {
-              actionId,
-              alertId: params.alertId,
-              action: params.action,
-              note: params.note,
-              operatorUserId: params.operatorUserId,
-              recordedAt,
-            },
+            payload: { actionId, alertId, action, note, operatorUserId, recordedAt: new Date().toISOString() },
           },
-        ],
+        ];
+      };
+
+      return recordOperatorAction(deps.eventStore, {
+        streamId: `platform-operations.risk-alert-${alertId}`,
+        actionId: params.actionId,
+        newActionId: () => createId("raa"),
+        asked: { action, note, operatorUserId },
+        prepare,
+        reused: () => new RiskAlertActionRejectedError("action-id-reused"),
         context,
       });
-      recordCommittedEvents(stored, "platform-operations");
-      return { actionId, recordedAt };
     },
   };
 }

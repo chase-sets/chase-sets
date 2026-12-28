@@ -10,6 +10,8 @@ export const experienceEnglishTranslations = {
   "experience.api.offer.economics.forbidden": "You don't have access to offer economics.",
   "experience.api.ops.dashboard.forbidden": "You don't have access to the ops dashboard.",
   "experience.api.platform.feedback.not.found": "Platform feedback was not found.",
+  "experience.api.reported.content.action.rejected.actionIdReused":
+    "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.",
   "experience.api.reported.content.action.rejected.actionNotAllowed":
     "This action isn't available for this kind of item. Choose one of the actions shown on its page.",
   "experience.api.reported.content.action.rejected.invalidListingRemovalDirective":
@@ -30,6 +32,8 @@ export const experienceEnglishTranslations = {
     "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
   "experience.api.reported.content.forbidden": "You don't have access to reported content.",
   "experience.api.reported.content.not.found": "Reported content was not found.",
+  "experience.api.risk.alert.action.rejected.actionIdReused":
+    "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.",
   "experience.api.risk.alert.action.rejected.actionNotAllowed":
     "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
   "experience.api.risk.alert.action.rejected.alertNotFound":

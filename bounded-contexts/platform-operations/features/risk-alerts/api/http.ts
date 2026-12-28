@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { OPERATOR_ACTION_ID_HEADER, readOperatorActionId } from "../../../support/runtime-support/operator-action";
 import { RiskAlertActionRejectedError, type RiskAlertAction, type RiskAlertActionRejectionCode } from "./contracts";
 import type { RiskAlertServices } from "./runtime";
 
@@ -60,6 +61,8 @@ function rejectionMessage(code: RiskAlertActionRejectionCode): string {
       return t("experience.api.risk.alert.action.rejected.actionNotAllowed");
     case "note-too-long":
       return t("experience.api.risk.alert.action.rejected.noteTooLong");
+    case "action-id-reused":
+      return t("experience.api.risk.alert.action.rejected.actionIdReused");
   }
 }
 
@@ -103,6 +106,8 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
     if (access.response) return access.response;
     try {
       const { action, note } = normalizeActionBody(await c.req.json<unknown>().catch(() => null));
+      const actionId = readOperatorActionId(c.req.header(OPERATOR_ACTION_ID_HEADER), "raa");
+      if (actionId === null) throw new RiskAlertActionRejectedError("invalid-request");
       if (
         action === "request-manual-payout-review" &&
         !access.actor.permissions.includes("payout-review-holds.manage")
@@ -123,6 +128,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
       }
       const result = await services.recordRiskAlertAction(
         {
+          actionId,
           alertId: c.req.param("alertId"),
           action,
           note,

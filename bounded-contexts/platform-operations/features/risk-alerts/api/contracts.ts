@@ -14,6 +14,7 @@ export const riskAlertActionRejectionCodes = [
   "alert-not-found",
   "action-not-allowed",
   "note-too-long",
+  "action-id-reused",
 ] as const;
 
 export type RiskAlertActionRejectionCode = (typeof riskAlertActionRejectionCodes)[number];
