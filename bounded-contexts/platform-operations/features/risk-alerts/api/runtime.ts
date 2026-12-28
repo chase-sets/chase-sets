@@ -45,7 +45,7 @@ export function createRiskAlertRuntime(
         }
         if (!deps.payoutReviewHoldCrossContext) throw new Error("Settlement payout review hold is not mounted.");
         const reason = params.note?.trim() || `Risk alert ${params.alertId}`;
-        if (reason.length > 500) throw new Error("Risk alert note must be 500 characters or fewer.");
+        if (reason.length > 500) throw new RiskAlertActionRejectedError("note-too-long");
         await deps.payoutReviewHoldCrossContext.placeRiskAlertHold(
           {
             accountId: alert.account_id,

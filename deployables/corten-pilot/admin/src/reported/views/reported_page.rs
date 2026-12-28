@@ -313,6 +313,18 @@ fn IdFact<'a>(t: Ops, row: &'static str, label: &'a str, id: Option<&'a str>) ->
     }
 }
 
+/// That the last action got no answer, and the page to check, beside this one so that the note
+/// stays where it was typed.
+#[component]
+fn Unconfirmed<'a>(t: Ops, words: &'a str, here: &'a str) -> impl Render {
+    html! {
+        <div class={(Callout::WARNING, CalloutApart {})} role="alert" tabindex="-1" autofocus>
+            <p>{words}</p>
+            <a href={here} target="_blank" rel="noreferrer">{t.reported_action_unconfirmed_check()}</a>
+        </div>
+    }
+}
+
 #[component(css = ReportedPage)]
 pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
     let item = &screen.item;
@@ -335,6 +347,9 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
         }
         if let Some(refusal) = &screen.refusal {
             <p class={(Callout::DANGER, CalloutApart {})} role="alert" tabindex="-1" autofocus>{refusal}</p>
+        }
+        if let Some(words) = &screen.unconfirmed {
+            <Unconfirmed t={t} words={words} here={&here.href()} />
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
@@ -641,6 +656,9 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
         if let Some(refusal) = &screen.refusal {
             <p class={(Callout::DANGER, CalloutApart {})} role="alert" tabindex="-1" autofocus>{refusal}</p>
         }
+        if let Some(words) = &screen.unconfirmed {
+            <Unconfirmed t={t} words={words} here={&here.href()} />
+        }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
@@ -662,7 +680,8 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                 <form class={Moderate} method="post" action={&here}>
                     <label class={Field}>
                         <span>{t.risk_action_note()}</span>
-                        <textarea name={f.note} rows="3" maxlength="1000">{&screen.note}</textarea>
+                        <span class={Muted}>{t.risk_action_note_limit(risk::NOTE_MAX)}</span>
+                        <textarea name={f.note} rows="3" maxlength={risk::NOTE_MAX}>{&screen.note}</textarea>
                     </label>
                     <div class={Actions}>
                         if alert.manual_payout_review_candidate {

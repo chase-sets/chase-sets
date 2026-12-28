@@ -262,26 +262,31 @@ async fn list(
     )
 }
 
-/// A refused action: which and why, and the note it was sent with.
-struct Refused {
-    words: String,
+/// An action the page is drawn again for, because it was refused or got no answer, and the note it
+/// was sent with.
+#[derive(Default)]
+struct Again {
+    refusal: Option<String>,
+    unconfirmed: Option<String>,
     note: String,
 }
 
-impl Refused {
+impl Again {
     /// `action` is the name on its button.
-    fn new(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
+    fn refused(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
         let (t, p): (Ops, crate::text::Pilot) = (req.t(), req.t());
         let words = t.reported_action_refused(crate::text::ops::ReportedActionRefused {
             action,
             reason: error.refusal().unwrap_or(p.access_refused()),
         });
-        Refused { words: words.to_string(), note }
+        Again { refusal: Some(words.to_string()), unconfirmed: None, note }
     }
 
-    /// The page's refusal and the note its form starts with.
-    fn shown(refused: Option<Self>) -> (Option<String>, String) {
-        refused.map_or_else(Default::default, |refused| (Some(refused.words), refused.note))
+    /// No answer says whether the action was saved, so the page does not say that it failed.
+    fn unconfirmed(req: &Req, action: &str, error: &ApiError, note: String) -> Self {
+        tracing::warn!("the action got no answer: {error}");
+        let t: Ops = req.t();
+        Again { refusal: None, unconfirmed: Some(t.reported_action_unconfirmed(action).to_string()), note }
     }
 }
 
@@ -293,7 +298,9 @@ pub struct ItemScreen {
     pub marketplace_href: Option<String>,
     /// Which action was refused last, and why.
     pub refusal: Option<String>,
-    /// The note the refused action was sent with, to send again.
+    /// That the last action got no answer, so it may have been saved.
+    pub unconfirmed: Option<String>,
+    /// The note that action was sent with, to send again.
     pub note: String,
     /// Whether the page was read without the action it follows, which is not readable yet.
     pub catching_up: bool,
@@ -323,7 +330,7 @@ async fn item(
 ) -> HtmlResult {
     let receipt = Receipt::from_param(route.after_write.as_deref());
     let target = (route.target_type.as_str(), route.target_id.as_str());
-    draw(&req, &staff.viewer, &config, &headers, target, receipt, None, StatusCode::OK).await
+    draw(&req, &staff.viewer, &config, &headers, target, receipt, Again::default(), StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -334,7 +341,7 @@ async fn draw(
     headers: &HeaderMap,
     (target_type, target_id): (&str, &str),
     receipt: Option<Receipt>,
-    refused: Option<Refused>,
+    again: Again,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -355,8 +362,8 @@ async fn draw(
         .then(marketplace_origin)
         .flatten()
         .map(|origin| format!("{origin}/account/listings/{}", segment(&item.target_id)));
-    let (refusal, note) = Refused::shown(refused);
-    let screen = ItemScreen { item, marketplace_href, refusal, note, catching_up };
+    let Again { refusal, unconfirmed, note } = again;
+    let screen = ItemScreen { item, marketplace_href, refusal, unconfirmed, note, catching_up };
     let t: Ops = req.t();
     let title = t
         .reported_detail_meta_title(crate::text::ops::ReportedDetailMetaTitle {
@@ -412,18 +419,24 @@ async fn act(
             req.redirect(&url::Item { target_type: target.0, target_id: target.1, after_write })
         }
         Err(error) => {
-            let status = match error.status() {
+            let name = views::action_name(req.t(), &form.action);
+            let (again, status) = match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-                Some(status) if status.is_client_error() => status,
-                _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+                Some(status) if status.is_client_error() => {
+                    (Again::refused(&req, name, &error, form.note), refused_status(status))
+                }
+                _ => (Again::unconfirmed(&req, name, &error, form.note), StatusCode::BAD_GATEWAY),
             };
-            let refused = Refused::new(&req, views::action_name(req.t(), &form.action), &error, form.note);
-            let status = match status {
-                StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
-                _ => StatusCode::UNPROCESSABLE_ENTITY,
-            };
-            draw(&req, &staff.viewer, &config, &headers, target, None, Some(refused), status).await
+            draw(&req, &staff.viewer, &config, &headers, target, None, again, status).await
         }
+    }
+}
+
+/// The page's status for an action the API refused with `status`.
+fn refused_status(status: StatusCode) -> StatusCode {
+    match status {
+        StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
+        _ => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 

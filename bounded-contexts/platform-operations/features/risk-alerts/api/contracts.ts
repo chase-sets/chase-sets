@@ -9,7 +9,12 @@ export type RiskAlertStatus = "needs-review" | "manual-payout-review-requested" 
 export type RiskAlertAction = "request-manual-payout-review" | "acknowledge";
 
 /** Bounded reasons an operator action is refused before anything is appended. */
-export const riskAlertActionRejectionCodes = ["alert-not-found", "action-not-allowed"] as const;
+export const riskAlertActionRejectionCodes = [
+  "invalid-request",
+  "alert-not-found",
+  "action-not-allowed",
+  "note-too-long",
+] as const;
 
 export type RiskAlertActionRejectionCode = (typeof riskAlertActionRejectionCodes)[number];
 
