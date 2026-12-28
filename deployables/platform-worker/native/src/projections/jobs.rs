@@ -15,6 +15,7 @@ use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
 use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
 use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
 use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
@@ -155,6 +156,7 @@ jobs! {
     "channels-live-export-snapshots" => live_exports::run_live_export_snapshots, LiveExportSnapshots, FURTHER;
     "channels-drift-reconciliation" => channel_drift::run_drift_reconciliation, DriftReconciliation;
     "channels.ebay-credential-refresh" => ebay_credentials::run_credential_refresh, CredentialRefresh;
+    "channels.ebay-seller-setup-reconciliation" => ebay_setups::run_setup_check, SetupCheck;
     "channels.ebay-account-deletion-consumer" => ebay_deletions::run_deletion_consumer, DeletionConsumer, FURTHER;
     "channels-ebay-orders" => ebay_orders::run_orders, Orders, FURTHER;
     "job:channels.outbound-operations.lane-1" => channel_outbound::run_outbound_operations, OutboundOperations, FURTHER;
@@ -286,6 +288,7 @@ pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
 /// are sealed with (`EBAY_KEYRING`), before their first pass.
 pub const SELLING: &[&str] = &[
     "channels.ebay-credential-refresh",
+    "channels.ebay-seller-setup-reconciliation",
     "channels.ebay-account-deletion-consumer",
     "channels-ebay-orders",
     "job:channels.outbound-operations.lane-1",

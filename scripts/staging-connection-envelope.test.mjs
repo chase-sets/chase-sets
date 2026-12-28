@@ -620,6 +620,7 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("channels-ebay-orders", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels.ebay-account-deletion-consumer", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels.ebay-credential-refresh", true)).toBe(2);
+    expect(nativeDispatchPassSessions("channels.ebay-seller-setup-reconciliation", true)).toBe(2);
     // Channels, control and Inventory.
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);

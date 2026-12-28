@@ -2872,6 +2872,7 @@ dependencies = [
  "chase-sets-channels-ebay-listing-label-runner",
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-ebay-receipt-expiry-runner",
+ "chase-sets-channels-ebay-setup-check-runner",
  "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-live-export-snapshot-runner",
  "chase-sets-channels-observation-retry-runner",

@@ -112,6 +112,7 @@ const CLEANUP = "support-evidence-operation-cleanup";
 const OUTBOUND = "job:channels.outbound-operations.lane-1";
 const LISTING_CHECKS = "job:channels.ebay-listing-checks.lane-1";
 const LISTING_LABELS = "job:channels.ebay-listing-labels.lane-1";
+const SETUP_CHECKS = "channels.ebay-seller-setup-reconciliation";
 // These find their work in Channels' own tables, which know of no parked job.
 const QUESTIONS = new Map<string, string>([
   [OUTBOUND, outboundWorkWaitingSql],
@@ -120,6 +121,7 @@ const QUESTIONS = new Map<string, string>([
 ]);
 const EBAY_JOBS = [
   "channels.ebay-credential-refresh",
+  SETUP_CHECKS,
   "channels.ebay-account-deletion-consumer",
   "channels-ebay-orders",
   OUTBOUND,
@@ -1257,10 +1259,10 @@ describe("native scheduled jobs", () => {
         expect(nativeJobIncumbent(name)).toBe(name);
         continue;
       }
-      if (name === RECOVERY || name === WEBHOOKS) {
+      if (name === RECOVERY || name === WEBHOOKS || name === SETUP_CHECKS) {
         // Polled as well.
         expect(scheduled?.schedule, name).toEqual({ kind: "dispatch" });
-        expect(job, name).toHaveProperty("intervalMs", 1_000);
+        expect(job, name).toHaveProperty("intervalMs", name === SETUP_CHECKS ? 5_000 : 1_000);
         expect(nativeJobIncumbent(name)).toBe(name);
         continue;
       }
@@ -1357,6 +1359,14 @@ describe("native scheduled jobs", () => {
     expect(ended).toBe(again);
     expect(NATIVE_JOBS[WEBHOOKS].pendingSql).toBe(
       `SELECT 1 FROM identity_agent_webhook_deliveries WHERE ${first} OR (${again}) LIMIT 1`,
+    );
+    // Any setup check the job would find, but for the eBay environment, which only its pass knows.
+    const checks = source("channels/features/ebay-connection/api/setup-check-runner", "postgres");
+    const [, waits] =
+      /DUE: &str = "SELECT [^"]+? AS since (FROM [^"]+?) AND \(\$4::text::timestamptz IS NULL /u.exec(checks) ?? [];
+    expect(waits).toContain(" WHERE binding.environment=$1 AND ");
+    expect(NATIVE_JOBS[SETUP_CHECKS].pendingSql).toBe(
+      `SELECT 1 ${waits?.replace("binding.environment=$1 AND ", "").replace("$2::text::timestamptz", "now()")} LIMIT 1`,
     );
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))

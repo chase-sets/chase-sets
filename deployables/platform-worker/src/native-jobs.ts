@@ -455,6 +455,19 @@ export const NATIVE_JOBS = Object.freeze({
     asksOutside: true,
     usesEbay: true,
   }),
+  // Channels: asks eBay once a day for the policies and locations each seller chose there, and holds new listings while
+  // one of them is broken.
+  "channels.ebay-seller-setup-reconciliation": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 5_000,
+    // The check a pass takes up, in either eBay environment.
+    pendingSql:
+      "SELECT 1 FROM channels_ebay_setup_cycles cycle JOIN channels_ebay_seller_bindings binding" +
+      " ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id" +
+      " WHERE NOT cycle.retired AND cycle.due_at IS NOT NULL AND COALESCE(cycle.lease_until,cycle.due_at)<=now() LIMIT 1",
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Channels: ends the connection of an eBay account whose deletion eBay announced, and erases its credential.
   "channels.ebay-account-deletion-consumer": Object.freeze({
     targetContextName: "channels",

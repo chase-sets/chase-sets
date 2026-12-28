@@ -3232,6 +3232,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+    use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
     use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
@@ -3464,6 +3465,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_credentials::CredentialRefresh::SCHEDULE.name,
                 "channels.ebay-credential-refresh.run"
+            ),
+            (
+                ebay_setups::SetupCheck::SCHEDULE.name,
+                "channels.ebay-seller-setup-reconciliation.run"
             ),
             (
                 ebay_deletions::DeletionConsumer::SCHEDULE.name,
